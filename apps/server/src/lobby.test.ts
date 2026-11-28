@@ -1,6 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CreateSessionRequestSchema, type CommandBody, type QuestionSnapshot } from '@quiz/contracts';
 import { ManualScheduler, MockAdapter } from '@quiz/live-adapters';
@@ -14,6 +15,7 @@ type Harness = {
   runtime: SessionRuntime;
   scheduler: ManualScheduler;
   store: Store;
+  adapter: MockAdapter;
   preflightFails: (fail: boolean) => void;
 };
 type RuntimeInternals = {
@@ -29,27 +31,44 @@ const opened: Harness[] = [];
 afterEach(async () => {
   for (const item of opened.splice(0)) {
     item.runtime.dispose();
-    item.store.close();
+    await item.store.closeAsync();
     await rm(item.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
-async function makeRuntime(): Promise<Harness> {
+async function makeRuntime(options: { worker?: boolean; fastTimers?: boolean; singleComments?: boolean } = {}): Promise<Harness> {
   const root = await testTempRootAsync('lobby-seat-');
-  const store = new Store(join(root, 'quiz.db'));
+  const store = new Store(join(root, 'quiz.db'), { commentPersistenceMode: options.worker ? 'worker' : 'sync' });
   const scheduler = new ManualScheduler();
   store.seedQuestions(DEMO_PACK, DEMO_QUESTIONS, scheduler.now());
+  const adapter = new MockAdapter();
+  const runtimeAdapter = options.singleComments ? {
+    source: adapter.source,
+    connect: () => adapter.connect(),
+    disconnect: () => adapter.disconnect(),
+    status: () => adapter.status(),
+    onComment: (callback: Parameters<MockAdapter['onComment']>[0]) => adapter.onComment(callback),
+    onStatus: (callback: Parameters<MockAdapter['onStatus']>[0]) => adapter.onStatus(callback),
+    healthCheck: () => adapter.healthCheck(),
+  } : adapter;
   let preflightFail = false;
   const runtime = await SessionRuntime.create({
     store,
     scheduler,
-    adapter: new MockAdapter(),
+    adapter: runtimeAdapter,
     preflight: () => ({ checks: [{ id: 'test', status: preflightFail ? 'FAIL' : 'PASS', reason: 'mock' }] }),
   }, CreateSessionRequestSchema.parse({
     name: 'Lobby seat test',
-    config: { mode: 'MOCK', packId: DEMO_PACK.id, allowDemoQuestions: true, questionsPerRound: 10, mcVoiceEnabled: false },
+    config: {
+      mode: 'MOCK', packId: DEMO_PACK.id, allowDemoQuestions: true, questionsPerRound: 10,
+      mcVoiceEnabled: options.fastTimers === true,
+      ...(options.fastTimers ? { timings: {
+        prepareMs: 500, answerMs: 3_000, revealMs: 500, leaderboardMs: 500, bigLeaderboardMs: 500,
+        roundEndMs: 0, victoryMs: 1_000, intermissionMs: 1_000,
+      } } : {}),
+    },
   }));
-  const harness = { root, runtime, scheduler, store, preflightFails: (fail: boolean) => { preflightFail = fail; } };
+  const harness = { root, runtime, scheduler, store, adapter, preflightFails: (fail: boolean) => { preflightFail = fail; } };
   opened.push(harness);
   return harness;
 }
@@ -78,6 +97,51 @@ async function openLobby(harness: Harness) {
 }
 
 describe('ghế giành được ở LOBBY', () => {
+  it('hoàn tất đủ vòng theo timer khi worker bị treo và DB đang khóa; chỉ drain sau Victory', async () => {
+    const harness = await makeRuntime({ worker: true, fastTimers: true, singleComments: true });
+    const { runtime, scheduler, store, adapter } = harness;
+    const writer = (store as unknown as { commentBatchWriter: {
+      waitUntilReady(): Promise<void>;
+      pauseDispatchForTest(): void;
+    } }).commentBatchWriter;
+    await writer.waitUntilReady();
+    await openLobby(harness);
+    expect(await store.flushCommentPersistence(4_000)).toBe(true);
+    reserve(runtime, 35);
+    expect(await store.flushCommentPersistence(4_000)).toBe(true);
+    expect(command(runtime, scheduler, { type: 'START_ROUND' }).result.ok).toBe(true);
+    const roundId = runtime.engine.round!.roundId;
+    expect(await store.flushCommentPersistence(4_000)).toBe(true);
+    const correctOption = store.roundQuestions(roundId)[0]!.snapshot.correctOptionId;
+    const lockStore = new Store(store.path);
+    try {
+      writer.pauseDispatchForTest();
+      lockStore.raw.exec('BEGIN IMMEDIATE');
+      const startedAt = performance.now();
+      for (let step = 0; step < 300 && runtime.engine.state !== 'VICTORY'; step += 1) {
+        scheduler.advance(1_000);
+        if (runtime.engine.state === 'ACCEPTING' && runtime.metrics.accepted === 0)
+          adapter.emit({ userId: 'stall-answer', displayName: 'Viewer', text: correctOption });
+      }
+      expect(runtime.engine.state).toBe('VICTORY');
+      expect(runtime.engine.round?.questionIndex).toBe(9);
+      expect(performance.now() - startedAt).toBeLessThan(500);
+      scheduler.advance(1_000);
+      lockStore.raw.exec('ROLLBACK');
+
+      // Victory is the first point where the runtime waits for disk and falls back to a sync drain.
+      await new Promise((resolve) => setTimeout(resolve, 5_300));
+      expect(await store.fallbackCommentPersistenceToSync()).toBe(true);
+      expect(store.answersForRound(roundId)).toHaveLength(1);
+      expect(store.roundQuestions(roundId)).toHaveLength(10);
+      expect(store.roundQuestions(roundId).every((question) => question.status === 'CLOSED')).toBe(true);
+      expect(store.latestGameSnapshot(runtime.id)?.state).toBe(runtime.engine.state);
+    } finally {
+      if (lockStore.raw.inTransaction) lockStore.raw.exec('ROLLBACK');
+      lockStore.close();
+    }
+  }, 20_000);
+
   it('chỉ nhận cụm từ cấu hình, một ghế mỗi người, hàng chờ tràn và giữ ghế khi bắt đầu vòng', async () => {
     const harness = await makeRuntime();
     await openLobby(harness);

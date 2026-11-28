@@ -20,7 +20,9 @@ if (HOST !== '127.0.0.1' && HOST !== 'localhost' && process.env.QUIZ_ALLOW_REMOT
 }
 
 const scheduler = new RealScheduler();
-const store = new Store(process.env.QUIZ_DB ?? join(DATA, 'quiz.db'));
+const store = new Store(process.env.QUIZ_DB ?? join(DATA, 'quiz.db'), {
+  commentPersistenceMode: process.env.QUIZ_PERSIST_MODE === 'worker' ? 'worker' : 'sync',
+});
 const mcVoice = await configuredMcVoiceRuntime({ cacheDirectory: join(dirname(store.path), 'mc-voice-cache') });
 if (!mcVoice && process.env.CLIPAI_TOKEN?.trim())
   console.warn('[quiz] MC Voice chưa sẵn sàng; cần cấu hình runtime cục bộ đã duyệt. Không có chi tiết provider nào được ghi log.');
@@ -74,8 +76,11 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const)
   process.on(sig, () => {
     if (closing) return;
     closing = true;
-    void quiz.close().finally(() => {
-      store.close();
-      process.exit(0);
-    });
+    void (async () => {
+      try { await quiz.close(); }
+      finally {
+        await store.closeAsync();
+        process.exit(0);
+      }
+    })();
   });

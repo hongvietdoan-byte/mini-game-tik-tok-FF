@@ -1,5 +1,8 @@
 import type { OptionId, RejectReason } from '@quiz/contracts';
 
+const DISPLAY_NAME_SEGMENTER = new Intl.Segmenter('vi', { granularity: 'grapheme' });
+const SIMPLE_DISPLAY_NAME = /^[\p{Script=Latin}\p{N}\p{P}\p{Zs}]*$/u;
+
 /**
  * Chuẩn hoá NFKC → trim → uppercase, chỉ chấp nhận CHÍNH XÁC A|B|C|D.
  * Không dò chữ cái trong câu bất kỳ ("ANH" không phải là "A").
@@ -57,8 +60,10 @@ export function sanitizeDisplayName(raw: string, maxGraphemes = 24): string {
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) return 'Người chơi';
-  const graphemes = Array.from(new Intl.Segmenter('vi', { granularity: 'grapheme' }).segment(cleaned)).map(
-    (s) => s.segment,
-  );
+  // Precomposed Latin letters, digits, spaces and punctuation cannot combine
+  // into a multi-code-point grapheme; avoid constructing Segmenter output for
+  // the common short viewer names while keeping the Unicode fallback intact.
+  if (cleaned.length <= maxGraphemes && SIMPLE_DISPLAY_NAME.test(cleaned)) return cleaned;
+  const graphemes = Array.from(DISPLAY_NAME_SEGMENTER.segment(cleaned)).map((s) => s.segment);
   return graphemes.length <= maxGraphemes ? cleaned : graphemes.slice(0, maxGraphemes - 1).join('') + '…';
 }
