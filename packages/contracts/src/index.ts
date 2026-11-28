@@ -1237,6 +1237,8 @@ export type AdminSnapshot = {
     optionCounts: Record<OptionId, number>;
     voided: boolean;
   } | null;
+  /** Có mặt khi worker lưu bình luận đã chậm ACK liên tục ít nhất 5 giây. */
+  persistenceWarning?: { pendingRows: number } | null;
   metrics: IngestMetrics;
   recentRejections: { atMs: number; reason: RejectReason }[];
   /** Tương thích với snapshot cũ; SessionRuntime luôn trả mảng. */

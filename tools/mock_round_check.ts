@@ -11,6 +11,7 @@ type SessionCreated = { sessionId: string; snapshot: AdminSnapshot };
 type Options = { base: string; dataDir: string; questions: number; players: number; timeoutMs: number };
 type SnapshotEnvelope = { type?: string; payload?: unknown; serverTimeMs?: number };
 type EventLoopDelayStats = { resolutionMs: number; samples: number; p50Ms: number; p95Ms: number; p99Ms: number; maxMs: number; meanMs: number };
+type SimulatorStopMetrics = { ok: boolean; running: boolean; eventLoopDelay?: EventLoopDelayStats; eventLoopDelayByPhase?: Record<string, EventLoopDelayStats> };
 
 const DEFAULT_BASE = 'http://127.0.0.1:8787';
 const DEFAULT_QUESTIONS = 10;
@@ -356,13 +357,18 @@ export async function runMockRoundCheck(args: readonly string[] = process.argv.s
     if (sessionId) {
       if (simulatorStarted) {
         try {
-          const stopped = await request<{ ok: boolean; running: boolean; eventLoopDelay?: EventLoopDelayStats }>(`/api/sessions/${encodeURIComponent(sessionId)}/simulator`, {
+          const stopped = await request<SimulatorStopMetrics>(`/api/sessions/${encodeURIComponent(sessionId)}/simulator`, {
             method: 'POST',
             body: JSON.stringify({ action: 'STOP' }),
           });
           if (stopped.eventLoopDelay) {
             const stats = stopped.eventLoopDelay;
             console.log(`Event-loop delay (resolution ${stats.resolutionMs} ms, ${stats.samples} samples): ` +
+              `p50=${stats.p50Ms} ms · p95=${stats.p95Ms} ms · p99=${stats.p99Ms} ms · max=${stats.maxMs} ms · mean=${stats.meanMs} ms`);
+          }
+          for (const [phase, stats] of Object.entries(stopped.eventLoopDelayByPhase ?? {})) {
+            const label = phase === 'ACCEPTING' ? 'ANSWER' : phase;
+            console.log(`Event-loop phase ${label} (20 ms timer-lateness samples, ${stats.samples}): ` +
               `p50=${stats.p50Ms} ms · p95=${stats.p95Ms} ms · p99=${stats.p99Ms} ms · max=${stats.maxMs} ms · mean=${stats.meanMs} ms`);
           }
           if (!stopped.ok || stopped.running) cleanupError = 'Simulator MOCK chưa dừng sạch.';

@@ -42,7 +42,7 @@ describe('SessionRuntime stream-delay cache', () => {
     });
     expect(dispatch({ type: 'OPEN_LOBBY' }).result.ok).toBe(true);
     expect(dispatch({ type: 'START_ROUND' }).result.ok).toBe(true);
-    expect(roundQuestions).toHaveBeenCalledTimes(1); // Nạp một lần khi vòng bắt đầu.
+    expect(roundQuestions).not.toHaveBeenCalled(); // Dùng snapshots đã chuẩn bị trong RAM, không đọc lại SQLite khi chuyển trạng thái.
     roundQuestions.mockClear();
 
     for (let index = 0; index < 20; index += 1) runtime.adminSnapshot();

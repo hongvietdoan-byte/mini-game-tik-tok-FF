@@ -70,6 +70,7 @@ describe('Store: khởi tạo và câu hỏi', () => {
   it('chạy migration trên DB mới, bật WAL/foreign keys và mở lại cùng file', () => {
     const path = tempDbPath();
     const first = openStore(path);
+    expect(first.commentPersistenceMode).toBe('sync');
     expect(first.raw.pragma('journal_mode', { simple: true })).toBe('wal');
     expect(first.raw.pragma('foreign_keys', { simple: true })).toBe(1);
     expect(first.raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='live_sessions'").get()).toBeTruthy();
@@ -358,6 +359,25 @@ describe('Store: phiên và vòng', () => {
 });
 
 describe('Store: người chơi và đáp án', () => {
+  it('tạo người chơi mới khi caller đã xác nhận họ chưa tồn tại', () => {
+    const store = openStore();
+    const playerId = store.createPlayer('TIKTOK', 'new-user', 'Tên đã che', 42, 'handle_moi');
+    expect(playerId).toBe('TIKTOK:new-user');
+    expect(store.raw.prepare('SELECT display_name, unique_id, first_seen_at_ms, last_seen_at_ms FROM players WHERE id = ?').get(playerId))
+      .toEqual({ display_name: 'Tên đã che', unique_id: 'handle_moi', first_seen_at_ms: 42, last_seen_at_ms: 42 });
+    expect(store.findPlayerId('TIKTOK', 'new-user')).toBe(playerId);
+  });
+
+  it('tạo người chơi bằng một lần ghi và chỉ đọc id khi trùng khóa nguồn/user', () => {
+    const store = openStore();
+    const first = store.createPlayerIfAbsent('MOCK', 'burst-user', 'Người xem', 100);
+    const again = store.createPlayerIfAbsent('MOCK', 'burst-user', 'Tên mới', 200);
+
+    expect(first).toEqual({ id: 'MOCK:burst-user', created: true });
+    expect(again).toEqual({ id: first.id, created: false });
+    expect(store.findPlayerId('MOCK', 'burst-user')).toBe(first.id);
+  });
+
   it('resolvePlayer giữ id theo (source, userId), nhưng tách nguồn khác nhau', () => {
     const store = openStore();
     const [player] = makeSimPlayers(1, 4);
@@ -425,6 +445,20 @@ describe('Store: người chơi và đáp án', () => {
     expect(store.answersForRound('round-1').every((a) => Number.isFinite(a.receivedAtMs))).toBe(true);
     expect(store.participantCount('round-1')).toBe(2);
     expect(store.optionCounts('round-1:q01')).toEqual({ A: 1, B: 0, C: 1, D: 0 });
+  });
+
+  it('bỏ INSERT round_players khi caller biết người chơi đã thuộc danh sách vòng', () => {
+    const store = openStore();
+    addSession(store);
+    store.seedQuestions(DEMO_PACK, DEMO_QUESTIONS, 100);
+    addRound(store, 'session-1', 'round-1', 1, 2);
+    const playerId = store.resolvePlayer('MOCK', 'repeat-user', 'Người chơi', 300);
+    const first = store.insertAnswerWithJoin({ questionInstanceId: 'round-1:q01', roundId: 'round-1', playerId, option: 'A', receivedAtMs: 400, sourceEventId: null });
+    const second = store.insertAnswerWithJoin({ questionInstanceId: 'round-1:q02', roundId: 'round-1', playerId, option: 'B', receivedAtMs: 500, sourceEventId: null }, false);
+    expect(first).toEqual({ inserted: true, participantAdded: true });
+    expect(second).toEqual({ inserted: true, participantAdded: false });
+    expect(store.participantCount('round-1')).toBe(1);
+    expect(store.answersForRound('round-1')).toHaveLength(2);
   });
 });
 

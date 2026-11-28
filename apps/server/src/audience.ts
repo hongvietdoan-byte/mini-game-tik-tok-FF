@@ -22,6 +22,8 @@ export class AudienceManager {
   private state: AudienceState | null = null;
   private roundId: string | null = null;
   private chars = new Map<string, string>();
+  /** Character ids already used; bounded by the small configured pool, unlike the audience map. */
+  private assignedCharacterIds = new Set<string>();
   private names = new Map<string, string>();
   private joined = 0;
   private lobbyReservation = false;
@@ -57,6 +59,7 @@ export class AudienceManager {
     this.state = createAudienceState(this.slots);
     this.throneHolderId = null;
     this.chars.clear();
+    this.assignedCharacterIds.clear();
     this.names.clear();
     this.known.clear();
     this.joinOrderIndices.clear();
@@ -78,10 +81,15 @@ export class AudienceManager {
     if (this.state && this.lobbyReservation) {
       this.roundId = roundId;
       this.lobbyReservation = false;
-      for (const playerId of this.known) {
+      // Only seated players have a character in the public lobby snapshot.
+      // Waitlisted players get one lazily if they are seated later.
+      for (const playerId of this.visiblePlayerIds()) {
         // Giữ nhân vật người xem đã thấy ở sảnh để không bị đổi hình khi vào vòng.
-        const proposed = this.chars.get(playerId) ?? assignCharacter(playerId, roundId, this.pool, this.seed, [...this.chars.values()]);
-        this.chars.set(playerId, this.store.assignCharacter(roundId, playerId, proposed, now));
+        const cached = this.chars.get(playerId);
+        const proposed = cached ?? assignCharacter(playerId, roundId, this.pool, this.seed, [...this.assignedCharacterIds]);
+        const assigned = this.store.assignCharacter(roundId, playerId, proposed, now);
+        this.chars.set(playerId, assigned);
+        this.assignedCharacterIds.add(assigned);
       }
       this.store.saveAudienceState(roundId, 0, this.state, now);
       this.dirty = false;
@@ -90,6 +98,7 @@ export class AudienceManager {
     this.roundId = roundId;
     this.state = createAudienceState(this.slots);
     this.chars.clear();
+    this.assignedCharacterIds.clear();
     this.names.clear();
     this.known.clear();
     this.joinOrderIndices.clear();
@@ -153,13 +162,16 @@ export class AudienceManager {
     }
     this.dirty = repairedState;
     this.chars = this.store.characterAssignments(roundId);
+    this.assignedCharacterIds = new Set(this.chars.values());
     const joinOrder = this.state.joinOrder ?? [];
     const ids = [...Object.values(this.state.seats).flatMap((o) => (o ? [o.playerId] : []))];
     const orderedKnown = [...new Set([...joinOrder, ...ids, ...this.state.queue])];
     this.known = new Set(orderedKnown);
     this.joinOrderIndices = new Map(orderedKnown.map((playerId, index) => [playerId, index]));
     this.names = this.store.displayNames(orderedKnown);
-    for (const playerId of orderedKnown) {
+    // Queue entries are not rendered individually. Repair only visible seats;
+    // Top 10 and throne characters are repaired on demand by characterOf().
+    for (const playerId of ids) {
       if (this.chars.has(playerId)) continue;
       const assigned = this.assignRoundCharacter(playerId, now);
       this.chars.set(playerId, assigned);
@@ -175,13 +187,14 @@ export class AudienceManager {
 
   /** Persist the first accepted answer's assignment inside the answer transaction. */
   persistRoundCharacter(playerId: string, now: number): string | undefined {
-    if (!this.roundId) return undefined;
-    const saved = this.store.characterAssignments(this.roundId);
-    const existing = saved.get(playerId);
+    if (!this.roundId || !this.state || !Object.values(this.state.seats).some((occupant) => occupant === null)) return undefined;
+    const existing = this.chars.get(playerId);
     if (existing) return existing;
-    const used = new Set([...saved.values(), ...this.chars.values()]);
-    const proposed = assignCharacter(playerId, this.roundId, this.pool, this.seed, [...used]);
-    return this.store.assignCharacter(this.roundId, playerId, proposed, now);
+    const proposed = assignCharacter(playerId, this.roundId, this.pool, this.seed, [...this.assignedCharacterIds]);
+    const assigned = this.store.assignCharacter(this.roundId, playerId, proposed, now);
+    this.chars.set(playerId, assigned);
+    this.assignedCharacterIds.add(assigned);
+    return assigned;
   }
 
   /** Stable registration order used by the throne tie-break, including lobby arrivals. */
@@ -254,13 +267,18 @@ export class AudienceManager {
     this.joinOrderIndices.set(playerId, this.joinOrderIndices.size);
     this.joined += 1;
     this.names.set(playerId, displayName);
-    if (persistCharacter && this.roundId) {
-      const proposed = this.chars.get(playerId) ?? assignCharacter(playerId, this.roundId, this.pool, this.seed, [...this.chars.values()]);
-      this.chars.set(playerId, this.store.assignCharacter(this.roundId, playerId, proposed, now));
-    } else if (this.lobbyReservation && !this.chars.has(playerId)) {
+    if (persistCharacter && this.roundId && hasVacantSeat) {
+      const cached = this.chars.get(playerId);
+      const proposed = cached ?? assignCharacter(playerId, this.roundId, this.pool, this.seed, [...this.assignedCharacterIds]);
+      const assigned = cached ?? this.store.assignCharacter(this.roundId, playerId, proposed, now);
+      this.chars.set(playerId, assigned);
+      this.assignedCharacterIds.add(assigned);
+    } else if (this.lobbyReservation && hasVacantSeat && !this.chars.has(playerId)) {
       // Sảnh chưa có roundId: gán tạm trong RAM (không ghi DB) để mỗi người có nhân vật riêng.
       this.lobbyKey ??= `lobby-${Math.floor(now)}`;
-      this.chars.set(playerId, assignCharacter(playerId, this.lobbyKey, this.pool, this.seed, [...this.chars.values()]));
+      const assigned = assignCharacter(playerId, this.lobbyKey, this.pool, this.seed, [...this.assignedCharacterIds]);
+      this.chars.set(playerId, assigned);
+      this.assignedCharacterIds.add(assigned);
     }
     this.dirty = true;
     // LOBBY also displays the waiting count, so every new participant changes
@@ -513,9 +531,12 @@ export class AudienceManager {
   private assignRoundCharacter(playerId: string, now: number): string {
     const roundId = this.roundId;
     if (!roundId) throw new Error('Không thể gán nhân vật bền khi chưa có vòng.');
-    const used = [...this.store.characterAssignments(roundId).values(), ...this.chars.values()];
-    const proposed = assignCharacter(playerId, roundId, this.pool, this.seed, used);
-    return this.store.assignCharacter(roundId, playerId, proposed, now);
+    const cached = this.chars.get(playerId);
+    if (cached) return cached;
+    const proposed = assignCharacter(playerId, roundId, this.pool, this.seed, [...this.assignedCharacterIds]);
+    const assigned = this.store.assignCharacter(roundId, playerId, proposed, now);
+    this.assignedCharacterIds.add(assigned);
+    return assigned;
   }
 
   /** Drop the old front row when restoring a 7×5 audience snapshot for the throne layout. */
@@ -557,8 +578,9 @@ export class AudienceManager {
     }
     if (this.lobbyReservation) {
       this.lobbyKey ??= `lobby-${Math.floor(now)}`;
-      const assigned = assignCharacter(playerId, this.lobbyKey, this.pool, this.seed, [...this.chars.values()]);
+      const assigned = assignCharacter(playerId, this.lobbyKey, this.pool, this.seed, [...this.assignedCharacterIds]);
       this.chars.set(playerId, assigned);
+      this.assignedCharacterIds.add(assigned);
       this.known.add(playerId);
       this.joined = this.known.size;
       console.warn('Missing lobby character assignment repaired before public snapshot.', { playerId, characterId: assigned });

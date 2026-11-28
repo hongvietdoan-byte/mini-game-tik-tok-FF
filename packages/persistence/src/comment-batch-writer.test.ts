@@ -1,0 +1,270 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { performance } from 'node:perf_hooks';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CommentBatchWriter, type CommentWritePayload } from './comment-batch-writer';
+import { Store } from './index';
+
+const directories: string[] = [];
+
+function fixture() {
+  const directory = mkdtempSync(join(process.cwd(), '.tmp-comment-worker-'));
+  directories.push(directory);
+  const store = new Store(join(directory, 'quiz.db'));
+  store.raw.exec(`
+    INSERT INTO theme_packs (id, name, schema_version, pack_version, manifest_json) VALUES ('pack', 'pack', 1, '1', '{}');
+    INSERT INTO subtopics (id, pack_id, name) VALUES ('topic', 'pack', 'topic');
+    INSERT INTO questions (id, pack_id, subtopic_id, prompt, options_json, correct_option_id, difficulty, verification_status, approval_status)
+      VALUES ('question', 'pack', 'topic', 'prompt', '[]', 'A', 'EASY', 'OPERATOR_VERIFIED', 'APPROVED');
+    INSERT INTO live_sessions (id, name, mode, pack_id, config_json, created_at_ms) VALUES ('session', 'session', 'MOCK', 'pack', '{}', 1);
+    INSERT INTO rounds (id, session_id, round_number, seed, selection_mode, question_count) VALUES ('round', 'session', 1, 1, 'RANDOM', 1);
+    INSERT INTO round_questions (id, round_id, question_id, question_version, position, snapshot_json, correct_option_id)
+      VALUES ('qid', 'round', 'question', 1, 0, '{}', 'A');
+  `);
+  return { directory, store };
+}
+
+function oneAnswerBatch(): CommentWritePayload {
+  return {
+    players: [['MOCK:u1', 'MOCK', 'u1', 'Player 1', null, 10, 10]],
+    processed_events: [['MOCK', 'event-1', 'qid', 10]],
+    answers: [['qid', 'round', 'MOCK:u1', 'A', 10, 'event-1']],
+    round_players: [['round', 'MOCK:u1', 10]],
+    character_assignments: [['round', 'MOCK:u1', 'chibi-1', 10]],
+  };
+}
+
+afterEach(() => {
+  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+});
+
+describe('CommentBatchWriter', () => {
+  it('persists the latest audience snapshot through the worker', async () => {
+    const { store: syncStore } = fixture();
+    const workerStore = new Store(syncStore.path, { commentPersistenceMode: 'worker' });
+    syncStore.close();
+    try {
+      workerStore.saveAudienceState('round', 1, { queue: ['u1'] }, 10);
+      workerStore.saveAudienceState('round', 2, { queue: ['u1', 'u2'] }, 20);
+      expect(await workerStore.flushCommentPersistence(4_000)).toBe(true);
+      expect(workerStore.loadAudienceState('round')).toEqual({ queue: ['u1', 'u2'] });
+    } finally {
+      await workerStore.closeAsync();
+    }
+  }, 10_000);
+
+  it('keeps an audience snapshot for synchronous fallback while the worker is paused', async () => {
+    const { store: syncStore } = fixture();
+    const workerStore = new Store(syncStore.path, { commentPersistenceMode: 'worker' });
+    syncStore.close();
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    try {
+      await writer.waitUntilReady();
+      writer.pauseDispatchForTest();
+      workerStore.saveAudienceState('round', 1, { queue: ['u1'] }, 10);
+      expect(workerStore.hasPendingCommentPersistence).toBe(true);
+      expect(await workerStore.fallbackCommentPersistenceToSync()).toBe(true);
+      expect(workerStore.loadAudienceState('round')).toEqual({ queue: ['u1'] });
+    } finally {
+      await workerStore.closeAsync();
+    }
+  }, 10_000);
+
+  it('yields to the event loop while synchronously draining a large retained queue', async () => {
+    const { store: syncStore } = fixture();
+    const workerStore = new Store(syncStore.path, { commentPersistenceMode: 'worker' });
+    syncStore.close();
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    writer.pauseDispatchForTest();
+    let timerTicks = 0;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    try {
+      for (let index = 0; index < 12_000; index += 1)
+        workerStore.saveAudienceState('round', index, { queue: [`u${index}`] }, index);
+      timer = setInterval(() => { timerTicks += 1; }, 0);
+      expect(await workerStore.fallbackCommentPersistenceToSync()).toBe(true);
+      expect(timerTicks).toBeGreaterThan(0);
+      expect(workerStore.loadAudienceState('round')).toEqual({ queue: ['u11999'] });
+    } finally {
+      if (timer) clearInterval(timer);
+      await workerStore.closeAsync();
+    }
+  }, 20_000);
+
+  it('queues session heartbeats without waiting for a SQLite write lock', async () => {
+    const { store: syncStore } = fixture();
+    const workerStore = new Store(syncStore.path, { commentPersistenceMode: 'worker' });
+    syncStore.close();
+    try {
+      workerStore.raw.prepare('INSERT INTO players (id, source, source_user_id, display_name, first_seen_at_ms, last_seen_at_ms) VALUES (?, ?, ?, ?, ?, ?)')
+        .run('MOCK:u1', 'MOCK', 'u1', 'Player 1', 1, 1);
+      workerStore.raw.exec('BEGIN IMMEDIATE');
+      const startedAt = performance.now();
+      workerStore.heartbeat('session', 123);
+      expect(workerStore.assignCharacter('round', 'MOCK:u1', 'chibi-1', 124)).toBe('chibi-1');
+      expect(performance.now() - startedAt).toBeLessThan(50);
+      workerStore.raw.exec('ROLLBACK');
+
+      expect(await workerStore.flushCommentPersistence(4_000)).toBe(true);
+      expect((workerStore.raw.prepare('SELECT last_heartbeat_ms AS atMs FROM live_sessions WHERE id = ?').get('session') as { atMs: number }).atMs).toBe(123);
+      expect((workerStore.raw.prepare('SELECT character_id AS id FROM character_assignments WHERE round_id = ? AND player_id = ?')
+        .get('round', 'MOCK:u1') as { id: string }).id).toBe('chibi-1');
+    } finally {
+      await workerStore.closeAsync();
+    }
+  }, 10_000);
+
+  it('applies timer-state writes in RAM while SQLite is locked, then persists the whole transition', async () => {
+    const { store: syncStore } = fixture();
+    const workerStore = new Store(syncStore.path, { commentPersistenceMode: 'worker' });
+    syncStore.close();
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    try {
+      await writer.waitUntilReady();
+      workerStore.raw.exec('BEGIN IMMEDIATE');
+      const startedAt = performance.now();
+      workerStore.transaction(() => {
+        workerStore.setRoundStatus('round', 'RUNNING', 20);
+        workerStore.markQuestion('qid', 'OPEN', 20, false, 1_000);
+        workerStore.saveAudienceState('round', 1, { queue: ['u1'] }, 20);
+        workerStore.saveLeaderboardSnapshot({
+          roundId: 'round', questionInstanceId: 'qid', kind: 'AFTER_QUESTION', entries: [], participantCount: 0, now: 20,
+        });
+        workerStore.recordAction({
+          commandId: 'command-1', sessionId: 'session', operatorId: 'operator', commandType: 'NEXT', reason: null,
+          expectedStateVersion: 1, resultStateVersion: 2, accepted: true, resultJson: '{"ok":true}', requestedAtMs: 20, now: 20,
+        });
+        workerStore.addOutbox('session', 2, 'STATE_CHANGED', { state: 'ACCEPTING' }, 20);
+        const unpublished = workerStore.takeUnpublished('session');
+        expect(unpublished).toMatchObject([{ id: expect.any(Number), stateVersion: 2, type: 'STATE_CHANGED' }]);
+        workerStore.markPublished(unpublished.map((event) => event.id), 21);
+      });
+      expect(performance.now() - startedAt).toBeLessThan(50);
+      expect(workerStore.findAction('command-1')).toEqual({ resultJson: '{"ok":true}' });
+
+      const release = setTimeout(() => workerStore.raw.exec('ROLLBACK'), 120);
+      expect(await workerStore.flushCommentPersistence(4_000)).toBe(true);
+      clearTimeout(release);
+      expect((workerStore.raw.prepare('SELECT status FROM rounds WHERE id = ?').get('round') as { status: string }).status).toBe('RUNNING');
+      expect(workerStore.roundQuestions('round')[0]).toMatchObject({ status: 'OPEN', openedAtMs: 20, streamDelayMs: 1_000 });
+      expect(workerStore.loadAudienceState('round')).toEqual({ queue: ['u1'] });
+      expect((workerStore.raw.prepare('SELECT COUNT(*) AS n FROM leaderboard_snapshots WHERE round_id = ?').get('round') as { n: number }).n).toBe(1);
+      expect((workerStore.raw.prepare('SELECT result_json FROM operator_actions WHERE id = ?').get('command-1') as { result_json: string }).result_json).toBe('{"ok":true}');
+      expect((workerStore.raw.prepare('SELECT published_at_ms AS atMs FROM outbox_events WHERE session_id = ?').get('session') as { atMs: number }).atMs).toBe(21);
+
+      expect(await workerStore.fallbackCommentPersistenceToSync()).toBe(true);
+      workerStore.raw.exec('BEGIN IMMEDIATE');
+      const fallbackStartedAt = performance.now();
+      workerStore.transactionForTransition(() => {
+        workerStore.setRoundStatus('round', 'COMPLETED', 30);
+        workerStore.markQuestion('qid', 'CLOSED', 30);
+        workerStore.saveAudienceState('round', 2, { queue: ['u1', 'u2'] }, 30);
+      });
+      expect(performance.now() - fallbackStartedAt).toBeLessThan(50);
+      workerStore.raw.exec('ROLLBACK');
+      expect(await workerStore.fallbackCommentPersistenceToSync()).toBe(true);
+      expect((workerStore.raw.prepare('SELECT status FROM rounds WHERE id = ?').get('round') as { status: string }).status).toBe('COMPLETED');
+      expect(workerStore.roundQuestions('round')[0]).toMatchObject({ status: 'CLOSED', closedAtMs: 30 });
+      expect(workerStore.loadAudienceState('round')).toEqual({ queue: ['u1', 'u2'] });
+    } finally {
+      if (workerStore.raw.inTransaction) workerStore.raw.exec('ROLLBACK');
+      await workerStore.closeAsync();
+    }
+  }, 10_000);
+
+  it('replays an unacked ANSWER after the worker is terminated', async () => {
+    const { store } = fixture();
+    const writer = new CommentBatchWriter(store.path, { warn: () => {} });
+    try {
+      await writer.waitUntilReady();
+      const payload = oneAnswerBatch();
+      payload.players = Array.from({ length: 2_000 }, (_, index) => [
+        `MOCK:u${index}`, 'MOCK', `u${index}`, `Player ${index}`, null, 10, 10,
+      ]);
+      payload.processed_events = Array.from({ length: 2_000 }, (_, index) => ['MOCK', `event-${index}`, 'qid', 10]);
+      writer.enqueue(payload);
+      await writer.terminateWorkerForTest();
+      expect(await writer.flush(10_000)).toBe(true);
+      expect((store.raw.prepare('SELECT COUNT(*) AS n FROM answers').get() as { n: number }).n).toBe(1);
+      expect((store.raw.prepare('SELECT COUNT(*) AS n FROM players').get() as { n: number }).n).toBe(2_000);
+      expect((store.raw.prepare('SELECT COUNT(*) AS n FROM processed_events').get() as { n: number }).n).toBe(2_000);
+    } finally {
+      await writer.close();
+      store.close();
+    }
+  }, 20_000);
+
+  it('retries a temporarily locked SQLite database without blocking the main thread', async () => {
+    const { store } = fixture();
+    const warnings: string[] = [];
+    const writer = new CommentBatchWriter(store.path, { warn: (message) => warnings.push(message) });
+    try {
+      await writer.waitUntilReady();
+      store.raw.exec('BEGIN IMMEDIATE');
+      const release = setTimeout(() => store.raw.exec('ROLLBACK'), 150);
+      writer.enqueue(oneAnswerBatch());
+      expect(await writer.flush(4_000)).toBe(true);
+      clearTimeout(release);
+      expect((store.raw.prepare('SELECT COUNT(*) AS n FROM answers').get() as { n: number }).n).toBe(1);
+      expect(warnings).toEqual([]);
+    } finally {
+      if (store.raw.inTransaction) store.raw.exec('ROLLBACK');
+      await writer.close();
+      store.close();
+    }
+  }, 10_000);
+
+  it('drains pending rows on shutdown and keeps acknowledged data after reopening', async () => {
+    const { directory, store } = fixture();
+    const writer = new CommentBatchWriter(store.path, { warn: () => {} });
+    await writer.waitUntilReady();
+    writer.enqueue(oneAnswerBatch());
+    await writer.close();
+    store.close();
+
+    const reopened = new Store(join(directory, 'quiz.db'));
+    try {
+      expect((reopened.raw.prepare('SELECT COUNT(*) AS n FROM answers').get() as { n: number }).n).toBe(1);
+      expect((reopened.raw.prepare('SELECT COUNT(*) AS n FROM round_players').get() as { n: number }).n).toBe(1);
+    } finally {
+      reopened.close();
+    }
+  }, 10_000);
+
+  it('restarts a terminated worker while draining on shutdown', async () => {
+    const { store } = fixture();
+    const writer = new CommentBatchWriter(store.path, { warn: () => {} });
+    await writer.waitUntilReady();
+    writer.enqueue(oneAnswerBatch());
+    await writer.terminateWorkerForTest();
+    await writer.close();
+    expect((store.raw.prepare('SELECT COUNT(*) AS n FROM answers').get() as { n: number }).n).toBe(1);
+    store.close();
+  }, 15_000);
+
+  it('switches to sync after the second worker death in a round and restarts at the next round', async () => {
+    const { store } = fixture();
+    const warnings: string[] = [];
+    const workerStore = new Store(store.path, {
+      commentPersistenceMode: 'worker',
+      warn: (message) => warnings.push(message),
+    });
+    store.close();
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    try {
+      workerStore.beginCommentPersistenceRound('round-1');
+      await writer.waitUntilReady();
+      await writer.terminateWorkerForTest();
+      await writer.waitUntilReady();
+      await writer.terminateWorkerForTest();
+      await vi.waitFor(() => expect(workerStore.usesCommentPersistenceWorker).toBe(false));
+      expect(warnings.some((message) => message.includes('lần thứ hai trong vòng round-1'))).toBe(true);
+
+      workerStore.beginCommentPersistenceRound('round-2');
+      expect(workerStore.usesCommentPersistenceWorker).toBe(true);
+      await writer.waitUntilReady();
+    } finally {
+      await workerStore.closeAsync();
+    }
+  }, 15_000);
+});

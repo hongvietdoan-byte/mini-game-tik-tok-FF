@@ -111,6 +111,74 @@ describe('AudienceManager rank-based seating', () => {
     expect(manager.seatForPlayer('player-30')).toBeNull();
   });
 
+  it('keeps 20,000 lobby entries unique with exactly 30 seats and a FIFO waiting list', () => {
+    const manager = makeManager();
+    manager.openLobby();
+    for (let index = 0; index < 20_000; index += 1)
+      manager.onLobbyKeyword(`player-${index}`, `player-${index}`, index);
+
+    const privateState = (manager as unknown as {
+      state: { seats: Record<string, { playerId: string; pinned: boolean } | null>; queue: string[] };
+    }).state;
+    const seated = Object.values(privateState.seats).flatMap((occupant) => occupant ? [occupant.playerId] : []);
+    const all = [...seated, ...privateState.queue];
+    expect(seated).toHaveLength(30);
+    expect(privateState.queue).toHaveLength(19_970);
+    expect(new Set(all).size).toBe(20_000);
+    expect(manager.view(null, 20_000)).toMatchObject({ queued: 19_970, total: 20_000 });
+  });
+
+  it('persists lobby characters only for the 30 visible seats, not the waiting list', () => {
+    const assigned = new Map<string, string>();
+    const persistCharacter = vi.fn((_roundId: string, playerId: string, proposed: string) => {
+      const existing = assigned.get(playerId);
+      if (existing) return existing;
+      assigned.set(playerId, proposed);
+      return proposed;
+    });
+    const store = {
+      assignCharacter: persistCharacter,
+      displayNames: (playerIds: readonly string[]) => new Map(playerIds.map((id) => [id, id])),
+      saveAudienceState: () => {},
+    } as unknown as Store;
+    const manager = new AudienceManager(store, ['chibi-a', 'chibi-b', 'chibi-c'], 42);
+
+    manager.openLobby();
+    for (let index = 0; index < 20_000; index += 1)
+      manager.onLobbyKeyword(`player-${index}`, `player-${index}`, index);
+
+    expect((manager as unknown as { chars: Map<string, string> }).chars.size).toBe(30);
+    manager.startRound('round-1', 20_001);
+
+    expect(persistCharacter).toHaveBeenCalledTimes(30);
+    expect(assigned.size).toBe(30);
+    expect(manager.view(null, 20_002)).toMatchObject({ queued: 19_970, total: 20_000 });
+  });
+
+  it('reuses the first answer character during audience registration without re-reading all assignments', () => {
+    const assignments = new Map<string, string>();
+    const assignCharacter = vi.fn((_roundId: string, playerId: string, proposed: string) => {
+      if (!assignments.has(playerId)) assignments.set(playerId, proposed);
+      return assignments.get(playerId)!;
+    });
+    const characterAssignments = vi.fn(() => new Map(assignments));
+    const store = {
+      assignCharacter,
+      characterAssignments,
+      displayNames: (playerIds: readonly string[]) => new Map(playerIds.map((id) => [id, id])),
+      saveAudienceState: () => {},
+    } as unknown as Store;
+    const manager = new AudienceManager(store, ['chibi-a', 'chibi-b', 'chibi-c'], 42);
+    manager.startRound('round-1', 0);
+
+    const characterId = manager.persistRoundCharacter('player-1', 1);
+    expect(manager.onAccepted('player-1', 'player-1', 1)).toBe(true);
+
+    expect(assignments.get('player-1')).toBe(characterId);
+    expect(assignCharacter).toHaveBeenCalledTimes(1);
+    expect(characterAssignments).not.toHaveBeenCalled();
+  });
+
   it('keeps the existing queue FIFO when waiting ranks change and appends people leaving seats', () => {
     const manager = makeManager();
     addPlayers(manager, 35);
