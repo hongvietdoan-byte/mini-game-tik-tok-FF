@@ -34,8 +34,10 @@ export type AchievementQuestion = {
 export type AchievementAnswer = {
   questionInstanceId: string;
   playerId: string;
-  optionId: string;
-  safeDisplayName: string;
+  optionId?: string;
+  safeDisplayName?: string;
+  /** Runtime round cache stores the already-filtered name under this field. */
+  displayName?: string;
 };
 export type AchievementScoreEvent = {
   questionInstanceId: string;
@@ -70,30 +72,17 @@ export type AchievementEvaluationInput = {
   leaderboardSnapshots: readonly AchievementLeaderboardSnapshot[];
 };
 
+export type RoundAchievementPlayerSummary = {
+  playerId: string;
+  safeDisplayName: string;
+  correctCount: number;
+  answeredCount: number;
+  longestStreak: number;
+};
+
 type MetricPlayer = { playerId: string; safeDisplayName: string; metricValue: number };
 const compareText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
-const pairKey = (questionId: string, playerId: string) => `${questionId}\u0000${playerId}`;
-
-function safeNames(answers: readonly AchievementAnswer[]) {
-  const names = new Map<string, string>();
-  for (const answer of answers) {
-    const current = names.get(answer.playerId);
-    if (!current || current === 'Người chơi') names.set(answer.playerId, answer.safeDisplayName || 'Người chơi');
-  }
-  return names;
-}
-
-/** Số CORRECT sau khi trừ các bút toán đảo; mỗi cặp câu/người chỉ được tính một lần. */
-function correctAnswerKeys(events: readonly AchievementScoreEvent[], questionIds?: ReadonlySet<string>) {
-  const net = new Map<string, number>();
-  for (const event of events) {
-    if (questionIds && !questionIds.has(event.questionInstanceId)) continue;
-    if (event.reason !== 'CORRECT' && event.reason !== 'VOID_REVERSAL:CORRECT') continue;
-    const key = pairKey(event.questionInstanceId, event.playerId);
-    net.set(key, (net.get(key) ?? 0) + (event.reason === 'CORRECT' ? 1 : -1));
-  }
-  return new Set([...net].filter(([, count]) => count > 0).map(([key]) => key));
-}
+const answerName = (answer: AchievementAnswer) => answer.safeDisplayName || answer.displayName || 'Người chơi';
 
 function rankMetric(
   players: readonly MetricPlayer[],
@@ -144,73 +133,112 @@ function countOnly(
   };
 }
 
-function normalizedAnswers(input: AchievementEvaluationInput) {
-  const questionById = new Map(input.questions.map((question) => [question.questionInstanceId, question]));
-  const validAnswers = new Map<string, AchievementAnswer>();
-  for (const answer of input.answers) {
-    const question = questionById.get(answer.questionInstanceId);
-    if (!question || question.status !== 'CLOSED') continue;
-    const key = pairKey(answer.questionInstanceId, answer.playerId);
-    if (!validAnswers.has(key)) validAnswers.set(key, answer);
-  }
-  return { questionById, validAnswers };
-}
-
 /** Tính các danh hiệu toàn trận đã chốt. Hàm thuần, không đụng DB hay thay đổi scoring. */
-export function evaluateRoundAchievements(input: AchievementEvaluationInput): AchievementSnapshotResult[] {
+export function evaluateRoundAchievements(
+  input: AchievementEvaluationInput,
+  resolveSafeDisplayName: (playerId: string, fallback: string) => string = (_playerId, fallback) => fallback,
+): AchievementSnapshotResult[] {
   const questions = [...input.questions].filter((question) => question.status === 'CLOSED')
     .sort((a, b) => a.questionIndex - b.questionIndex);
   const validQuestionIds = new Set(questions.map((question) => question.questionInstanceId));
-  const { questionById, validAnswers } = normalizedAnswers(input);
-  const correctKeys = correctAnswerKeys(input.scoreEvents);
-  const names = safeNames([...validAnswers.values()]);
-  const playerQuestionIds = new Map<string, Set<string>>();
-  const correctCounts = new Map<string, number>();
-  const answerIndexes = new Map<string, Set<number>>();
+  const questionIndexById = new Map(questions.map((question) => [question.questionInstanceId, question.questionIndex]));
+  const correctByQuestion = new Map<string, Map<string, number>>();
+  for (const event of input.scoreEvents) {
+    if (!validQuestionIds.has(event.questionInstanceId) ||
+      (event.reason !== 'CORRECT' && event.reason !== 'VOID_REVERSAL:CORRECT')) continue;
+    const byPlayer = correctByQuestion.get(event.questionInstanceId) ?? new Map<string, number>();
+    byPlayer.set(event.playerId, (byPlayer.get(event.playerId) ?? 0) +
+      (event.reason === 'CORRECT' ? 1 : -1));
+    correctByQuestion.set(event.questionInstanceId, byPlayer);
+  }
 
-  for (const answer of validAnswers.values()) {
-    const index = questionById.get(answer.questionInstanceId)?.questionIndex;
-    if (index === undefined) continue;
-    const questionsForPlayer = playerQuestionIds.get(answer.playerId) ?? new Set<string>();
-    questionsForPlayer.add(answer.questionInstanceId);
-    playerQuestionIds.set(answer.playerId, questionsForPlayer);
-    const indexes = answerIndexes.get(answer.playerId) ?? new Set<number>();
-    indexes.add(index);
-    answerIndexes.set(answer.playerId, indexes);
-    if (correctKeys.has(pairKey(answer.questionInstanceId, answer.playerId)))
-      correctCounts.set(answer.playerId, (correctCounts.get(answer.playerId) ?? 0) + 1);
+  // Aggregate answers directly instead of materializing normalized answer maps,
+  // per-player question/index sets, and a second set of composite pair keys.
+  const seenByQuestion = new Map<string, Set<string>>();
+  const players = new Map<string, {
+    safeDisplayName: string;
+    firstQuestionIndex: number;
+    answerCount: number;
+    correctCount: number;
+    correctQuestionIds: Set<string>;
+  }>();
+  for (const answer of input.answers) {
+    const questionIndex = questionIndexById.get(answer.questionInstanceId);
+    if (questionIndex === undefined) continue;
+    const seenPlayers = seenByQuestion.get(answer.questionInstanceId) ?? new Set<string>();
+    if (seenPlayers.has(answer.playerId)) continue;
+    seenPlayers.add(answer.playerId);
+    seenByQuestion.set(answer.questionInstanceId, seenPlayers);
+
+    const player = players.get(answer.playerId) ?? {
+      safeDisplayName: 'Người chơi',
+      firstQuestionIndex: questionIndex,
+      answerCount: 0,
+      correctCount: 0,
+      correctQuestionIds: new Set<string>(),
+    };
+    player.answerCount += 1;
+    player.firstQuestionIndex = Math.min(player.firstQuestionIndex, questionIndex);
+    if (!player.safeDisplayName || player.safeDisplayName === 'Người chơi')
+      player.safeDisplayName = resolveSafeDisplayName(answer.playerId, answerName(answer)) || 'Người chơi';
+    if ((correctByQuestion.get(answer.questionInstanceId)?.get(answer.playerId) ?? 0) > 0) {
+      player.correctCount += 1;
+      player.correctQuestionIds.add(answer.questionInstanceId);
+    }
+    players.set(answer.playerId, player);
   }
 
   const longestStreak = new Map<string, number>();
-  for (const [playerId, answeredIndexes] of answerIndexes) {
-    const firstIndex = Math.min(...answeredIndexes);
+  const correctCounts = new Map<string, number>();
+  let fullyParticipating = 0;
+  for (const [playerId, player] of players) {
     let current = 0;
     let longest = 0;
     for (const question of questions) {
-      if (question.questionIndex < firstIndex) continue; // Người vào muộn không bị tính các câu trước khi tham gia.
-      const answered = playerQuestionIds.get(playerId)?.has(question.questionInstanceId) ?? false;
-      const correct = answered && correctKeys.has(pairKey(question.questionInstanceId, playerId));
-      current = correct ? current + 1 : 0;
+      if (question.questionIndex < player.firstQuestionIndex) continue; // Người vào muộn không bị tính các câu trước khi tham gia.
+      current = player.correctQuestionIds.has(question.questionInstanceId) ? current + 1 : 0;
       longest = Math.max(longest, current);
     }
     longestStreak.set(playerId, longest);
+    if (player.correctCount > 0) correctCounts.set(playerId, player.correctCount);
+    if (player.answerCount === validQuestionIds.size) fullyParticipating += 1;
   }
 
   const streakDefinition = ACHIEVEMENT_REGISTRY.find((definition) => definition.id === 'LONGEST_STREAK')!;
   const streakPlayers = [...longestStreak].filter(([, value]) => value >= (streakDefinition.minimum ?? 0))
-    .map(([playerId, metricValue]) => ({ playerId, safeDisplayName: names.get(playerId) ?? 'Người chơi', metricValue }));
+    .map(([playerId, metricValue]) => ({ playerId, safeDisplayName: players.get(playerId)?.safeDisplayName ?? 'Người chơi', metricValue }));
   const correctPlayers = [...correctCounts].filter(([, value]) => value > 0)
-    .map(([playerId, metricValue]) => ({ playerId, safeDisplayName: names.get(playerId) ?? 'Người chơi', metricValue }));
-  const totalQuestions = validQuestionIds.size;
-  const fullyParticipating = totalQuestions > 0
-    ? [...playerQuestionIds].filter(([, answered]) => answered.size === totalQuestions).length
-    : 0;
+    .map(([playerId, metricValue]) => ({ playerId, safeDisplayName: players.get(playerId)?.safeDisplayName ?? 'Người chơi', metricValue }));
 
   return [
     rankMetric(streakPlayers, 'LONGEST_STREAK', 'ROUND', input.roundId, 'longestStreak', 'questions', 3),
     rankMetric(correctPlayers, 'MOST_CORRECT', 'ROUND', input.roundId, 'correctCount', 'questions', 5),
     countOnly('FULL_PARTICIPATION', 'ROUND', input.roundId, fullyParticipating),
     countOnly('FIRST_CORRECT', 'ROUND', input.roundId, correctPlayers.length),
+  ];
+}
+
+/** Builds the final round snapshots from totals maintained as questions close. */
+export function evaluateRoundAchievementSummary(
+  roundId: string,
+  closedQuestionCount: number,
+  players: Iterable<RoundAchievementPlayerSummary>,
+): AchievementSnapshotResult[] {
+  const streakPlayers: MetricPlayer[] = [];
+  const correctPlayers: MetricPlayer[] = [];
+  let fullyParticipating = 0;
+  for (const player of players) {
+    if (player.longestStreak >= 3)
+      streakPlayers.push({ playerId: player.playerId, safeDisplayName: player.safeDisplayName || 'Người chơi', metricValue: player.longestStreak });
+    if (player.correctCount > 0)
+      correctPlayers.push({ playerId: player.playerId, safeDisplayName: player.safeDisplayName || 'Người chơi', metricValue: player.correctCount });
+    if (player.answeredCount === closedQuestionCount) fullyParticipating += 1;
+  }
+  return [
+    rankMetric(streakPlayers, 'LONGEST_STREAK', 'ROUND', roundId, 'longestStreak', 'questions', 3),
+    rankMetric(correctPlayers, 'MOST_CORRECT', 'ROUND', roundId, 'correctCount', 'questions', 5),
+    countOnly('FULL_PARTICIPATION', 'ROUND', roundId, fullyParticipating),
+    countOnly('FIRST_CORRECT', 'ROUND', roundId, correctPlayers.length),
   ];
 }
 
@@ -224,6 +252,7 @@ function latestSnapshotsByQuestion(snapshots: readonly AchievementLeaderboardSna
 export function evaluateStageAchievements(
   input: AchievementEvaluationInput,
   stage: StageDefinition,
+  resolveSafeDisplayName: (playerId: string, fallback: string) => string = (_playerId, fallback) => fallback,
 ): AchievementSnapshotResult[] {
   const stageQuestions = input.questions.filter((question) =>
     question.questionIndex >= stage.firstQuestionIndex && question.questionIndex <= stage.lastQuestionIndex &&
@@ -243,14 +272,15 @@ export function evaluateStageAchievements(
   const players = new Map<string, { safeDisplayName: string; answered: Set<string>; answerCount: number; correctCount: number }>();
   for (const answer of input.answers) {
     if (!stageQuestionIds.has(answer.questionInstanceId) || questionById.get(answer.questionInstanceId)?.status !== 'CLOSED') continue;
+    const resolvedName = resolveSafeDisplayName(answer.playerId, answerName(answer)) || 'Người chơi';
     const player = players.get(answer.playerId) ?? {
-      safeDisplayName: answer.safeDisplayName || 'Người chơi', answered: new Set<string>(), answerCount: 0, correctCount: 0,
+      safeDisplayName: resolvedName, answered: new Set<string>(), answerCount: 0, correctCount: 0,
     };
     if (player.answered.has(answer.questionInstanceId)) continue; // answers có unique(q, player); giữ hàm thuần bền với replay lặp.
     player.answered.add(answer.questionInstanceId);
     player.answerCount += 1;
     if ((correctByQuestion.get(answer.questionInstanceId)?.get(answer.playerId) ?? 0) > 0) player.correctCount += 1;
-    if (player.safeDisplayName === 'Người chơi' && answer.safeDisplayName) player.safeDisplayName = answer.safeDisplayName;
+    if (player.safeDisplayName === 'Người chơi' && resolvedName !== 'Người chơi') player.safeDisplayName = resolvedName;
     players.set(answer.playerId, player);
   }
 
