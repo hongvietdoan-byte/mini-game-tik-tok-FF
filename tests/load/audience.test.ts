@@ -1,14 +1,17 @@
 import { performance } from 'node:perf_hooks';
 import { afterEach, describe, expect, it } from 'vitest';
+import { ManualScheduler, MockAdapter } from '@quiz/live-adapters';
 import { currentQuestionInstanceId } from '@quiz/quiz-core';
 import { DEFAULT_TIMINGS } from '@quiz/contracts';
-import { boot, command, createSession, rt, runUntil, type Harness } from '../integration/helpers';
+import { Store } from '@quiz/persistence';
+import { buildApp } from '@quiz/server';
+import { command, createSession, makeQuestions, rt, runUntil, tempDbPath, TOKEN, type Harness } from '../integration/helpers';
 
 const open: Harness[] = [];
 afterEach(async () => {
   for (const h of open.splice(0)) {
     await h.quiz.close().catch(() => {});
-    h.store.close();
+    await h.store.closeAsync();
   }
 });
 
@@ -16,9 +19,21 @@ function percentile(sorted: number[], p: number): number {
   return sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))]!;
 }
 
+async function bootWithWorker() {
+  const scheduler = new ManualScheduler();
+  const store = new Store(tempDbPath(), { commentPersistenceMode: 'worker' });
+  store.seedQuestions({ id: 'demo', name: 'Demo' }, makeQuestions(40), scheduler.now());
+  const adapter = new MockAdapter();
+  const quiz = await buildApp({ store, scheduler, adminToken: TOKEN, adapterFactory: () => adapter });
+  return { scheduler, store, adapter, quiz };
+}
+
 describe('tải Audience V3', () => {
   it('2000 người vào trong 20 giây ảo + 2 spam/người: đúng 30 ghế, 1970 chờ, p99 dưới 50 ms', async () => {
-    const h = await createSession(await boot({}), {
+    // The HTTP server uses the worker-backed comment writer in production; keep
+    // this load probe on the same path so its p99 does not measure legacy sync
+    // SQLite writes on the test runner's event loop.
+    const h = await createSession(await bootWithWorker(), {
       questionsPerRound: 10,
       timings: { ...DEFAULT_TIMINGS, answerMs: 60_000 },
       audienceRotateEvery: 0,
@@ -30,10 +45,10 @@ describe('tải Audience V3', () => {
     runUntil(h, () => r.engine.state === 'ACCEPTING');
     const correct = r.adminSnapshot().current!.correctOptionId;
     const latencies: number[] = [];
-    const originalIngest = r.ingest.bind(r);
-    r.ingest = (comment) => {
+    const originalEmitBatch = h.adapter.emitBatch.bind(h.adapter);
+    h.adapter.emitBatch = (comments) => {
       const startedAt = performance.now();
-      const result = originalIngest(comment);
+      const result = originalEmitBatch(comments);
       latencies.push(performance.now() - startedAt);
       return result;
     };
@@ -76,6 +91,8 @@ describe('tải Audience V3', () => {
     }
     deliver();
 
+    expect(await r.flushCommentPersistence()).toBe(true);
+
     latencies.sort((a, b) => a - b);
     const p50 = percentile(latencies, 50);
     const p99 = percentile(latencies, 99);
@@ -95,6 +112,8 @@ describe('tải Audience V3', () => {
     expect(audience.queued).toBe(1_970);
 
     runUntil(h, () => r.engine.state === 'REVEAL');
+    // The runtime does not wait for the worker during REVEAL; drain here only so the test can inspect durable rows.
+    expect(await r.flushCommentPersistence()).toBe(true);
     const roundId = r.engine.round!.roundId;
     const questionId = currentQuestionInstanceId(r.engine)!;
     const answers = h.store.raw

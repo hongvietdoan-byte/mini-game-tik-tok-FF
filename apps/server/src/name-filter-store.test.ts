@@ -50,6 +50,17 @@ describe('NameFilterStore', () => {
     expect(JSON.parse(readFileSync(store.path, 'utf8'))).toEqual(second);
   });
 
+  it('cache quyết định theo ID, tên và policy; vẫn cập nhật thời điểm kiểm tra', () => {
+    const store = new NameFilterStore(dataDir(), { now: () => 0 });
+    const first = store.evaluate('CacheUser', 'MOCK:cache-user', 100);
+    const cached = store.evaluate('CacheUser', 'MOCK:cache-user', 200);
+    expect(cached).toEqual({ ...first, checkedAt: 200 });
+
+    store.addRule({ term: 'CacheUser', match: 'word', group: 'PROFANITY', severity: 'HIGH' });
+    const refreshed = store.evaluate('CacheUser', 'MOCK:cache-user', 300);
+    expect(refreshed).toMatchObject({ risk: 'HIGH', policyVersion: 1, checkedAt: 300 });
+  });
+
   it('ẩn nhiều người, allow REVIEW và dùng alias ổn định theo ID nội bộ', () => {
     const store = new NameFilterStore(dataDir());
     const hidden = store.setPlayersHidden(['MOCK:user-42', 'MOCK:user-43'], true, 'op-1');

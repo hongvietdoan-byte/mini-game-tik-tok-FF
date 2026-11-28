@@ -10,6 +10,7 @@ import {
   CONTRACT_VERSION,
   ClientAckSchema,
   ClientHelloSchema,
+  CommandEnvelopeSchema,
   CreateSessionRequestSchema,
   HudConfigUpdateSchema,
   HudImageSlotSchema,
@@ -1057,6 +1058,10 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     if (!guard(req, reply, true)) return reply;
     const s = sessionOr404(req.params.id, reply);
     if (!s) return reply;
+    const command = CommandEnvelopeSchema.safeParse(req.body);
+    if (command.success && (command.data.command.type === 'STOP' ||
+      (command.data.command.type === 'RESOLVE_RECOVERY' && command.data.command.decision === 'STOP')))
+      await s.flushCommentPersistence(5_000);
     const out = s.dispatch(req.body);
     return reply.code(out.status).send(out.result);
   });
@@ -1370,8 +1375,10 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     },
     async close() {
       unsub?.();
+      const closingRuntime = rt;
       rt?.dispose();
       rt = null;
+      await closingRuntime?.flushCommentPersistence();
       await rawCommentRecorder?.close();
       for (const ws of [...overlayClients, ...adminClients]) ws.terminate();
       await app.close();

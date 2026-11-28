@@ -17,6 +17,7 @@ import {
 } from '@quiz/name-filter';
 
 const RULE_ID = /^[a-z0-9][a-z0-9._-]{1,79}$/u;
+const PLAYER_NAME_EVALUATION_CACHE_LIMIT = 50_000;
 export const NameFilterRuleSchema = z.object({
   id: z.string().regex(RULE_ID),
   term: z.string().trim().min(1).max(64).refine((value) => !/[<>]/u.test(value), 'Không được chứa HTML.'),
@@ -160,6 +161,7 @@ export class NameFilterStore {
   readonly aliasPath: string;
   readonly auditPath: string;
   private current: NameFilterConfig;
+  private evaluationCache = new Map<string, { name: string; policyVersion: number; result: NameModerationResult }>();
   private aliases: AliasRegistry;
   private audit: NameFilterAuditEntry[];
   private rawFlaggedNames = new Map<string, string>();
@@ -243,11 +245,24 @@ export class NameFilterStore {
   }
 
   evaluate(name: string, playerId: string | null, checkedAt = this.now()): NameModerationResult {
-    return filterPlayerName(name, playerId, this.current, DEFAULT_NAME_FILTER_RULES, {
+    if (playerId) {
+      const cached = this.evaluationCache.get(playerId);
+      if (cached?.name === name && cached.policyVersion === this.current.version)
+        return { ...cached.result, checkedAt };
+    }
+    const result = filterPlayerName(name, playerId, this.current, DEFAULT_NAME_FILTER_RULES, {
       alias: () => this.aliasFor(playerId),
       checkedAt,
       protectedEntities: this.protectedEntities,
     });
+    if (playerId) {
+      if (!this.evaluationCache.has(playerId) && this.evaluationCache.size >= PLAYER_NAME_EVALUATION_CACHE_LIMIT) {
+        const oldestPlayerId = this.evaluationCache.keys().next().value;
+        if (oldestPlayerId !== undefined) this.evaluationCache.delete(oldestPlayerId);
+      }
+      this.evaluationCache.set(playerId, { name, policyVersion: this.current.version, result });
+    }
+    return result;
   }
 
   findTextMatches(text: string) {
@@ -371,5 +386,6 @@ export class NameFilterStore {
     const validated = NameFilterConfigSchema.parse(config);
     atomicWrite(this.path, JSON.stringify(validated, null, 2) + '\n');
     this.current = validated;
+    this.evaluationCache.clear();
   }
 }

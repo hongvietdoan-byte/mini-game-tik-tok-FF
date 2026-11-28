@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import { CommentBatchWriter, type CommentWritePayload } from './comment-batch-writer';
 import {
   QuestionSchema,
   type LeaderboardEntry,
@@ -22,8 +23,33 @@ import * as schema from './schema';
 // better-sqlite3 v12 ships SQLite with a 32,766-variable default limit;
 // 5,000 rows × 6 values stays below it and reduces scoring statement overhead.
 const SCORE_WRITE_BATCH_SIZE = 5_000;
+const INGEST_WRITE_BATCH_SIZE = 1_000;
+const INGEST_LOOKUP_BATCH_SIZE = 5_000;
+const SYNC_FALLBACK_TRANSACTION_ROWS = 5_000;
 const BATCH_VALUES = (width: number, count: number) =>
   Array.from({ length: count }, () => `(${Array.from({ length: width }, () => '?').join(', ')})`).join(', ');
+const isRoundStructureWrite = (row: (string | number | null)[]) =>
+  /^\s*INSERT\s+INTO\s+(rounds|round_questions)\b/i.test(String(row[0]));
+
+type CommentBatchInput = { source: string; userId: string; eventId?: string };
+type PendingCommentBatch = {
+  roundId: string | null;
+  questionInstanceId: string | null;
+  players: Map<string, string>;
+  newPlayers: (string | number | null)[][];
+  events: Set<string>;
+  newEvents: (string | number | null)[][];
+  answeredPlayerIds: Set<string>;
+  newAnswers: (string | number | null)[][];
+  roundPlayerIds: Set<string>;
+  newRoundPlayers: (string | number | null)[][];
+  characters: Map<string, string>;
+  newCharacters: (string | number | null)[][];
+  touches: Map<string, { displayName: string; now: number; uniqueId: string | null }>;
+};
+
+export type CommentPersistenceMode = 'sync' | 'worker';
+export type StoreOptions = { commentPersistenceMode?: CommentPersistenceMode; warn?: (message: string) => void };
 
 export { schema };
 export * from './session-analytics';
@@ -92,6 +118,10 @@ function prepareStatements(r: Database.Database) {
     playerGet: r.prepare('SELECT id FROM players WHERE source = ? AND source_user_id = ?'),
     playerInsert: r.prepare(
       'INSERT INTO players (id, source, source_user_id, display_name, unique_id, first_seen_at_ms, last_seen_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ),
+    playerInsertIfAbsent: r.prepare(
+      `INSERT INTO players (id, source, source_user_id, display_name, unique_id, first_seen_at_ms, last_seen_at_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (source, source_user_id) DO NOTHING`,
     ),
     playerTouch: r.prepare("UPDATE players SET display_name = ?, last_seen_at_ms = ?, unique_id = COALESCE(NULLIF(?, ''), unique_id) WHERE id = ?"),
     answerInsert: r.prepare(
@@ -165,9 +195,43 @@ export class Store {
   readonly raw: Database.Database;
   readonly db: ReturnType<typeof drizzle<typeof schema>>;
   private stmt: ReturnType<typeof prepareStatements>;
+  private pendingCommentBatch: PendingCommentBatch | null = null;
+  readonly commentPersistenceMode: CommentPersistenceMode;
+  private readonly commentBatchWriter: CommentBatchWriter | null;
+  private commentPersistenceFellBackToSync = false;
+  private readonly warn: (message: string) => void;
+  private readonly pendingAsyncCommentBatches = new Map<number, CommentWritePayload>();
+  private readonly pendingAsyncPlayerIds = new Map<string, { id: string; seq: number }>();
+  private readonly pendingAsyncEventIds = new Set<string>();
+  private stagedWorkerPayload: CommentWritePayload | null = null;
+  private stagedWorkerAckCallbacks: (() => void)[] = [];
+  private stagedWorkerRollbackCallbacks: (() => void)[] = [];
+  private readonly pendingFallbackAckCallbacks = new Map<number, (() => void)[]>();
+  private nextFallbackWriteSeq = 0;
+  private readonly pendingActionResults = new Map<string, string>();
+  private readonly pendingOutbox = new Map<number, {
+    sessionId: string;
+    stateVersion: number;
+    type: string;
+    payload: unknown;
+    payloadJson: string;
+    createdAtMs: number;
+    publishedAtMs: number | null;
+  }>();
+  private readonly pendingOutboxKeys = new Map<string, number>();
+  private nextPendingOutboxId = -1;
+  private cachedWorkerQuestionId: string | null = null;
+  private cachedWorkerAnsweredPlayerIds = new Set<string>();
+  private cachedWorkerRoundId: string | null = null;
+  private cachedWorkerRoundPlayerIds = new Set<string>();
+  private cachedWorkerCharacters = new Map<string, string>();
 
-  constructor(readonly path: string) {
+  constructor(readonly path: string, options: StoreOptions = {}) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+    this.commentPersistenceMode = options.commentPersistenceMode ?? 'sync';
+    this.warn = options.warn ?? console.warn;
+    if (this.commentPersistenceMode === 'worker' && path === ':memory:')
+      throw new Error('SQLite worker mode requires a file-backed database.');
     this.raw = new Database(path);
     this.raw.pragma('journal_mode = WAL');
     this.raw.pragma('synchronous = NORMAL');
@@ -176,14 +240,454 @@ export class Store {
     this.db = drizzle(this.raw, { schema });
     migrate(this.db, { migrationsFolder: migrationsDir() });
     this.stmt = prepareStatements(this.raw);
+    this.commentBatchWriter = this.commentPersistenceMode === 'worker'
+      ? new CommentBatchWriter(path, {
+        warn: options.warn,
+        onSecondWorkerDeathInRound: (roundId) => {
+          this.warn(`[quiz] SQLite worker chết lần thứ hai trong vòng ${roundId}; chuyển sang ghi đồng bộ đến hết vòng.`);
+          void this.fallbackCommentPersistenceToSync().catch((error) => {
+            this.warn(`[quiz] Không chuyển được sang ghi đồng bộ: ${error instanceof Error ? error.message : String(error)}.`);
+          });
+        },
+      })
+      : null;
   }
 
   close() {
+    if (this.commentBatchWriter) throw new Error('Use closeAsync() to drain the SQLite comment worker before closing Store.');
     if (this.raw.open) this.raw.close();
   }
 
+  async closeAsync() {
+    if (this.commentBatchWriter) {
+      const acknowledged = await this.flushCommentPersistence(5_000);
+      if (!acknowledged && !await this.fallbackCommentPersistenceToSync())
+        this.warn('[quiz] Không thể đồng bộ hàng đợi SQLite khi tắt server; dữ liệu vẫn còn trong RAM cho tới khi tiến trình dừng.');
+      await this.commentBatchWriter.close();
+    }
+    if (this.raw.open) this.raw.close();
+  }
+
+  get usesCommentPersistenceWorker() {
+    return this.commentBatchWriter !== null && !this.commentPersistenceFellBackToSync;
+  }
+
+  /** Bắt đầu budget watchdog mới cho worker khi sang vòng tiếp theo. */
+  beginCommentPersistenceRound(roundId: string) {
+    if (!this.commentBatchWriter) return;
+    if (this.commentPersistenceFellBackToSync) {
+      this.commentPersistenceFellBackToSync = false;
+      this.commentBatchWriter.resumeForRound(roundId);
+    } else this.commentBatchWriter.setRoundId(roundId);
+  }
+
+  async flushCommentPersistence(timeoutMs = 5_000, warnOnTimeout = true): Promise<boolean> {
+    if (!this.commentBatchWriter || this.commentPersistenceFellBackToSync)
+      return !this.hasPendingCommentPersistence;
+    return this.commentBatchWriter.flush(timeoutMs, warnOnTimeout);
+  }
+
+  /** Stop a stalled worker and persist retained writes in bounded main-thread slices. */
+  async fallbackCommentPersistenceToSync(): Promise<boolean> {
+    if (!this.commentBatchWriter) return !this.hasPendingCommentPersistence;
+    this.commentPersistenceFellBackToSync = true;
+    await this.commentBatchWriter.stopForSynchronousFallback();
+    const pending = [...this.pendingAsyncCommentBatches.values()];
+    let offset = 0;
+    while (offset < pending.length) {
+      let end = offset;
+      let rows = 0;
+      while (end < pending.length && (rows < SYNC_FALLBACK_TRANSACTION_ROWS || end === offset)) {
+        rows += Object.values(pending[end]!).reduce((count, tableRows) => count + (tableRows?.length ?? 0), 0);
+        end += 1;
+      }
+      try {
+        this.transaction(() => {
+          for (let index = offset; index < end; index += 1) this.persistCommentPayload(pending[index]!);
+        });
+      } catch {
+        this.warn('[quiz] SQLite worker fallback đồng bộ chưa ghi được; giữ nguyên hàng đợi trong RAM để thử lại.');
+        return false;
+      }
+      offset = end;
+      if (offset < pending.length) await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    this.pendingAsyncCommentBatches.clear();
+    this.pendingAsyncPlayerIds.clear();
+    this.pendingAsyncEventIds.clear();
+    for (const callbacks of this.pendingFallbackAckCallbacks.values()) callbacks.forEach((callback) => callback());
+    this.pendingFallbackAckCallbacks.clear();
+    this.pendingActionResults.clear();
+    this.pendingOutbox.clear();
+    this.pendingOutboxKeys.clear();
+    this.cachedWorkerQuestionId = null;
+    this.cachedWorkerRoundId = null;
+    this.cachedWorkerAnsweredPlayerIds.clear();
+    this.cachedWorkerRoundPlayerIds.clear();
+    this.cachedWorkerCharacters.clear();
+    this.commentBatchWriter.acknowledgeSynchronousFallback();
+    return true;
+  }
+
+  get hasPendingCommentPersistence() {
+    return this.pendingAsyncCommentBatches.size > 0;
+  }
+
+  get slowPendingCommentPersistenceRows() {
+    return this.commentBatchWriter?.slowPendingRows ?? 0;
+  }
+
   transaction<T>(fn: () => T): T {
+    if (this.stagedWorkerPayload) return fn();
+    if (this.usesCommentPersistenceWorker) {
+      const payload: CommentWritePayload = {};
+      const ackCallbacks: (() => void)[] = [];
+      const rollbackCallbacks: (() => void)[] = [];
+      this.stagedWorkerPayload = payload;
+      this.stagedWorkerAckCallbacks = ackCallbacks;
+      this.stagedWorkerRollbackCallbacks = rollbackCallbacks;
+      try {
+        const result = fn();
+        this.stagedWorkerPayload = null;
+        this.stagedWorkerAckCallbacks = [];
+        this.stagedWorkerRollbackCallbacks = [];
+        this.enqueueWorkerPayload(payload, () => ackCallbacks.forEach((callback) => callback()));
+        return result;
+      } catch (error) {
+        this.stagedWorkerPayload = null;
+        this.stagedWorkerAckCallbacks = [];
+        this.stagedWorkerRollbackCallbacks = [];
+        for (let i = rollbackCallbacks.length - 1; i >= 0; i -= 1) rollbackCallbacks[i]!();
+        throw error;
+      }
+    }
     return this.raw.transaction(fn).immediate();
+  }
+
+  /** Timer and reducer transitions never wait on disk, including after worker fallback. */
+  transactionForTransition<T>(fn: () => T): T {
+    if (this.commentPersistenceMode !== 'worker' || this.usesCommentPersistenceWorker)
+      return this.transaction(fn);
+    if (this.stagedWorkerPayload) return fn();
+    const payload: CommentWritePayload = {};
+    const ackCallbacks: (() => void)[] = [];
+    const rollbackCallbacks: (() => void)[] = [];
+    this.stagedWorkerPayload = payload;
+    this.stagedWorkerAckCallbacks = ackCallbacks;
+    this.stagedWorkerRollbackCallbacks = rollbackCallbacks;
+    try {
+      const result = fn();
+      this.stagedWorkerPayload = null;
+      this.stagedWorkerAckCallbacks = [];
+      this.stagedWorkerRollbackCallbacks = [];
+      this.retainFallbackPayload(payload, ackCallbacks);
+      return result;
+    } catch (error) {
+      this.stagedWorkerPayload = null;
+      this.stagedWorkerAckCallbacks = [];
+      this.stagedWorkerRollbackCallbacks = [];
+      for (let i = rollbackCallbacks.length - 1; i >= 0; i -= 1) rollbackCallbacks[i]!();
+      throw error;
+    }
+  }
+
+  private retainFallbackPayload(payload: CommentWritePayload, ackCallbacks: (() => void)[] = []) {
+    const rowCount = Object.values(payload).reduce((count, rows) => count + (rows?.length ?? 0), 0);
+    if (!rowCount) return;
+    const seq = -(++this.nextFallbackWriteSeq);
+    this.pendingAsyncCommentBatches.set(seq, payload);
+    if (ackCallbacks.length) this.pendingFallbackAckCallbacks.set(seq, ackCallbacks);
+  }
+
+  /** Queue a state-transition write without making the timer wait for SQLite. */
+  private writeOrQueue(sql: string, params: (string | number | null)[], onAck?: () => void) {
+    const row: (string | number | null)[] = [sql, JSON.stringify(params)];
+    if (this.stagedWorkerPayload) {
+      (this.stagedWorkerPayload.database_ops ??= []).push(row);
+      if (onAck) this.stagedWorkerAckCallbacks.push(onAck);
+      return;
+    }
+    if (!this.usesCommentPersistenceWorker) {
+      this.raw.prepare(sql).run(...params);
+      return;
+    }
+    this.enqueueWorkerPayload({ database_ops: [row] }, onAck);
+  }
+
+  /** Prime in-memory uniqueness sets so a large adapter tick does not SELECT once per comment. */
+  beginCommentBatch(input: {
+    roundId: string | null;
+    questionInstanceId: string | null;
+    comments: readonly CommentBatchInput[];
+  }) {
+    if (this.pendingCommentBatch) throw new Error('Only one comment batch can be active per Store.');
+    this.commentBatchWriter?.setRoundId(input.roundId);
+    const players = new Map<string, string>();
+    const sources = new Map<string, Set<string>>();
+    const eventsBySource = new Map<string, Set<string>>();
+    for (const comment of input.comments) {
+      if (typeof comment.source !== 'string' || typeof comment.userId !== 'string') continue;
+      const sourceUsers = sources.get(comment.source) ?? new Set<string>();
+      sourceUsers.add(comment.userId);
+      sources.set(comment.source, sourceUsers);
+      if (typeof comment.eventId === 'string' && comment.eventId) {
+        const eventIds = eventsBySource.get(comment.source) ?? new Set<string>();
+        eventIds.add(comment.eventId);
+        eventsBySource.set(comment.source, eventIds);
+      }
+    }
+
+    for (const [source, userIds] of sources) {
+      const values = [...userIds];
+      for (let offset = 0; offset < values.length; offset += INGEST_LOOKUP_BATCH_SIZE) {
+        const chunk = values.slice(offset, offset + INGEST_LOOKUP_BATCH_SIZE);
+        const rows = this.raw.prepare(
+          `SELECT id, source_user_id AS userId FROM players WHERE source = ? AND source_user_id IN (${chunk.map(() => '?').join(',')})`,
+        ).all(source, ...chunk) as { id: string; userId: string }[];
+        for (const row of rows) players.set(`${source}\u0000${row.userId}`, row.id);
+      }
+    }
+    for (const comment of input.comments) {
+      if (typeof comment.source !== 'string' || typeof comment.userId !== 'string') continue;
+      const key = `${comment.source}\u0000${comment.userId}`;
+      const pending = this.pendingAsyncPlayerIds.get(key);
+      if (pending) players.set(key, pending.id);
+    }
+    const events = new Set<string>();
+    for (const [source, eventIds] of eventsBySource) {
+      const values = [...eventIds];
+      for (let offset = 0; offset < values.length; offset += INGEST_LOOKUP_BATCH_SIZE) {
+        const chunk = values.slice(offset, offset + INGEST_LOOKUP_BATCH_SIZE);
+        const rows = this.raw.prepare(
+          `SELECT event_id AS eventId FROM processed_events WHERE source = ? AND event_id IN (${chunk.map(() => '?').join(',')})`,
+        ).all(source, ...chunk) as { eventId: string }[];
+        for (const row of rows) events.add(`${source}\u0000${row.eventId}`);
+      }
+    }
+    for (const comment of input.comments) {
+      if (typeof comment.source === 'string' && typeof comment.eventId === 'string' && comment.eventId &&
+        this.pendingAsyncEventIds.has(`${comment.source}\u0000${comment.eventId}`))
+        events.add(`${comment.source}\u0000${comment.eventId}`);
+    }
+
+    const candidateIds = new Set<string>();
+    for (const comment of input.comments) {
+      if (typeof comment.source === 'string' && typeof comment.userId === 'string')
+        candidateIds.add(players.get(`${comment.source}\u0000${comment.userId}`) ?? `${comment.source}:${comment.userId}`);
+    }
+    const ids = [...candidateIds];
+    let answeredPlayerIds: Set<string>;
+    let roundPlayerIds: Set<string>;
+    let characters: Map<string, string>;
+    if (this.usesCommentPersistenceWorker) {
+      if (this.cachedWorkerQuestionId !== input.questionInstanceId) {
+        this.cachedWorkerQuestionId = input.questionInstanceId;
+        this.cachedWorkerAnsweredPlayerIds = new Set(input.questionInstanceId
+          ? (this.raw.prepare('SELECT player_id AS playerId FROM answers WHERE question_instance_id = ?')
+            .all(input.questionInstanceId) as { playerId: string }[]).map((row) => row.playerId)
+          : []);
+      }
+      if (this.cachedWorkerRoundId !== input.roundId) {
+        this.cachedWorkerRoundId = input.roundId;
+        this.cachedWorkerRoundPlayerIds = new Set(input.roundId
+          ? (this.raw.prepare('SELECT player_id AS playerId FROM round_players WHERE round_id = ?')
+            .all(input.roundId) as { playerId: string }[]).map((row) => row.playerId)
+          : []);
+        this.cachedWorkerCharacters = new Map(input.roundId
+          ? (this.raw.prepare('SELECT player_id AS playerId, character_id AS characterId FROM character_assignments WHERE round_id = ?')
+            .all(input.roundId) as { playerId: string; characterId: string }[]).map((row) => [row.playerId, row.characterId])
+          : []);
+      }
+      answeredPlayerIds = this.cachedWorkerAnsweredPlayerIds;
+      roundPlayerIds = this.cachedWorkerRoundPlayerIds;
+      characters = this.cachedWorkerCharacters;
+    } else {
+      answeredPlayerIds = new Set<string>();
+      roundPlayerIds = new Set<string>();
+      characters = new Map<string, string>();
+      for (let offset = 0; offset < ids.length; offset += INGEST_LOOKUP_BATCH_SIZE) {
+        const chunk = ids.slice(offset, offset + INGEST_LOOKUP_BATCH_SIZE);
+        const placeholders = chunk.map(() => '?').join(',');
+        if (input.questionInstanceId) {
+          const rows = this.raw.prepare(
+            `SELECT player_id AS playerId FROM answers WHERE question_instance_id = ? AND player_id IN (${placeholders})`,
+          ).all(input.questionInstanceId, ...chunk) as { playerId: string }[];
+          for (const row of rows) answeredPlayerIds.add(row.playerId);
+        }
+        if (input.roundId) {
+          const rows = this.raw.prepare(
+            `SELECT player_id AS playerId FROM round_players WHERE round_id = ? AND player_id IN (${placeholders})`,
+          ).all(input.roundId, ...chunk) as { playerId: string }[];
+          for (const row of rows) roundPlayerIds.add(row.playerId);
+          const assigned = this.raw.prepare(
+            `SELECT player_id AS playerId, character_id AS characterId FROM character_assignments WHERE round_id = ? AND player_id IN (${placeholders})`,
+          ).all(input.roundId, ...chunk) as { playerId: string; characterId: string }[];
+          for (const row of assigned) characters.set(row.playerId, row.characterId);
+        }
+      }
+    }
+
+    this.pendingCommentBatch = {
+      roundId: input.roundId,
+      questionInstanceId: input.questionInstanceId,
+      players,
+      newPlayers: [],
+      events,
+      newEvents: [],
+      answeredPlayerIds,
+      newAnswers: [],
+      roundPlayerIds,
+      newRoundPlayers: [],
+      characters,
+      newCharacters: [],
+      touches: new Map(),
+    };
+  }
+
+  flushCommentBatch() {
+    const batch = this.pendingCommentBatch;
+    if (!batch) return;
+    this.insertCommentRows('players', 'id, source, source_user_id, display_name, unique_id, first_seen_at_ms, last_seen_at_ms', 7, batch.newPlayers,
+      'ON CONFLICT (source, source_user_id) DO NOTHING');
+    this.insertCommentRows('processed_events', 'source, event_id, question_instance_id, received_at_ms', 4, batch.newEvents,
+      'ON CONFLICT (source, event_id) DO NOTHING');
+    this.insertCommentRows('answers', 'question_instance_id, round_id, player_id, option_id, received_at_ms, source_event_id', 6, batch.newAnswers,
+      'ON CONFLICT (question_instance_id, player_id) DO NOTHING');
+    this.insertCommentRows('round_players', 'round_id, player_id, joined_at_ms', 3, batch.newRoundPlayers,
+      'ON CONFLICT (round_id, player_id) DO NOTHING');
+    this.insertCommentRows('character_assignments', 'round_id, player_id, character_id, assigned_at_ms', 4, batch.newCharacters,
+      'ON CONFLICT (round_id, player_id) DO NOTHING');
+    this.updateCommentTouches(batch.touches);
+  }
+
+  /** Commit the active hot-path batch synchronously for fixtures or through the worker in real runs. */
+  commitCommentBatch(): number | null {
+    const batch = this.pendingCommentBatch;
+    if (!batch) return null;
+    if (!this.usesCommentPersistenceWorker) {
+      if (this.raw.inTransaction) this.flushCommentBatch();
+      else this.transaction(() => this.flushCommentBatch());
+      return null;
+    }
+
+    const payload: CommentWritePayload = {
+      players: batch.newPlayers,
+      processed_events: batch.newEvents,
+      answers: batch.newAnswers,
+      round_players: batch.newRoundPlayers,
+      character_assignments: batch.newCharacters,
+      touches: [...batch.touches].map(([id, touch]) => [id, touch.displayName, touch.now, touch.uniqueId]),
+    };
+    this.pendingCommentBatch = null;
+    return this.enqueueWorkerPayload(payload);
+  }
+
+  private enqueueWorkerPayload(payload: CommentWritePayload, onAck?: () => void): number | null {
+    if (this.stagedWorkerPayload) {
+      for (const [table, rows] of Object.entries(payload) as [keyof CommentWritePayload, (string | number | null)[][]][]) {
+        if (!rows?.length) continue;
+        (this.stagedWorkerPayload[table] ??= []).push(...rows);
+      }
+      if (onAck) this.stagedWorkerAckCallbacks.push(onAck);
+      return null;
+    }
+    const writer = this.commentBatchWriter;
+    if (!writer || this.commentPersistenceFellBackToSync) return null;
+    const rowCount = Object.values(payload).reduce((count, rows) => count + (rows?.length ?? 0), 0);
+    if (!rowCount) return null;
+    let seq = 0;
+    seq = writer.enqueue(payload, () => {
+      this.pendingAsyncCommentBatches.delete(seq);
+      for (const row of payload.players ?? []) {
+        const key = `${row[1]}\u0000${row[2]}`;
+        if (this.pendingAsyncPlayerIds.get(key)?.seq === seq) this.pendingAsyncPlayerIds.delete(key);
+      }
+      for (const row of payload.processed_events ?? []) this.pendingAsyncEventIds.delete(`${row[0]}\u0000${row[1]}`);
+      onAck?.();
+    });
+    if (seq > 0) {
+      this.pendingAsyncCommentBatches.set(seq, payload);
+      for (const row of payload.players ?? [])
+        this.pendingAsyncPlayerIds.set(`${row[1]}\u0000${row[2]}`, { id: String(row[0]), seq });
+      for (const row of payload.processed_events ?? []) this.pendingAsyncEventIds.add(`${row[0]}\u0000${row[1]}`);
+    }
+    return seq;
+  }
+
+  private persistCommentPayload(payload: CommentWritePayload) {
+    this.insertCommentRows('players', 'id, source, source_user_id, display_name, unique_id, first_seen_at_ms, last_seen_at_ms', 7, payload.players ?? [],
+      'ON CONFLICT (source, source_user_id) DO NOTHING');
+    this.insertCommentRows('processed_events', 'source, event_id, question_instance_id, received_at_ms', 4, payload.processed_events ?? [],
+      'ON CONFLICT (source, event_id) DO NOTHING');
+    const databaseOps = payload.database_ops ?? [];
+    const roundStructureOps = databaseOps.filter(isRoundStructureWrite);
+    const deferredDatabaseOps = databaseOps.filter((row) => !isRoundStructureWrite(row));
+    for (const [sql, paramsJson] of roundStructureOps)
+      this.raw.prepare(String(sql)).run(...JSON.parse(String(paramsJson)) as (string | number | null)[]);
+    this.insertCommentRows('answers', 'question_instance_id, round_id, player_id, option_id, received_at_ms, source_event_id', 6, payload.answers ?? [],
+      'ON CONFLICT (question_instance_id, player_id) DO NOTHING');
+    this.insertCommentRows('round_players', 'round_id, player_id, joined_at_ms', 3, payload.round_players ?? [],
+      'ON CONFLICT (round_id, player_id) DO NOTHING');
+    this.insertCommentRows('character_assignments', 'round_id, player_id, character_id, assigned_at_ms', 4, payload.character_assignments ?? [],
+      'ON CONFLICT (round_id, player_id) DO NOTHING');
+    this.insertCommentRows('audience_states', 'round_id, rotation_id, state_json, updated_at_ms', 4, payload.audience_states ?? [],
+      'ON CONFLICT (round_id) DO UPDATE SET rotation_id = excluded.rotation_id, state_json = excluded.state_json, updated_at_ms = excluded.updated_at_ms');
+    this.insertCommentRows('score_events', 'round_id, question_instance_id, player_id, score_reason, points, created_at_ms', 6,
+      payload.score_events ?? [], 'ON CONFLICT (round_id, question_instance_id, player_id, score_reason) DO NOTHING');
+    this.updateRoundPlayerScores(payload.round_player_scores ?? []);
+    this.updateCommentTouches(new Map((payload.touches ?? []).map((row) => {
+      const [id, displayName, now, uniqueId] = row as [string, string, number, string | null];
+      return [id, { displayName, now, uniqueId }] as const;
+    })));
+    for (const [sql, paramsJson] of deferredDatabaseOps)
+      this.raw.prepare(String(sql)).run(...JSON.parse(String(paramsJson)) as (string | number | null)[]);
+    for (const [id, atMs] of payload.heartbeats ?? [])
+      this.raw.prepare('UPDATE live_sessions SET last_heartbeat_ms = MAX(COALESCE(last_heartbeat_ms, 0), ?) WHERE id = ?')
+        .run(Math.floor(Number(atMs)), id);
+  }
+
+  endCommentBatch() {
+    this.pendingCommentBatch = null;
+  }
+
+  private insertCommentRows(table: string, columns: string, width: number, rows: (string | number | null)[][], conflict: string) {
+    for (let offset = 0; offset < rows.length; offset += INGEST_WRITE_BATCH_SIZE) {
+      const chunk = rows.slice(offset, offset + INGEST_WRITE_BATCH_SIZE);
+      this.raw.prepare(`INSERT INTO ${table} (${columns}) VALUES ${BATCH_VALUES(width, chunk.length)} ${conflict}`)
+        .run(...chunk.flat() as (string | number | null)[]);
+    }
+  }
+
+  private updateRoundPlayerScores(rows: (string | number | null)[][]) {
+    for (let offset = 0; offset < rows.length; offset += SCORE_WRITE_BATCH_SIZE) {
+      const chunk = rows.slice(offset, offset + SCORE_WRITE_BATCH_SIZE);
+      const updates = chunk.map(() => '(?, ?, ?, ?, ?)').join(', ');
+      this.raw.prepare(`
+        WITH updates(round_id, player_id, score, correct_count, streak) AS (VALUES ${updates})
+        UPDATE round_players SET
+          score = (SELECT score FROM updates WHERE updates.round_id = round_players.round_id AND updates.player_id = round_players.player_id),
+          correct_count = (SELECT correct_count FROM updates WHERE updates.round_id = round_players.round_id AND updates.player_id = round_players.player_id),
+          streak = (SELECT streak FROM updates WHERE updates.round_id = round_players.round_id AND updates.player_id = round_players.player_id)
+        WHERE EXISTS (SELECT 1 FROM updates WHERE updates.round_id = round_players.round_id AND updates.player_id = round_players.player_id)
+      `).run(...chunk.flat() as (string | number | null)[]);
+    }
+  }
+
+  private updateCommentTouches(touches: Map<string, { displayName: string; now: number; uniqueId: string | null }>) {
+    const entries = [...touches.entries()];
+    for (let offset = 0; offset < entries.length; offset += INGEST_WRITE_BATCH_SIZE) {
+      const chunk = entries.slice(offset, offset + INGEST_WRITE_BATCH_SIZE);
+      const updates = BATCH_VALUES(4, chunk.length);
+      const values = chunk.flatMap(([id, touch]) => [id, touch.displayName, touch.now, touch.uniqueId]);
+      this.raw.prepare(`
+        WITH updates(id, display_name, last_seen_at_ms, unique_id) AS (VALUES ${updates})
+        UPDATE players SET
+          display_name = (SELECT display_name FROM updates WHERE updates.id = players.id),
+          last_seen_at_ms = (SELECT last_seen_at_ms FROM updates WHERE updates.id = players.id),
+          unique_id = COALESCE(NULLIF((SELECT unique_id FROM updates WHERE updates.id = players.id), ''), players.unique_id)
+        WHERE id IN (SELECT id FROM updates)
+      `).run(...values as (string | number | null)[]);
+    }
   }
 
   /** Sao lưu nhất quán (dùng được khi DB đang mở). */
@@ -329,6 +833,10 @@ export class Store {
   // --- Khán giả (V3 §6) ------------------------------------------------------
 
   saveAudienceState(roundId: string, rotationId: number, state: unknown, now: number) {
+    if (this.usesCommentPersistenceWorker || this.stagedWorkerPayload) {
+      this.enqueueWorkerPayload({ audience_states: [[roundId, rotationId, JSON.stringify(state), Math.floor(now)]] });
+      return;
+    }
     this.raw
       .prepare(
         `INSERT INTO audience_states (round_id, rotation_id, state_json, updated_at_ms) VALUES (?, ?, ?, ?)
@@ -344,6 +852,32 @@ export class Store {
 
   /** Gán nhân vật (lần đầu thắng — không đổi nhân vật sau đó). @returns nhân vật đang được gán. */
   assignCharacter(roundId: string, playerId: string, characterId: string, now: number): string {
+    const batch = this.pendingCommentBatch;
+    if (batch?.roundId === roundId) {
+      const existing = batch.characters.get(playerId);
+      if (existing) return existing;
+      batch.characters.set(playerId, characterId);
+      batch.newCharacters.push([roundId, playerId, characterId, Math.floor(now)]);
+      return characterId;
+    }
+    if (this.usesCommentPersistenceWorker || this.stagedWorkerPayload) {
+      if (this.cachedWorkerRoundId !== roundId) {
+        this.cachedWorkerRoundId = roundId;
+        this.cachedWorkerRoundPlayerIds = new Set(
+          (this.raw.prepare('SELECT player_id AS playerId FROM round_players WHERE round_id = ?')
+            .all(roundId) as { playerId: string }[]).map((row) => row.playerId),
+        );
+        this.cachedWorkerCharacters = new Map(
+          (this.raw.prepare('SELECT player_id AS playerId, character_id AS characterId FROM character_assignments WHERE round_id = ?')
+            .all(roundId) as { playerId: string; characterId: string }[]).map((row) => [row.playerId, row.characterId]),
+        );
+      }
+      const existing = this.cachedWorkerCharacters.get(playerId);
+      if (existing) return existing;
+      this.cachedWorkerCharacters.set(playerId, characterId);
+      this.commentBatchWriter!.enqueue({ character_assignments: [[roundId, playerId, characterId, Math.floor(now)]] });
+      return characterId;
+    }
     this.raw
       .prepare(
         `INSERT INTO character_assignments (round_id, player_id, character_id, assigned_at_ms) VALUES (?, ?, ?, ?)
@@ -360,14 +894,24 @@ export class Store {
       p: string;
       c: string;
     }[];
-    return new Map(rows.map((r) => [r.p, r.c]));
+    const out = new Map(rows.map((r) => [r.p, r.c]));
+    for (const payload of this.pendingAsyncCommentBatches.values())
+      for (const row of payload.character_assignments ?? [])
+        if (row[0] === roundId) out.set(String(row[1]), String(row[2]));
+    return out;
   }
 
   /** Accepted participants in stable first-answer order; used only as the fallback when audience history is missing. */
   roundPlayerJoinOrder(roundId: string): { playerId: string; joinedAtMs: number }[] {
-    return this.raw
+    const rows = this.raw
       .prepare('SELECT player_id AS playerId, joined_at_ms AS joinedAtMs FROM round_players WHERE round_id = ? ORDER BY joined_at_ms, player_id COLLATE BINARY')
       .all(roundId) as { playerId: string; joinedAtMs: number }[];
+    const byPlayer = new Map(rows.map((row) => [row.playerId, row]));
+    for (const payload of this.pendingAsyncCommentBatches.values())
+      for (const row of payload.round_players ?? [])
+        if (row[0] === roundId && !byPlayer.has(String(row[1])))
+          byPlayer.set(String(row[1]), { playerId: String(row[1]), joinedAtMs: Number(row[2]) });
+    return [...byPlayer.values()].sort((a, b) => a.joinedAtMs - b.joinedAtMs || a.playerId.localeCompare(b.playerId));
   }
 
   displayNames(playerIds: string[]): Map<string, string> {
@@ -385,7 +929,11 @@ export class Store {
     const rows = this.raw
       .prepare('SELECT player_id AS p, option_id AS o FROM answers WHERE question_instance_id = ?')
       .all(questionInstanceId) as { p: string; o: OptionId }[];
-    return new Map(rows.map((r) => [r.p, r.o]));
+    const out = new Map(rows.map((r) => [r.p, r.o]));
+    for (const payload of this.pendingAsyncCommentBatches.values())
+      for (const row of payload.answers ?? [])
+        if (row[0] === questionInstanceId && !out.has(String(row[2]))) out.set(String(row[2]), String(row[3]) as OptionId);
+    return out;
   }
 
   // --- Phiên ----------------------------------------------------------------
@@ -433,7 +981,7 @@ export class Store {
   }
 
   closeSession(id: string, now: number) {
-    this.raw.prepare("UPDATE live_sessions SET status = 'CLOSED', closed_at_ms = ? WHERE id = ?").run(now, id);
+    this.writeOrQueue("UPDATE live_sessions SET status = 'CLOSED', closed_at_ms = ? WHERE id = ?", [now, id]);
   }
 
   updateSessionConfig(id: string, config: SessionConfig) {
@@ -441,6 +989,17 @@ export class Store {
   }
 
   heartbeat(id: string, now: number) {
+    if (this.usesCommentPersistenceWorker || this.stagedWorkerPayload) {
+      // A worker transaction may hold SQLite's WAL write lock for seconds while
+      // flushing a burst. Never let the event loop wait on that lock for liveness
+      // telemetry; coalesce these writes in the same worker queue instead.
+      this.commentBatchWriter!.enqueue({ heartbeats: [[id, Math.floor(now)]] });
+      return;
+    }
+    if (this.commentPersistenceMode === 'worker' && this.commentPersistenceFellBackToSync) {
+      this.retainFallbackPayload({ heartbeats: [[id, Math.floor(now)]] });
+      return;
+    }
     this.stmt.heartbeat.run(now, id);
   }
 
@@ -455,6 +1014,25 @@ export class Store {
     snapshots: QuestionSnapshot[];
     now: number;
   }) {
+    if (this.usesCommentPersistenceWorker || this.stagedWorkerPayload) {
+      this.writeOrQueue(
+        `INSERT INTO rounds (id, session_id, round_number, seed, selection_mode, question_count, status, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, 'PREPARED', ?)
+         ON CONFLICT (id) DO NOTHING`,
+        [r.id, r.sessionId, r.roundNumber, r.seed, r.selectionMode, r.snapshots.length, r.now],
+      );
+      for (const snapshot of r.snapshots) {
+        this.writeOrQueue(
+          `INSERT INTO round_questions (id, round_id, question_id, question_version, position, snapshot_json, correct_option_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (id) DO NOTHING`,
+          [snapshot.questionInstanceId, r.id, snapshot.questionId, snapshot.questionVersion, snapshot.index,
+            JSON.stringify(snapshot), snapshot.correctOptionId],
+        );
+        this.writeOrQueue('UPDATE questions SET last_used_at_ms = ? WHERE id = ?', [r.now, snapshot.questionId]);
+      }
+      return;
+    }
     this.raw
       .prepare(
         `INSERT INTO rounds (id, session_id, round_number, seed, selection_mode, question_count, status, created_at_ms)
@@ -481,8 +1059,8 @@ export class Store {
 
   setRoundStatus(roundId: string, status: 'RUNNING' | 'COMPLETED' | 'ABORTED', now: number) {
     if (status === 'RUNNING')
-      this.raw.prepare('UPDATE rounds SET status = ?, started_at_ms = ? WHERE id = ?').run(status, now, roundId);
-    else this.raw.prepare('UPDATE rounds SET status = ?, ended_at_ms = ? WHERE id = ?').run(status, now, roundId);
+      this.writeOrQueue('UPDATE rounds SET status = ?, started_at_ms = ? WHERE id = ?', [status, now, roundId]);
+    else this.writeOrQueue('UPDATE rounds SET status = ?, ended_at_ms = ? WHERE id = ?', [status, now, roundId]);
   }
 
   usedQuestionIdsInSession(sessionId: string): Set<string> {
@@ -514,14 +1092,11 @@ export class Store {
 
   markQuestion(id: string, status: 'OPEN' | 'CLOSED' | 'VOIDED', now: number, afterReveal = false, streamDelayMs: number | null = null) {
     if (status === 'OPEN')
-      this.raw.prepare("UPDATE round_questions SET status = 'OPEN', opened_at_ms = ?, stream_delay_ms = ? WHERE id = ?")
-        .run(now, streamDelayMs, id);
+      this.writeOrQueue("UPDATE round_questions SET status = 'OPEN', opened_at_ms = ?, stream_delay_ms = ? WHERE id = ?", [now, streamDelayMs, id]);
     else if (status === 'CLOSED')
-      this.raw.prepare("UPDATE round_questions SET status = 'CLOSED', closed_at_ms = ? WHERE id = ?").run(now, id);
+      this.writeOrQueue("UPDATE round_questions SET status = 'CLOSED', closed_at_ms = ? WHERE id = ?", [now, id]);
     else
-      this.raw
-        .prepare("UPDATE round_questions SET status = 'VOIDED', voided_at_ms = ?, voided_after_reveal = ? WHERE id = ?")
-        .run(now, afterReveal ? 1 : 0, id);
+      this.writeOrQueue("UPDATE round_questions SET status = 'VOIDED', voided_at_ms = ?, voided_after_reveal = ? WHERE id = ?", [now, afterReveal ? 1 : 0, id]);
   }
 
   // --- Người chơi & đáp án (đường nóng) -------------------------------------
@@ -532,9 +1107,44 @@ export class Store {
       if (uniqueId) this.touchPlayer(found.id, displayName, now, uniqueId);
       return found.id;
     }
+    return this.createPlayer(source, sourceUserId, displayName, now, uniqueId);
+  }
+
+  /**
+   * Tạo người chơi sau khi caller đã xác nhận chưa tồn tại trong cùng transaction.
+   * Tránh truy vấn playerGet lần hai ở các luồng đã gọi findPlayerId trước đó.
+   */
+  createPlayer(source: string, sourceUserId: string, displayName: string, now: number, uniqueId?: string | null): string {
     const id = `${source}:${sourceUserId}`;
     this.stmt.playerInsert.run(id, source, sourceUserId, displayName, uniqueId?.trim() || null, now, now);
     return id;
+  }
+
+  /** Insert a new player in one statement; only query the existing id on conflict. */
+  createPlayerIfAbsent(
+    source: string,
+    sourceUserId: string,
+    displayName: string,
+    now: number,
+    uniqueId?: string | null,
+  ): { id: string; created: boolean } {
+    const id = `${source}:${sourceUserId}`;
+    const batch = this.pendingCommentBatch;
+    if (batch) {
+      const key = `${source}\u0000${sourceUserId}`;
+      const existing = batch.players.get(key);
+      if (existing) return { id: existing, created: false };
+      batch.players.set(key, id);
+      batch.newPlayers.push([id, source, sourceUserId, displayName, uniqueId?.trim() || null, now, now]);
+      return { id, created: true };
+    }
+    const inserted = this.stmt.playerInsertIfAbsent.run(
+      id, source, sourceUserId, displayName, uniqueId?.trim() || null, now, now,
+    ).changes === 1;
+    if (inserted) return { id, created: true };
+    const existing = this.stmt.playerGet.get(source, sourceUserId) as { id: string } | undefined;
+    if (!existing) throw new Error(`Không thể tạo hoặc tìm người chơi ${source}:${sourceUserId}.`);
+    return { id: existing.id, created: false };
   }
 
   findPlayerId(source: string, sourceUserId: string): string | null {
@@ -576,6 +1186,11 @@ export class Store {
   }
 
   touchPlayer(id: string, displayName: string, now: number, uniqueId?: string | null) {
+    const batch = this.pendingCommentBatch;
+    if (batch) {
+      batch.touches.set(id, { displayName, now, uniqueId: uniqueId?.trim() || null });
+      return;
+    }
     this.stmt.playerTouch.run(displayName, now, uniqueId?.trim() || null, id);
   }
 
@@ -685,7 +1300,25 @@ export class Store {
     option: OptionId;
     receivedAtMs: number;
     sourceEventId: string | null;
-  }): { inserted: boolean; participantAdded: boolean } {
+  }, ensureRoundParticipant = true): { inserted: boolean; participantAdded: boolean } {
+    const batch = this.pendingCommentBatch;
+    if (batch?.roundId === a.roundId && batch.questionInstanceId === a.questionInstanceId) {
+      if (batch.answeredPlayerIds.has(a.playerId)) return { inserted: false, participantAdded: false };
+      batch.answeredPlayerIds.add(a.playerId);
+      batch.newAnswers.push([
+        a.questionInstanceId,
+        a.roundId,
+        a.playerId,
+        a.option,
+        Math.floor(a.receivedAtMs),
+        a.sourceEventId,
+      ]);
+      if (!ensureRoundParticipant || batch.roundPlayerIds.has(a.playerId))
+        return { inserted: true, participantAdded: false };
+      batch.roundPlayerIds.add(a.playerId);
+      batch.newRoundPlayers.push([a.roundId, a.playerId, Math.floor(a.receivedAtMs)]);
+      return { inserted: true, participantAdded: true };
+    }
     const res = this.stmt.answerInsert.run(
       a.questionInstanceId,
       a.roundId,
@@ -695,12 +1328,21 @@ export class Store {
       a.sourceEventId,
     );
     if (res.changes !== 1) return { inserted: false, participantAdded: false };
+    if (!ensureRoundParticipant) return { inserted: true, participantAdded: false };
     const joined = this.stmt.roundPlayerJoin.run(a.roundId, a.playerId, Math.floor(a.receivedAtMs));
     return { inserted: true, participantAdded: joined.changes === 1 };
   }
 
   /** Ghi nhận eventId của nguồn. @returns false nếu sự kiện này đã từng được xử lý (kể cả trước khi khởi động lại). */
   markEventProcessed(source: string, eventId: string, questionInstanceId: string, now: number): boolean {
+    const batch = this.pendingCommentBatch;
+    if (batch) {
+      const key = `${source}\u0000${eventId}`;
+      if (batch.events.has(key)) return false;
+      batch.events.add(key);
+      batch.newEvents.push([source, eventId, questionInstanceId, Math.floor(now)]);
+      return true;
+    }
     return this.stmt.eventMark.run(source, eventId, questionInstanceId, Math.floor(now)).changes === 1;
   }
 
@@ -720,11 +1362,21 @@ export class Store {
   }
 
   answersForRound(roundId: string): StoredAnswer[] {
-    return this.raw
+    const rows = this.raw
       .prepare(
-        'SELECT question_instance_id AS questionInstanceId, player_id AS playerId, option_id AS option, received_at_ms AS receivedAtMs FROM answers WHERE round_id = ? ORDER BY id',
+        'SELECT question_instance_id AS questionInstanceId, player_id AS playerId, option_id AS option, received_at_ms AS receivedAtMs FROM answers WHERE round_id = ? ORDER BY received_at_ms',
       )
       .all(roundId) as StoredAnswer[];
+    const keys = new Set(rows.map((row) => `${row.questionInstanceId}\u0000${row.playerId}`));
+    for (const payload of this.pendingAsyncCommentBatches.values())
+      for (const row of payload.answers ?? []) {
+        const key = `${row[0]}\u0000${row[2]}`;
+        if (row[1] === roundId && !keys.has(key)) {
+          keys.add(key);
+          rows.push({ questionInstanceId: String(row[0]), playerId: String(row[2]), option: String(row[3]) as OptionId, receivedAtMs: Number(row[4]) });
+        }
+      }
+    return rows.sort((a, b) => a.receivedAtMs - b.receivedAtMs);
   }
 
   /** Mẫu độ trễ theo câu, newest-first, một thời điểm trả lời đúng đầu tiên cho mỗi câu đã đóng. */
@@ -784,11 +1436,14 @@ export class Store {
   /** Người tham gia theo câu, phục vụ hạng chặng kể cả người chỉ nhận 0 điểm. */
   rankingAnswersForRound(roundId: string) {
     return this.raw.prepare(
-      `SELECT a.question_instance_id AS questionInstanceId, a.player_id AS playerId,
-              p.display_name AS displayName
+      `SELECT a.id AS answerId, a.question_instance_id AS questionInstanceId, a.player_id AS playerId,
+              a.option_id AS option, a.received_at_ms AS receivedAtMs, p.display_name AS displayName
        FROM answers a JOIN players p ON p.id = a.player_id
        WHERE a.round_id = ? ORDER BY a.id`,
-    ).all(roundId) as { questionInstanceId: string; playerId: string; displayName: string }[];
+    ).all(roundId) as {
+      answerId: number; questionInstanceId: string; playerId: string; option: OptionId;
+      receivedAtMs: number; displayName: string;
+    }[];
   }
 
   /** Dữ liệu hợp lệ đã nhận, kèm tên gốc nội bộ để runtime lọc trước khi snapshot/public. */
@@ -804,7 +1459,24 @@ export class Store {
   }
 
   scoringRowsForQuestion(roundId: string, questionInstanceId: string, correctOptionId: OptionId): QuestionScoringRow[] {
-    return this.stmt.questionScoringRows.all(roundId, questionInstanceId, correctOptionId) as QuestionScoringRow[];
+    const rows = this.stmt.questionScoringRows.all(roundId, questionInstanceId, correctOptionId) as QuestionScoringRow[];
+    const keys = new Set(rows.map((row) => row.playerId));
+    const asyncParticipants = new Map<string, { score: number; correctCount: number; streak: number }>();
+    for (const payload of this.pendingAsyncCommentBatches.values())
+      for (const row of payload.round_players ?? [])
+        if (row[0] === roundId)
+          asyncParticipants.set(String(row[1]), { score: 0, correctCount: 0, streak: 0 });
+    for (const payload of this.pendingAsyncCommentBatches.values())
+      for (const row of payload.answers ?? []) {
+        if (row[0] !== questionInstanceId || row[1] !== roundId || row[3] !== correctOptionId) continue;
+        const playerId = String(row[2]);
+        if (keys.has(playerId)) continue;
+        const totals = asyncParticipants.get(playerId);
+        if (!totals) continue;
+        keys.add(playerId);
+        rows.push({ questionInstanceId, playerId, option: correctOptionId, receivedAtMs: Number(row[4]), ...totals });
+      }
+    return rows.sort((a, b) => a.receivedAtMs - b.receivedAtMs);
   }
 
   /** Cập nhật điểm đúng theo lô và ngắt chuỗi của người sai/bỏ lỡ câu hỏi. */
@@ -814,8 +1486,14 @@ export class Store {
     correctOptionId: OptionId,
     totals: Iterable<PlayerTotals>,
   ) {
-    this.stmt.roundPlayerResetQuestionMisses.run(roundId, roundId, questionInstanceId, correctOptionId);
     const entries = [...totals];
+    if (this.usesCommentPersistenceWorker || this.stagedWorkerPayload) {
+      this.enqueueWorkerPayload({ round_player_scores: entries.map((total) => [
+        roundId, total.playerId, total.score, total.correctCount, total.streak,
+      ]) });
+      return;
+    }
+    this.stmt.roundPlayerResetQuestionMisses.run(roundId, roundId, questionInstanceId, correctOptionId);
     let i = 0;
     for (; i + SCORE_WRITE_BATCH_SIZE <= entries.length; i += SCORE_WRITE_BATCH_SIZE) {
       const values = entries.slice(i, i + SCORE_WRITE_BATCH_SIZE).flatMap((total) => [
@@ -835,17 +1513,38 @@ export class Store {
       .prepare('SELECT option_id AS o, COUNT(*) AS n FROM answers WHERE question_instance_id = ? GROUP BY option_id')
       .all(questionInstanceId) as { o: OptionId; n: number }[];
     for (const r of rows) out[r.o] = r.n;
+    const pending = [...this.pendingAsyncCommentBatches.values()];
+    if (!pending.length) return out;
+    const persistedPlayers = new Set((this.raw.prepare('SELECT player_id AS p FROM answers WHERE question_instance_id = ?').all(questionInstanceId) as { p: string }[]).map((row) => row.p));
+    for (const payload of pending)
+      for (const row of payload.answers ?? [])
+        if (row[0] === questionInstanceId && !persistedPlayers.has(String(row[2]))) {
+          persistedPlayers.add(String(row[2]));
+          out[String(row[3]) as OptionId] += 1;
+        }
     return out;
   }
 
   participantCount(roundId: string): number {
-    return (this.raw.prepare('SELECT COUNT(*) AS n FROM round_players WHERE round_id = ?').get(roundId) as { n: number }).n;
+    if (!this.pendingAsyncCommentBatches.size)
+      return (this.raw.prepare('SELECT COUNT(*) AS n FROM round_players WHERE round_id = ?').get(roundId) as { n: number }).n;
+    const ids = new Set((this.raw.prepare('SELECT player_id AS p FROM round_players WHERE round_id = ?').all(roundId) as { p: string }[]).map((row) => row.p));
+    for (const payload of this.pendingAsyncCommentBatches.values())
+      for (const row of payload.round_players ?? [])
+        if (row[0] === roundId) ids.add(String(row[1]));
+    return ids.size;
   }
 
   // --- Sổ cái điểm -----------------------------------------------------------
 
   /** Ghi các dòng sổ cái còn thiếu (idempotent nhờ UNIQUE). @returns số dòng mới. */
-  insertLedger(roundId: string, entries: LedgerEntry[], now: number): number {
+  insertLedger(roundId: string, entries: (Omit<LedgerEntry, 'reason'> & { reason: string })[], now: number): number {
+    if (this.usesCommentPersistenceWorker || this.stagedWorkerPayload) {
+      this.enqueueWorkerPayload({ score_events: entries.map((entry) => [
+        roundId, entry.questionInstanceId, entry.playerId, entry.reason, entry.points, now,
+      ]) });
+      return entries.length;
+    }
     let n = 0;
     let i = 0;
     for (; i + SCORE_WRITE_BATCH_SIZE <= entries.length; i += SCORE_WRITE_BATCH_SIZE) {
@@ -937,8 +1636,10 @@ export class Store {
    * Ghi bất biến theo revision. Gọi lại sau recovery với cùng metric/entries là no-op;
    * void/regrade chỉ tăng revision khi nội dung thực sự đổi.
    */
-  saveRankingSnapshot(input: Omit<RankingSnapshot, 'revision'>): RankingSnapshot {
-    const latest = this.latestRankingSnapshot(input.roundId, input.scope, input.scopeId, input.achievementId);
+  saveRankingSnapshot(input: Omit<RankingSnapshot, 'revision'>, cachedLatest?: RankingSnapshot | null): RankingSnapshot {
+    const latest = cachedLatest === undefined
+      ? this.latestRankingSnapshot(input.roundId, input.scope, input.scopeId, input.achievementId)
+      : cachedLatest;
     const payload: RankingSnapshotEntries = {
       metricKey: input.metricKey,
       entries: input.entries,
@@ -957,43 +1658,52 @@ export class Store {
     }) === JSON.stringify(payload)) return latest;
 
     const revision = (latest?.revision ?? 0) + 1;
-    this.raw.prepare(
+    this.writeOrQueue(
       `INSERT INTO ranking_snapshots
          (round_id, scope, scope_id, achievement_id, revision, entries_json, finalized_at_ms)
        VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (round_id, achievement_id, scope_id, revision) DO NOTHING`,
-    ).run(input.roundId, input.scope, input.scopeId, input.achievementId, revision, JSON.stringify(payload), input.finalizedAtMs);
-    const saved = this.latestRankingSnapshot(input.roundId, input.scope, input.scopeId, input.achievementId);
-    if (!saved) throw new Error('Không đọc lại được ranking snapshot vừa ghi.');
-    return saved;
+      [input.roundId, input.scope, input.scopeId, input.achievementId, revision, JSON.stringify(payload), input.finalizedAtMs],
+    );
+    return {
+      roundId: input.roundId,
+      scope: input.scope,
+      scopeId: input.scopeId,
+      achievementId: input.achievementId,
+      revision,
+      finalizedAtMs: input.finalizedAtMs,
+      ...payload,
+    };
   }
 
   /** Lưu danh hiệu cùng bảng idempotent theo round/achievement/scope/player trong một transaction. */
   saveAchievementSnapshot(
     input: Omit<RankingSnapshot, 'revision'>,
     awardEntries: readonly RankedEntry[] = input.entries,
+    cachedLatest?: RankingSnapshot | null,
   ): RankingSnapshot {
     return this.transaction(() => {
       const uniqueAwardEntries = [...new Map(awardEntries.map((entry) => [entry.playerId, entry])).values()];
       const playerIds = uniqueAwardEntries.map((entry) => entry.playerId).sort();
-      const saved = this.saveRankingSnapshot({ ...input, awardPlayerIds: playerIds });
-      const upsert = this.raw.prepare(
-        `INSERT INTO achievement_awards
-           (round_id, scope, scope_id, achievement_id, player_id, revision, metric_key, metric_value, rank, tied, updated_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (round_id, achievement_id, scope_id, player_id) DO UPDATE SET
-           scope = excluded.scope, revision = excluded.revision, metric_key = excluded.metric_key,
-           metric_value = excluded.metric_value, rank = excluded.rank, tied = excluded.tied,
-           updated_at_ms = excluded.updated_at_ms`,
-      );
+      const saved = this.saveRankingSnapshot({ ...input, awardPlayerIds: playerIds }, cachedLatest);
       for (const entry of uniqueAwardEntries) {
-        upsert.run(input.roundId, input.scope, input.scopeId, input.achievementId, entry.playerId,
-          saved.revision, input.metricKey, entry.metricValue, entry.rank, entry.tied ? 1 : 0, input.finalizedAtMs);
+        this.writeOrQueue(
+          `INSERT INTO achievement_awards
+             (round_id, scope, scope_id, achievement_id, player_id, revision, metric_key, metric_value, rank, tied, updated_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (round_id, achievement_id, scope_id, player_id) DO UPDATE SET
+             scope = excluded.scope, revision = excluded.revision, metric_key = excluded.metric_key,
+             metric_value = excluded.metric_value, rank = excluded.rank, tied = excluded.tied,
+             updated_at_ms = excluded.updated_at_ms`,
+          [input.roundId, input.scope, input.scopeId, input.achievementId, entry.playerId,
+            saved.revision, input.metricKey, entry.metricValue, entry.rank, entry.tied ? 1 : 0, input.finalizedAtMs],
+        );
       }
-      this.raw.prepare(
+      this.writeOrQueue(
         `DELETE FROM achievement_awards
          WHERE round_id = ? AND scope = ? AND scope_id = ? AND achievement_id = ? AND revision <> ?`,
-      ).run(input.roundId, input.scope, input.scopeId, input.achievementId, saved.revision);
+        [input.roundId, input.scope, input.scopeId, input.achievementId, saved.revision],
+      );
       return saved;
     });
   }
@@ -1014,6 +1724,12 @@ export class Store {
 
   saveRoundPlayers(roundId: string, totals: Iterable<PlayerTotals>, now: number) {
     const entries = [...totals];
+    if (this.usesCommentPersistenceWorker || this.stagedWorkerPayload) {
+      this.enqueueWorkerPayload({ round_player_scores: entries.map((total) => [
+        roundId, total.playerId, total.score, total.correctCount, total.streak,
+      ]) });
+      return;
+    }
     let i = 0;
     for (; i + SCORE_WRITE_BATCH_SIZE <= entries.length; i += SCORE_WRITE_BATCH_SIZE) {
       const values = entries.slice(i, i + SCORE_WRITE_BATCH_SIZE).flatMap((total) => [
@@ -1054,12 +1770,18 @@ export class Store {
     participantCount: number;
     now: number;
   }) {
-    this.raw
-      .prepare(
-        `INSERT INTO leaderboard_snapshots (round_id, question_instance_id, kind, entries_json, participant_count, created_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run(s.roundId, s.questionInstanceId, s.kind, JSON.stringify(s.entries), s.participantCount, s.now);
+    const entriesJson = JSON.stringify(s.entries);
+    this.writeOrQueue(
+      `INSERT INTO leaderboard_snapshots (round_id, question_instance_id, kind, entries_json, participant_count, created_at_ms)
+       SELECT ?, ?, ?, ?, ?, ?
+       WHERE NOT EXISTS (
+         SELECT 1 FROM leaderboard_snapshots
+         WHERE round_id = ? AND question_instance_id IS ? AND kind = ? AND entries_json = ?
+           AND participant_count = ? AND created_at_ms = ?
+       )`,
+      [s.roundId, s.questionInstanceId, s.kind, entriesJson, s.participantCount, s.now,
+        s.roundId, s.questionInstanceId, s.kind, entriesJson, s.participantCount, s.now],
+    );
   }
 
   /** Bảng xếp hạng sau từng câu (theo thứ tự ghi) — để tính chuỗi Top 1. */
@@ -1075,19 +1797,16 @@ export class Store {
   // --- Snapshot / kiểm toán / outbox ----------------------------------------
 
   saveGameSnapshot(engine: EngineState, scene: string, remainingMs: number | null, now: number) {
-    this.raw
-      .prepare(
-        `INSERT INTO game_snapshots (session_id, state_version, state, scene, remaining_ms, engine_json, created_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (session_id, state_version) DO UPDATE SET engine_json = excluded.engine_json,
-           state = excluded.state, scene = excluded.scene, remaining_ms = excluded.remaining_ms`,
-      )
-      .run(engine.sessionId, engine.stateVersion, engine.state, scene, remainingMs, JSON.stringify(engine), now);
-    this.raw
-      .prepare('UPDATE live_sessions SET state_version = ?, last_heartbeat_ms = ? WHERE id = ?')
-      .run(engine.stateVersion, now, engine.sessionId);
+    this.writeOrQueue(
+      `INSERT INTO game_snapshots (session_id, state_version, state, scene, remaining_ms, engine_json, created_at_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (session_id, state_version) DO UPDATE SET engine_json = excluded.engine_json,
+         state = excluded.state, remaining_ms = excluded.remaining_ms`,
+      [engine.sessionId, engine.stateVersion, engine.state, scene, remainingMs, JSON.stringify(engine), now],
+    );
+    this.writeOrQueue('UPDATE live_sessions SET state_version = ?, last_heartbeat_ms = ? WHERE id = ?',
+      [engine.stateVersion, now, engine.sessionId]);
   }
-
   latestGameSnapshot(sessionId: string): EngineState | null {
     const r = this.raw
       .prepare('SELECT engine_json FROM game_snapshots WHERE session_id = ? ORDER BY state_version DESC LIMIT 1')
@@ -1096,6 +1815,8 @@ export class Store {
   }
 
   findAction(commandId: string): { resultJson: string } | null {
+    const pendingResult = this.pendingActionResults.get(commandId);
+    if (pendingResult !== undefined) return { resultJson: pendingResult };
     const r = this.raw.prepare('SELECT result_json AS resultJson FROM operator_actions WHERE id = ?').get(commandId);
     return (r as { resultJson: string } | undefined) ?? null;
   }
@@ -1113,6 +1834,27 @@ export class Store {
     requestedAtMs: number;
     now: number;
   }) {
+    if (this.usesCommentPersistenceWorker || this.stagedWorkerPayload) {
+      const previous = this.pendingActionResults.get(a.commandId);
+      this.pendingActionResults.set(a.commandId, a.resultJson);
+      const rollback = () => {
+        if (previous === undefined) this.pendingActionResults.delete(a.commandId);
+        else this.pendingActionResults.set(a.commandId, previous);
+      };
+      if (this.stagedWorkerPayload) this.stagedWorkerRollbackCallbacks.push(rollback);
+      this.writeOrQueue(
+        `INSERT INTO operator_actions (id, session_id, operator_id, command_type, reason, expected_state_version,
+           result_state_version, accepted, result_json, requested_at_ms, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO NOTHING`,
+        [a.commandId, a.sessionId, a.operatorId, a.commandType, a.reason, a.expectedStateVersion,
+          a.resultStateVersion, a.accepted ? 1 : 0, a.resultJson, Math.floor(a.requestedAtMs), a.now],
+        () => {
+          if (this.pendingActionResults.get(a.commandId) === a.resultJson) this.pendingActionResults.delete(a.commandId);
+        },
+      );
+      return;
+    }
     this.raw
       .prepare(
         `INSERT INTO operator_actions (id, session_id, operator_id, command_type, reason, expected_state_version,
@@ -1135,6 +1877,28 @@ export class Store {
   }
 
   addOutbox(sessionId: string, stateVersion: number, type: string, payload: unknown, now: number) {
+    if (this.usesCommentPersistenceWorker || this.stagedWorkerPayload) {
+      const payloadJson = JSON.stringify(payload);
+      const key = JSON.stringify([sessionId, stateVersion, type, payloadJson, now]);
+      if (this.pendingOutboxKeys.has(key)) return;
+      const id = this.nextPendingOutboxId--;
+      this.pendingOutbox.set(id, { sessionId, stateVersion, type, payload, payloadJson, createdAtMs: now, publishedAtMs: null });
+      this.pendingOutboxKeys.set(key, id);
+      if (this.stagedWorkerPayload) this.stagedWorkerRollbackCallbacks.push(() => {
+        this.pendingOutbox.delete(id);
+        this.pendingOutboxKeys.delete(key);
+      });
+      this.writeOrQueue(
+        `INSERT INTO outbox_events (session_id, state_version, type, payload_json, created_at_ms)
+         SELECT ?, ?, ?, ?, ?
+         WHERE NOT EXISTS (
+           SELECT 1 FROM outbox_events
+           WHERE session_id = ? AND state_version = ? AND type = ? AND payload_json = ? AND created_at_ms = ?
+         )`,
+        [sessionId, stateVersion, type, payloadJson, now, sessionId, stateVersion, type, payloadJson, now],
+      );
+      return;
+    }
     this.raw
       .prepare('INSERT INTO outbox_events (session_id, state_version, type, payload_json, created_at_ms) VALUES (?, ?, ?, ?, ?)')
       .run(sessionId, stateVersion, type, JSON.stringify(payload), now);
@@ -1143,13 +1907,44 @@ export class Store {
   takeUnpublished(sessionId: string): { id: number; stateVersion: number; type: string; payload: unknown }[] {
     const rows = this.raw
       .prepare(
-        'SELECT id, state_version AS stateVersion, type, payload_json AS p FROM outbox_events WHERE session_id = ? AND published_at_ms IS NULL ORDER BY id',
+        'SELECT id, state_version AS stateVersion, type, payload_json AS p, created_at_ms AS createdAtMs FROM outbox_events WHERE session_id = ? AND published_at_ms IS NULL ORDER BY id',
       )
       .all(sessionId) as any[];
-    return rows.map((r) => ({ id: r.id, stateVersion: r.stateVersion, type: r.type, payload: JSON.parse(r.p) }));
+    const pendingKeys = new Set([...this.pendingOutboxKeys.keys()]);
+    const persisted = rows
+      .filter((row) => !pendingKeys.has(JSON.stringify([sessionId, row.stateVersion, row.type, row.p, row.createdAtMs])))
+      .map((r) => ({ id: r.id, stateVersion: r.stateVersion, type: r.type, payload: JSON.parse(r.p) }));
+    if (this.commentPersistenceMode !== 'worker') return persisted;
+    const pending = [...this.pendingOutbox.entries()]
+      .filter(([, row]) => row.sessionId === sessionId && row.publishedAtMs === null)
+      .map(([id, row]) => ({ id, stateVersion: row.stateVersion, type: row.type, payload: row.payload }));
+    const all = [...persisted, ...pending];
+    all.sort((a, b) => a.stateVersion - b.stateVersion || (a.id < 0 && b.id < 0 ? b.id - a.id : a.id - b.id));
+    return all;
   }
 
   markPublished(ids: number[], now: number) {
+    if (this.usesCommentPersistenceWorker || this.stagedWorkerPayload || ids.some((id) => id < 0 && this.pendingOutbox.has(id))) {
+      for (const id of ids) {
+        if (id < 0) {
+          const pending = this.pendingOutbox.get(id);
+          if (!pending) continue;
+          pending.publishedAtMs = now;
+          const key = JSON.stringify([pending.sessionId, pending.stateVersion, pending.type, pending.payloadJson, pending.createdAtMs]);
+          this.writeOrQueue(
+            `UPDATE outbox_events SET published_at_ms = ?
+             WHERE session_id = ? AND state_version = ? AND type = ? AND payload_json = ? AND created_at_ms = ?
+               AND published_at_ms IS NULL`,
+            [now, pending.sessionId, pending.stateVersion, pending.type, pending.payloadJson, pending.createdAtMs],
+            () => {
+              this.pendingOutbox.delete(id);
+              this.pendingOutboxKeys.delete(key);
+            },
+          );
+        } else this.writeOrQueue('UPDATE outbox_events SET published_at_ms = ? WHERE id = ?', [now, id]);
+      }
+      return;
+    }
     const st = this.raw.prepare('UPDATE outbox_events SET published_at_ms = ? WHERE id = ?');
     for (const id of ids) st.run(now, id);
   }

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { ManualScheduler } from '@quiz/live-adapters';
 import type { SessionConfig } from '@quiz/contracts';
-import { boot, command, createSession, rt, runUntil, tempDbPath, type Harness } from './helpers';
+import { AUTH, boot, command, createSession, rt, runUntil, tempDbPath, type Harness } from './helpers';
 
 const open: Harness[] = [];
 afterEach(async () => {
@@ -40,6 +40,63 @@ describe('V3 §6 — 30 ghế khán giả', () => {
       r.ingest({ source: 'MOCK', userId: `lobby-${index}`, displayName: `Lobby ${index}`, text: correct, eventId: `answer-${index}` });
     }
     expect(r.publicSnapshot()).toMatchObject({ playingCount: 3 });
+  });
+
+  it('cập nhật playingCount theo đáp án mới và trượt đúng cửa sổ ba câu', async () => {
+    const h = await session();
+    await command(h, { type: 'OPEN_LOBBY' });
+    await command(h, { type: 'START_ROUND' });
+    const r = rt(h);
+    const answer = (userId: string, eventId: string) => {
+      const correct = r.adminSnapshot().current!.correctOptionId;
+      expect(r.ingest({ source: 'MOCK', userId, displayName: `Player ${userId}`, text: correct, eventId })).toEqual({ accepted: true });
+    };
+    const question = (index: number) => runUntil(h, () => r.engine.state === 'ACCEPTING' && r.engine.round?.questionIndex === index);
+
+    question(0);
+    answer('p1', 'p1-q1');
+    answer('p2', 'p2-q1');
+    expect(r.publicSnapshot().playingCount).toBe(2);
+
+    question(1);
+    answer('p2', 'p2-q2');
+    answer('p3', 'p3-q2');
+    expect(r.publicSnapshot().playingCount).toBe(3);
+
+    question(2);
+    answer('p3', 'p3-q3');
+    answer('p4', 'p4-q3');
+    expect(r.publicSnapshot().playingCount).toBe(4);
+
+    question(3);
+    answer('p5', 'p5-q4');
+    expect(r.publicSnapshot().playingCount).toBe(4); // p1 rời cửa sổ; p2, p3, p4 và p5 còn lại.
+
+    question(4);
+    answer('p6', 'p6-q5');
+    expect(r.publicSnapshot().playingCount).toBe(4); // p2 cũng rời cửa sổ.
+  });
+
+  it('refresh tên trong cache RAM sau khi admin cập nhật luật lọc', async () => {
+    const h = await session();
+    await command(h, { type: 'OPEN_LOBBY' });
+    await command(h, { type: 'START_ROUND' });
+    const r = rt(h);
+    runUntil(h, () => r.engine.state === 'ACCEPTING');
+    const correct = r.adminSnapshot().current!.correctOptionId;
+    r.ingest({ source: 'MOCK', userId: 'policy-cache-player', displayName: 'UnsafeName', text: correct, eventId: 'policy-cache-answer' });
+
+    const rule = await h.quiz.app.inject({
+      method: 'POST',
+      url: '/api/admin/name-filter/rules',
+      headers: AUTH,
+      payload: { term: 'UnsafeName', aliases: [], match: 'word', group: 'PROFANITY', severity: 'HIGH' },
+    });
+
+    expect(rule.statusCode).toBe(200);
+    const snapshot = r.publicSnapshot();
+    expect(JSON.stringify(snapshot)).not.toContain('UnsafeName');
+    expect(snapshot.audience?.seats.some((seat) => seat.occupant?.safeDisplayName.startsWith('Người chơi '))).toBe(true);
   });
 
   it('500 người tham gia: đủ 500 trong bảng điểm, đúng 30 ghế, 470 hàng chờ; overlay không lộ ID; đúng/sai sau công bố', async () => {
