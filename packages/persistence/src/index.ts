@@ -362,7 +362,7 @@ export class Store {
     return this.commentBatchWriter?.slowPendingRows ?? 0;
   }
 
-  transaction<T>(fn: () => T): T {
+  transaction<T>(fn: () => T, options: { atomicWorkerPayload?: boolean } = {}): T {
     if (this.stagedWorkerPayload) return fn();
     if (this.usesCommentPersistenceWorker) {
       const payload: CommentWritePayload = {};
@@ -376,7 +376,11 @@ export class Store {
         this.stagedWorkerPayload = null;
         this.stagedWorkerAckCallbacks = [];
         this.stagedWorkerRollbackCallbacks = [];
-        this.enqueueWorkerPayload(payload, () => ackCallbacks.forEach((callback) => callback()));
+        this.enqueueWorkerPayload(
+          payload,
+          () => ackCallbacks.forEach((callback) => callback()),
+          options.atomicWorkerPayload ? { atomic: true } : undefined,
+        );
         return result;
       } catch (error) {
         this.stagedWorkerPayload = null;
@@ -403,9 +407,10 @@ export class Store {
       }
     };
     try {
-      if (this.commentPersistenceMode !== 'worker' || this.usesCommentPersistenceWorker) {
-        if ((this.commentPersistenceMode === 'worker' && this.usesCommentPersistenceWorker) || !profilePhase)
-          return this.transaction(run);
+      if (this.commentPersistenceMode === 'worker' && this.usesCommentPersistenceWorker)
+        return this.transaction(run, { atomicWorkerPayload: true });
+      if (this.commentPersistenceMode !== 'worker') {
+        if (!profilePhase) return this.transaction(run);
         let callbackStartedAt = 0;
         let callbackEndedAt = 0;
         const sqliteStartedAt = performance.now();
@@ -671,7 +676,11 @@ export class Store {
     return this.enqueueWorkerPayload(payload);
   }
 
-  private enqueueWorkerPayload(payload: CommentWritePayload, onAck?: () => void): number | null {
+  private enqueueWorkerPayload(
+    payload: CommentWritePayload,
+    onAck?: () => void,
+    options?: { atomic?: boolean },
+  ): number | null {
     if (this.stagedWorkerPayload) {
       for (const [table, rows] of Object.entries(payload) as [keyof CommentWritePayload, (string | number | null)[][]][]) {
         if (!rows?.length) continue;
@@ -693,7 +702,7 @@ export class Store {
       }
       for (const row of payload.processed_events ?? []) this.pendingAsyncEventIds.delete(`${row[0]}\u0000${row[1]}`);
       onAck?.();
-    });
+    }, options);
     if (seq > 0) {
       this.pendingAsyncCommentBatches.set(seq, payload);
       for (const row of payload.players ?? []) {
