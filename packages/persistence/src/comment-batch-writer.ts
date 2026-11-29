@@ -7,7 +7,7 @@ const WORKER_RETRY_MS = 100;
 export type CommentWriteTable = 'players' | 'processed_events' | 'answers' | 'round_players' | 'character_assignments' | 'score_events' | 'round_player_streak_resets' | 'round_player_scores' | 'touches' | 'heartbeats' | 'audience_states' | 'database_ops';
 export type CommentWritePayload = Partial<Record<CommentWriteTable, (string | number | null)[][]>>;
 
-type WorkItem = { seq: number; table: CommentWriteTable; rows: (string | number | null)[][] };
+type WorkItem = { seq: number; table: CommentWriteTable; rows: (string | number | null)[][]; atomic?: boolean };
 type WorkerItem = { table: CommentWriteTable; rows: (string | number | null)[][] };
 export type CommentCheckpointResult = { durationMs: number; result: unknown };
 
@@ -84,8 +84,30 @@ export class CommentBatchWriter {
   }
 
   /** Returns the last write sequence in this logical comment batch. */
-  enqueue(payload: CommentWritePayload, onAck?: () => void): number {
+  enqueue(payload: CommentWritePayload, onAck?: () => void, options: { atomic?: boolean } = {}): number {
     if (this.closing) throw new Error('SQLite comment writer is closing.');
+    if (options.atomic) {
+      const tables = WRITE_ORDER.filter((table) => payload[table]?.length);
+      if (!tables.length) {
+        onAck?.();
+        return this.acknowledgedSeq;
+      }
+      if (this.queue.length === 0) this.pendingSinceMs = Date.now();
+      const seq = ++this.nextSeq;
+      for (const table of tables) {
+        const rows = payload[table]!;
+        this.queue.push({ seq, table, rows, atomic: true });
+        this.queuedRows += rows.length;
+      }
+      if (onAck) {
+        const callbacks = this.ackCallbacks.get(seq) ?? [];
+        callbacks.push(onAck);
+        this.ackCallbacks.set(seq, callbacks);
+      }
+      this.scheduleDispatch(this.pendingRows >= WRITE_BATCH_ROWS);
+      return seq;
+    }
+
     let logicalBatchLastSeq = this.acknowledgedSeq;
     for (const table of WRITE_ORDER) {
       const rows = payload[table] ?? [];
@@ -350,11 +372,18 @@ export class CommentBatchWriter {
     if (!this.timerElapsed && this.pendingRows < WRITE_BATCH_ROWS && !this.stopping) return;
     const items: WorkItem[] = [];
     let rows = 0;
-    for (const item of this.queue) {
-      if (items.length && rows + item.rows.length > WRITE_BATCH_ROWS) break;
-      items.push(item);
-      rows += item.rows.length;
-      if (rows >= WRITE_BATCH_ROWS) break;
+    if (head.atomic) {
+      for (const item of this.queue) {
+        if (!item.atomic || item.seq !== head.seq) break;
+        items.push(item);
+      }
+    } else {
+      for (const item of this.queue) {
+        if (item.atomic || (items.length && rows + item.rows.length > WRITE_BATCH_ROWS)) break;
+        items.push(item);
+        rows += item.rows.length;
+        if (rows >= WRITE_BATCH_ROWS) break;
+      }
     }
     if (!items.length) return;
     this.inFlight = true;
