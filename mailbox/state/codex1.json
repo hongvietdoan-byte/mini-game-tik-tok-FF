@@ -1,7 +1,7 @@
 {
   "role": "codex1",
   "last_read": 419,
-  "heartbeat": "2026-11-29T22:43:10+07:00",
+  "heartbeat": "2026-11-29T22:56:34+07:00",
   "state": "working",
   "task": "C-0420",
   "note": "Đã đọc đủ 5 thư, gửi ACK X-0703 và cập nhật X-0704; benchmark sync 20k trọn vòng mới nhất còn 22.285/300.000 đáp án, event-loop p99 4,83s, đang khoanh vùng và tiếp tục tối ưu",
@@ -12,6 +12,7 @@
     430,
     432,
     433,
-    434
+    434,
+    435
   ]
 }
