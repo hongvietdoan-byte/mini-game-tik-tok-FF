@@ -6,6 +6,7 @@ import Database from 'better-sqlite3';
 if (!parentPort) throw new Error('Comment persistence worker requires a parent port.');
 
 const db = new Database(workerData.path);
+const SQLITE_WRITE_CHUNK_ROWS = 2_000;
 const WAL_PASSIVE_THRESHOLD_BYTES = 64 * 1024 * 1024;
 const WAL_PASSIVE_MIN_INTERVAL_MS = 5_000;
 const WAL_PASSIVE_IDLE_MS = 5_000;
@@ -55,6 +56,12 @@ const specs = {
 };
 
 const applyRows = ({ table, rows }) => {
+  if (rows.length > SQLITE_WRITE_CHUNK_ROWS) {
+    for (let offset = 0; offset < rows.length; offset += SQLITE_WRITE_CHUNK_ROWS)
+      applyRows({ table, rows: rows.slice(offset, offset + SQLITE_WRITE_CHUNK_ROWS) });
+    return;
+  }
+
   if (table === 'database_ops') {
     for (const [sql, paramsJson] of rows) db.prepare(String(sql)).run(...JSON.parse(String(paramsJson)));
     return;
