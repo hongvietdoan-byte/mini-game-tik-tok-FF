@@ -1,27 +1,35 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { GameStateSchema, type AdminSnapshot, type CommandBody, type GameState } from '@quiz/contracts';
 import WebSocket from 'ws';
 import { analyzeMockRound, type MockRoundSample } from './mock_round_check_analysis';
 
 type CheckRow = { id: string; status: string; reason: string };
 type SessionCreated = { sessionId: string; snapshot: AdminSnapshot };
-type Options = { base: string; dataDir: string; questions: number; players: number; timeoutMs: number };
+type Options = { base: string; dataDir: string; questions: 10 | 15 | 20; players: number; timeoutMs: number; externalLoad: boolean };
 type SnapshotEnvelope = { type?: string; payload?: unknown; serverTimeMs?: number };
 type EventLoopDelayStats = { resolutionMs: number; samples: number; p50Ms: number; p95Ms: number; p99Ms: number; maxMs: number; meanMs: number };
 type SimulatorStopMetrics = { ok: boolean; running: boolean; eventLoopDelay?: EventLoopDelayStats; eventLoopDelayByPhase?: Record<string, EventLoopDelayStats> };
+type LoadProducerMessage =
+  | { type: 'stop' }
+  | { type: 'configure'; base: string; token: string; sessionId: string; players: number }
+  | { type: 'lobby_complete'; sent: number; received: number; joined: number; occupied: number; queued: number; total: number; durationMs: number }
+  | { type: 'error'; error: string };
+type LoadProducerLobbyMessage = Extract<LoadProducerMessage, { type: 'lobby_complete' }>;
 
 const DEFAULT_BASE = 'http://127.0.0.1:8787';
 const DEFAULT_QUESTIONS = 10;
 const DEFAULT_TIMEOUT_MS = 600_000;
+const DEFAULT_API_TIMEOUT_MS = 60_000;
 const ADMIN_SNAPSHOT_TIMEOUT_MS = 10_000;
 
 function usage() {
   return [
     'Chạy một vòng MOCK trên server đang chạy:',
-    '  corepack pnpm exec tsx tools/mock_round_check.ts [--base http://127.0.0.1:8787] [--data-dir data] [--questions 10] [--players 5000]',
+    '  corepack pnpm exec tsx tools/mock_round_check.ts [--base http://127.0.0.1:8787] [--data-dir data] [--questions 10] [--players 5000] [--external-load]',
     'Server phải dùng cùng QUIZ_DATA_DIR với --data-dir; token chỉ được gửi trong header Authorization.',
   ].join('\n');
 }
@@ -33,15 +41,20 @@ export function parseMockRoundArgs(args: readonly string[], cwd = process.cwd())
     questions: DEFAULT_QUESTIONS,
     players: 30,
     timeoutMs: DEFAULT_TIMEOUT_MS,
+    externalLoad: false,
   };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!;
     if (arg === '--help' || arg === '-h') return { help: true };
+    if (arg === '--external-load') {
+      options.externalLoad = true;
+      continue;
+    }
     const value = args[index + 1];
     if (!value || value.startsWith('--')) throw new Error(`Thiếu giá trị cho ${arg}.`);
     if (arg === '--base') options.base = value;
     else if (arg === '--data-dir') options.dataDir = resolve(cwd, value);
-    else if (arg === '--questions') options.questions = Number(value);
+    else if (arg === '--questions') options.questions = Number(value) as Options['questions'];
     else if (arg === '--players') options.players = Number(value);
     else if (arg === '--timeout-ms') options.timeoutMs = Number(value);
     else throw new Error(`Tham số không được hỗ trợ: ${arg}.`);
@@ -88,12 +101,12 @@ class AdminSnapshotMonitor {
   readonly samples: MockRoundSample[] = [];
   latest: AdminSnapshot | null = null;
   private readonly socket: WebSocket;
-  private readonly onStateChange?: (state: GameState) => void;
+  private readonly onStateChange?: (snapshot: AdminSnapshot) => void;
   private priorState: GameState | null = null;
   private closedError: Error | null = null;
   private waiters = new Set<() => void>();
 
-  private constructor(socket: WebSocket, onStateChange?: (state: GameState) => void) {
+  private constructor(socket: WebSocket, onStateChange?: (snapshot: AdminSnapshot) => void) {
     this.socket = socket;
     this.onStateChange = onStateChange;
     socket.on('message', (data) => this.onMessage(data));
@@ -107,7 +120,7 @@ class AdminSnapshotMonitor {
     });
   }
 
-  static async connect(base: string, token: string, onStateChange?: (state: GameState) => void) {
+  static async connect(base: string, token: string, onStateChange?: (snapshot: AdminSnapshot) => void) {
     const url = new URL('/ws', base);
     url.protocol = 'ws:';
     const socket = new WebSocket(url, { handshakeTimeout: ADMIN_SNAPSHOT_TIMEOUT_MS });
@@ -138,7 +151,7 @@ class AdminSnapshotMonitor {
     if (envelope.type !== 'ADMIN_SNAPSHOT' || !isAdminSnapshot(envelope.payload)) return;
     const snapshot = envelope.payload;
     const state = snapshot.public.state;
-    if (state !== this.priorState) this.onStateChange?.(state);
+    if (state !== this.priorState) this.onStateChange?.(snapshot);
     this.priorState = state;
     this.latest = snapshot;
     this.samples.push(sampleFromSnapshot(snapshot, typeof envelope.serverTimeMs === 'number' ? envelope.serverTimeMs : Date.now()));
@@ -224,7 +237,7 @@ async function apiRequest<T>(base: string, token: string, path: string, init: Re
       ...(init.body ? { 'content-type': 'application/json' } : {}),
       ...init.headers,
     },
-    signal: init.signal ?? AbortSignal.timeout(15_000),
+    signal: init.signal ?? AbortSignal.timeout(DEFAULT_API_TIMEOUT_MS),
   });
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -243,11 +256,50 @@ function formatDuration(durationMs: number) {
   return `${(durationMs / 1_000).toFixed(2)}s`;
 }
 
-export async function runMockRoundCheck(args: readonly string[] = process.argv.slice(2)) {
+function waitForExit(child: ChildProcess, timeoutMs: number) {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+  return new Promise<boolean>((resolveExit) => {
+    const finish = (exited: boolean) => {
+      clearTimeout(timer);
+      child.off('exit', onExit);
+      resolveExit(exited);
+    };
+    const onExit = () => finish(true);
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    child.once('exit', onExit);
+  });
+}
+
+function waitForProducerMessage(child: ChildProcess, timeoutMs: number) {
+  return new Promise<LoadProducerLobbyMessage>((resolveMessage, rejectMessage) => {
+    const finish = (error: Error | null, message?: LoadProducerLobbyMessage) => {
+      clearTimeout(timer);
+      child.off('message', onMessage);
+      child.off('exit', onExit);
+      if (error) rejectMessage(error);
+      else resolveMessage(message!);
+    };
+    const onMessage = (message: LoadProducerMessage) => {
+      if (message?.type === 'error') finish(new Error(message.error));
+      else if (message?.type === 'lobby_complete') finish(null, message);
+    };
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) =>
+      finish(new Error(`Tiến trình phát tải dừng trước lobby_complete (exit=${code ?? '—'}, signal=${signal ?? '—'}).`));
+    const timer = setTimeout(() => finish(new Error('Hết giờ chờ tiến trình phát tải gửi lobby_complete.')), timeoutMs);
+    if (child.exitCode !== null || child.signalCode !== null) {
+      finish(new Error('Tiến trình phát tải đã dừng trước thông điệp lobby_complete.'));
+      return;
+    }
+    child.on('message', onMessage);
+    child.once('exit', onExit);
+  });
+}
+
+export async function runMockRoundCheck(args: readonly string[] = process.argv.slice(2)): Promise<string | null> {
   const options = parseMockRoundArgs(args);
   if ('help' in options) {
     console.log(usage());
-    return;
+    return null;
   }
 
   const tokenPath = join(options.dataDir, 'admin-token.txt');
@@ -257,6 +309,8 @@ export async function runMockRoundCheck(args: readonly string[] = process.argv.s
   let monitor: AdminSnapshotMonitor | null = null;
   let sessionId: string | null = null;
   let simulatorStarted = false;
+  let loadProducer: ChildProcess | null = null;
+  let loadProducerLobby: Promise<LoadProducerLobbyMessage> | null = null;
   let roundComplete = false;
   let cleanupError: string | null = null;
   const request = <T>(path: string, init?: RequestInit) => apiRequest<T>(options.base, token, path, init);
@@ -296,7 +350,8 @@ export async function runMockRoundCheck(args: readonly string[] = process.argv.s
           timings: {
             lobbyMs: 0,
             prepareMs: 500,
-            answerMs: 3_000,
+            // speedMultiplier=2 gives the 20k burst a full two-second answer window.
+            answerMs: 4_000,
             revealMs: 500,
             leaderboardMs: 500,
             bigLeaderboardMs: 500,
@@ -310,7 +365,10 @@ export async function runMockRoundCheck(args: readonly string[] = process.argv.s
     sessionId = created.sessionId;
     console.log(`Phiên MOCK: ${sessionId} · ${options.questions} câu`);
 
-    monitor = await AdminSnapshotMonitor.connect(options.base, token, (state) => console.log(`  Pha: ${state}`));
+    monitor = await AdminSnapshotMonitor.connect(options.base, token, (snapshot) => {
+      const state = snapshot.public.state;
+      console.log(`  Pha: ${state}`);
+    });
     await monitor.waitForSnapshot((snapshot) => snapshot.public.sessionId === sessionId, ADMIN_SNAPSHOT_TIMEOUT_MS);
 
     const simulator = await request<{ ok: boolean; running: boolean; players: number }>(
@@ -319,11 +377,13 @@ export async function runMockRoundCheck(args: readonly string[] = process.argv.s
         method: 'POST',
         body: JSON.stringify({
           action: 'START',
-          players: options.players,
+          players: options.externalLoad ? 1 : options.players,
           accuracy: 0.72,
-          participation: 0.9,
+          participation: options.externalLoad ? 0 : 1,
           spamRate: 0,
-          noiseRate: 0.02,
+          noiseRate: 0,
+          lateRate: 0,
+          answerBurstWindowMs: 2_000,
           seed: 20261112,
         }),
       },
@@ -331,14 +391,46 @@ export async function runMockRoundCheck(args: readonly string[] = process.argv.s
     if (!simulator.ok || !simulator.running) throw new Error('Server không khởi động được MOCK simulator.');
     simulatorStarted = true;
 
+    if (options.externalLoad) {
+      const producerPath = join(dirname(fileURLToPath(import.meta.url)), 'mock_round_load_producer.mjs');
+      const producer = spawn(process.execPath, [producerPath], {
+        cwd: dirname(fileURLToPath(import.meta.url)),
+        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+        windowsHide: true,
+      });
+      loadProducer = producer;
+      const relayProducerOutput = (chunk: Buffer) => process.stdout.write(`[load producer] ${chunk.toString('utf8')}`);
+      producer.stdout?.on('data', relayProducerOutput);
+      producer.stderr?.on('data', relayProducerOutput);
+      producer.once('error', (error) => { cleanupError ??= `Không khởi động được tiến trình phát tải: ${error.message}`; });
+      loadProducerLobby = waitForProducerMessage(producer, options.timeoutMs);
+      producer.send({ type: 'configure', base: options.base, token, sessionId, players: options.players });
+    }
+
     await command({ type: 'OPEN_LOBBY' });
     await monitor.waitForState('LOBBY', 5_000);
+    if (loadProducerLobby) {
+      const lobby = await loadProducerLobby;
+      if (lobby.sent !== options.players || lobby.received !== options.players || lobby.joined !== options.players
+        || lobby.occupied !== Math.min(30, options.players) || lobby.queued !== Math.max(0, options.players - 30)
+        || lobby.total !== options.players)
+        throw new Error(`Số người ở sảnh sai: ${JSON.stringify(lobby)}.`);
+    }
     await command({ type: 'START_ROUND', questionCount: options.questions });
     await monitor.waitForState('VICTORY', options.timeoutMs);
+    if (loadProducer) {
+      const completedProducer = loadProducer;
+      if (!await waitForExit(completedProducer, 10_000))
+        throw new Error('Tiến trình phát tải không dừng sau khi server vào VICTORY.');
+      if (completedProducer.exitCode !== 0)
+        throw new Error(`Tiến trình phát tải thoát với mã ${completedProducer.exitCode}.`);
+      loadProducer = null;
+    }
 
     const endedAtMs = Date.now();
     const analysis = analyzeMockRound(monitor.samples, options.questions, endedAtMs);
-    console.log(`\nSố đáp án nhận: ${analysis.acceptedAnswers}`);
+    console.log(`\nServer nhận và chấp nhận: ${analysis.acceptedAnswers} đáp án (đếm từ AdminSnapshot phía server).`);
+    const expectedAnswers = options.players * options.questions;
     console.log('Thời gian từng pha:');
     for (const visit of analysis.phaseVisits) console.log(`  ${visit.state.padEnd(12)} ${formatDuration(visit.durationMs)}`);
     console.log('Top 3 cuối:');
@@ -350,11 +442,22 @@ export async function runMockRoundCheck(args: readonly string[] = process.argv.s
       ...(!analysis.phaseOrderValid ? ['thứ tự pha không hợp lệ'] : []),
       ...(analysis.questionCount !== options.questions ? [`server chạy ${analysis.questionCount ?? 'không rõ'} câu thay vì ${options.questions}`] : []),
       ...(analysis.top3.length === 0 ? ['không có Top 3 cuối'] : []),
+      ...(analysis.acceptedAnswers !== expectedAnswers
+        ? [`nhận ${analysis.acceptedAnswers}/${expectedAnswers} đáp án trong hạn`] : []),
     ];
-    if (!analysis.complete) throw new Error(failures.join('; ') || 'kết quả vòng chưa hoàn tất');
+    if (!analysis.complete || failures.length > 0)
+      throw new Error(failures.join('; ') || 'kết quả vòng chưa hoàn tất');
     roundComplete = true;
   } finally {
     if (sessionId) {
+      if (loadProducer && loadProducer.exitCode === null && loadProducer.signalCode === null) {
+        try {
+          loadProducer.send({ type: 'stop' } satisfies LoadProducerMessage);
+          if (!await waitForExit(loadProducer, 3_000)) loadProducer.kill('SIGTERM');
+        } catch {
+          loadProducer.kill('SIGTERM');
+        }
+      }
       if (simulatorStarted) {
         try {
           const stopped = await request<SimulatorStopMetrics>(`/api/sessions/${encodeURIComponent(sessionId)}/simulator`, {
@@ -363,12 +466,12 @@ export async function runMockRoundCheck(args: readonly string[] = process.argv.s
           });
           if (stopped.eventLoopDelay) {
             const stats = stopped.eventLoopDelay;
-            console.log(`Event-loop delay (resolution ${stats.resolutionMs} ms, ${stats.samples} samples): ` +
+            console.log(`Event-loop delay trong tiến trình server (resolution ${stats.resolutionMs} ms, ${stats.samples} samples): ` +
               `p50=${stats.p50Ms} ms · p95=${stats.p95Ms} ms · p99=${stats.p99Ms} ms · max=${stats.maxMs} ms · mean=${stats.meanMs} ms`);
           }
           for (const [phase, stats] of Object.entries(stopped.eventLoopDelayByPhase ?? {})) {
             const label = phase === 'ACCEPTING' ? 'ANSWER' : phase;
-            console.log(`Event-loop phase ${label} (20 ms timer-lateness samples, ${stats.samples}): ` +
+            console.log(`Event-loop server phase ${label} (20 ms timer-lateness samples, ${stats.samples}): ` +
               `p50=${stats.p50Ms} ms · p95=${stats.p95Ms} ms · p99=${stats.p99Ms} ms · max=${stats.maxMs} ms · mean=${stats.meanMs} ms`);
           }
           if (!stopped.ok || stopped.running) cleanupError = 'Simulator MOCK chưa dừng sạch.';
@@ -392,6 +495,7 @@ export async function runMockRoundCheck(args: readonly string[] = process.argv.s
     if (cleanupError) throw new Error(`Không dọn phiên MOCK sạch: ${cleanupError}`);
   }
   if (roundComplete) console.log('\nMOCK_ROUND_CHECK_PASSED');
+  return roundComplete ? sessionId : null;
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

@@ -68,6 +68,8 @@ export type AchievementEvaluationInput = {
   roundId: string;
   questions: readonly AchievementQuestion[];
   answers: readonly AchievementAnswer[];
+  /** True for persistence-backed runtime answers, unique by question/player. */
+  answersUniquePerQuestion?: boolean;
   scoreEvents: readonly AchievementScoreEvent[];
   leaderboardSnapshots: readonly AchievementLeaderboardSnapshot[];
 };
@@ -258,7 +260,18 @@ export function evaluateStageAchievements(
     question.questionIndex >= stage.firstQuestionIndex && question.questionIndex <= stage.lastQuestionIndex &&
     question.status === 'CLOSED');
   const stageQuestionIds = new Set(stageQuestions.map((question) => question.questionInstanceId));
-  const questionById = new Map(input.questions.map((question) => [question.questionInstanceId, question]));
+  if (input.answersUniquePerQuestion && stageQuestionIds.size <= 1) {
+    let perfectCount = 0;
+    if (stageQuestionIds.size === 1) {
+      const [questionId] = stageQuestionIds;
+      for (const event of input.scoreEvents)
+        if (event.questionInstanceId === questionId && event.reason === 'CORRECT' && event.points > 0)
+          perfectCount += 1;
+    }
+    const results = [countOnly('PERFECT_STAGE', 'STAGE', stage.stageId, perfectCount)];
+    const comebackMinimumAnswers = ACHIEVEMENT_REGISTRY.find((definition) => definition.id === 'COMEBACK')?.minimumAnswers ?? 0;
+    if (stage.stageIndex <= 1 || stageQuestionIds.size < comebackMinimumAnswers) return results;
+  }
   const correctByQuestion = new Map<string, Map<string, number>>();
   for (const event of input.scoreEvents) {
     if (!stageQuestionIds.has(event.questionInstanceId) ||
@@ -269,15 +282,20 @@ export function evaluateStageAchievements(
     correctByQuestion.set(event.questionInstanceId, playerCounts);
   }
 
-  const players = new Map<string, { safeDisplayName: string; answered: Set<string>; answerCount: number; correctCount: number }>();
+  const players = new Map<string, { safeDisplayName: string; answerCount: number; correctCount: number }>();
+  const seenByQuestion = input.answersUniquePerQuestion ? null : new Map<string, Set<string>>();
   for (const answer of input.answers) {
-    if (!stageQuestionIds.has(answer.questionInstanceId) || questionById.get(answer.questionInstanceId)?.status !== 'CLOSED') continue;
+    if (!stageQuestionIds.has(answer.questionInstanceId)) continue;
+    if (seenByQuestion) {
+      const seenPlayers = seenByQuestion.get(answer.questionInstanceId) ?? new Set<string>();
+      if (seenPlayers.has(answer.playerId)) continue;
+      seenPlayers.add(answer.playerId);
+      seenByQuestion.set(answer.questionInstanceId, seenPlayers);
+    }
     const resolvedName = resolveSafeDisplayName(answer.playerId, answerName(answer)) || 'Người chơi';
     const player = players.get(answer.playerId) ?? {
-      safeDisplayName: resolvedName, answered: new Set<string>(), answerCount: 0, correctCount: 0,
+      safeDisplayName: resolvedName, answerCount: 0, correctCount: 0,
     };
-    if (player.answered.has(answer.questionInstanceId)) continue; // answers có unique(q, player); giữ hàm thuần bền với replay lặp.
-    player.answered.add(answer.questionInstanceId);
     player.answerCount += 1;
     if ((correctByQuestion.get(answer.questionInstanceId)?.get(answer.playerId) ?? 0) > 0) player.correctCount += 1;
     if (player.safeDisplayName === 'Người chơi' && resolvedName !== 'Người chơi') player.safeDisplayName = resolvedName;
@@ -285,7 +303,7 @@ export function evaluateStageAchievements(
   }
 
   const perfectCount = stageQuestionIds.size > 0
-    ? [...players.values()].filter((player) => player.answered.size === stageQuestionIds.size &&
+    ? [...players.values()].filter((player) => player.answerCount === stageQuestionIds.size &&
       player.correctCount === stageQuestionIds.size).length
     : 0;
   const results = [countOnly('PERFECT_STAGE', 'STAGE', stage.stageId, perfectCount)];

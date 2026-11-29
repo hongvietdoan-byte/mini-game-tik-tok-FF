@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PerformanceObserver } from 'node:perf_hooks';
 import { questionLengthWarnings } from '@quiz/contracts';
 import { RealScheduler } from '@quiz/live-adapters';
 import { Store } from '@quiz/persistence';
@@ -20,9 +21,25 @@ if (HOST !== '127.0.0.1' && HOST !== 'localhost' && process.env.QUIZ_ALLOW_REMOT
 }
 
 const scheduler = new RealScheduler();
+const walAutoCheckpointValue = process.env.QUIZ_WAL_AUTOCHECKPOINT_PAGES;
+const walAutoCheckpointPages = walAutoCheckpointValue === undefined ? undefined : Number(walAutoCheckpointValue);
+if (walAutoCheckpointPages !== undefined && (!Number.isInteger(walAutoCheckpointPages) || walAutoCheckpointPages < 0))
+  throw new Error('QUIZ_WAL_AUTOCHECKPOINT_PAGES phải là số nguyên không âm.');
 const store = new Store(process.env.QUIZ_DB ?? join(DATA, 'quiz.db'), {
   commentPersistenceMode: process.env.QUIZ_PERSIST_MODE === 'worker' ? 'worker' : 'sync',
+  walAutoCheckpointPages,
+  profilePragmas: process.env.QUIZ_BENCH_PROFILE_STEPS === '1',
 });
+if (process.env.QUIZ_BENCH_PROFILE_STEPS === '1') {
+  const gcObserver = new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) {
+      if (entry.duration < 5) continue;
+      const kind = (entry as PerformanceEntry & { kind?: number }).kind ?? 'unknown';
+      console.log(`[bench-gc] startMs=${entry.startTime.toFixed(2)} durationMs=${entry.duration.toFixed(2)} kind=${kind}`);
+    }
+  });
+  gcObserver.observe({ entryTypes: ['gc'] });
+}
 const mcVoice = await configuredMcVoiceRuntime({ cacheDirectory: join(dirname(store.path), 'mc-voice-cache') });
 if (!mcVoice && process.env.CLIPAI_TOKEN?.trim())
   console.warn('[quiz] MC Voice chưa sẵn sàng; cần cấu hình runtime cục bộ đã duyệt. Không có chi tiết provider nào được ghi log.');

@@ -15,6 +15,10 @@ export type SimulatorOptions = {
   spamRate: number;
   /** Xác suất gửi chat không phải đáp án. */
   noiseRate: number;
+  /** Xác suất trả lời sau deadline; có thể tắt trong benchmark để đếm mất đáp án. */
+  lateRate?: number;
+  /** Cửa sổ dồn các đáp án đúng hạn; mặc định toàn bộ thời gian câu hỏi. */
+  answerBurstWindowMs?: number;
   seed: number;
 };
 
@@ -77,7 +81,7 @@ export class MockSimulator {
   }
 
   /** Gọi khi một câu hỏi mở (chỉ tầng admin/mock biết đáp án đúng). */
-  onQuestionOpened(q: { questionInstanceId: string; correctOptionId: OptionId; windowMs: number }) {
+  onQuestionOpened(q: { questionInstanceId: string; correctOptionId: OptionId; windowMs: number; answerStartDelayMs?: number }) {
     if (!this.running) return;
     const r = prng(this.opts.seed ^ hash(q.questionInstanceId));
     const openedAtMs = this.scheduler.now();
@@ -99,8 +103,14 @@ export class MockSimulator {
       const correct = r() < this.skill[i]!;
       const wrong = OPTIONS.filter((o) => o !== q.correctOptionId);
       const option = correct ? q.correctOptionId : wrong[Math.floor(r() * wrong.length)]!;
-      const late = r() < 0.03;
-      const delay = late ? q.windowMs + 20 + r() * 400 : q.windowMs * (0.03 + r() * 0.94);
+      const late = r() < (this.opts.lateRate ?? 0.03);
+      const burstStartMs = this.opts.answerBurstWindowMs === undefined
+        ? 0
+        : Math.min(q.windowMs, Math.max(0, q.answerStartDelayMs ?? 0));
+      const timelyWindowMs = Math.min(q.windowMs - burstStartMs, this.opts.answerBurstWindowMs ?? q.windowMs);
+      const delay = late
+        ? q.windowMs + 20 + r() * 400
+        : burstStartMs + timelyWindowMs * (0.03 + r() * 0.94);
       const text = FORMATS[Math.floor(r() * FORMATS.length)]!(option);
       const eventId = at(delay, p, text);
       // phát lại cùng một event (duplicate delivery từ nguồn)
