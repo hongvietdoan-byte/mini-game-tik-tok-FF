@@ -53,6 +53,22 @@ describe('CommentBatchWriter', () => {
     }
   }, 10_000);
 
+  it('runs the explicit WAL checkpoint through the comment worker', async () => {
+    const { store: syncStore } = fixture();
+    const workerStore = new Store(syncStore.path, { commentPersistenceMode: 'worker', walAutoCheckpointPages: 0 });
+    syncStore.close();
+    try {
+      workerStore.saveAudienceState('round', 1, { queue: ['u1'] }, 10);
+      expect(await workerStore.flushCommentPersistence(4_000)).toBe(true);
+      const checkpoint = await workerStore.checkpointCommentPersistence(4_000);
+      expect(checkpoint).not.toBeNull();
+      expect(checkpoint?.durationMs).toBeGreaterThanOrEqual(0);
+      expect(checkpoint?.result).toBeDefined();
+    } finally {
+      await workerStore.closeAsync();
+    }
+  }, 10_000);
+
   it('keeps an audience snapshot for synchronous fallback while the worker is paused', async () => {
     const { store: syncStore } = fixture();
     const workerStore = new Store(syncStore.path, { commentPersistenceMode: 'worker' });

@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import { monitorEventLoopDelay } from 'node:perf_hooks';
+import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import {
   CONTRACT_VERSION,
   CommandEnvelopeSchema,
@@ -67,13 +67,14 @@ import {
   sanitizeDisplayName,
   sceneFor,
   selectRound,
-  questionTop3 as buildQuestionTop3,
+  questionTop3UniqueAnswers,
   ACHIEVEMENT_REGISTRY,
   evaluateRoundAchievements,
   evaluateRoundAchievementSummary,
   evaluateStageAchievements,
   stageDefinitions,
   stageScores,
+  singleQuestionStageScores,
   stageTop3 as buildStageTop3,
   topN,
   top1Streaks,
@@ -316,15 +317,16 @@ export class SessionRuntime {
   private roundPlayerNames = new Map<string, string>();
   private roundJoinOrder: string[] = [];
   private roundScores = new Map<string, PlayerTotals>();
+  private roundPlayersWithStreak = new Set<string>();
   private roundAchievementAnsweredCounts = new Map<string, number>();
   private roundAchievementLongestStreak = new Map<string, number>();
   private roundAchievementClosedQuestions = new Set<string>();
   private roundAchievementCacheValid = false;
   private roundAnswers: RuntimeRoundAnswer[] = [];
   private roundAnswersByQuestion = new Map<string, RuntimeRoundAnswer[]>();
+  private correctAnswerPlayerIdsByQuestion = new Map<string, Set<string>>();
   private roundLedgerRows: RuntimeRoundLedgerRow[] = [];
   private roundLedgerRowsByQuestion = new Map<string, RuntimeRoundLedgerRow[]>();
-  private roundLedgerKeys = new Set<string>();
   private roundLeaderboardHistory: { questionInstanceId: string | null; entries: LeaderboardEntry[] }[] = [];
   private roundRankingSnapshots = new Map<string, RankingSnapshot>();
   private roundAnswerOrder = 0;
@@ -577,6 +579,9 @@ export class SessionRuntime {
       correctCount: entry.correctCount,
       streak: entry.streak,
     }]));
+    this.roundPlayersWithStreak = new Set([...this.roundScores.values()]
+      .filter((total) => total.streak > 0)
+      .map((total) => total.playerId));
     this.roundAnswers = this.store.rankingAnswersForRound(r.roundId).map((answer) => ({
       answerId: answer.answerId,
       questionInstanceId: answer.questionInstanceId,
@@ -586,16 +591,21 @@ export class SessionRuntime {
       displayName: answer.displayName,
     }));
     this.roundAnswersByQuestion = new Map();
+    this.correctAnswerPlayerIdsByQuestion = new Map();
     for (const answer of this.roundAnswers) {
       const rows = this.roundAnswersByQuestion.get(answer.questionInstanceId) ?? [];
       rows.push(answer);
       this.roundAnswersByQuestion.set(answer.questionInstanceId, rows);
+      if (answer.option === this.snapshots.get(answer.questionInstanceId)?.correctOptionId) {
+        const correct = this.correctAnswerPlayerIdsByQuestion.get(answer.questionInstanceId) ?? new Set<string>();
+        correct.add(answer.playerId);
+        this.correctAnswerPlayerIdsByQuestion.set(answer.questionInstanceId, correct);
+      }
     }
     this.roundAnswerOrder = this.roundAnswers.reduce((max, answer) => Math.max(max, answer.answerId), 0);
     this.roundLedgerRows = this.store.ledgerRows(r.roundId);
     this.roundLedgerRowsByQuestion = new Map();
     this.appendRoundLedgerRowsByQuestion(this.roundLedgerRows);
-    this.roundLedgerKeys = new Set(this.roundLedgerRows.map(scoreLedgerKey));
     this.roundLeaderboardHistory = this.store.leaderboardHistory(r.roundId);
     this.roundRankingSnapshots = new Map();
     for (const question of this.questionRows.values()) {
@@ -727,9 +737,13 @@ export class SessionRuntime {
     if (!res.ok) return res;
     if (!res.changed) return { ok: true, state: prev, events: [] };
 
+    const phaseProfile = process.env.QUIZ_BENCH_PROFILE_STEPS === '1'
+      ? res.state.state === 'REVEAL' ? 'REVEAL' : res.state.state === 'LEADERBOARD' ? 'LEADERBOARD' : undefined
+      : undefined;
+
     let integrityError: string | null = null;
     try {
-      this.store.transactionForTransition(() => {
+      this.benchPhaseStep(phaseProfile, 'transition-transaction', () => this.store.transactionForTransition(() => {
         if (opts.prepared) {
           this.store.createRound({
             id: opts.prepared.round.roundId,
@@ -743,14 +757,15 @@ export class SessionRuntime {
           this.poolCache = null;
         }
         this.engine = res.state;
-        integrityError = this.applyEffects(res.events, now, opts.prepared?.snapshots);
-        this.audience.flush(now);
-        this.store.saveGameSnapshot(
-          res.state,
-          sceneFor(res.state),
-          res.state.timer ? remainingMs(res.state, now) : null,
-          now,
-        );
+        integrityError = this.benchPhaseStep(phaseProfile, 'apply-effects', () =>
+          this.applyEffects(res.events, now, opts.prepared?.snapshots, phaseProfile));
+        this.benchPhaseStep(phaseProfile, 'audience-flush', () => this.audience.flush(now));
+        this.benchPhaseStep(phaseProfile, 'save-game-snapshot', () => this.store.saveGameSnapshot(
+            res.state,
+            sceneFor(res.state),
+            res.state.timer ? remainingMs(res.state, now) : null,
+            now,
+          ));
         if (opts.action) {
           const result: CommandResult = {
             ok: true,
@@ -760,9 +775,11 @@ export class SessionRuntime {
           };
           this.recordAction(opts.action, result, now);
         }
-        for (const m of this.outboxFor(prev, res.state, res.events, now))
-          this.store.addOutbox(this.id, res.state.stateVersion, m.type, m.payload, now);
-      });
+        this.benchPhaseStep(phaseProfile, 'build-and-save-outbox', () => {
+          for (const m of this.outboxFor(prev, res.state, res.events, now))
+            this.store.addOutbox(this.id, res.state.stateVersion, m.type, m.payload, now);
+        });
+      }, phaseProfile));
     } catch (err) {
       // Transaction đã rollback: trả bộ nhớ về trạng thái trước rồi để caller xử lý.
       this.engine = prev;
@@ -771,15 +788,35 @@ export class SessionRuntime {
       throw err;
     }
 
-    this.publish();
-    this.arm();
-    this.afterCommit(res.events, input);
+    this.benchPhaseStep(phaseProfile, 'publish-outbox', () => this.publish(phaseProfile));
+    this.benchPhaseStep(phaseProfile, 'arm-next-timer', () => this.arm());
+    this.benchPhaseStep(phaseProfile, 'after-commit-effects', () => this.afterCommit(res.events, input));
     if (integrityError) this.apply({ kind: 'FATAL', code: 'SCORE_INTEGRITY', message: integrityError });
     return { ok: true, state: this.engine, events: res.events };
   }
 
+  private benchPhaseStep<T>(phase: string | undefined, step: string, run: () => T): T {
+    if (!phase) return run();
+    const startedAt = performance.now();
+    try {
+      return run();
+    } finally {
+      const durationMs = performance.now() - startedAt;
+      const profileMinDurationMs = Number(process.env.QUIZ_BENCH_PROFILE_MIN_MS ?? 50);
+      if (durationMs > profileMinDurationMs) {
+        const caller = new Error().stack?.split(/\r?\n/)[2]?.trim() ?? 'caller=unknown';
+        console.log(`[bench-step] phase=${phase} step=${step} durationMs=${durationMs.toFixed(2)} ${caller}`);
+      }
+    }
+  }
+
   /** Hiệu ứng DB theo sự kiện (chạy TRONG transaction). @returns thông điệp lỗi toàn vẹn nếu có. */
-  private applyEffects(events: EngineEvent[], now: number, preparedSnapshots?: QuestionSnapshot[]): string | null {
+  private applyEffects(
+    events: EngineEvent[],
+    now: number,
+    preparedSnapshots?: QuestionSnapshot[],
+    phaseProfile?: string,
+  ): string | null {
     let integrity: string | null = null;
     const rankAudienceAtReveal = events.some((event) => event.type === 'STATE_CHANGED' && event.to === 'REVEAL');
     for (const e of events) {
@@ -795,15 +832,16 @@ export class SessionRuntime {
           this.roundPlayerNames.clear();
           this.roundJoinOrder = [];
           this.roundScores.clear();
+          this.roundPlayersWithStreak.clear();
           this.roundAchievementAnsweredCounts.clear();
           this.roundAchievementLongestStreak.clear();
           this.roundAchievementClosedQuestions.clear();
           this.roundAchievementCacheValid = true;
           this.roundAnswers = [];
           this.roundAnswersByQuestion.clear();
+          this.correctAnswerPlayerIdsByQuestion.clear();
           this.roundLedgerRows = [];
           this.roundLedgerRowsByQuestion.clear();
-          this.roundLedgerKeys.clear();
           this.roundLeaderboardHistory = [];
           this.roundRankingSnapshots.clear();
           this.roundAnswerOrder = 0;
@@ -831,17 +869,21 @@ export class SessionRuntime {
           this.countsQid = e.questionInstanceId;
           this.counts = ZERO_COUNTS();
           this.answerPlayerIdsByQuestion.set(e.questionInstanceId, new Set());
+          this.correctAnswerPlayerIdsByQuestion.set(e.questionInstanceId, new Set());
           if (this.engine.round) {
             const end = this.engine.round.questionIndex;
             const keep = new Set(this.engine.round.questionInstanceIds.slice(Math.max(0, end - 2), end + 1));
             for (const questionId of this.answerPlayerIdsByQuestion.keys())
               if (!keep.has(questionId)) this.answerPlayerIdsByQuestion.delete(questionId);
+            for (const questionId of this.correctAnswerPlayerIdsByQuestion.keys())
+              if (!keep.has(questionId)) this.correctAnswerPlayerIdsByQuestion.delete(questionId);
           }
           break;
         case 'QUESTION_CLOSED':
           this.store.markQuestion(e.questionInstanceId, 'CLOSED', now);
           this.updateCachedQuestion(e.questionInstanceId, { status: 'CLOSED', closedAtMs: now });
-          integrity = this.scoreRound(now, 'AFTER_QUESTION', e.questionInstanceId) ?? integrity;
+          integrity = this.benchPhaseStep(phaseProfile, 'score-round', () =>
+            this.scoreRound(now, 'AFTER_QUESTION', e.questionInstanceId, phaseProfile)) ?? integrity;
           this.rememberClosedQuestionDelaySample(e.questionInstanceId);
           break;
         case 'QUESTION_VOIDED':
@@ -873,7 +915,7 @@ export class SessionRuntime {
             participantCount: this.participants,
             now,
           });
-          this.persistRoundAchievements(e.roundId, now);
+          this.benchPhaseStep(phaseProfile, 'persist-round-achievements', () => this.persistRoundAchievements(e.roundId, now));
           break;
         case 'SESSION_STOPPED':
           this.store.closeSession(this.id, now);
@@ -908,10 +950,10 @@ export class SessionRuntime {
     // QUESTION_CLOSED and its score/throne updates may appear after STATE_CHANGED
     // in the reducer event list, so reconcile only after every effect has run.
     if (rankAudienceAtReveal && this.engine.round) {
-      this.audienceChanged = this.audience.reorderByRank(
-        this.ranked,
-        this.throne.holder?.playerId ?? null,
-      ) || this.audienceChanged;
+      this.audienceChanged = this.benchPhaseStep(phaseProfile, 'reorder-audience-by-rank', () => this.audience.reorderByRank(
+          this.ranked,
+          this.throne.holder?.playerId ?? null,
+        )) || this.audienceChanged;
     }
     return integrity;
   }
@@ -920,15 +962,16 @@ export class SessionRuntime {
    * Chấm lại TOÀN VÒNG từ dữ liệu gốc, ghi phần sổ cái còn thiếu (idempotent),
    * rồi đối chiếu tổng sổ cái với kết quả tính. Lệch ⇒ lỗi toàn vẹn (FATAL).
    */
-  private scoreRound(now: number, kind: 'AFTER_QUESTION' | 'AFTER_VOID', qid: string): string | null {
+  private scoreRound(now: number, kind: 'AFTER_QUESTION' | 'AFTER_VOID', qid: string, phaseProfile?: string): string | null {
     const r = this.engine.round!;
-    this.loadRound(r.roundId);
-    const questions = this.scoringQuestions(r);
+    this.benchPhaseStep(phaseProfile, 'load-round-cache', () => this.loadRound(r.roundId));
+    const questions = this.benchPhaseStep(phaseProfile, 'load-scoring-questions', () => this.scoringQuestions(r));
     const scoringOptions = { mode: this.config.scoringMode ?? 'CLASSIC', speedBonusMax: this.config.speedBonusMax ?? 0 } as const;
     let ledger: LedgerEntry[];
     let totals: Iterable<PlayerTotals>;
     let scoringQuestion: (typeof questions)[number] | null = null;
     let scoringRows: QuestionScoringRow[] = [];
+    let changedQuestionTotals: PlayerTotals[] = [];
     let expectedTotals: Map<string, PlayerTotals> | null = null;
     if (kind === 'AFTER_VOID') {
       const full = computeRoundScores(questions, this.roundAnswers, scoringOptions);
@@ -936,9 +979,13 @@ export class SessionRuntime {
       totals = full.totals.values();
       expectedTotals = full.totals;
       this.roundScores = new Map(full.totals);
-      const priorRows = this.roundLedgerRows.filter((row) => row.questionInstanceId === qid && !row.reason.startsWith('VOID_REVERSAL:'));
-      const existingReversals = new Set(this.roundLedgerRows
-        .filter((row) => row.questionInstanceId === qid && row.reason.startsWith('VOID_REVERSAL:'))
+      this.roundPlayersWithStreak = new Set([...full.totals.values()]
+        .filter((total) => total.streak > 0)
+        .map((total) => total.playerId));
+      const questionLedgerRows = this.roundLedgerRowsByQuestion.get(qid) ?? [];
+      const priorRows = questionLedgerRows.filter((row) => !row.reason.startsWith('VOID_REVERSAL:'));
+      const existingReversals = new Set(questionLedgerRows
+        .filter((row) => row.reason.startsWith('VOID_REVERSAL:'))
         .map(scoreLedgerKey));
       const reversals = priorRows.map((row) => ({
         questionInstanceId: qid,
@@ -949,7 +996,6 @@ export class SessionRuntime {
       this.store.insertLedger(r.roundId, reversals, now);
       this.roundLedgerRows.push(...reversals);
       this.appendRoundLedgerRowsByQuestion(reversals);
-      for (const row of reversals) this.roundLedgerKeys.add(scoreLedgerKey(row));
     }
     else {
       scoringQuestion = questions.find((entry) => entry.questionInstanceId === qid) ?? null;
@@ -964,30 +1010,52 @@ export class SessionRuntime {
           option: answer.option,
           receivedAtMs: answer.receivedAtMs,
         }));
-      const delta = computeQuestionScoreDeltaFromCorrectRows(
-        scoringQuestion,
-        scoringRows,
-        scoringOptions,
-      );
+      const delta = this.benchPhaseStep(phaseProfile, 'compute-question-score-delta', () => computeQuestionScoreDeltaFromCorrectRows(
+          scoringQuestion!,
+          scoringRows,
+          scoringOptions,
+        ));
       ledger = delta.ledger;
       totals = delta.totals;
-      const nextTotals = new Map([...this.roundScores].map(([playerId, total]) => [playerId, { ...total, streak: 0 }]));
-      for (const total of delta.totals) nextTotals.set(total.playerId, total);
-      if (this.roundAchievementCacheValid) {
-        for (const total of delta.totals) {
-          if (total.streak > (this.roundAchievementLongestStreak.get(total.playerId) ?? 0))
-            this.roundAchievementLongestStreak.set(total.playerId, total.streak);
+      changedQuestionTotals = delta.totals;
+      this.benchPhaseStep(phaseProfile, 'update-round-score-cache', () => {
+        for (const playerId of this.roundPlayersWithStreak) {
+          const total = this.roundScores.get(playerId);
+          if (total && total.streak !== 0) this.roundScores.set(playerId, { ...total, streak: 0 });
         }
-      }
-      this.roundScores = nextTotals;
+        this.roundPlayersWithStreak.clear();
+        for (const total of delta.totals) {
+          this.roundScores.set(total.playerId, total);
+          if (total.streak > 0) this.roundPlayersWithStreak.add(total.playerId);
+        }
+        if (this.roundAchievementCacheValid) {
+          for (const total of delta.totals) {
+            if (total.streak > (this.roundAchievementLongestStreak.get(total.playerId) ?? 0))
+              this.roundAchievementLongestStreak.set(total.playerId, total.streak);
+          }
+        }
+      });
     }
-    const missingLedger = ledger.filter((row) =>
-      !this.roundLedgerKeys.has(scoreLedgerKey(row)));
-    const insertedLedger = this.store.insertLedger(r.roundId, missingLedger, now);
-    const insertedRows = missingLedger.slice(0, insertedLedger);
-    this.roundLedgerRows.push(...insertedRows);
-    this.appendRoundLedgerRowsByQuestion(insertedRows);
-    for (const row of insertedRows) this.roundLedgerKeys.add(scoreLedgerKey(row));
+    // Câu hỏi đang chấm chưa có ledger trước đó trong đường chạy bình thường.
+    // Chỉ tạo khóa idempotency khi câu này đã có ledger (recovery); đường chạy
+    // nóng không cần tạo thêm một chuỗi khóa cho từng người trả lời.
+    const missingLedger = this.benchPhaseStep(phaseProfile, 'filter-missing-score-ledger', () => {
+      if (kind === 'AFTER_VOID') {
+        // Void recovery may reinsert a full-round ledger. Build the global key
+        // set only on this uncommon path rather than allocating 10k keys after
+        // every normal question close.
+        const existingKeys = new Set(this.roundLedgerRows.map(scoreLedgerKey));
+        return ledger.filter((row) => !existingKeys.has(scoreLedgerKey(row)));
+      }
+      const questionLedgerRows = this.roundLedgerRowsByQuestion.get(qid);
+      if (!questionLedgerRows?.length) return ledger;
+      const existingKeys = new Set(questionLedgerRows.map(scoreLedgerKey));
+      return ledger.filter((row) => !existingKeys.has(scoreLedgerKey(row)));
+    });
+    const insertedLedger = this.benchPhaseStep(phaseProfile, 'insert-score-ledger', () => this.store.insertLedger(r.roundId, missingLedger, now));
+    const insertedRows = this.benchPhaseStep(phaseProfile, 'slice-inserted-score-ledger', () => missingLedger.slice(0, insertedLedger));
+    this.benchPhaseStep(phaseProfile, 'append-round-ledger-rows', () => this.roundLedgerRows.push(...insertedRows));
+    this.benchPhaseStep(phaseProfile, 'index-round-ledger-rows', () => this.appendRoundLedgerRowsByQuestion(insertedRows));
     let integrity: string | null = null;
     if (kind === 'AFTER_VOID') {
       this.store.saveRoundPlayers(r.roundId, totals, now);
@@ -998,34 +1066,45 @@ export class SessionRuntime {
       this.roundAchievementCacheValid = false;
       const full = computeRoundScores(questions, this.roundAnswers, scoringOptions);
       this.roundScores = new Map(full.totals);
+      this.roundPlayersWithStreak = new Set([...full.totals.values()]
+        .filter((total) => total.streak > 0)
+        .map((total) => total.playerId));
       this.store.saveRoundPlayers(r.roundId, full.totals.values(), now);
       integrity = this.compareLedger(r.roundId, full.totals)
         ?? `Không ghi đủ bút toán chấm điểm ở câu ${qid} (${insertedLedger}/${ledger.length}).`;
     } else {
-      this.store.applyQuestionTotals(r.roundId, qid, scoringQuestion!.correctOptionId, this.roundScores.values());
+      this.benchPhaseStep(phaseProfile, 'persist-question-totals', () =>
+        this.store.applyQuestionTotals(r.roundId, qid, scoringQuestion!.correctOptionId, changedQuestionTotals));
     }
-    this.rankRound();
+    this.benchPhaseStep(phaseProfile, 'rank-round', () => this.rankRound());
     this.participants = this.roundPlayerIds.size;
-    const snapshotEntries = topN(this.ranked, 10);
-    this.store.saveLeaderboardSnapshot({
-      roundId: r.roundId,
-      questionInstanceId: qid,
-      kind,
-      entries: snapshotEntries,
-      participantCount: this.participants,
-      now,
+    const snapshotEntries = this.benchPhaseStep(phaseProfile, 'build-top10-and-save-snapshot', () => {
+      const entries = topN(this.ranked, 10);
+      this.store.saveLeaderboardSnapshot({
+        roundId: r.roundId,
+        questionInstanceId: qid,
+        kind,
+        entries,
+        participantCount: this.participants,
+        now,
+      });
+      return entries;
     });
     this.roundLeaderboardHistory.push({ questionInstanceId: qid, entries: snapshotEntries });
-    this.top1 = top1Streaks(this.roundLeaderboardHistory);
-    if (kind === 'AFTER_VOID' || insertedLedger !== ledger.length) this.rebuildThrone(r.roundId);
-    else this.updateThroneAfterQuestion(r.roundId, scoringQuestion!, scoringRows);
-    this.persistQuestionRanking(r.roundId, qid, now);
-    this.persistFinalizedStageRankings(r.roundId, qid, now, kind);
+    this.top1 = this.benchPhaseStep(phaseProfile, 'compute-top1-history', () => top1Streaks(this.roundLeaderboardHistory));
+    if (kind === 'AFTER_VOID' || insertedLedger !== ledger.length)
+      this.benchPhaseStep(phaseProfile, 'rebuild-throne', () => this.rebuildThrone(r.roundId));
+    else this.benchPhaseStep(phaseProfile, 'update-throne-after-question', () =>
+      this.updateThroneAfterQuestion(r.roundId, scoringQuestion!, scoringRows));
+    this.benchPhaseStep(phaseProfile, 'persist-question-ranking', () => this.persistQuestionRanking(r.roundId, qid, now));
+    this.benchPhaseStep(phaseProfile, 'persist-stage-rankings', () => this.persistFinalizedStageRankings(r.roundId, qid, now, kind, phaseProfile));
     if (kind === 'AFTER_QUESTION' && this.roundAchievementCacheValid &&
       !this.roundAchievementClosedQuestions.has(qid)) {
       this.roundAchievementClosedQuestions.add(qid);
-      for (const playerId of this.answerPlayerIdsByQuestion.get(qid) ?? [])
-        this.roundAchievementAnsweredCounts.set(playerId, (this.roundAchievementAnsweredCounts.get(playerId) ?? 0) + 1);
+      this.benchPhaseStep(phaseProfile, 'update-round-answer-count-cache', () => {
+        for (const playerId of this.answerPlayerIdsByQuestion.get(qid) ?? [])
+          this.roundAchievementAnsweredCounts.set(playerId, (this.roundAchievementAnsweredCounts.get(playerId) ?? 0) + 1);
+      });
     }
     return integrity;
   }
@@ -1285,6 +1364,7 @@ export class SessionRuntime {
             questionInstanceId: e.questionInstanceId,
             correctOptionId: snap.correctOptionId,
             windowMs: readingDurationMs + answerDurationMs,
+            answerStartDelayMs: readingDurationMs,
           });
         }
       } else if (e.type === 'SESSION_STOPPED') {
@@ -2554,6 +2634,11 @@ export class SessionRuntime {
       this.notePlayingAnswer(qid, accepted.playerId);
     }
     this.answerPlayerIdsByQuestion.set(qid, answeredPlayerIds);
+    if (decision.option === this.snapshots.get(qid)?.correctOptionId) {
+      const correctPlayerIds = this.correctAnswerPlayerIdsByQuestion.get(qid) ?? new Set<string>();
+      correctPlayerIds.add(accepted.playerId);
+      this.correctAnswerPlayerIdsByQuestion.set(qid, correctPlayerIds);
+    }
     if (accepted.participantAdded) {
       this.roundPlayerIds.add(accepted.playerId);
       this.roundJoinOrder.push(accepted.playerId);
@@ -2944,6 +3029,8 @@ export class SessionRuntime {
         participation: req.participation,
         spamRate: req.spamRate,
         noiseRate: req.noiseRate,
+        lateRate: req.lateRate,
+        answerBurstWindowMs: req.answerBurstWindowMs,
         seed: req.seed,
       });
     }
@@ -2969,8 +3056,12 @@ export class SessionRuntime {
       this.simulatorPhaseDelayTimer = null;
       const state = this.simulatorPhaseDelayState;
       if (!this.simulatorPhaseMetricsEnabled || !state) return;
+      const observedAtMs = performance.now();
+      const latenessMs = Math.max(0, observedAtMs - this.simulatorPhaseDelayExpectedAtMs);
       const samples = this.simulatorEventLoopDelayByPhase.get(state);
-      if (samples) samples.push(Math.max(0, performance.now() - this.simulatorPhaseDelayExpectedAtMs));
+      if (samples) samples.push(latenessMs);
+      if (latenessMs > 50 && process.env.QUIZ_BENCH_PROFILE_STEPS === '1')
+        console.log(`[bench-loop] atMs=${observedAtMs.toFixed(2)} phase=${state} latenessMs=${latenessMs.toFixed(2)}`);
       this.scheduleSimulatorPhaseDelaySample();
     }, 20);
   }
@@ -3050,6 +3141,21 @@ export class SessionRuntime {
   mockComment(c: { userId: string; displayName: string; text: string; eventId?: string; sourceTimestampMs?: number }) {
     const adapter = this.mockAdapter();
     return { ok: adapter.emit(c) };
+  }
+
+  /** Benchmark-only batch route reports the server-side ingest counters after synchronous delivery. */
+  mockCommentBatch(comments: readonly Omit<RawComment, 'source'>[]) {
+    const adapter = this.mockAdapter();
+    const beforeReceived = this.metrics.received;
+    const beforeAccepted = this.metrics.accepted;
+    const beforeAudienceTotal = this.audience.totalPlayers;
+    const ok = adapter.emitBatch(comments);
+    return {
+      ok,
+      received: this.metrics.received - beforeReceived,
+      accepted: this.metrics.accepted - beforeAccepted,
+      audienceAdded: this.audience.totalPlayers - beforeAudienceTotal,
+    };
   }
 
   // -------------------------------------------------------------------------
@@ -3200,19 +3306,12 @@ export class SessionRuntime {
     }
     if (question.status !== 'CLOSED' || question.openedAtMs === null) return previous;
     const snapshot = this.snapshots.get(questionInstanceId) ?? question.snapshot;
-    const answers = (this.roundAnswersByQuestion.get(questionInstanceId) ?? []).map((answer) => ({
-      answerId: answer.answerId,
-      questionInstanceId: answer.questionInstanceId,
-      playerId: answer.playerId,
-      optionId: answer.option,
-      receivedAtMs: answer.receivedAtMs,
-      safeDisplayName: this.safeDisplayNameFor(answer.playerId, answer.displayName, now),
-    }));
-    const ranking = buildQuestionTop3({
+    const ranking = questionTop3UniqueAnswers({
       questionInstanceId,
       correctOptionId: snapshot.correctOptionId,
       openedAtMs: question.openedAtMs,
-      answers,
+      answers: this.roundAnswersByQuestion.get(questionInstanceId) ?? [],
+      resolveSafeDisplayName: (playerId, fallback) => this.safeDisplayNameFor(playerId, fallback, now),
     });
     if (!ranking) return previous;
     const saved = this.store.saveRankingSnapshot({
@@ -3232,27 +3331,16 @@ export class SessionRuntime {
     roundId: string,
     stage: StageDefinition,
     now: number,
+    input: AchievementEvaluationInput = this.achievementEvaluationInput(roundId),
     resolveSafeDisplayName = this.cachedSafeDisplayNameResolver(now),
   ): RankingSnapshot {
-    const questions = this.questionsFor(roundId);
-    const byQuestion = questions.map((question) => ({
-      questionInstanceId: question.id,
-      questionIndex: question.position + 1,
-    }));
-    const stageQuestionIds = new Set(byQuestion
-      .filter((question) => question.questionIndex >= stage.firstQuestionIndex && question.questionIndex <= stage.lastQuestionIndex)
-      .map((question) => question.questionInstanceId));
-    const answers = [...stageQuestionIds].flatMap((questionInstanceId) =>
-      (this.roundAnswersByQuestion.get(questionInstanceId) ?? []).map((answer) => ({
-        questionInstanceId,
-        playerId: answer.playerId,
-        safeDisplayName: resolveSafeDisplayName(answer.playerId, answer.displayName),
-      })),
-    );
-    const events = [...stageQuestionIds].flatMap((questionInstanceId) =>
-      this.roundLedgerRowsByQuestion.get(questionInstanceId) ?? [],
-    );
-    const ranking = buildStageTop3(stageScores(stage, byQuestion, answers, events));
+    const onlyQuestion = stage.firstQuestionIndex === stage.lastQuestionIndex
+      ? input.questions.find((question) => question.questionIndex === stage.firstQuestionIndex && question.status === 'CLOSED')
+      : undefined;
+    const scores = onlyQuestion
+      ? singleQuestionStageScores(onlyQuestion.questionInstanceId, input.answers, input.scoreEvents, resolveSafeDisplayName)
+      : stageScores(stage, input.questions, input.answers, input.scoreEvents, resolveSafeDisplayName);
+    const ranking = buildStageTop3(scores);
     const key = rankingSnapshotKey('STAGE', stage.stageId, 'STAGE_CHAMPION');
     const saved = this.store.saveRankingSnapshot({
       roundId,
@@ -3287,6 +3375,7 @@ export class SessionRuntime {
         questionInstanceId: snapshot.questionInstanceId,
         entries: snapshot.entries.map((entry) => ({ playerId: entry.playerId, rank: entry.rank })),
       })),
+      answersUniquePerQuestion: true,
     };
   }
 
@@ -3341,11 +3430,13 @@ export class SessionRuntime {
     questionInstanceId: string,
     now: number,
     kind: 'AFTER_QUESTION' | 'AFTER_VOID',
+    phaseProfile?: string,
   ) {
-    const questions = this.questionsFor(roundId);
+    const questions = this.benchPhaseStep(phaseProfile, 'stage-load-questions', () => this.questionsFor(roundId));
     const question = questions.find((row) => row.id === questionInstanceId);
     if (!question) return;
-    const stages = stageDefinitions(questions.length, this.engine.leaderboardInterval);
+    const stages = this.benchPhaseStep(phaseProfile, 'stage-build-definitions', () =>
+      stageDefinitions(questions.length, this.engine.leaderboardInterval));
     const currentQuestionIndex = question.position + 1;
     const targets = new Map<string, StageDefinition>();
     if (kind === 'AFTER_QUESTION') {
@@ -3363,16 +3454,19 @@ export class SessionRuntime {
     if (targets.size === 0) return;
     const safeNameResolver = this.cachedSafeDisplayNameResolver(now);
     for (const stage of targets.values()) {
-      const stageQuestionIds = new Set(questions
-        .filter((question) => question.position + 1 >= stage.firstQuestionIndex && question.position + 1 <= stage.lastQuestionIndex)
-        .map((question) => question.id));
-      const input = this.achievementEvaluationInput(roundId, stageQuestionIds);
-      this.persistStageRanking(roundId, stage, now, safeNameResolver);
-      this.persistAchievementResults(roundId, evaluateStageAchievements(
-        input,
-        stage,
-        safeNameResolver,
-      ), now);
+      this.benchPhaseStep(phaseProfile, 'stage-build-question-ids', () => {
+        const stageQuestionIds = new Set(questions
+          .filter((question) => question.position + 1 >= stage.firstQuestionIndex && question.position + 1 <= stage.lastQuestionIndex)
+          .map((question) => question.id));
+        const input = this.benchPhaseStep(phaseProfile, 'stage-build-achievement-input', () =>
+          this.achievementEvaluationInput(roundId, stageQuestionIds));
+        this.benchPhaseStep(phaseProfile, 'stage-persist-ranking', () =>
+          this.persistStageRanking(roundId, stage, now, input, safeNameResolver));
+        const results = this.benchPhaseStep(phaseProfile, 'stage-evaluate-achievements', () =>
+          evaluateStageAchievements(input, stage, safeNameResolver));
+        this.benchPhaseStep(phaseProfile, 'stage-persist-achievements', () =>
+          this.persistAchievementResults(roundId, results, now));
+      });
     }
   }
 
@@ -3662,6 +3756,8 @@ export class SessionRuntime {
             revealView ? { qid: revealView.questionInstanceId, correctOptionId: revealView.correctOptionId } : null,
             now,
             this.throne.holder ? [this.throne.holder.playerId] : [],
+            revealView ? this.answerPlayerIdsByQuestion.get(revealView.questionInstanceId) : undefined,
+            revealView ? this.correctAnswerPlayerIdsByQuestion.get(revealView.questionInstanceId) : undefined,
           )
         : null,
       throne: this.publicThrone(now),
@@ -3757,25 +3853,29 @@ export class SessionRuntime {
     return out;
   }
 
-  private publish() {
-    const rows = this.store.takeUnpublished(this.id);
+  private publish(phaseProfile?: string) {
+    const rows = this.benchPhaseStep(phaseProfile, 'publish-read-outbox', () => this.store.takeUnpublished(this.id));
     if (rows.length === 0) return;
     const now = this.scheduler.now();
-    const batch: Outgoing[] = rows.map((r) => ({
-      audience: 'public',
-      message: {
-        v: CONTRACT_VERSION,
-        type: r.type,
-        seq: ++this.seq,
-        sessionId: this.id,
-        stateVersion: r.stateVersion,
-        serverTimeMs: now,
-        payload: r.payload,
-      } as WsMessage,
-    }));
-    batch.push({ audience: 'admin', message: this.wrap('ADMIN_SNAPSHOT', this.adminSnapshot(now)) });
-    this.store.transactionForTransition(() => this.store.markPublished(rows.map((r) => r.id), now));
-    this.emit(batch);
+    const batch = this.benchPhaseStep(phaseProfile, 'publish-build-messages', () => {
+      const outgoing: Outgoing[] = rows.map((r) => ({
+        audience: 'public',
+        message: {
+          v: CONTRACT_VERSION,
+          type: r.type,
+          seq: ++this.seq,
+          sessionId: this.id,
+          stateVersion: r.stateVersion,
+          serverTimeMs: now,
+          payload: r.payload,
+        } as WsMessage,
+      }));
+      outgoing.push({ audience: 'admin', message: this.wrap('ADMIN_SNAPSHOT', this.adminSnapshot(now)) });
+      return outgoing;
+    });
+    this.benchPhaseStep(phaseProfile, 'publish-mark-outbox', () =>
+      this.store.transactionForTransition(() => this.store.markPublished(rows.map((r) => r.id), now), phaseProfile));
+    this.benchPhaseStep(phaseProfile, 'publish-emit', () => this.emit(batch));
   }
 
   private emitAdmin() {

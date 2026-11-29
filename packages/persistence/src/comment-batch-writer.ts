@@ -4,14 +4,19 @@ const WRITE_BATCH_ROWS = 2_000;
 const WRITE_BATCH_INTERVAL_MS = 100;
 const WORKER_RETRY_MS = 100;
 
-export type CommentWriteTable = 'players' | 'processed_events' | 'answers' | 'round_players' | 'character_assignments' | 'score_events' | 'round_player_scores' | 'touches' | 'heartbeats' | 'audience_states' | 'database_ops';
+export type CommentWriteTable = 'players' | 'processed_events' | 'answers' | 'round_players' | 'character_assignments' | 'score_events' | 'round_player_streak_resets' | 'round_player_scores' | 'touches' | 'heartbeats' | 'audience_states' | 'database_ops';
 export type CommentWritePayload = Partial<Record<CommentWriteTable, (string | number | null)[][]>>;
 
 type WorkItem = { seq: number; table: CommentWriteTable; rows: (string | number | null)[][] };
 type WorkerItem = { table: CommentWriteTable; rows: (string | number | null)[][] };
-type WorkerMessage = { type: 'ready' } | { type: 'ack' | 'error'; seq: number; message?: string };
+export type CommentCheckpointResult = { durationMs: number; result: unknown };
+
+type WorkerMessage = { type: 'ready' }
+  | { type: 'ack' | 'error'; seq: number; message?: string }
+  | { type: 'checkpoint'; requestId: number; durationMs: number; result: unknown }
+  | { type: 'checkpoint-error'; requestId: number; message: string };
 const WRITE_ORDER: CommentWriteTable[] = [
-  'players', 'processed_events', 'round_players', 'character_assignments', 'answers', 'score_events', 'round_player_scores', 'touches', 'heartbeats', 'audience_states', 'database_ops',
+  'players', 'processed_events', 'round_players', 'character_assignments', 'answers', 'score_events', 'round_player_streak_resets', 'round_player_scores', 'touches', 'heartbeats', 'audience_states', 'database_ops',
 ];
 
 function isRoundStructureWrite(row: (string | number | null)[]) {
@@ -28,7 +33,13 @@ export class CommentBatchWriter {
   private queuedRows = 0;
   private readonly ackCallbacks = new Map<number, (() => void)[]>();
   private waiters: { seq: number; resolve: (acked: boolean) => void }[] = [];
+  private readonly checkpointWaiters = new Map<number, {
+    worker: Worker;
+    resolve: (result: CommentCheckpointResult | null) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }>();
   private nextSeq = 0;
+  private nextCheckpointRequestId = 0;
   private acknowledgedSeq = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private timerElapsed = false;
@@ -47,11 +58,18 @@ export class CommentBatchWriter {
   constructor(private readonly databasePath: string, options: {
     warn?: (message: string) => void;
     onSecondWorkerDeathInRound?: (roundId: string) => void;
+    walAutoCheckpointPages?: number;
+    profilePragmas?: boolean;
   } = {}) {
     this.warn = options.warn ?? console.warn;
     this.onSecondWorkerDeathInRound = options.onSecondWorkerDeathInRound;
+    this.walAutoCheckpointPages = options.walAutoCheckpointPages;
+    this.profilePragmas = options.profilePragmas ?? false;
     this.startWorker();
   }
+
+  private readonly walAutoCheckpointPages?: number;
+  private readonly profilePragmas: boolean;
 
   setRoundId(roundId: string | null) {
     this.currentRoundId = roundId;
@@ -120,6 +138,30 @@ export class CommentBatchWriter {
     return acked;
   }
 
+  /** Chạy checkpoint bằng chính connection của worker để không khóa event loop server. */
+  async checkpoint(timeoutMs = 30_000): Promise<CommentCheckpointResult | null> {
+    if (!await this.flush(timeoutMs)) return null;
+    const worker = this.worker;
+    if (!worker || this.readyWorker !== worker || this.stopping) return null;
+
+    const requestId = ++this.nextCheckpointRequestId;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.checkpointWaiters.delete(requestId);
+        resolve(null);
+      }, timeoutMs);
+      this.checkpointWaiters.set(requestId, { worker, resolve, timer });
+      try {
+        worker.postMessage({ type: 'checkpoint', requestId, mode: 'TRUNCATE' });
+      } catch (error) {
+        clearTimeout(timer);
+        this.checkpointWaiters.delete(requestId);
+        this.warn(`[quiz] Không gửi được yêu cầu checkpoint WAL: ${error instanceof Error ? error.message : String(error)}.`);
+        resolve(null);
+      }
+    });
+  }
+
   /** Stop the writer without discarding its queue so Store can persist it on the main thread. */
   async stopForSynchronousFallback(): Promise<void> {
     if (this.stopping) return;
@@ -131,6 +173,7 @@ export class CommentBatchWriter {
     const worker = this.worker;
     this.worker = null;
     this.readyWorker = null;
+    if (worker) this.resolveCheckpointWaiters(worker, null);
     if (worker) await worker.terminate();
     this.inFlight = false;
   }
@@ -214,7 +257,11 @@ export class CommentBatchWriter {
     if (this.stopping || this.worker) return;
     try {
       const worker = new Worker(new URL('./comment-persistence-worker.mjs', import.meta.url), {
-        workerData: { path: this.databasePath },
+        workerData: {
+          path: this.databasePath,
+          walAutoCheckpointPages: this.walAutoCheckpointPages,
+          profilePragmas: this.profilePragmas,
+        },
       });
       this.worker = worker;
       worker.on('message', (message: WorkerMessage) => {
@@ -222,6 +269,18 @@ export class CommentBatchWriter {
           this.readyWorker = worker;
           for (const resolve of this.readyWaiters.splice(0)) resolve();
           this.dispatch();
+          return;
+        }
+        if (message.type === 'checkpoint' || message.type === 'checkpoint-error') {
+          const waiter = this.checkpointWaiters.get(message.requestId);
+          if (!waiter || waiter.worker !== worker) return;
+          clearTimeout(waiter.timer);
+          this.checkpointWaiters.delete(message.requestId);
+          if (message.type === 'checkpoint') waiter.resolve({ durationMs: message.durationMs, result: message.result });
+          else {
+            this.warn(`[quiz] SQLite worker checkpoint WAL lỗi: ${message.message}`);
+            waiter.resolve(null);
+          }
           return;
         }
         if (message.type === 'error') {
@@ -259,12 +318,14 @@ export class CommentBatchWriter {
       worker.on('error', (error) => {
         this.warn(`[quiz] Không chạy được SQLite worker: ${error.message}; sẽ thử lại.`);
         this.noteWorkerDeath(worker);
+        this.resolveCheckpointWaiters(worker, null);
         if (this.worker === worker) this.worker = null;
         if (this.readyWorker === worker) this.readyWorker = null;
         this.inFlight = false;
         this.scheduleRetry();
       });
       worker.on('exit', (code) => {
+        this.resolveCheckpointWaiters(worker, null);
         if (this.worker !== worker) return;
         this.worker = null;
         if (this.readyWorker === worker) this.readyWorker = null;
@@ -356,5 +417,14 @@ export class CommentBatchWriter {
       else pending.push(waiter);
     }
     this.waiters = pending;
+  }
+
+  private resolveCheckpointWaiters(worker: Worker, result: CommentCheckpointResult | null) {
+    for (const [requestId, waiter] of this.checkpointWaiters) {
+      if (waiter.worker !== worker) continue;
+      clearTimeout(waiter.timer);
+      this.checkpointWaiters.delete(requestId);
+      waiter.resolve(result);
+    }
   }
 }
