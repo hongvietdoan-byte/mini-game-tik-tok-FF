@@ -1387,6 +1387,9 @@ export const SimulatorRequestSchema = z.object({
   participation: z.number().min(0).max(1).default(0.9),
   spamRate: z.number().min(0).max(1).default(0.15),
   noiseRate: z.number().min(0).max(1).default(0.1),
+  lateRate: z.number().min(0).max(1).optional(),
+  /** Gom toàn bộ đáp án đúng hạn vào cửa sổ burst để thử tải dồn. */
+  answerBurstWindowMs: z.number().int().min(1).max(60_000).optional(),
   seed: z.number().int().default(20261111),
 });
 export type SimulatorRequest = z.infer<typeof SimulatorRequestSchema>;

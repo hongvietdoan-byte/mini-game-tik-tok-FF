@@ -1,13 +1,27 @@
 import { parentPort, workerData } from 'node:worker_threads';
+import { statSync } from 'node:fs';
+import { performance } from 'node:perf_hooks';
 import Database from 'better-sqlite3';
 
 if (!parentPort) throw new Error('Comment persistence worker requires a parent port.');
 
 const db = new Database(workerData.path);
+const WAL_PASSIVE_THRESHOLD_BYTES = 64 * 1024 * 1024;
+const WAL_PASSIVE_MIN_INTERVAL_MS = 5_000;
+const WAL_PASSIVE_IDLE_MS = 5_000;
+let lastPassiveCheckpointAtMs = 0;
+let passiveCheckpointTimer = null;
 db.pragma('journal_mode = WAL');
 db.pragma('synchronous = NORMAL');
 db.pragma('foreign_keys = ON');
 db.pragma('busy_timeout = 5000');
+if (Number.isInteger(workerData.walAutoCheckpointPages) && workerData.walAutoCheckpointPages >= 0)
+  db.pragma(`wal_autocheckpoint = ${workerData.walAutoCheckpointPages}`);
+if (workerData.profilePragmas) {
+  console.log(`[sqlite-pragmas] connection=comment-worker journal_mode=${db.pragma('journal_mode', { simple: true })}` +
+    ` synchronous=${db.pragma('synchronous', { simple: true })}` +
+    ` wal_autocheckpoint=${db.pragma('wal_autocheckpoint', { simple: true })}`);
+}
 
 const specs = {
   players: {
@@ -101,6 +115,19 @@ const applyRows = ({ table, rows }) => {
     return;
   }
 
+  if (table === 'round_player_streak_resets') {
+    const resetMisses = db.prepare(`
+      UPDATE round_players SET streak = 0
+      WHERE round_id = ? AND streak <> 0 AND player_id NOT IN (
+        SELECT player_id FROM answers
+        WHERE round_id = ? AND question_instance_id = ? AND option_id = ?
+      )
+    `);
+    for (const [roundId, questionInstanceId, correctOptionId] of rows)
+      resetMisses.run(roundId, roundId, questionInstanceId, correctOptionId);
+    return;
+  }
+
   const spec = specs[table];
   if (!spec) throw new Error(`Unknown comment persistence table: ${table}`);
   const width = rows[0]?.length ?? 0;
@@ -113,9 +140,58 @@ const insertRows = db.transaction((items) => {
   for (const item of items) applyRows(item);
 });
 
-parentPort.on('message', ({ items, ackSeq }) => {
+function maybePassiveCheckpoint() {
+  let walBytes = 0;
+  try { walBytes = statSync(`${workerData.path}-wal`).size; }
+  catch { return; }
+  const now = Date.now();
+  if (walBytes < WAL_PASSIVE_THRESHOLD_BYTES || now - lastPassiveCheckpointAtMs < WAL_PASSIVE_MIN_INTERVAL_MS) return;
+  lastPassiveCheckpointAtMs = now;
+  const startedAt = performance.now();
+  try {
+    const checkpoint = db.pragma('wal_checkpoint(PASSIVE)');
+    const durationMs = Number((performance.now() - startedAt).toFixed(2));
+    let walBytesAfter = walBytes;
+    try { walBytesAfter = statSync(`${workerData.path}-wal`).size; } catch { /* File may disappear after checkpoint. */ }
+    console.log(`[wal-checkpoint] mode=PASSIVE triggerBytes=${walBytes} walBytesAfter=${walBytesAfter}` +
+      ` durationMs=${durationMs} result=${JSON.stringify(checkpoint)}`);
+  } catch (error) {
+    console.warn(`[quiz] SQLite worker PASSIVE checkpoint WAL lỗi: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+function schedulePassiveCheckpoint() {
+  if (passiveCheckpointTimer) clearTimeout(passiveCheckpointTimer);
+  passiveCheckpointTimer = setTimeout(() => {
+    passiveCheckpointTimer = null;
+    maybePassiveCheckpoint();
+  }, WAL_PASSIVE_IDLE_MS);
+}
+
+parentPort.on('message', (message) => {
+  if (message?.type === 'checkpoint') {
+    if (passiveCheckpointTimer) clearTimeout(passiveCheckpointTimer);
+    passiveCheckpointTimer = null;
+    try {
+      const mode = message.mode === 'PASSIVE' ? 'PASSIVE' : 'TRUNCATE';
+      const startedAt = performance.now();
+      const result = db.pragma(`wal_checkpoint(${mode})`);
+      const durationMs = Number((performance.now() - startedAt).toFixed(2));
+      parentPort.postMessage({ type: 'checkpoint', requestId: message.requestId, durationMs, result });
+    } catch (error) {
+      parentPort.postMessage({
+        type: 'checkpoint-error',
+        requestId: message.requestId,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+    return;
+  }
+
+  const { items, ackSeq } = message ?? {};
   try {
     insertRows(items);
+    schedulePassiveCheckpoint();
     parentPort.postMessage({ type: 'ack', seq: ackSeq });
   } catch (error) {
     parentPort.postMessage({ type: 'error', seq: ackSeq, message: error instanceof Error ? error.message : String(error) });

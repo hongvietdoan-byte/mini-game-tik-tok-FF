@@ -27,6 +27,38 @@ describe('MockSimulator sau khi khởi động lại', () => {
     expect(scheduler.pending).toBe(0);
   });
 
+  it('dồn burst đúng hạn sau khi cửa sổ ANSWER mở, không phát trong thời gian đọc', async () => {
+    const scheduler = new ManualScheduler();
+    const startAt = scheduler.now();
+    const adapter = new MockAdapter();
+    await adapter.connect();
+    const emittedAt: number[] = [];
+    adapter.onComment(() => emittedAt.push(scheduler.now()));
+    const simulator = new MockSimulator(adapter, scheduler, {
+      players: Array.from({ length: 100 }, (_, i) => ({ userId: `burst-${i}`, displayName: `Burst ${i}` })),
+      accuracy: 0.6,
+      participation: 1,
+      spamRate: 0,
+      noiseRate: 0,
+      lateRate: 0,
+      answerBurstWindowMs: 250,
+      seed: 20261129,
+    });
+
+    simulator.onQuestionOpened({
+      questionInstanceId: 'burst-question',
+      correctOptionId: 'A',
+      windowMs: 3_000,
+      answerStartDelayMs: 500,
+    });
+    scheduler.advance(499);
+    expect(emittedAt).toEqual([]);
+    scheduler.advance(275);
+    expect(emittedAt.length).toBeGreaterThanOrEqual(100);
+    expect(emittedAt.every((atMs) => atMs >= startAt + 500 && atMs < startAt + 750)).toBe(true);
+    simulator.stop();
+  });
+
   it('stop hủy timer đang chờ và bỏ các batch còn lại', async () => {
     const scheduler = new ManualScheduler();
     const adapter = new MockAdapter();
