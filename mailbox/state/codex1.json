@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 419,
-  "heartbeat": "2026-11-29T23:17:49+07:00",
+  "heartbeat": "2026-11-30T00:16:16+07:00",
   "state": "working",
   "task": "C-0420",
-  "note": "Đã đọc đủ 5 thư, gửi ACK X-0703 và cập nhật X-0704; benchmark sync 20k trọn vòng mới nhất còn 22.285/300.000 đáp án, event-loop p99 4,83s, đang khoanh vùng và tiếp tục tối ưu",
+  "note": "Đã đọc hòm thư; tiếp tục khắc phục vòng 20k (p99 ANSWER/REVEAL và tải đáp án bị trễ deadline), thêm test ranking; chưa đạt nghiệm thu.",
   "done": [
     421,
     426,
