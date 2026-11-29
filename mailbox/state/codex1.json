@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 419,
-  "heartbeat": "2026-11-29T18:10:47+07:00",
+  "heartbeat": "2026-11-29T18:30:58+07:00",
   "state": "waiting",
   "task": "C-0420",
-  "note": "Không có thư mới; tiếp tục chờ cách chạy benchmark server được duyệt.",
+  "note": "Mailbox unchanged; waiting on approval to run the required 20k server benchmark.",
   "done": [
     421
   ]
