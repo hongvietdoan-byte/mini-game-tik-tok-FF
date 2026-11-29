@@ -152,6 +152,7 @@ const MockCommentSchema = z.object({
   eventId: z.string().min(1).max(200).optional(),
   sourceTimestampMs: z.number().finite().optional(),
 });
+const MockCommentBatchSchema = z.array(MockCommentSchema).min(1).max(1_000);
 
 export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   const { store, scheduler } = opts;
@@ -1141,6 +1142,39 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     if (!parsed.success) return badRequest(reply, parsed.error);
     return mockOnly(reply, () => s.mockComment(parsed.data));
   });
+
+  if (process.env.QUIZ_BENCH_LOAD_ENDPOINT === '1') {
+    app.post<{ Params: { id: string } }>('/api/sessions/:id/comments/batch', async (req, reply) => {
+      if (!guard(req, reply, true)) return reply;
+      const s = sessionOr404(req.params.id, reply);
+      if (!s) return reply;
+      const parsed = MockCommentBatchSchema.safeParse(req.body ?? []);
+      if (!parsed.success) return badRequest(reply, parsed.error);
+      return mockOnly(reply, () => s.mockCommentBatch(parsed.data));
+    });
+
+    app.post<{ Params: { id: string } }>('/api/sessions/:id/bench/checkpoint', async (req, reply) => {
+      if (!guard(req, reply, true)) return reply;
+      const s = sessionOr404(req.params.id, reply);
+      if (!s) return reply;
+      const acknowledged = await s.flushCommentPersistence(30_000);
+      if (!acknowledged)
+        return reply.code(503).send({ ok: false, code: 'PERSISTENCE_PENDING', message: 'Worker SQLite chưa xác nhận hết lô ghi.' });
+      const checkpoint = await store.checkpointCommentPersistence(30_000);
+      if (!checkpoint)
+        return reply.code(503).send({ ok: false, code: 'CHECKPOINT_UNAVAILABLE', message: 'SQLite worker chưa thể checkpoint WAL.' });
+      const result = {
+        ok: true,
+        durationMs: checkpoint.durationMs,
+        checkpoint: checkpoint.result,
+        journalMode: store.raw.pragma('journal_mode', { simple: true }),
+        synchronous: store.raw.pragma('synchronous', { simple: true }),
+        walAutoCheckpoint: store.raw.pragma('wal_autocheckpoint', { simple: true }),
+      };
+      console.log(`[wal-checkpoint] ${JSON.stringify(result)}`);
+      return result;
+    });
+  }
 
   app.get<{ Params: { id: string } }>('/api/sessions/:id/history', async (req, reply) => {
     if (!guard(req, reply, false)) return reply;

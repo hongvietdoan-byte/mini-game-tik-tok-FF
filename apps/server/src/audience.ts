@@ -53,6 +53,10 @@ export class AudienceManager {
     return this.state ? Object.values(this.state.seats).filter((occupant) => occupant !== null).length : 0;
   }
 
+  get totalPlayers() {
+    return this.joined;
+  }
+
   /** Temporary seats are kept in memory until the preselected round actually starts. */
   openLobby() {
     this.roundId = null;
@@ -487,11 +491,13 @@ export class AudienceManager {
     revealed: { qid: string; correctOptionId: OptionId } | null,
     now = Date.now(),
     hiddenPlayerIds: readonly string[] = [],
+    answeredPlayerIds?: ReadonlySet<string>,
+    correctPlayerIds?: ReadonlySet<string>,
   ): AudienceView | null {
     if (!this.state) return null;
     const hidden = new Set(hiddenPlayerIds);
     let answers: Map<string, OptionId> | null = null;
-    if (revealed) {
+    if (revealed && (!answeredPlayerIds || !correctPlayerIds)) {
       if (this.answersCache?.qid !== revealed.qid)
         this.answersCache = { qid: revealed.qid, answers: this.store.answersForQuestion(revealed.qid) };
       answers = this.answersCache.answers;
@@ -516,11 +522,17 @@ export class AudienceManager {
               pinned: occ.pinned,
               result: !revealed
                 ? null
-                : answers!.has(occ.playerId)
-                  ? answers!.get(occ.playerId) === revealed.correctOptionId
-                    ? ('correct' as const)
-                    : ('wrong' as const)
-                  : ('none' as const),
+                : answeredPlayerIds && correctPlayerIds
+                  ? !answeredPlayerIds.has(occ.playerId)
+                    ? ('none' as const)
+                    : correctPlayerIds.has(occ.playerId)
+                      ? ('correct' as const)
+                      : ('wrong' as const)
+                  : answers!.has(occ.playerId)
+                    ? answers!.get(occ.playerId) === revealed.correctOptionId
+                      ? ('correct' as const)
+                      : ('wrong' as const)
+                    : ('none' as const),
             }
           : null,
       };

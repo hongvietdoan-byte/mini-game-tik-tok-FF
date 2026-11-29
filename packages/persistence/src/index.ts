@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
-import { CommentBatchWriter, type CommentWritePayload } from './comment-batch-writer';
+import { CommentBatchWriter, type CommentCheckpointResult, type CommentWritePayload } from './comment-batch-writer';
 import {
   QuestionSchema,
   type LeaderboardEntry,
@@ -25,6 +25,8 @@ import * as schema from './schema';
 const SCORE_WRITE_BATCH_SIZE = 5_000;
 const INGEST_WRITE_BATCH_SIZE = 1_000;
 const INGEST_LOOKUP_BATCH_SIZE = 5_000;
+const KNOWN_PLAYER_CACHE_MAX = 50_000;
+const PLAYER_TOUCH_INTERVAL_MS = 30_000;
 const SYNC_FALLBACK_TRANSACTION_ROWS = 5_000;
 const BATCH_VALUES = (width: number, count: number) =>
   Array.from({ length: count }, () => `(${Array.from({ length: width }, () => '?').join(', ')})`).join(', ');
@@ -49,7 +51,12 @@ type PendingCommentBatch = {
 };
 
 export type CommentPersistenceMode = 'sync' | 'worker';
-export type StoreOptions = { commentPersistenceMode?: CommentPersistenceMode; warn?: (message: string) => void };
+export type StoreOptions = {
+  commentPersistenceMode?: CommentPersistenceMode;
+  warn?: (message: string) => void;
+  walAutoCheckpointPages?: number;
+  profilePragmas?: boolean;
+};
 
 export { schema };
 export * from './session-analytics';
@@ -202,6 +209,8 @@ export class Store {
   private readonly warn: (message: string) => void;
   private readonly pendingAsyncCommentBatches = new Map<number, CommentWritePayload>();
   private readonly pendingAsyncPlayerIds = new Map<string, { id: string; seq: number }>();
+  private readonly knownPlayerIds = new Map<string, string>();
+  private readonly recentCommentTouches = new Map<string, { displayName: string; now: number; uniqueId: string | null }>();
   private readonly pendingAsyncEventIds = new Set<string>();
   private stagedWorkerPayload: CommentWritePayload | null = null;
   private stagedWorkerAckCallbacks: (() => void)[] = [];
@@ -229,6 +238,8 @@ export class Store {
   constructor(readonly path: string, options: StoreOptions = {}) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.commentPersistenceMode = options.commentPersistenceMode ?? 'sync';
+    const walAutoCheckpointPages = options.walAutoCheckpointPages ??
+      (this.commentPersistenceMode === 'worker' ? 0 : undefined);
     this.warn = options.warn ?? console.warn;
     if (this.commentPersistenceMode === 'worker' && path === ':memory:')
       throw new Error('SQLite worker mode requires a file-backed database.');
@@ -237,12 +248,21 @@ export class Store {
     this.raw.pragma('synchronous = NORMAL');
     this.raw.pragma('foreign_keys = ON');
     this.raw.pragma('busy_timeout = 5000');
+    if (Number.isInteger(walAutoCheckpointPages) && walAutoCheckpointPages! >= 0)
+      this.raw.pragma(`wal_autocheckpoint = ${walAutoCheckpointPages}`);
+    if (options.profilePragmas) {
+      console.log(`[sqlite-pragmas] connection=server journal_mode=${this.raw.pragma('journal_mode', { simple: true })}` +
+        ` synchronous=${this.raw.pragma('synchronous', { simple: true })}` +
+        ` wal_autocheckpoint=${this.raw.pragma('wal_autocheckpoint', { simple: true })}`);
+    }
     this.db = drizzle(this.raw, { schema });
     migrate(this.db, { migrationsFolder: migrationsDir() });
     this.stmt = prepareStatements(this.raw);
     this.commentBatchWriter = this.commentPersistenceMode === 'worker'
       ? new CommentBatchWriter(path, {
         warn: options.warn,
+        walAutoCheckpointPages,
+        profilePragmas: options.profilePragmas,
         onSecondWorkerDeathInRound: (roundId) => {
           this.warn(`[quiz] SQLite worker chết lần thứ hai trong vòng ${roundId}; chuyển sang ghi đồng bộ đến hết vòng.`);
           void this.fallbackCommentPersistenceToSync().catch((error) => {
@@ -285,6 +305,11 @@ export class Store {
     if (!this.commentBatchWriter || this.commentPersistenceFellBackToSync)
       return !this.hasPendingCommentPersistence;
     return this.commentBatchWriter.flush(timeoutMs, warnOnTimeout);
+  }
+
+  checkpointCommentPersistence(timeoutMs = 30_000): Promise<CommentCheckpointResult | null> {
+    if (!this.commentBatchWriter || !this.usesCommentPersistenceWorker) return Promise.resolve(null);
+    return this.commentBatchWriter.checkpoint(timeoutMs);
   }
 
   /** Stop a stalled worker and persist retained writes in bounded main-thread slices. */
@@ -365,29 +390,72 @@ export class Store {
   }
 
   /** Timer and reducer transitions never wait on disk, including after worker fallback. */
-  transactionForTransition<T>(fn: () => T): T {
-    if (this.commentPersistenceMode !== 'worker' || this.usesCommentPersistenceWorker)
-      return this.transaction(fn);
-    if (this.stagedWorkerPayload) return fn();
-    const payload: CommentWritePayload = {};
-    const ackCallbacks: (() => void)[] = [];
-    const rollbackCallbacks: (() => void)[] = [];
-    this.stagedWorkerPayload = payload;
-    this.stagedWorkerAckCallbacks = ackCallbacks;
-    this.stagedWorkerRollbackCallbacks = rollbackCallbacks;
+  transactionForTransition<T>(fn: () => T, profilePhase?: string): T {
+    const transactionStartedAt = profilePhase ? performance.now() : 0;
+    let callbackDurationMs = 0;
+    const run = () => {
+      if (!profilePhase) return fn();
+      const callbackStartedAt = performance.now();
+      try {
+        return fn();
+      } finally {
+        callbackDurationMs = performance.now() - callbackStartedAt;
+      }
+    };
     try {
-      const result = fn();
-      this.stagedWorkerPayload = null;
-      this.stagedWorkerAckCallbacks = [];
-      this.stagedWorkerRollbackCallbacks = [];
-      this.retainFallbackPayload(payload, ackCallbacks);
-      return result;
-    } catch (error) {
-      this.stagedWorkerPayload = null;
-      this.stagedWorkerAckCallbacks = [];
-      this.stagedWorkerRollbackCallbacks = [];
-      for (let i = rollbackCallbacks.length - 1; i >= 0; i -= 1) rollbackCallbacks[i]!();
-      throw error;
+      if (this.commentPersistenceMode !== 'worker' || this.usesCommentPersistenceWorker) {
+        if ((this.commentPersistenceMode === 'worker' && this.usesCommentPersistenceWorker) || !profilePhase)
+          return this.transaction(run);
+        let callbackStartedAt = 0;
+        let callbackEndedAt = 0;
+        const sqliteStartedAt = performance.now();
+        try {
+          return this.raw.transaction(() => {
+            callbackStartedAt = performance.now();
+            try {
+              return run();
+            } finally {
+              callbackEndedAt = performance.now();
+            }
+          }).immediate();
+        } finally {
+          const sqliteEndedAt = performance.now();
+          const source = new Error().stack?.split(/\r?\n/)[1]?.trim() ?? 'source=packages/persistence/src/index.ts';
+          const beginMs = callbackStartedAt ? callbackStartedAt - sqliteStartedAt : sqliteEndedAt - sqliteStartedAt;
+          const commitMs = callbackEndedAt ? sqliteEndedAt - callbackEndedAt : 0;
+          if (beginMs > 50)
+            console.log(`[bench-step] phase=${profilePhase} step=sqlite-begin durationMs=${beginMs.toFixed(2)} ${source}`);
+          if (commitMs > 50)
+            console.log(`[bench-step] phase=${profilePhase} step=sqlite-commit durationMs=${commitMs.toFixed(2)} ${source}`);
+        }
+      }
+      if (this.stagedWorkerPayload) return run();
+      const payload: CommentWritePayload = {};
+      const ackCallbacks: (() => void)[] = [];
+      const rollbackCallbacks: (() => void)[] = [];
+      this.stagedWorkerPayload = payload;
+      this.stagedWorkerAckCallbacks = ackCallbacks;
+      this.stagedWorkerRollbackCallbacks = rollbackCallbacks;
+      try {
+        const result = run();
+        this.stagedWorkerPayload = null;
+        this.stagedWorkerAckCallbacks = [];
+        this.stagedWorkerRollbackCallbacks = [];
+        this.retainFallbackPayload(payload, ackCallbacks);
+        return result;
+      } catch (error) {
+        this.stagedWorkerPayload = null;
+        this.stagedWorkerAckCallbacks = [];
+        this.stagedWorkerRollbackCallbacks = [];
+        for (let i = rollbackCallbacks.length - 1; i >= 0; i -= 1) rollbackCallbacks[i]!();
+        throw error;
+      }
+    } finally {
+      if (profilePhase) {
+        const boundaryMs = performance.now() - transactionStartedAt - callbackDurationMs;
+        if (boundaryMs > 50)
+          console.log(`[bench-step] phase=${profilePhase} step=transaction-boundary durationMs=${boundaryMs.toFixed(2)} source=packages/persistence/src/index.ts:368`);
+      }
     }
   }
 
@@ -438,20 +506,32 @@ export class Store {
     }
 
     for (const [source, userIds] of sources) {
-      const values = [...userIds];
+      const values = [...userIds].filter((userId) => {
+        const key = `${source}\u0000${userId}`;
+        return !this.knownPlayerIds.has(key) && !this.pendingAsyncPlayerIds.has(key);
+      });
       for (let offset = 0; offset < values.length; offset += INGEST_LOOKUP_BATCH_SIZE) {
         const chunk = values.slice(offset, offset + INGEST_LOOKUP_BATCH_SIZE);
         const rows = this.raw.prepare(
           `SELECT id, source_user_id AS userId FROM players WHERE source = ? AND source_user_id IN (${chunk.map(() => '?').join(',')})`,
         ).all(source, ...chunk) as { id: string; userId: string }[];
-        for (const row of rows) players.set(`${source}\u0000${row.userId}`, row.id);
+        for (const row of rows) {
+          const key = `${source}\u0000${row.userId}`;
+          players.set(key, row.id);
+          this.rememberKnownPlayerId(key, row.id);
+        }
       }
     }
     for (const comment of input.comments) {
       if (typeof comment.source !== 'string' || typeof comment.userId !== 'string') continue;
       const key = `${comment.source}\u0000${comment.userId}`;
+      const known = this.knownPlayerIds.get(key);
+      if (known) players.set(key, known);
       const pending = this.pendingAsyncPlayerIds.get(key);
-      if (pending) players.set(key, pending.id);
+      if (pending) {
+        players.set(key, pending.id);
+        this.rememberKnownPlayerId(key, pending.id);
+      }
     }
     const events = new Set<string>();
     for (const [source, eventIds] of eventsBySource) {
@@ -544,6 +624,15 @@ export class Store {
     };
   }
 
+  private rememberKnownPlayerId(key: string, playerId: string) {
+    this.knownPlayerIds.delete(key);
+    this.knownPlayerIds.set(key, playerId);
+    if (this.knownPlayerIds.size > KNOWN_PLAYER_CACHE_MAX) {
+      const oldestKey = this.knownPlayerIds.keys().next().value;
+      if (oldestKey !== undefined) this.knownPlayerIds.delete(oldestKey);
+    }
+  }
+
   flushCommentBatch() {
     const batch = this.pendingCommentBatch;
     if (!batch) return;
@@ -607,8 +696,12 @@ export class Store {
     });
     if (seq > 0) {
       this.pendingAsyncCommentBatches.set(seq, payload);
-      for (const row of payload.players ?? [])
-        this.pendingAsyncPlayerIds.set(`${row[1]}\u0000${row[2]}`, { id: String(row[0]), seq });
+      for (const row of payload.players ?? []) {
+        const key = `${row[1]}\u0000${row[2]}`;
+        const playerId = String(row[0]);
+        this.pendingAsyncPlayerIds.set(key, { id: playerId, seq });
+        this.rememberKnownPlayerId(key, playerId);
+      }
       for (const row of payload.processed_events ?? []) this.pendingAsyncEventIds.add(`${row[0]}\u0000${row[1]}`);
     }
     return seq;
@@ -634,6 +727,8 @@ export class Store {
       'ON CONFLICT (round_id) DO UPDATE SET rotation_id = excluded.rotation_id, state_json = excluded.state_json, updated_at_ms = excluded.updated_at_ms');
     this.insertCommentRows('score_events', 'round_id, question_instance_id, player_id, score_reason, points, created_at_ms', 6,
       payload.score_events ?? [], 'ON CONFLICT (round_id, question_instance_id, player_id, score_reason) DO NOTHING');
+    for (const [roundId, questionInstanceId, correctOptionId] of payload.round_player_streak_resets ?? [])
+      this.stmt.roundPlayerResetQuestionMisses.run(roundId, roundId, questionInstanceId, correctOptionId);
     this.updateRoundPlayerScores(payload.round_player_scores ?? []);
     this.updateCommentTouches(new Map((payload.touches ?? []).map((row) => {
       const [id, displayName, now, uniqueId] = row as [string, string, number, string | null];
@@ -1188,7 +1283,21 @@ export class Store {
   touchPlayer(id: string, displayName: string, now: number, uniqueId?: string | null) {
     const batch = this.pendingCommentBatch;
     if (batch) {
-      batch.touches.set(id, { displayName, now, uniqueId: uniqueId?.trim() || null });
+      const safeUniqueId = uniqueId?.trim() || null;
+      if (this.usesCommentPersistenceWorker) {
+        const previous = batch.touches.get(id) ?? this.recentCommentTouches.get(id);
+        const unchanged = previous?.displayName === displayName &&
+          (!safeUniqueId || safeUniqueId === previous.uniqueId);
+        if (previous && unchanged && now >= previous.now && now - previous.now < PLAYER_TOUCH_INTERVAL_MS) return;
+        const touch = { displayName, now, uniqueId: safeUniqueId };
+        this.recentCommentTouches.delete(id);
+        this.recentCommentTouches.set(id, touch);
+        if (this.recentCommentTouches.size > KNOWN_PLAYER_CACHE_MAX) {
+          const oldestId = this.recentCommentTouches.keys().next().value;
+          if (oldestId !== undefined) this.recentCommentTouches.delete(oldestId);
+        }
+      }
+      batch.touches.set(id, { displayName, now, uniqueId: safeUniqueId });
       return;
     }
     this.stmt.playerTouch.run(displayName, now, uniqueId?.trim() || null, id);
@@ -1488,9 +1597,12 @@ export class Store {
   ) {
     const entries = [...totals];
     if (this.usesCommentPersistenceWorker || this.stagedWorkerPayload) {
-      this.enqueueWorkerPayload({ round_player_scores: entries.map((total) => [
-        roundId, total.playerId, total.score, total.correctCount, total.streak,
-      ]) });
+      this.enqueueWorkerPayload({
+        round_player_streak_resets: [[roundId, questionInstanceId, correctOptionId]],
+        round_player_scores: entries.map((total) => [
+          roundId, total.playerId, total.score, total.correctCount, total.streak,
+        ]),
+      });
       return;
     }
     this.stmt.roundPlayerResetQuestionMisses.run(roundId, roundId, questionInstanceId, correctOptionId);
@@ -1910,10 +2022,11 @@ export class Store {
         'SELECT id, state_version AS stateVersion, type, payload_json AS p, created_at_ms AS createdAtMs FROM outbox_events WHERE session_id = ? AND published_at_ms IS NULL ORDER BY id',
       )
       .all(sessionId) as any[];
-    const pendingKeys = new Set([...this.pendingOutboxKeys.keys()]);
     const persisted = rows
-      .filter((row) => !pendingKeys.has(JSON.stringify([sessionId, row.stateVersion, row.type, row.p, row.createdAtMs])))
+      .filter((row) => !this.pendingOutboxKeys.has(JSON.stringify([sessionId, row.stateVersion, row.type, row.p, row.createdAtMs])))
       .map((r) => ({ id: r.id, stateVersion: r.stateVersion, type: r.type, payload: JSON.parse(r.p) }));
+    if (process.env.QUIZ_BENCH_PROFILE_STEPS === '1')
+      console.log(`[bench-outbox] sessionRows=${rows.length} pendingRows=${this.pendingOutbox.size} pendingKeys=${this.pendingOutboxKeys.size}`);
     if (this.commentPersistenceMode !== 'worker') return persisted;
     const pending = [...this.pendingOutbox.entries()]
       .filter(([, row]) => row.sessionId === sessionId && row.publishedAtMs === null)
