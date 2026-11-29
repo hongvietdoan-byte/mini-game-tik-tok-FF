@@ -69,6 +69,86 @@ describe('CommentBatchWriter', () => {
     }
   }, 10_000);
 
+  it('persists a large score transition as one atomic worker payload matching sync rows', async () => {
+    const syncFixture = fixture();
+    const workerFixture = fixture();
+    const workerStore = new Store(workerFixture.store.path, { commentPersistenceMode: 'worker' });
+    workerFixture.store.close();
+    const syncStore = syncFixture.store;
+    const playerCount = 6_000;
+    const seed = (store: Store) => {
+      const insertPlayer = store.raw.prepare(
+        'INSERT INTO players (id, source, source_user_id, display_name, first_seen_at_ms, last_seen_at_ms) VALUES (?, ?, ?, ?, ?, ?)',
+      );
+      const insertRoundPlayer = store.raw.prepare(
+        'INSERT INTO round_players (round_id, player_id, joined_at_ms) VALUES (?, ?, ?)',
+      );
+      store.raw.transaction(() => {
+        for (let index = 0; index < playerCount; index += 1) {
+          const id = `MOCK:u${index}`;
+          insertPlayer.run(id, 'MOCK', `u${index}`, `Player ${index}`, 1, 1);
+          insertRoundPlayer.run('round', id, 1);
+        }
+      }).immediate();
+    };
+    seed(syncStore);
+    seed(workerStore);
+    const ledger = Array.from({ length: playerCount }, (_, index) => ({
+      questionInstanceId: 'qid', playerId: `MOCK:u${index}`, reason: 'CORRECT', points: 500 + index % 501,
+    }));
+    const totals = Array.from({ length: playerCount }, (_, index) => ({
+      playerId: `MOCK:u${index}`, score: 500 + index % 501, correctCount: 1, streak: index % 4,
+    }));
+    const award = {
+      playerId: 'MOCK:u0', safeDisplayName: 'Player 0', rank: 1, metricValue: 1,
+      metricUnit: 'questions' as const, tied: false,
+    };
+    const applyTransition = (store: Store) => store.transactionForTransition(() => {
+      expect(store.insertLedger('round', ledger, 50)).toBe(playerCount);
+      store.applyQuestionTotals('round', 'qid', 'A', totals);
+      store.saveRoundPlayers('round', totals, 50);
+      store.saveLeaderboardSnapshot({
+        roundId: 'round', questionInstanceId: 'qid', kind: 'AFTER_QUESTION', entries: [], participantCount: playerCount, now: 50,
+      });
+      store.saveRankingSnapshot({
+        roundId: 'round', scope: 'QUESTION', scopeId: 'qid', achievementId: 'FASTEST_CORRECT',
+        metricKey: 'responseMs', entries: [award], totalQualified: 1, tiedOverflowCount: 0, finalizedAtMs: 50,
+      }, null);
+      store.saveAchievementSnapshot({
+        roundId: 'round', scope: 'ROUND', scopeId: 'round', achievementId: 'MOST_CORRECT',
+        metricKey: 'correctCount', entries: [award], totalQualified: 1, tiedOverflowCount: 0, finalizedAtMs: 50,
+      }, [award], null);
+    });
+    const queryRows = (store: Store, sql: string) => store.raw.prepare(sql).all();
+    const resultRows = (store: Store) => ({
+      ledger: queryRows(store, 'SELECT round_id, question_instance_id, player_id, score_reason, points, created_at_ms FROM score_events ORDER BY player_id'),
+      roundPlayers: queryRows(store,
+        'SELECT round_id, player_id, joined_at_ms, score, correct_count, streak FROM round_players ORDER BY player_id'),
+      leaderboard: queryRows(store, 'SELECT round_id, question_instance_id, kind, entries_json, participant_count, created_at_ms FROM leaderboard_snapshots'),
+      rankings: queryRows(store, 'SELECT round_id, scope, scope_id, achievement_id, revision, entries_json, finalized_at_ms FROM ranking_snapshots ORDER BY scope, achievement_id'),
+      awards: queryRows(store,
+        'SELECT round_id, scope, scope_id, achievement_id, player_id, revision, metric_key, metric_value, rank, tied, updated_at_ms FROM achievement_awards'),
+    });
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    try {
+      await writer.waitUntilReady();
+      writer.pauseDispatchForTest();
+      applyTransition(syncStore);
+      applyTransition(workerStore);
+      const queued = (writer as unknown as { queue: { seq: number; atomic?: boolean }[] }).queue;
+      expect(queued.length).toBeGreaterThan(1);
+      expect(new Set(queued.map((item) => item.seq)).size).toBe(1);
+      expect(queued.every((item) => item.atomic)).toBe(true);
+      expect(await writer.terminateWorkerForTest()).toBe(queued[0]!.seq);
+      writer.resumeDispatchForTest();
+      expect(await workerStore.flushCommentPersistence(10_000)).toBe(true);
+      expect(resultRows(workerStore)).toEqual(resultRows(syncStore));
+    } finally {
+      await workerStore.closeAsync();
+      syncStore.close();
+    }
+  }, 30_000);
+
   it('keeps an audience snapshot for synchronous fallback while the worker is paused', async () => {
     const { store: syncStore } = fixture();
     const workerStore = new Store(syncStore.path, { commentPersistenceMode: 'worker' });
