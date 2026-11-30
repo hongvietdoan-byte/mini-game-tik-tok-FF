@@ -88,13 +88,57 @@ describe('CommentBatchWriter', () => {
     }
   }, 10_000);
 
-  it('fails when dependent writes are queued before their parent round and player', async () => {
+  it('preserves interleaved table segments staged by one store transaction', async () => {
     const { store: syncStore } = fixture();
-    const warnings: string[] = [];
-    const workerStore = new Store(syncStore.path, {
-      commentPersistenceMode: 'worker',
-      warn: (message) => warnings.push(message),
-    });
+    const workerStore = new Store(syncStore.path, { commentPersistenceMode: 'worker' });
+    syncStore.close();
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    const enqueueStaged = workerStore as unknown as {
+      enqueueWorkerPayload(payload: CommentWritePayload): number | null;
+    };
+    try {
+      await writer.waitUntilReady();
+      writer.pauseDispatchForTest();
+      workerStore.transaction(() => {
+        enqueueStaged.enqueueWorkerPayload({
+          character_assignments: [['round-next', 'MOCK:staged-early', 'chibi-2', 20]],
+        });
+        enqueueStaged.enqueueWorkerPayload({
+          database_ops: [[
+            'INSERT INTO rounds (id, session_id, round_number, seed, selection_mode, question_count) VALUES (?, ?, ?, ?, ?, ?)',
+            JSON.stringify(['round-next', 'session', 2, 2, 'RANDOM', 1]),
+          ]],
+          players: [
+            ['MOCK:staged-early', 'MOCK', 'staged-early', 'Staged early', null, 10, 10],
+            ['MOCK:staged-late', 'MOCK', 'staged-late', 'Staged late', null, 10, 10],
+          ],
+          round_players: [
+            ['round-next', 'MOCK:staged-early', 10],
+            ['round-next', 'MOCK:staged-late', 10],
+          ],
+        });
+        enqueueStaged.enqueueWorkerPayload({
+          character_assignments: [['round-next', 'MOCK:staged-late', 'chibi-2', 20]],
+        });
+      });
+
+      const queuedTables = (writer as unknown as { queue: { table: string }[] }).queue.map((item) => item.table);
+      expect(queuedTables).toEqual([
+        'character_assignments', 'database_ops', 'players', 'round_players', 'character_assignments',
+      ]);
+      writer.resumeDispatchForTest();
+
+      expect(await writer.flush(8_000)).toBe(true);
+      expect(workerStore.raw.prepare('SELECT COUNT(*) AS count FROM character_assignments WHERE round_id = ?').get('round-next'))
+        .toEqual({ count: 2 });
+    } finally {
+      await workerStore.closeAsync();
+    }
+  }, 15_000);
+
+  it('allows dependent writes before parents when the same worker message contains both', async () => {
+    const { store: syncStore } = fixture();
+    const workerStore = new Store(syncStore.path, { commentPersistenceMode: 'worker' });
     syncStore.close();
     const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
     try {
@@ -104,12 +148,53 @@ describe('CommentBatchWriter', () => {
       writer.enqueue(roundAndPlayerPayload());
       writer.resumeDispatchForTest();
 
-      expect(await writer.flush(1_000, false)).toBe(false);
-      expect(warnings.some((message) => message.includes('SQLite worker lỗi') && message.includes('FOREIGN KEY constraint failed')))
-        .toBe(true);
+      expect(await writer.flush(4_000)).toBe(true);
+      expect(workerStore.raw.prepare('SELECT character_id AS id FROM character_assignments WHERE round_id = ?').get('round-next'))
+        .toEqual({ id: 'chibi-2' });
+      expect(workerStore.raw.prepare('SELECT points FROM score_events WHERE round_id = ?').get('round-next'))
+        .toEqual({ points: 1_000 });
     } finally {
-      await writer.stopForSynchronousFallback();
       await workerStore.closeAsync();
+    }
+  }, 10_000);
+
+  it('keeps foreign keys enforced across separate worker messages', async () => {
+    const { store: syncStore } = fixture();
+    const warnings: string[] = [];
+    const childStore = new Store(syncStore.path, {
+      commentPersistenceMode: 'worker',
+      warn: (message) => warnings.push(message),
+    });
+    syncStore.close();
+    const childWriter = (childStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    try {
+      await childWriter.waitUntilReady();
+      childWriter.enqueue(characterAndScorePayload());
+
+      expect(await childWriter.flush(1_000, false)).toBe(false);
+      const foreignKeyWarning = warnings.find((message) =>
+        message.includes('SQLite worker lỗi') && message.includes('FOREIGN KEY constraint failed'));
+      expect(foreignKeyWarning).toContain('seq=');
+      expect(foreignKeyWarning).toContain('tables=character_assignments,score_events');
+      await childWriter.stopForSynchronousFallback();
+      childWriter.acknowledgeSynchronousFallback();
+    } finally {
+      await childStore.closeAsync();
+    }
+
+    const parentStore = new Store(syncStore.path, { commentPersistenceMode: 'worker' });
+    const parentWriter = (parentStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    try {
+      await parentWriter.waitUntilReady();
+      parentWriter.enqueue(roundAndPlayerPayload());
+      expect(await parentWriter.flush(4_000)).toBe(true);
+      expect(parentStore.raw.prepare('SELECT id FROM rounds WHERE id = ?').get('round-next')).toEqual({ id: 'round-next' });
+      expect(parentStore.raw.prepare('SELECT COUNT(*) AS count FROM character_assignments WHERE round_id = ?').get('round-next'))
+        .toEqual({ count: 0 });
+      expect(parentStore.raw.prepare('SELECT COUNT(*) AS count FROM score_events WHERE round_id = ?').get('round-next'))
+        .toEqual({ count: 0 });
+    } finally {
+      await parentStore.closeAsync();
     }
   }, 10_000);
 

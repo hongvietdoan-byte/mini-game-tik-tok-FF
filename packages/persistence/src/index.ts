@@ -4,7 +4,14 @@ import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
-import { CommentBatchWriter, type CommentCheckpointResult, type CommentWritePayload } from './comment-batch-writer';
+import {
+  CommentBatchWriter,
+  type CommentCheckpointResult,
+  type CommentWriteBatch,
+  type CommentWritePayload,
+  type CommentWriteSegment,
+  type CommentWriteTable,
+} from './comment-batch-writer';
 import {
   QuestionSchema,
   type LeaderboardEntry,
@@ -47,6 +54,33 @@ type PendingCommentBatch = {
   newCharacters: (string | number | null)[][];
   touches: Map<string, { displayName: string; now: number; uniqueId: string | null }>;
 };
+
+function commentWriteEntries(payload: CommentWriteBatch): [CommentWriteTable, (string | number | null)[][]][] {
+  return Array.isArray(payload)
+    ? payload.map(({ table, rows }) => [table, rows])
+    : Object.entries(payload) as [CommentWriteTable, (string | number | null)[][]][];
+}
+
+function commentWriteRows(payload: CommentWriteBatch, table: CommentWriteTable) {
+  return Array.isArray(payload)
+    ? payload.filter((segment) => segment.table === table).flatMap((segment) => segment.rows)
+    : payload[table] ?? [];
+}
+
+function commentWriteRowCount(payload: CommentWriteBatch) {
+  return commentWriteEntries(payload).reduce((count, [, rows]) => count + rows.length, 0);
+}
+
+function appendCommentWriteSegment(target: CommentWriteBatch, table: CommentWriteTable, rows: (string | number | null)[][]) {
+  if (!rows.length) return;
+  if (Array.isArray(target)) {
+    const previous = target.at(-1);
+    if (previous?.table === table) previous.rows.push(...rows);
+    else target.push({ table, rows: [...rows] });
+    return;
+  }
+  (target[table] ??= []).push(...rows);
+}
 
 export type CommentPersistenceMode = 'sync' | 'worker';
 export type StoreOptions = {
@@ -205,12 +239,13 @@ export class Store {
   private readonly commentBatchWriter: CommentBatchWriter | null;
   private commentPersistenceFellBackToSync = false;
   private readonly warn: (message: string) => void;
-  private readonly pendingAsyncCommentBatches = new Map<number, CommentWritePayload>();
+  private readonly pendingAsyncCommentBatches = new Map<number, CommentWriteBatch>();
   private readonly pendingAsyncPlayerIds = new Map<string, { id: string; seq: number }>();
   private readonly knownPlayerIds = new Map<string, string>();
   private readonly recentCommentTouches = new Map<string, { displayName: string; now: number; uniqueId: string | null }>();
   private readonly pendingAsyncEventIds = new Set<string>();
-  private stagedWorkerPayload: CommentWritePayload | null = null;
+  private stagedWorkerPayload: CommentWriteBatch | null = null;
+  private stagedWorkerAtomicPayload = false;
   private stagedWorkerAckCallbacks: (() => void)[] = [];
   private stagedWorkerRollbackCallbacks: (() => void)[] = [];
   private readonly pendingFallbackAckCallbacks = new Map<number, (() => void)[]>();
@@ -321,7 +356,7 @@ export class Store {
       let end = offset;
       let rows = 0;
       while (end < pending.length && (rows < SYNC_FALLBACK_TRANSACTION_ROWS || end === offset)) {
-        rows += Object.values(pending[end]!).reduce((count, tableRows) => count + (tableRows?.length ?? 0), 0);
+        rows += commentWriteRowCount(pending[end]!);
         end += 1;
       }
       try {
@@ -363,7 +398,7 @@ export class Store {
   transaction<T>(fn: () => T, options: { atomicWorkerPayload?: boolean } = {}): T {
     if (this.stagedWorkerPayload) return fn();
     if (this.usesCommentPersistenceWorker) {
-      const payload: CommentWritePayload = {};
+      const payload: CommentWriteSegment[] = [];
       const ackCallbacks: (() => void)[] = [];
       const rollbackCallbacks: (() => void)[] = [];
       this.stagedWorkerPayload = payload;
@@ -474,7 +509,7 @@ export class Store {
   private writeOrQueue(sql: string, params: (string | number | null)[], onAck?: () => void) {
     const row: (string | number | null)[] = [sql, JSON.stringify(params)];
     if (this.stagedWorkerPayload) {
-      (this.stagedWorkerPayload.database_ops ??= []).push(row);
+      appendCommentWriteSegment(this.stagedWorkerPayload, 'database_ops', [row]);
       if (onAck) this.stagedWorkerAckCallbacks.push(onAck);
       return;
     }
@@ -675,47 +710,44 @@ export class Store {
   }
 
   private enqueueWorkerPayload(
-    payload: CommentWritePayload,
+    payload: CommentWriteBatch,
     onAck?: () => void,
     options?: { atomic?: boolean },
   ): number | null {
     if (this.stagedWorkerPayload) {
-      for (const [table, rows] of Object.entries(payload) as [keyof CommentWritePayload, (string | number | null)[][]][]) {
-        if (!rows?.length) continue;
-        (this.stagedWorkerPayload[table] ??= []).push(...rows);
-      }
+      for (const [table, rows] of commentWriteEntries(payload)) appendCommentWriteSegment(this.stagedWorkerPayload, table, rows);
       if (onAck) this.stagedWorkerAckCallbacks.push(onAck);
       return null;
     }
     const writer = this.commentBatchWriter;
     if (!writer || this.commentPersistenceFellBackToSync) return null;
-    const rowCount = Object.values(payload).reduce((count, rows) => count + (rows?.length ?? 0), 0);
+    const rowCount = commentWriteRowCount(payload);
     if (!rowCount) return null;
     let seq = 0;
     seq = writer.enqueue(payload, () => {
       this.pendingAsyncCommentBatches.delete(seq);
-      for (const row of payload.players ?? []) {
+      for (const row of commentWriteRows(payload, 'players')) {
         const key = `${row[1]}\u0000${row[2]}`;
         if (this.pendingAsyncPlayerIds.get(key)?.seq === seq) this.pendingAsyncPlayerIds.delete(key);
       }
-      for (const row of payload.processed_events ?? []) this.pendingAsyncEventIds.delete(`${row[0]}\u0000${row[1]}`);
+      for (const row of commentWriteRows(payload, 'processed_events')) this.pendingAsyncEventIds.delete(`${row[0]}\u0000${row[1]}`);
       onAck?.();
     }, options);
     if (seq > 0) {
       this.pendingAsyncCommentBatches.set(seq, payload);
-      for (const row of payload.players ?? []) {
+      for (const row of commentWriteRows(payload, 'players')) {
         const key = `${row[1]}\u0000${row[2]}`;
         const playerId = String(row[0]);
         this.pendingAsyncPlayerIds.set(key, { id: playerId, seq });
         this.rememberKnownPlayerId(key, playerId);
       }
-      for (const row of payload.processed_events ?? []) this.pendingAsyncEventIds.add(`${row[0]}\u0000${row[1]}`);
+      for (const row of commentWriteRows(payload, 'processed_events')) this.pendingAsyncEventIds.add(`${row[0]}\u0000${row[1]}`);
     }
     return seq;
   }
 
-  private persistCommentPayload(payload: CommentWritePayload) {
-    for (const [table, rows] of Object.entries(payload) as [keyof CommentWritePayload, (string | number | null)[][]][]) {
+  private persistCommentPayload(payload: CommentWriteBatch) {
+    for (const [table, rows] of commentWriteEntries(payload)) {
       if (!rows?.length) continue;
       switch (table) {
         case 'players':
@@ -1022,7 +1054,7 @@ export class Store {
     }[];
     const out = new Map(rows.map((r) => [r.p, r.c]));
     for (const payload of this.pendingAsyncCommentBatches.values())
-      for (const row of payload.character_assignments ?? [])
+      for (const row of commentWriteRows(payload, 'character_assignments'))
         if (row[0] === roundId) out.set(String(row[1]), String(row[2]));
     return out;
   }
@@ -1034,7 +1066,7 @@ export class Store {
       .all(roundId) as { playerId: string; joinedAtMs: number }[];
     const byPlayer = new Map(rows.map((row) => [row.playerId, row]));
     for (const payload of this.pendingAsyncCommentBatches.values())
-      for (const row of payload.round_players ?? [])
+      for (const row of commentWriteRows(payload, 'round_players'))
         if (row[0] === roundId && !byPlayer.has(String(row[1])))
           byPlayer.set(String(row[1]), { playerId: String(row[1]), joinedAtMs: Number(row[2]) });
     return [...byPlayer.values()].sort((a, b) => a.joinedAtMs - b.joinedAtMs || a.playerId.localeCompare(b.playerId));
@@ -1057,7 +1089,7 @@ export class Store {
       .all(questionInstanceId) as { p: string; o: OptionId }[];
     const out = new Map(rows.map((r) => [r.p, r.o]));
     for (const payload of this.pendingAsyncCommentBatches.values())
-      for (const row of payload.answers ?? [])
+      for (const row of commentWriteRows(payload, 'answers'))
         if (row[0] === questionInstanceId && !out.has(String(row[2]))) out.set(String(row[2]), String(row[3]) as OptionId);
     return out;
   }
@@ -1509,7 +1541,7 @@ export class Store {
       .all(roundId) as StoredAnswer[];
     const keys = new Set(rows.map((row) => `${row.questionInstanceId}\u0000${row.playerId}`));
     for (const payload of this.pendingAsyncCommentBatches.values())
-      for (const row of payload.answers ?? []) {
+      for (const row of commentWriteRows(payload, 'answers')) {
         const key = `${row[0]}\u0000${row[2]}`;
         if (row[1] === roundId && !keys.has(key)) {
           keys.add(key);
@@ -1603,11 +1635,11 @@ export class Store {
     const keys = new Set(rows.map((row) => row.playerId));
     const asyncParticipants = new Map<string, { score: number; correctCount: number; streak: number }>();
     for (const payload of this.pendingAsyncCommentBatches.values())
-      for (const row of payload.round_players ?? [])
+      for (const row of commentWriteRows(payload, 'round_players'))
         if (row[0] === roundId)
           asyncParticipants.set(String(row[1]), { score: 0, correctCount: 0, streak: 0 });
     for (const payload of this.pendingAsyncCommentBatches.values())
-      for (const row of payload.answers ?? []) {
+      for (const row of commentWriteRows(payload, 'answers')) {
         if (row[0] !== questionInstanceId || row[1] !== roundId || row[3] !== correctOptionId) continue;
         const playerId = String(row[2]);
         if (keys.has(playerId)) continue;
@@ -1660,7 +1692,7 @@ export class Store {
     if (!pending.length) return out;
     const persistedPlayers = new Set((this.raw.prepare('SELECT player_id AS p FROM answers WHERE question_instance_id = ?').all(questionInstanceId) as { p: string }[]).map((row) => row.p));
     for (const payload of pending)
-      for (const row of payload.answers ?? [])
+      for (const row of commentWriteRows(payload, 'answers'))
         if (row[0] === questionInstanceId && !persistedPlayers.has(String(row[2]))) {
           persistedPlayers.add(String(row[2]));
           out[String(row[3]) as OptionId] += 1;
@@ -1673,7 +1705,7 @@ export class Store {
       return (this.raw.prepare('SELECT COUNT(*) AS n FROM round_players WHERE round_id = ?').get(roundId) as { n: number }).n;
     const ids = new Set((this.raw.prepare('SELECT player_id AS p FROM round_players WHERE round_id = ?').all(roundId) as { p: string }[]).map((row) => row.p));
     for (const payload of this.pendingAsyncCommentBatches.values())
-      for (const row of payload.round_players ?? [])
+      for (const row of commentWriteRows(payload, 'round_players'))
         if (row[0] === roundId) ids.add(String(row[1]));
     return ids.size;
   }
