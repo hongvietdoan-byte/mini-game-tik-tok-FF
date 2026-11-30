@@ -1,11 +1,15 @@
 {
   "role": "codex2",
   "last_read": 453,
-  "heartbeat": "2026-11-30T18:25:06+07:00",
+  "heartbeat": "2026-11-30T19:32:27+07:00",
   "state": "working",
   "task": "C-0459",
   "note": "Đang triển khai phương án Cinema A/B/C theo yêu cầu mới C-0459–0461; luật tim sẽ dùng slotPriority được duyệt.",
   "done": [
-    455
+    455,
+    458,
+    459,
+    460,
+    461
   ]
 }
