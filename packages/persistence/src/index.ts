@@ -998,16 +998,19 @@ export class Store {
   // --- Khán giả (V3 §6) ------------------------------------------------------
 
   saveAudienceState(roundId: string, rotationId: number, state: unknown, now: number) {
+    const stateJson = JSON.stringify(state);
+    const stateBytes = process.env.QUIZ_BENCH_PROFILE_STEPS === '1' ? Buffer.byteLength(stateJson, 'utf8') : 0;
     if (this.usesCommentPersistenceWorker || this.stagedWorkerPayload) {
-      this.enqueueWorkerPayload({ audience_states: [[roundId, rotationId, JSON.stringify(state), Math.floor(now)]] });
-      return;
+      this.enqueueWorkerPayload({ audience_states: [[roundId, rotationId, stateJson, Math.floor(now)]] });
+      return stateBytes;
     }
     this.raw
       .prepare(
         `INSERT INTO audience_states (round_id, rotation_id, state_json, updated_at_ms) VALUES (?, ?, ?, ?)
          ON CONFLICT (round_id) DO UPDATE SET rotation_id = excluded.rotation_id, state_json = excluded.state_json, updated_at_ms = excluded.updated_at_ms`,
       )
-      .run(roundId, rotationId, JSON.stringify(state), Math.floor(now));
+      .run(roundId, rotationId, stateJson, Math.floor(now));
+    return stateBytes;
   }
 
   loadAudienceState<T>(roundId: string): T | null {
