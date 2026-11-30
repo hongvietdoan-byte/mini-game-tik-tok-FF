@@ -15,13 +15,6 @@ type WorkerMessage = { type: 'ready' }
   | { type: 'ack' | 'error'; seq: number; message?: string }
   | { type: 'checkpoint'; requestId: number; durationMs: number; result: unknown }
   | { type: 'checkpoint-error'; requestId: number; message: string };
-const WRITE_ORDER: CommentWriteTable[] = [
-  'players', 'processed_events', 'round_players', 'character_assignments', 'answers', 'score_events', 'round_player_streak_resets', 'round_player_scores', 'touches', 'heartbeats', 'audience_states', 'database_ops',
-];
-
-function isRoundStructureWrite(row: (string | number | null)[]) {
-  return /^\s*INSERT\s+INTO\s+(rounds|round_questions)\b/i.test(String(row[0]));
-}
 
 /** Giữ mọi lô chưa ACK trong RAM và phát lại an toàn sau khi worker thoát. */
 export class CommentBatchWriter {
@@ -87,7 +80,9 @@ export class CommentBatchWriter {
   enqueue(payload: CommentWritePayload, onAck?: () => void, options: { atomic?: boolean } = {}): number {
     if (this.closing) throw new Error('SQLite comment writer is closing.');
     if (options.atomic) {
-      const tables = WRITE_ORDER.filter((table) => payload[table]?.length);
+      const tables = (Object.entries(payload) as [CommentWriteTable, (string | number | null)[][] | undefined][])
+        .filter(([, rows]) => rows?.length)
+        .map(([table]) => table);
       if (!tables.length) {
         onAck?.();
         return this.acknowledgedSeq;
@@ -109,8 +104,8 @@ export class CommentBatchWriter {
     }
 
     let logicalBatchLastSeq = this.acknowledgedSeq;
-    for (const table of WRITE_ORDER) {
-      const rows = payload[table] ?? [];
+    for (const [table, maybeRows] of Object.entries(payload) as [CommentWriteTable, (string | number | null)[][] | undefined][]) {
+      const rows = maybeRows ?? [];
       for (let offset = 0; offset < rows.length; offset += WRITE_BATCH_ROWS) {
         const chunk = rows.slice(offset, offset + WRITE_BATCH_ROWS);
         if (this.queue.length === 0) this.pendingSinceMs = Date.now();
@@ -387,29 +382,12 @@ export class CommentBatchWriter {
     }
     if (!items.length) return;
     this.inFlight = true;
-    const groupedRows = new Map<CommentWriteTable, (string | number | null)[][]>();
+    const workerItems: WorkerItem[] = [];
     for (const item of items) {
-      const tableRows = groupedRows.get(item.table) ?? [];
-      tableRows.push(...item.rows);
-      groupedRows.set(item.table, tableRows);
+      const previous = workerItems.at(-1);
+      if (previous?.table === item.table) previous.rows.push(...item.rows);
+      else workerItems.push({ table: item.table, rows: [...item.rows] });
     }
-    const databaseOps = groupedRows.get('database_ops') ?? [];
-    const roundStructureOps = databaseOps.filter(isRoundStructureWrite);
-    const deferredDatabaseOps = databaseOps.filter((row) => !isRoundStructureWrite(row));
-    const beforeRoundPlayers: CommentWriteTable[] = ['players', 'processed_events'];
-    const afterRoundPlayers = WRITE_ORDER.filter((table) => !beforeRoundPlayers.includes(table) && table !== 'database_ops');
-    const workerItems: WorkerItem[] = [
-      ...beforeRoundPlayers.flatMap((table) => {
-        const tableRows = groupedRows.get(table);
-        return tableRows?.length ? [{ table, rows: tableRows }] : [];
-      }),
-      ...(roundStructureOps.length ? [{ table: 'database_ops' as const, rows: roundStructureOps }] : []),
-      ...afterRoundPlayers.flatMap((table) => {
-        const tableRows = groupedRows.get(table);
-        return tableRows?.length ? [{ table, rows: tableRows }] : [];
-      }),
-      ...(deferredDatabaseOps.length ? [{ table: 'database_ops' as const, rows: deferredDatabaseOps }] : []),
-    ];
     try { worker.postMessage({ items: workerItems, ackSeq: items.at(-1)!.seq }); }
     catch (error) {
       this.inFlight = false;

@@ -142,7 +142,6 @@ const applyRows = ({ table, rows }) => {
   const placeholders = rows.map(() => `(${Array.from({ length: width }, () => '?').join(', ')})`).join(', ');
   db.prepare(`INSERT INTO ${table} (${spec.columns}) VALUES ${placeholders} ${spec.conflict}`).run(...rows.flat());
 };
-const isRoundStructureWrite = (row) => /^\s*INSERT\s+INTO\s+(rounds|round_questions)\b/i.test(String(row[0]));
 const insertRows = db.transaction((items) => {
   for (const item of items) applyRows(item);
 });
