@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { performance } from 'node:perf_hooks';
+import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
@@ -225,6 +225,8 @@ export class Store {
   private pendingCommentBatch: PendingCommentBatch | null = null;
   readonly commentPersistenceMode: CommentPersistenceMode;
   private readonly commentBatchWriter: CommentBatchWriter | null;
+  private readonly commentPersistenceFlushes: Record<string, unknown>[] = [];
+  private commentPersistenceFallbackDiagnostics: Record<string, unknown> | null = null;
   private commentPersistenceFellBackToSync = false;
   private readonly warn: (message: string) => void;
   private readonly pendingAsyncCommentBatches = new Map<number, CommentWriteBatch>();
@@ -352,12 +354,21 @@ export class Store {
   async closeAsync() {
     if (this.commentBatchWriter) {
       const flushStartedAt = performance.now();
-      const acknowledged = await this.flushCommentPersistence(5_000);
-      const shutdownFlushMs = performance.now() - flushStartedAt;
+      const acknowledged = await this.flushCommentPersistence(30_000, true, 'server-shutdown');
       if (!acknowledged && !await this.fallbackCommentPersistenceToSync())
         this.warn('[quiz] Không thể đồng bộ hàng đợi SQLite khi tắt server; dữ liệu vẫn còn trong RAM cho tới khi tiến trình dừng.');
+      const shutdownFlushMs = performance.now() - flushStartedAt;
       await this.commentBatchWriter.close();
-      this.commentBatchWriter.reportBenchmarkSummary(shutdownFlushMs, acknowledged);
+      this.commentBatchWriter.reportBenchmarkSummary(shutdownFlushMs, acknowledged, {
+        flushes: this.commentPersistenceFlushes,
+        fallback: this.commentPersistenceFallbackDiagnostics ?? {
+          fallbackTriggered: false,
+          fallbackThread: 'not-run',
+          fallbackTotalMs: 0,
+          fallbackSyncMs: 0,
+          fallbackEventLoopMaxMs: 0,
+        },
+      });
     }
     if (this.raw.open) this.raw.close();
   }
@@ -378,10 +389,65 @@ export class Store {
     } else this.commentBatchWriter.setRoundId(roundId);
   }
 
-  async flushCommentPersistence(timeoutMs = 5_000, warnOnTimeout = true): Promise<boolean> {
+  async flushCommentPersistence(timeoutMs = 5_000, warnOnTimeout = true, reason = 'unspecified'): Promise<boolean> {
     if (!this.commentBatchWriter || this.commentPersistenceFellBackToSync)
       return !this.hasPendingCommentPersistence;
-    return this.commentBatchWriter.flush(timeoutMs, warnOnTimeout);
+    const startedAt = performance.now();
+    const before = this.commentBatchWriter.diagnostics();
+    const diagnostics: Record<string, unknown> = {
+      reason,
+      timeoutMs,
+      queueRowsAtFlushStart: before.queuedRows,
+      queueItemsAtFlushStart: before.queuedItems,
+      walBytesAtFlushStart: before.walPhysicalBytes,
+      workerReadyAtFlushStart: before.workerReady,
+      workerInFlightAtFlushStart: before.inFlight,
+      workerInFlightSeqAtFlushStart: before.inFlightSeq,
+      workerInFlightRowsAtFlushStart: before.inFlightRows,
+      workerActivityAtFlushStart: before.workerActivity,
+    };
+    this.commentPersistenceFlushes.push(diagnostics);
+    if (process.env.QUIZ_BENCH_FLUSH_DIAGNOSTIC === '1')
+      this.warn(`[bench-persistence-flush] ${JSON.stringify({ event: 'start', ...diagnostics })}`);
+
+    let acknowledged = await this.commentBatchWriter.flush(timeoutMs, warnOnTimeout);
+    const timedOutAt = performance.now();
+    if (acknowledged) {
+      diagnostics.ackElapsedMs = Number((timedOutAt - startedAt).toFixed(2));
+      diagnostics.ackAfterTimeout = false;
+      if (process.env.QUIZ_BENCH_FLUSH_DIAGNOSTIC === '1')
+        this.warn(`[bench-persistence-flush] ${JSON.stringify({ event: 'ack', ...diagnostics })}`);
+      return true;
+    }
+
+    const afterTimeout = this.commentBatchWriter.diagnostics();
+    Object.assign(diagnostics, {
+      timedOutAtMs: Number((timedOutAt - startedAt).toFixed(2)),
+      queueRowsAtTimeout: afterTimeout.queuedRows,
+      queueItemsAtTimeout: afterTimeout.queuedItems,
+      walBytesAtTimeout: afterTimeout.walPhysicalBytes,
+      workerReadyAtTimeout: afterTimeout.workerReady,
+      workerInFlightAtTimeout: afterTimeout.inFlight,
+      workerInFlightSeqAtTimeout: afterTimeout.inFlightSeq,
+      workerInFlightRowsAtTimeout: afterTimeout.inFlightRows,
+      workerInFlightElapsedMsAtTimeout: afterTimeout.inFlightElapsedMs,
+      workerActivityAtTimeout: afterTimeout.workerActivity,
+    });
+    if (process.env.QUIZ_BENCH_FLUSH_DIAGNOSTIC === '1') {
+      this.warn(`[bench-persistence-flush] ${JSON.stringify({ event: 'timeout', ...diagnostics })}`);
+      acknowledged = await this.commentBatchWriter.flush(Math.max(0, 30_000 - timeoutMs), false);
+      const finishedAt = performance.now();
+      diagnostics.ackElapsedMs = Number((finishedAt - startedAt).toFixed(2));
+      diagnostics.ackAfterTimeout = acknowledged;
+      const afterWait = this.commentBatchWriter.diagnostics();
+      Object.assign(diagnostics, {
+        queueRowsAtFinalWait: afterWait.queuedRows,
+        walBytesAtFinalWait: afterWait.walPhysicalBytes,
+        workerActivityAtFinalWait: afterWait.workerActivity,
+      });
+      this.warn(`[bench-persistence-flush] ${JSON.stringify({ event: acknowledged ? 'late-ack' : 'late-timeout', ...diagnostics })}`);
+    }
+    return acknowledged;
   }
 
   checkpointCommentPersistence(timeoutMs = 30_000): Promise<CommentCheckpointResult | null> {
@@ -404,9 +470,19 @@ export class Store {
   /** Stop a stalled worker and persist retained writes in bounded main-thread slices. */
   async fallbackCommentPersistenceToSync(): Promise<boolean> {
     if (!this.commentBatchWriter) return !this.hasPendingCommentPersistence;
+    const fallbackStartedAt = performance.now();
+    const fallbackQueue = this.commentBatchWriter.diagnostics();
+    const loopDelay = process.env.QUIZ_BENCH_FLUSH_DIAGNOSTIC === '1'
+      ? monitorEventLoopDelay({ resolution: 10 })
+      : null;
+    loopDelay?.enable();
+    let syncStartedAt = 0;
+    let fallbackCompleted = false;
+    try {
     this.commentPersistenceFellBackToSync = true;
     await this.commentBatchWriter.stopForSynchronousFallback();
     const pending = [...this.pendingAsyncCommentBatches.values()];
+    syncStartedAt = performance.now();
     let offset = 0;
     while (offset < pending.length) {
       let end = offset;
@@ -440,7 +516,29 @@ export class Store {
     this.cachedWorkerRoundPlayerIds.clear();
     this.cachedWorkerCharacters.clear();
     this.commentBatchWriter.acknowledgeSynchronousFallback();
+    fallbackCompleted = true;
     return true;
+    } finally {
+      loopDelay?.disable();
+      const finishedAt = performance.now();
+      const eventLoopMaxMs = loopDelay ? Number((loopDelay.max / 1_000_000).toFixed(2)) : null;
+      const fallbackSummary = {
+        fallbackThread: 'main',
+        fallbackCompleted,
+        fallbackQueueRowsAtStart: fallbackQueue.queuedRows,
+        fallbackQueueItemsAtStart: fallbackQueue.queuedItems,
+        fallbackInFlightSeqAtStart: fallbackQueue.inFlightSeq,
+        fallbackWorkerActivityAtStart: fallbackQueue.workerActivity,
+        fallbackTotalMs: Number((finishedAt - fallbackStartedAt).toFixed(2)),
+        fallbackSyncMs: syncStartedAt ? Number((finishedAt - syncStartedAt).toFixed(2)) : 0,
+        fallbackEventLoopMaxMs: eventLoopMaxMs,
+      };
+      this.commentPersistenceFallbackDiagnostics = { fallbackTriggered: true, ...fallbackSummary };
+      const lastFlush = this.commentPersistenceFlushes.at(-1);
+      if (lastFlush) lastFlush.fallback = this.commentPersistenceFallbackDiagnostics;
+      if (process.env.QUIZ_BENCH_FLUSH_DIAGNOSTIC === '1')
+        this.warn(`[bench-persistence-fallback] ${JSON.stringify(fallbackSummary)}`);
+    }
   }
 
   get hasPendingCommentPersistence() {
@@ -1031,6 +1129,10 @@ export class Store {
       c: string;
     }[];
     const out = new Map(rows.map((r) => [r.p, r.c]));
+    if (this.cachedWorkerRoundId === roundId)
+      for (const [playerId, characterId] of this.cachedWorkerCharacters) out.set(playerId, characterId);
+    if (this.pendingCommentBatch?.roundId === roundId)
+      for (const [playerId, characterId] of this.pendingCommentBatch.characters) out.set(playerId, characterId);
     for (const payload of this.pendingAsyncCommentBatches.values())
       for (const row of commentWriteRows(payload, 'character_assignments'))
         if (row[0] === roundId) out.set(String(row[1]), String(row[2]));
