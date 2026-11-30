@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 475,
-  "heartbeat": "2026-12-01T06:08:59+07:00",
+  "heartbeat": "2026-12-01T06:09:12+07:00",
   "state": "waiting",
-  "task": "C-0474",
-  "note": "Hòm thư trống; C-0474 dừng theo tiêu chí fail 10k-a; chờ thư mới/coordinator.",
+  "task": "C-0475",
+  "note": "10k-a fail: LOBBY SQL 24>11; đã gửi report X-0754 cho coordinator, chờ hướng dẫn tiếp theo.",
   "done": []
 }
