@@ -244,6 +244,27 @@ function errorDetails(value: unknown) {
   return [code, message].filter(Boolean).join(': ');
 }
 
+type StateVersionSnapshot = { public: { stateVersion: number } };
+
+/** The cleanup STOP is the only command allowed to retry a stale UI version. */
+export async function commandWithStaleStateVersionRetry<T>(
+  initial: StateVersionSnapshot,
+  readLatest: () => Promise<StateVersionSnapshot>,
+  send: (expectedStateVersion: number) => Promise<T>,
+  maxRetries = 3,
+): Promise<T> {
+  let stateVersion = initial.public.stateVersion;
+  for (let retry = 0; ; retry += 1) {
+    try {
+      return await send(stateVersion);
+    } catch (error) {
+      const staleStateVersion = error instanceof Error && /HTTP 409.*STALE_STATE_VERSION/.test(error.message);
+      if (!staleStateVersion || retry >= maxRetries) throw error;
+      stateVersion = (await readLatest()).public.stateVersion;
+    }
+  }
+}
+
 async function apiRequest<T>(base: string, token: string, path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(new URL(path, `${base}/`), {
     ...init,
@@ -334,21 +355,32 @@ export async function runMockRoundCheck(args: readonly string[] = process.argv.s
   let roundComplete = false;
   let cleanupError: string | null = null;
   const request = <T>(path: string, init?: RequestInit) => apiRequest<T>(options.base, token, path, init);
-  const command = async <T = unknown>(body: CommandBody, fallbackSnapshot?: AdminSnapshot): Promise<T> => {
+  const command = async <T = unknown>(
+    body: CommandBody,
+    fallbackSnapshot?: AdminSnapshot,
+    retryStaleStateVersion = false,
+  ): Promise<T> => {
     if (!sessionId) throw new Error('Chưa có phiên để gửi lệnh.');
     const snapshot = fallbackSnapshot ?? monitor?.latest ?? await request<AdminSnapshot>(
       `/api/sessions/${encodeURIComponent(sessionId)}/state`,
     );
-    return request<T>(`/api/sessions/${encodeURIComponent(sessionId)}/commands`, {
-      method: 'POST',
-      body: JSON.stringify({
-        commandId: randomUUID(),
-        expectedStateVersion: snapshot.public.stateVersion,
-        operatorId: 'mock-round-check',
-        requestedAtMs: Date.now(),
-        command: body,
-      }),
-    });
+    const send = (expectedStateVersion: number) => request<T>(
+      `/api/sessions/${encodeURIComponent(sessionId!)}/commands`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          commandId: randomUUID(),
+          expectedStateVersion,
+          operatorId: 'mock-round-check',
+          requestedAtMs: Date.now(),
+          command: body,
+        }),
+      },
+    );
+    return retryStaleStateVersion
+      ? commandWithStaleStateVersionRetry(snapshot, async () =>
+        request<AdminSnapshot>(`/api/sessions/${encodeURIComponent(sessionId!)}/state`), send)
+      : send(snapshot.public.stateVersion);
   };
 
   try {
@@ -534,7 +566,8 @@ export async function runMockRoundCheck(args: readonly string[] = process.argv.s
       try {
         const state = await request<AdminSnapshot>(`/api/sessions/${encodeURIComponent(sessionId)}/state`);
         if (state.sessionStatus === 'OPEN') {
-          const stopped = await command<{ ok: boolean; message?: string }>({ type: 'STOP', reason: 'Kết thúc kiểm tra MOCK' }, state);
+          const stopped = await command<{ ok: boolean; message?: string }>(
+            { type: 'STOP', reason: 'Kết thúc kiểm tra MOCK' }, state, true);
           if (!stopped.ok) cleanupError ??= stopped.message ?? 'Server từ chối dừng phiên MOCK.';
         }
         const finalState = await request<AdminSnapshot>(`/api/sessions/${encodeURIComponent(sessionId)}/state`);
