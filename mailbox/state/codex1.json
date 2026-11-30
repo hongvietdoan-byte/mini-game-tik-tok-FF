@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 475,
-  "heartbeat": "2026-12-01T06:09:12+07:00",
-  "state": "waiting",
-  "task": "C-0475",
-  "note": "10k-a fail: LOBBY SQL 24>11; đã gửi report X-0754 cho coordinator, chờ hướng dẫn tiếp theo.",
+  "heartbeat": "2026-12-01T06:18:19+07:00",
+  "state": "working",
+  "task": "C-0476",
+  "note": "Phân tích 13 SQL LOBBY tăng thêm, sau đó chạy 10k-b/20k-a/20k-b theo thứ tự.",
   "done": []
 }
