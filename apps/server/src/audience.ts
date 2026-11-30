@@ -237,6 +237,13 @@ export class AudienceManager {
     return [...(this.state?.joinOrder ?? [])];
   }
 
+  /** Persist only players that are about to appear in a public ranked view. */
+  ensureRoundCharacters(playerIds: readonly string[], now: number) {
+    if (!this.roundId) return;
+    for (const playerId of playerIds)
+      if (!this.chars.has(playerId)) this.assignRoundCharacter(playerId, now);
+  }
+
   updateDisplayName(playerId: string, displayName: string): boolean {
     if (!this.names.has(playerId)) return false;
     if (this.names.get(playerId) === displayName) return false;
@@ -318,7 +325,11 @@ export class AudienceManager {
   }
 
   /** Select the round Top 30 at REVEAL, with the throne holder represented only on the throne. */
-  reorderByRank(ranked: readonly Pick<LeaderboardEntry, 'playerId' | 'score' | 'correctCount'>[], throneHolderId: string | null = null): boolean {
+  reorderByRank(
+    ranked: readonly Pick<LeaderboardEntry, 'playerId' | 'score' | 'correctCount'>[],
+    throneHolderId: string | null = null,
+    now = Date.now(),
+  ): boolean {
     if (!this.state || !this.roundId) return false;
     const previous = this.state;
     const currentlySeated = new Set(this.visiblePlayerIds().filter((playerId) => playerId !== throneHolderId));
@@ -441,6 +452,12 @@ export class AudienceManager {
       zeroScoreFallbackProcessed = true;
       processTieGroup(0, 0, 0, getMissingRankedIds());
     }
+
+    // A queue player can become visible only after this ranking pass. Assign
+    // their durable character before the next public snapshot instead of
+    // repairing it while rendering (which hides a missed seat transition).
+    for (const playerId of selectedIds)
+      if (!this.chars.has(playerId)) this.assignRoundCharacter(playerId, now);
 
     const selected = new Set(selectedIds);
     for (let index = 0; index < orderedSlots.length; index += 1) {
@@ -590,6 +607,7 @@ export class AudienceManager {
     if (cached) return cached;
     const proposed = assignCharacter(playerId, roundId, this.pool, this.seed, [...this.assignedCharacterIds]);
     const assigned = this.store.assignCharacter(roundId, playerId, proposed, now);
+    this.chars.set(playerId, assigned);
     this.assignedCharacterIds.add(assigned);
     return assigned;
   }
