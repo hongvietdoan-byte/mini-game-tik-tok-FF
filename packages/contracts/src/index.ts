@@ -1149,8 +1149,79 @@ export type ThroneView =
   | { state: 'EMPTY'; unlockAfterQuestion: 5 }
   | { state: 'HELD'; unlockAfterQuestion: 5; holder: ThroneHolderView };
 
+// ---------------------------------------------------------------------------
+// Cinema Mode (P1 shell; poll remains disabled until Phase 2)
+// ---------------------------------------------------------------------------
+
+export const AppModeSchema = z.enum(['QUIZ', 'CINEMA']);
+export type AppMode = z.infer<typeof AppModeSchema>;
+export const CinemaMediaStateSchema = z.enum(['EMPTY', 'LOADING', 'READY', 'PLAYING', 'PAUSED', 'ENDED', 'ERROR']);
+export type CinemaMediaState = z.infer<typeof CinemaMediaStateSchema>;
+export const CinemaLightingSchema = z.enum(['PLAYING', 'WAITING', 'RESULT']);
+export type CinemaLighting = z.infer<typeof CinemaLightingSchema>;
+export const CinemaSnapshotSchema = z.object({
+  revision: z.number().int().nonnegative(),
+  media: z.object({
+    state: CinemaMediaStateSchema,
+    mediaId: z.string().nullable(),
+    kind: z.literal('LOCAL').nullable(),
+    positionMs: z.number().int().nonnegative(),
+    durationMs: z.number().int().nonnegative().nullable(),
+    paused: z.boolean(),
+    startsAtServerMs: z.number().int().nonnegative().nullable(),
+    error: z.string().nullable(),
+  }).strict(),
+  poll: z.object({ state: z.literal('IDLE') }).strict(),
+  audience: z.object({
+    slots: z.array(z.object({ slotId: z.string(), spriteId: z.string(), name: z.string().nullable() }).strict()),
+  }).strict(),
+  mc: z.object({ visible: z.boolean(), text: z.string().nullable() }).strict(),
+  lighting: CinemaLightingSchema,
+}).strict();
+export type CinemaSnapshot = z.infer<typeof CinemaSnapshotSchema>;
+
+export const ChangeAppModeSchema = z.object({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+  appMode: AppModeSchema,
+}).strict();
+export type ChangeAppMode = z.infer<typeof ChangeAppModeSchema>;
+
+export const CinemaMediaCommandSchema = z.discriminatedUnion('type', [
+  z.object({ commandId: z.string().trim().min(1).max(128), expectedRevision: z.number().int().nonnegative(), type: z.literal('SELECT'), mediaId: z.string().trim().min(1).max(128) }).strict(),
+  z.object({ commandId: z.string().trim().min(1).max(128), expectedRevision: z.number().int().nonnegative(), type: z.literal('PLAY'), startsAtServerMs: z.number().int().nonnegative().optional() }).strict(),
+  z.object({ commandId: z.string().trim().min(1).max(128), expectedRevision: z.number().int().nonnegative(), type: z.literal('PAUSE'), positionMs: z.number().int().nonnegative().optional() }).strict(),
+  z.object({ commandId: z.string().trim().min(1).max(128), expectedRevision: z.number().int().nonnegative(), type: z.literal('SEEK'), positionMs: z.number().int().nonnegative() }).strict(),
+  z.object({ commandId: z.string().trim().min(1).max(128), expectedRevision: z.number().int().nonnegative(), type: z.literal('NEXT') }).strict(),
+]);
+export type CinemaMediaCommand = z.infer<typeof CinemaMediaCommandSchema>;
+
+export const CinemaAudienceSettingsSchema = z.object({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+  count: z.number().int().min(40).max(100),
+}).strict();
+export type CinemaAudienceSettings = z.infer<typeof CinemaAudienceSettingsSchema>;
+
+export const CinemaMediaRecordSchema = z.object({
+  id: z.string().trim().min(1).max(128),
+  label: z.string().trim().min(1).max(255),
+  fileName: z.string().trim().min(1).max(255),
+  mimeType: z.enum(['video/mp4', 'video/webm']),
+  sizeBytes: z.number().int().nonnegative(),
+  durationMs: z.number().int().nonnegative().nullable(),
+  videoCodec: z.string().nullable(),
+  audioCodec: z.string().nullable(),
+  warning: z.string().nullable(),
+}).strict();
+export type CinemaMediaRecord = z.infer<typeof CinemaMediaRecordSchema>;
+
 export type PublicSnapshot = {
   contractVersion: number;
+  /** Missing means QUIZ for clients/snapshots created before Cinema Mode. */
+  appMode?: AppMode;
+  modeEpoch?: number;
+  cinema?: CinemaSnapshot | null;
   /** Phiên bản nội dung HUD; server gắn vào snapshot WS để overlay nạp lại cấu hình khi đổi. */
   hudVersion?: number;
   /** Phiên bản theme; thay đổi khi nạp lại hoặc chọn gói khác. */

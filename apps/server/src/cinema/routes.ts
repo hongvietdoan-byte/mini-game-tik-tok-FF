@@ -1,0 +1,103 @@
+import { createReadStream } from 'node:fs';
+import type { Readable } from 'node:stream';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { ChangeAppModeSchema, CinemaAudienceSettingsSchema, CinemaMediaCommandSchema } from '@quiz/contracts';
+import type { CinemaRuntime } from './cinema-runtime';
+import { CinemaMediaError, CinemaMediaLibrary, MAX_CINEMA_MEDIA_BYTES, parseByteRange } from './media-library';
+
+type CinemaGuard = (request: FastifyRequest, reply: FastifyReply, mutating: boolean) => boolean;
+
+export async function registerCinemaRoutes(options: {
+  app: FastifyInstance;
+  runtime: CinemaRuntime;
+  library: CinemaMediaLibrary;
+  guard: CinemaGuard;
+  now: () => number;
+  broadcast: () => void;
+}) {
+  const { app, runtime, library, guard, now, broadcast } = options;
+  app.addContentTypeParser('application/x-cinema-video', (_request, payload, done) => done(null, payload));
+
+  app.get('/api/cinema/state', async () => {
+    await runtime.reconcileMediaFile();
+    return {
+      appMode: runtime.mode,
+      modeEpoch: runtime.modeEpoch,
+      revision: runtime.revision,
+      modeSwitchDisabledReason: runtime.modeLockReason(runtime.mode === 'QUIZ' ? 'CINEMA' : 'QUIZ'),
+      cinema: runtime.snapshot(),
+      serverTimeMs: now(),
+    };
+  });
+
+  app.get('/api/cinema/media', async (request, reply) => {
+    if (!guard(request, reply, false)) return reply;
+    return { media: await library.list() };
+  });
+
+  app.post<{ Headers: { 'x-file-name'?: string; 'x-media-label'?: string }; Body: Readable }>('/api/cinema/media/import', {
+    bodyLimit: MAX_CINEMA_MEDIA_BYTES,
+  }, async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    const fileName = request.headers['x-file-name'];
+    if (typeof fileName !== 'string') return reply.code(422).send({ ok: false, code: 'CINEMA_MEDIA_FILENAME_REQUIRED', message: 'Thiếu tên video.' });
+    try {
+      const media = await library.addFromStream(fileName, request.body as unknown as Readable, request.headers['x-media-label']);
+      return reply.code(201).send({ ok: true, media });
+    } catch (error) {
+      return cinemaError(reply, error);
+    }
+  });
+
+  app.patch('/api/cinema/mode', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    const parsed = ChangeAppModeSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: parsed.error.issues.map((item) => item.message).join('; ') });
+    const ack = runtime.changeMode(parsed.data);
+    if (ack.ok) broadcast();
+    return reply.code(ack.ok ? 200 : 409).send(ack);
+  });
+
+  app.post('/api/cinema/commands', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    const parsed = CinemaMediaCommandSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: parsed.error.issues.map((item) => item.message).join('; ') });
+    const ack = await runtime.changeMedia(parsed.data);
+    if (ack.ok) broadcast();
+    return reply.code(ack.ok ? 200 : 409).send(ack);
+  });
+
+  app.put('/api/cinema/audience', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    const parsed = CinemaAudienceSettingsSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Số lượng khán giả phải từ 40 đến 100.' });
+    const ack = runtime.setAudienceCount(parsed.data);
+    if (ack.ok) broadcast();
+    return reply.code(ack.ok ? 200 : 409).send(ack);
+  });
+
+  app.get<{ Params: { mediaId: string } }>('/cinema/media/:mediaId', async (request, reply) => {
+    try {
+      const record = library.get(request.params.mediaId);
+      if (!record) throw new CinemaMediaError('Không tìm thấy video.', 404, 'CINEMA_MEDIA_NOT_FOUND');
+      const size = await library.size(request.params.mediaId);
+      const range = parseByteRange(request.headers.range, size);
+      reply.header('Accept-Ranges', 'bytes').header('Cache-Control', 'no-store').type(record.mimeType);
+      if (range === false) return reply.code(416).header('Content-Range', `bytes */${size}`).send();
+      if (range === null) return reply.header('Content-Length', size).send(createReadStream(library.pathForMedia(request.params.mediaId)));
+      const length = range.end - range.start + 1;
+      return reply.code(206)
+        .header('Content-Range', `bytes ${range.start}-${range.end}/${size}`)
+        .header('Content-Length', length)
+        .send(createReadStream(library.pathForMedia(request.params.mediaId), { start: range.start, end: range.end }));
+    } catch (error) {
+      return cinemaError(reply, error);
+    }
+  });
+}
+
+function cinemaError(reply: FastifyReply, error: unknown) {
+  if (error instanceof CinemaMediaError)
+    return reply.code(error.statusCode).send({ ok: false, code: error.code, message: error.message });
+  return reply.code(500).send({ ok: false, code: 'CINEMA_MEDIA_FAILED', message: 'Không thể xử lý video.' });
+}

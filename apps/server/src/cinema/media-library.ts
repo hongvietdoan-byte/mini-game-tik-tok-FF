@@ -1,0 +1,189 @@
+import { randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { mkdir, rename, rm, stat } from 'node:fs/promises';
+import { basename, extname, join, resolve, sep } from 'node:path';
+import { Transform, type Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { promisify } from 'node:util';
+import type { Store } from '@quiz/persistence';
+import type { CinemaMediaRecord } from '@quiz/contracts';
+
+const execFileAsync = promisify(execFile);
+export const MAX_CINEMA_MEDIA_BYTES = 2 * 1024 * 1024 * 1024;
+const MIME_BY_EXTENSION: Record<string, 'video/mp4' | 'video/webm'> = { '.mp4': 'video/mp4', '.webm': 'video/webm' };
+
+export class CinemaMediaError extends Error {
+  constructor(message: string, readonly statusCode = 400, readonly code = 'CINEMA_MEDIA_INVALID') {
+    super(message);
+    this.name = 'CinemaMediaError';
+  }
+}
+
+type ProbeResult = { durationMs: number; videoCodec: string | null; audioCodec: string | null };
+export type MediaProbe = (path: string) => Promise<ProbeResult>;
+
+async function ffprobe(path: string): Promise<ProbeResult> {
+  try {
+    const { stdout } = await execFileAsync('ffprobe', [
+      '-v', 'error', '-show_entries', 'format=duration:stream=codec_type,codec_name', '-of', 'json', path,
+    ], { timeout: 15_000, windowsHide: true, maxBuffer: 128 * 1024 });
+    const parsed = JSON.parse(stdout) as {
+      format?: { duration?: string };
+      streams?: Array<{ codec_type?: string; codec_name?: string }>;
+    };
+    const durationMs = Math.round(Number(parsed.format?.duration) * 1000);
+    if (!Number.isFinite(durationMs) || durationMs <= 0) throw new Error('Không đọc được thời lượng video.');
+    return {
+      durationMs,
+      videoCodec: parsed.streams?.find((stream) => stream.codec_type === 'video')?.codec_name ?? null,
+      audioCodec: parsed.streams?.find((stream) => stream.codec_type === 'audio')?.codec_name ?? null,
+    };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : 'ffprobe không đọc được tệp.';
+    throw new CinemaMediaError(`Không kiểm tra được video bằng ffprobe: ${detail}`, 422, 'CINEMA_MEDIA_PROBE_FAILED');
+  }
+}
+
+type MediaRow = {
+  id: string; label: string; file_rel_path: string; duration_ms: number | null;
+  video_codec: string | null; audio_codec: string | null; size_bytes: number;
+};
+
+function toRecord(row: MediaRow): CinemaMediaRecord {
+  const extension = extname(row.file_rel_path).toLowerCase();
+  const hevc = /^(?:hevc|h265)$/iu.test(row.video_codec ?? '');
+  return {
+    id: row.id,
+    label: row.label,
+    fileName: row.file_rel_path,
+    mimeType: MIME_BY_EXTENSION[extension] ?? 'video/mp4',
+    sizeBytes: Number(row.size_bytes),
+    durationMs: row.duration_ms === null ? null : Number(row.duration_ms),
+    videoCodec: row.video_codec,
+    audioCodec: row.audio_codec,
+    warning: hevc ? 'Video dùng HEVC/H.265; Edge hoặc LIVE Studio có thể không giải mã được. Nên chuyển sang H.264.' : null,
+  };
+}
+
+function safeFileName(input: string): { fileName: string; extension: '.mp4' | '.webm' } {
+  const fileName = basename(input.trim());
+  if (!fileName || fileName !== input.trim() || fileName === '.' || fileName === '..' || /[\\/\0]/u.test(fileName))
+    throw new CinemaMediaError('Tên tệp không hợp lệ.');
+  const extension = extname(fileName).toLowerCase();
+  if (extension !== '.mp4' && extension !== '.webm')
+    throw new CinemaMediaError('Chỉ chấp nhận tệp .mp4 hoặc .webm.');
+  return { fileName, extension };
+}
+
+export class CinemaMediaLibrary {
+  readonly directory: string;
+
+  constructor(
+    private readonly store: Store,
+    directory: string,
+    private readonly now: () => number = Date.now,
+    private readonly probe: MediaProbe = ffprobe,
+  ) {
+    this.directory = resolve(directory);
+  }
+
+  async list(): Promise<CinemaMediaRecord[]> {
+    const rows = this.store.raw.prepare('SELECT id, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes FROM cinema_media ORDER BY created_at_ms, id').all() as MediaRow[];
+    const records: CinemaMediaRecord[] = [];
+    for (const row of rows) {
+      try { await stat(this.pathFor(row.file_rel_path)); records.push(toRecord(row)); }
+      catch {
+        this.store.raw.prepare('DELETE FROM cinema_media WHERE id = ?').run(row.id);
+      }
+    }
+    return records;
+  }
+
+  get(mediaId: string): CinemaMediaRecord | null {
+    const row = this.store.raw.prepare('SELECT id, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes FROM cinema_media WHERE id = ?').get(mediaId) as MediaRow | undefined;
+    return row ? toRecord(row) : null;
+  }
+
+  pathForMedia(mediaId: string): string {
+    const record = this.get(mediaId);
+    if (!record) throw new CinemaMediaError('Không tìm thấy video.', 404, 'CINEMA_MEDIA_NOT_FOUND');
+    return this.pathFor(record.fileName);
+  }
+
+  async addFromStream(fileNameInput: string, source: Readable, labelInput?: string): Promise<CinemaMediaRecord> {
+    const { fileName, extension } = safeFileName(fileNameInput);
+    const label = (labelInput?.trim() || fileName).slice(0, 255);
+    await mkdir(this.directory, { recursive: true });
+    const id = randomUUID();
+    const storedName = `${id}${extension}`;
+    const destination = this.pathFor(storedName);
+    const temp = `${destination}.upload`;
+    let sizeBytes = 0;
+    const count = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        sizeBytes += chunk.byteLength;
+        if (sizeBytes > MAX_CINEMA_MEDIA_BYTES) callback(new CinemaMediaError('Video vượt quá giới hạn 2 GB.', 413, 'CINEMA_MEDIA_TOO_LARGE'));
+        else callback(null, chunk);
+      },
+    });
+    try {
+      await pipeline(source, count, createWriteStream(temp, { flags: 'wx' }));
+      if (sizeBytes === 0) throw new CinemaMediaError('Tệp video rỗng.');
+      const metadata = await this.probe(temp);
+      await rename(temp, destination);
+      const now = Math.floor(this.now());
+      this.store.raw.prepare(
+        `INSERT INTO cinema_media (id, kind, label, file_rel_path, duration_ms, codec_ok, video_codec, audio_codec, size_bytes, created_at_ms, updated_at_ms)
+         VALUES (?, 'LOCAL', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(id, label, storedName, metadata.durationMs, /^(?:hevc|h265)$/iu.test(metadata.videoCodec ?? '') ? 0 : 1,
+        metadata.videoCodec, metadata.audioCodec, sizeBytes, now, now);
+      const record = this.get(id);
+      if (!record) throw new CinemaMediaError('Không lưu được video vào thư viện.', 500, 'CINEMA_MEDIA_SAVE_FAILED');
+      return record;
+    } catch (error) {
+      this.store.raw.prepare('DELETE FROM cinema_media WHERE id = ?').run(id);
+      await rm(temp, { force: true });
+      await rm(destination, { force: true });
+      if (error instanceof CinemaMediaError) throw error;
+      throw new CinemaMediaError(error instanceof Error ? error.message : 'Không thể nhập video.', 422, 'CINEMA_MEDIA_IMPORT_FAILED');
+    }
+  }
+
+  open(mediaId: string) {
+    return createReadStream(this.pathForMedia(mediaId));
+  }
+
+  async size(mediaId: string): Promise<number> {
+    try { return (await stat(this.pathForMedia(mediaId))).size; }
+    catch (error) {
+      if (error instanceof CinemaMediaError) throw error;
+      throw new CinemaMediaError('Không tìm thấy tệp video.', 404, 'CINEMA_MEDIA_NOT_FOUND');
+    }
+  }
+
+  private pathFor(relative: string): string {
+    if (!relative || basename(relative) !== relative || relative === '.' || relative === '..' || /[\\/\0]/u.test(relative))
+      throw new CinemaMediaError('Đường dẫn video không hợp lệ.', 400, 'CINEMA_MEDIA_PATH_INVALID');
+    const candidate = resolve(this.directory, relative);
+    if (!candidate.startsWith(`${this.directory}${sep}`))
+      throw new CinemaMediaError('Đường dẫn video vượt khỏi thư mục cho phép.', 400, 'CINEMA_MEDIA_PATH_INVALID');
+    return candidate;
+  }
+}
+
+export type ByteRange = { start: number; end: number };
+export function parseByteRange(header: string | undefined, size: number): ByteRange | null | false {
+  if (header === undefined) return null;
+  const match = /^bytes=(\d*)-(\d*)$/u.exec(header.trim());
+  if (!match || (!match[1] && !match[2]) || size <= 0) return false;
+  if (!match[1]) {
+    const suffixSize = Number(match[2]);
+    if (!Number.isSafeInteger(suffixSize) || suffixSize <= 0) return false;
+    return { start: Math.max(0, size - suffixSize), end: size - 1 };
+  }
+  const start = Number(match[1]);
+  const requestedEnd = match[2] ? Number(match[2]) : size - 1;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(requestedEnd) || start >= size || requestedEnd < start) return false;
+  return { start, end: Math.min(requestedEnd, size - 1) };
+}
