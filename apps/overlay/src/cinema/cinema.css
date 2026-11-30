@@ -371,6 +371,61 @@
   filter: drop-shadow(0 0 2px var(--cinema-rim-light)) drop-shadow(0 0 8px color-mix(in srgb, var(--cinema-rim-light) 56%, transparent)) brightness(calc(.42 + var(--cinema-depth, 1) * .48));
 }
 .cinema-nameplates { z-index: 3000; }
+
+/* C0459–C0461: legible, aligned nameplates for every ranked crowd seat. */
+.cinema-figure {
+  filter: drop-shadow(0 0 4px var(--cinema-rim-light)) brightness(var(--cinema-depth, 1));
+}
+.cinema-nameplates span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  overflow: visible;
+  padding: 2px 5px;
+  border-radius: 7px;
+  border-color: #d4b969;
+  font-family: Arial, "Segoe UI", sans-serif;
+  font-weight: 700;
+  line-height: 1.05;
+  text-align: center;
+  filter: none;
+  white-space: nowrap;
+  z-index: 1;
+}
+.cinema-nameplates span > b {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: clip;
+  line-height: 1.05;
+}
+.cinema-nameplates span > small {
+  flex: 0 0 auto;
+  color: #ff9ba2;
+  font-size: .72em;
+  font-weight: 800;
+  line-height: 1;
+}
+.cinema-nameplates .cinema-nameplate-top-three {
+  border: 2px solid #ffd54f;
+  background: linear-gradient(180deg, #543e0cf7, #1b1309fa);
+  box-shadow: 0 0 8px #ffd54f9c, 0 2px 6px #000d;
+}
+.cinema-nameplate-crown { font-size: .72em; }
+.cinema-nameplate-pointer {
+  position: absolute;
+  left: calc(50% - 3px);
+  bottom: -6px;
+  width: 6px;
+  height: 6px;
+  background: #d4b969;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+.cinema-nameplate-top-three .cinema-nameplate-pointer { background: #ffd54f; }
+.cinema-rank-debug { position: absolute; z-index: 4000; inset: 0; pointer-events: none; }
+.cinema-rank-debug > b { position: absolute; display: grid; place-items: center; width: 25px; height: 25px; transform: translateX(-50%); border: 1px solid #fff; border-radius: 50%; color: #fff; background: #16110de8; font: 800 13px/1 Arial, sans-serif; text-shadow: 0 1px 2px #000; }
+.cinema-rank-comment-region { position: absolute; left: 29px; top: 1407px; width: 628px; height: 399px; border: 2px dashed #ff5269; background: #ff25431c; }
 .cinema-screen-result {
   grid-template-rows: 92px 62px 1fr 28px;
   align-content: stretch;

@@ -1167,6 +1167,8 @@ export const CinemaMediaStateSchema = z.enum(['EMPTY', 'LOADING', 'READY', 'PLAY
 export type CinemaMediaState = z.infer<typeof CinemaMediaStateSchema>;
 export const CinemaLightingSchema = z.enum(['PLAYING', 'WAITING', 'RESULT']);
 export type CinemaLighting = z.infer<typeof CinemaLightingSchema>;
+export const CinemaCrowdVariantSchema = z.enum(['A', 'B', 'C']);
+export type CinemaCrowdVariant = z.infer<typeof CinemaCrowdVariantSchema>;
 export const CinemaSnapshotSchema = z.object({
   revision: z.number().int().nonnegative(),
   media: z.object({
@@ -1181,7 +1183,14 @@ export const CinemaSnapshotSchema = z.object({
   }).strict(),
   poll: z.object({ state: z.literal('IDLE') }).strict(),
   audience: z.object({
-    slots: z.array(z.object({ slotId: z.string(), spriteId: z.string(), name: z.string().nullable() }).strict()),
+    variant: CinemaCrowdVariantSchema.default('A'),
+    slots: z.array(z.object({
+      slotId: z.string(), spriteId: z.string(), name: z.string().nullable(),
+      /** Stable opaque key only; provider user IDs must never cross the public API. */
+      playerId: z.string().min(1).max(128).optional(),
+      likeCount: z.number().int().nonnegative().optional(),
+      rank: z.number().int().positive().optional(),
+    }).strict()),
   }).strict(),
   mc: z.object({ visible: z.boolean(), text: z.string().nullable() }).strict(),
   lighting: CinemaLightingSchema,
@@ -1210,6 +1219,17 @@ export const CinemaAudienceSettingsSchema = z.object({
   count: z.number().int().min(40).max(100),
 }).strict();
 export type CinemaAudienceSettings = z.infer<typeof CinemaAudienceSettingsSchema>;
+export const CinemaCrowdSettingsSchema = z.object({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+  variant: CinemaCrowdVariantSchema,
+}).strict();
+export type CinemaCrowdSettings = z.infer<typeof CinemaCrowdSettingsSchema>;
+export const CinemaLikeResetSchema = z.object({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+}).strict();
+export type CinemaLikeReset = z.infer<typeof CinemaLikeResetSchema>;
 
 export const CinemaMediaRecordSchema = z.object({
   id: z.string().trim().min(1).max(128),

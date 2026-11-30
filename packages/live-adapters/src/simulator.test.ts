@@ -4,6 +4,24 @@ import { ManualScheduler } from './scheduler';
 import { MockSimulator } from './simulator';
 
 describe('MockSimulator sau khi khởi động lại', () => {
+  it('tạo lượt tim lệch về một nhóm nhỏ với 500–20.000 người xem', async () => {
+    const adapter = new MockAdapter();
+    await adapter.connect();
+    let batch: Array<{ playerId: string; likeCount: number }> = [];
+    adapter.onLikeBatch((likes) => { batch = likes; });
+    expect(adapter.emitSkewedLikeLoad(20_000, 20_000, 20261130)).toBe(true);
+    expect(batch).toHaveLength(20_000);
+    expect(batch.every((like) => like.likeCount >= 1 && like.likeCount <= 4)).toBe(true);
+    const counts = new Map<string, number>();
+    for (const like of batch) counts.set(like.playerId, (counts.get(like.playerId) ?? 0) + like.likeCount);
+    const topTenTotal = [...counts.values()].sort((a, b) => b - a).slice(0, 10).reduce((sum, value) => sum + value, 0);
+    const allLikes = [...counts.values()].reduce((sum, value) => sum + value, 0);
+    expect(counts.size).toBeGreaterThan(500);
+    expect(counts.size).toBeLessThanOrEqual(20_000);
+    expect(topTenTotal / allLikes).toBeGreaterThan(0.02);
+    expect(() => adapter.emitSkewedLikeLoad(499, 1)).toThrow(RangeError);
+  });
+
   it('gom simulator theo nhịp và chỉ giữ tối đa một timer đang chờ', async () => {
     const scheduler = new ManualScheduler();
     const adapter = new MockAdapter();

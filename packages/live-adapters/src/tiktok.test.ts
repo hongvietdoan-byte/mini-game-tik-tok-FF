@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ConnectionStatus, RawComment } from '@quiz/contracts';
 import { ManualScheduler } from './scheduler';
-import { hashTikTokUserId, TikTokLiveAdapter, mapTikTokChat, normalizeTikTokUsername, type TikTokConnectionLike } from './tiktok';
+import { hashTikTokUserId, TikTokLiveAdapter, mapTikTokChat, mapTikTokLike, normalizeTikTokUsername, type TikTokConnectionLike } from './tiktok';
 
 class FakeConn implements TikTokConnectionLike {
   handlers = new Map<string, ((d: any) => void)[]>();
@@ -39,10 +39,12 @@ function setup(conns: FakeConn[], reconnect = { baseMs: 1_000, maxMs: 8_000, max
     reconnect,
   });
   const comments: RawComment[] = [];
+  const likes: Array<{ playerId: string; displayName: string; likeCount: number; receivedAtMs: number }> = [];
   const statuses: ConnectionStatus[] = [];
   adapter.onComment((c) => comments.push(c));
+  adapter.onLike((like) => likes.push(like));
   adapter.onStatus((s) => statuses.push(s));
-  return { adapter, scheduler, comments, statuses };
+  return { adapter, scheduler, comments, likes, statuses };
 }
 
 const chat = (over: any = {}) => ({
@@ -73,6 +75,21 @@ describe('TikTokLiveAdapter (không chính thức, chỉ đọc)', () => {
     expect(mapTikTokChat({ user: { id: '11', uniqueId: '@handle.name' }, content: 'A' })?.uniqueId).toBe('handle.name');
     expect(mapTikTokChat({ user: { nickname: 'không id' }, content: 'A' })).toBeNull();
     expect(mapTikTokChat({ user: { id: '0' }, content: 'A' })).toBeNull();
+  });
+
+  it('chỉ phát likeCount theo người, băm user id và bỏ payload thiếu/không hợp lệ', async () => {
+    const connection = new FakeConn();
+    const { adapter, scheduler, likes } = setup([connection]);
+    expect(mapTikTokLike({ user: { id: '7123', nickname: 'Rồng Lửa' }, likeCount: 4, totalLikeCount: 999 }, scheduler.now()))
+      .toEqual({ playerId: hashTikTokUserId('7123'), displayName: 'Rồng Lửa', likeCount: 4, receivedAtMs: scheduler.now() });
+    expect(mapTikTokLike({ user: { id: '7123' }, likeCount: 0 }, scheduler.now())).toBeNull();
+    expect(mapTikTokLike({ user: { id: '0' }, likeCount: 4 }, scheduler.now())).toBeNull();
+    await adapter.connect();
+    connection.emit('like', { user: { id: '7123', nickname: 'Rồng Lửa' }, likeCount: 3, totalLikeCount: 1_002 });
+    expect(likes).toHaveLength(1);
+    expect(likes[0]).toMatchObject({ playerId: hashTikTokUserId('7123'), displayName: 'Rồng Lửa', likeCount: 3 });
+    expect(JSON.stringify(likes)).not.toContain('7123');
+    await adapter.disconnect();
   });
 
   it('kết nối → CONNECTED, phát comment với source TIKTOK và sourceTimestamp quy về giờ máy', async () => {

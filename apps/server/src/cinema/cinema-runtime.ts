@@ -1,5 +1,6 @@
-import type { AppMode, ChangeAppMode, CinemaAudienceSettings, CinemaLighting, CinemaMediaCommand, CinemaSnapshot } from '@quiz/contracts';
-import { emptyMediaState, isMediaEpochCurrent, mediaPositionAt, transitionMedia, type MediaState } from '@quiz/cinema-core';
+import type { AppMode, ChangeAppMode, CinemaCrowdSettings, CinemaCrowdVariant, CinemaLighting, CinemaLikeReset, CinemaMediaCommand, CinemaSnapshot } from '@quiz/contracts';
+import { applyCinemaLikeEvent, CinemaLikeTopIndex, CINEMA_CROWD_VARIANTS, CINEMA_LIKE_REFRESH_MS, CINEMA_SLOT_PRIORITY, emptyMediaState, isMediaEpochCurrent, mediaPositionAt, topCinemaLikePlayers, transitionMedia, updateCinemaLikeSeats, type CinemaLikePlayer, type CinemaLikeSeat, type MediaState } from '@quiz/cinema-core';
+import type { LiveLike } from '@quiz/live-adapters';
 import type { Store } from '@quiz/persistence';
 import { CinemaMediaError, CinemaMediaLibrary } from './media-library';
 
@@ -31,7 +32,12 @@ export class CinemaRuntime {
   private currentEpoch: number;
   private currentRevision = 0;
   private media: MediaState = emptyMediaState();
-  private audienceCount = 70;
+  private audienceVariant: CinemaCrowdVariant = 'A';
+  private readonly likePlayers = new Map<string, CinemaLikePlayer>();
+  private readonly likeTopIndex = new CinemaLikeTopIndex(100);
+  private topLikeCache: CinemaLikePlayer[] = [];
+  private likeSeats: Record<CinemaCrowdVariant, CinemaLikeSeat[]> = { A: [], B: [], C: [] };
+  private likeRefreshHandle: unknown = null;
   private resultLightingUntilMs = 0;
   private readonly acknowledgements = new Map<string, CinemaAck>();
 
@@ -40,6 +46,10 @@ export class CinemaRuntime {
     private readonly library: CinemaMediaLibrary,
     private readonly now: () => number,
     private readonly quizState: () => { state: string; roundNumber: number | null } | null,
+    private readonly safeLikeName: (name: string, playerId: string) => string = (name) => name,
+    private readonly onLikeSnapshot: () => void = () => undefined,
+    private readonly schedule: (fn: () => void, delayMs: number) => unknown = (fn, delayMs) => setTimeout(fn, delayMs),
+    private readonly cancelSchedule: (handle: unknown) => void = (handle) => clearTimeout(handle as NodeJS.Timeout),
   ) {
     this.currentMode = appMode(store.getJsonSetting('app_mode'));
     this.currentEpoch = storedEpoch(store.getJsonSetting('mode_epoch'));
@@ -81,6 +91,7 @@ export class CinemaRuntime {
       this.media = transitionMedia(this.media, { type: 'PAUSE', positionMs });
       this.currentRevision += 1;
     }
+    if (command.appMode === 'CINEMA') this.resetLikeSession(false);
     return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
   }
 
@@ -98,6 +109,7 @@ export class CinemaRuntime {
       if (!record) return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'CINEMA_MEDIA_NOT_FOUND', message: 'Không tìm thấy video trong thư viện.' });
       if (record.durationMs === null || record.durationMs <= 0)
         return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'CINEMA_MEDIA_DURATION_UNKNOWN', message: 'Không xác định được thời lượng video.' });
+      if (record.id !== this.media.mediaId) this.resetLikeSession(false);
       next = transitionMedia(next, { type: 'LOAD', mediaId: record.id });
       next = transitionMedia(next, { type: 'READY', durationMs: record.durationMs });
       this.resultLightingUntilMs = 0;
@@ -107,6 +119,7 @@ export class CinemaRuntime {
       const record = records[index + 1] ?? records[0];
       if (!record) next = transitionMedia(next, { type: 'CLEAR' });
       else if (record.durationMs && record.durationMs > 0) {
+        if (record.id !== this.media.mediaId) this.resetLikeSession(false);
         next = transitionMedia(next, { type: 'LOAD', mediaId: record.id });
         next = transitionMedia(next, { type: 'READY', durationMs: record.durationMs });
       }
@@ -137,6 +150,7 @@ export class CinemaRuntime {
       if (this.media.durationMs !== null && mediaPositionAt(this.media, this.now()) >= this.media.durationMs && this.media.status === 'PLAYING') {
         this.media = transitionMedia(this.media, { type: 'ENDED' });
         this.resultLightingUntilMs = this.now() + 8_000;
+        this.saveTop100Snapshot();
         this.currentRevision += 1;
       }
     }
@@ -147,28 +161,79 @@ export class CinemaRuntime {
     }
   }
 
-  setAudienceCount(command: CinemaAudienceSettings): CinemaAck {
+  setCrowdVariant(command: CinemaCrowdSettings): CinemaAck {
     const duplicate = this.acknowledgements.get(command.commandId);
     if (duplicate) return { ...duplicate, duplicate: true };
     if (command.expectedRevision !== this.currentRevision)
       return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'STALE_REVISION', message: 'Trạng thái khán giả đã thay đổi. Hãy tải lại trước khi lưu.' });
-    if (!Number.isInteger(command.count) || command.count < 40 || command.count > 100)
-      return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'INVALID_AUDIENCE_COUNT', message: 'Số lượng khán giả phải từ 40 đến 100.' });
-    this.audienceCount = command.count;
+    if (!(command.variant in CINEMA_CROWD_VARIANTS))
+      return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'INVALID_CROWD_VARIANT', message: 'Chọn phương án A, B hoặc C.' });
+    this.audienceVariant = command.variant;
     this.currentRevision += 1;
     return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
   }
 
-  snapshot(): CinemaSnapshot {
-    const slots = Array.from({ length: this.audienceCount }, (_, index) => {
-      const name = `Khán giả ${String(index + 1).padStart(2, '0')}`;
-      return {
-        slotId: `audience-${index + 1}`,
-        playerId: `fake-player-${index + 1}`,
-        spriteId: `front-placeholder-${String((index % 12) + 1).padStart(2, '0')}`,
-        name,
-      };
-    });
+  ingestLike(like: LiveLike): boolean {
+    if (this.currentMode !== 'CINEMA') return false;
+    const current = this.likePlayers.get(like.playerId);
+    const safeDisplayName = current?.safeDisplayName ?? this.safeLikeName(like.displayName, like.playerId);
+    const updated = applyCinemaLikeEvent(current, { ...like, safeDisplayName });
+    if (!updated) return false;
+    this.likePlayers.set(updated.playerId, updated);
+    this.likeTopIndex.update(updated);
+    if (this.likeRefreshHandle === null) this.likeRefreshHandle = this.schedule(() => {
+      this.likeRefreshHandle = null;
+      this.refreshLikeRanking();
+    }, CINEMA_LIKE_REFRESH_MS);
+    return true;
+  }
+
+  topLikes(limit = 20) {
+    return this.topLikeCache.slice(0, Math.max(0, Math.min(100, Math.floor(limit)))).map((player, index) => ({
+      rank: index + 1, safeDisplayName: player.safeDisplayName, likeCount: player.likeCount,
+    }));
+  }
+
+  resetLikes(command: CinemaLikeReset): CinemaAck {
+    const duplicate = this.acknowledgements.get(command.commandId);
+    if (duplicate) return { ...duplicate, duplicate: true };
+    if (command.expectedRevision !== this.currentRevision)
+      return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'STALE_REVISION', message: 'Trạng thái đã thay đổi. Hãy tải lại trước khi đặt lại lượt xem.' });
+    this.resetLikeSession(false);
+    this.currentRevision += 1;
+    return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
+  }
+
+  resetLikeSession(incrementRevision = true) {
+    if (this.likeRefreshHandle !== null) this.cancelSchedule(this.likeRefreshHandle);
+    this.likeRefreshHandle = null;
+    this.likePlayers.clear();
+    this.likeTopIndex.clear();
+    this.topLikeCache = [];
+    this.likeSeats = { A: [], B: [], C: [] };
+    if (incrementRevision) this.currentRevision += 1;
+    this.onLikeSnapshot();
+  }
+
+  dispose() {
+    if (this.likeRefreshHandle !== null) this.cancelSchedule(this.likeRefreshHandle);
+    this.likeRefreshHandle = null;
+  }
+
+  snapshot(variant: CinemaCrowdVariant = this.audienceVariant): CinemaSnapshot {
+    const rankedSlots = this.likeSeats[variant].flatMap((seat) => {
+      const player = this.likePlayers.get(seat.playerId);
+      if (!player) return [];
+      const rank = CINEMA_SLOT_PRIORITY[variant].indexOf(seat.seatIndex) + 1;
+      return [{
+        slotId: `cinema-seat-${seat.seatIndex + 1}`,
+        playerId: player.playerId,
+        spriteId: `front-placeholder-${String((rank - 1) % 12 + 1).padStart(2, '0')}`,
+        name: player.safeDisplayName,
+        likeCount: player.likeCount,
+        rank,
+      }];
+    }).sort((a, b) => a.rank - b.rank);
     const now = this.now();
     const lighting: CinemaLighting = this.media.status === 'PLAYING' && (this.media.startsAtServerMs ?? 0) <= now ? 'PLAYING'
       : this.media.status === 'ENDED' && now < this.resultLightingUntilMs ? 'RESULT' : 'WAITING';
@@ -185,10 +250,33 @@ export class CinemaRuntime {
         error: this.media.error,
       },
       poll: { state: 'IDLE' },
-      audience: { slots },
+      audience: { variant, slots: rankedSlots },
       mc: { visible: false, text: null },
       lighting,
     };
+  }
+
+  private refreshLikeRanking() {
+    this.topLikeCache = this.likeTopIndex.values();
+    const candidates = new Map(this.topLikeCache.map((player) => [player.playerId, player]));
+    for (const seats of Object.values(this.likeSeats)) for (const seat of seats) {
+      const incumbent = this.likePlayers.get(seat.playerId);
+      if (incumbent) candidates.set(incumbent.playerId, incumbent);
+    }
+    const players = [...candidates.values()];
+    this.likeSeats = {
+      A: updateCinemaLikeSeats(players, this.likeSeats.A, this.now(), 'A'),
+      B: updateCinemaLikeSeats(players, this.likeSeats.B, this.now(), 'B'),
+      C: updateCinemaLikeSeats(players, this.likeSeats.C, this.now(), 'C'),
+    };
+    this.onLikeSnapshot();
+  }
+
+  private saveTop100Snapshot() {
+    const top = topCinemaLikePlayers(this.likePlayers.values(), 100).map((player, index) => ({
+      rank: index + 1, displayName: player.safeDisplayName, likeCount: player.likeCount,
+    }));
+    this.store.setJsonSetting('cinema_like_top100', top, this.now());
   }
 
   private remember(ack: CinemaAck): CinemaAck {

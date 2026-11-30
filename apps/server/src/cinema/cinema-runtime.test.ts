@@ -69,4 +69,43 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       await rm(directory, { recursive: true, force: true });
     }
   });
+
+  it('accumulates approximate likes in Cinema, refreshes on the 5s cadence, and resets per session', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-runtime-likes-'));
+    const store = new Store(':memory:');
+    let now = 10_000;
+    let scheduled: (() => void) | undefined;
+    const cancelled: unknown[] = [];
+    const library = new CinemaMediaLibrary(store, directory, () => now, async () => ({ durationMs: 10_000, videoCodec: 'h264', audioCodec: 'aac' }));
+    const cinema = new CinemaRuntime(
+      store, library, () => now, () => null,
+      (name) => name.normalize('NFC').trim(), () => undefined,
+      (callback, delayMs) => { expect(delayMs).toBe(5_000); scheduled = () => { scheduled = undefined; callback(); }; return 'like-refresh'; },
+      (handle) => { cancelled.push(handle); scheduled = undefined; },
+    );
+    try {
+      expect(cinema.ingestLike({ playerId: 'p1', displayName: 'Nguyễn Ánh', likeCount: 4, receivedAtMs: now })).toBe(false);
+      cinema.changeMode({ commandId: 'to-cinema', expectedRevision: cinema.modeEpoch, appMode: 'CINEMA' });
+      expect(cinema.ingestLike({ playerId: 'p1', displayName: 'Nguyễn Ánh', likeCount: 4, receivedAtMs: now })).toBe(true);
+      expect(cinema.topLikes()).toEqual([]);
+      expect(scheduled).toBeDefined();
+      scheduled?.();
+      expect(cinema.topLikes()).toEqual([{ rank: 1, safeDisplayName: 'Nguyễn Ánh', likeCount: 4 }]);
+
+      const video = await library.addFromStream('next.mp4', Readable.from([Buffer.from('fake-video')]), 'Video mới');
+      await cinema.changeMedia({ commandId: 'select-new-video', expectedRevision: cinema.revision, type: 'SELECT', mediaId: video.id });
+      expect(cinema.topLikes()).toEqual([]);
+
+      expect(cinema.ingestLike({ playerId: 'p2', displayName: 'Lê Ánh', likeCount: 7, receivedAtMs: now })).toBe(true);
+      cinema.changeMode({ commandId: 'to-quiz', expectedRevision: cinema.modeEpoch, appMode: 'QUIZ' });
+      cinema.changeMode({ commandId: 'back-to-cinema', expectedRevision: cinema.modeEpoch, appMode: 'CINEMA' });
+      expect(cinema.topLikes()).toEqual([]);
+      expect(scheduled).toBeUndefined();
+      expect(cancelled).toContain('like-refresh');
+    } finally {
+      cinema.dispose();
+      store.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
 });

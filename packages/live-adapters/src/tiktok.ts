@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { ConnectionStatus, RawComment } from '@quiz/contracts';
-import type { LiveAdapter } from './adapter';
+import type { LiveAdapter, LiveLike } from './adapter';
 import type { Scheduler } from './scheduler';
 
 /**
@@ -84,12 +84,27 @@ export function mapTikTokChat(data: any): (Omit<RawComment, 'source'> & { create
   };
 }
 
+/** Maps only the current like delta. Raw provider IDs are hashed before leaving the adapter. */
+export function mapTikTokLike(data: any, receivedAtMs = Date.now()): LiveLike | null {
+  const user = data?.user ?? {};
+  const userId = str(user.id ?? user.userId);
+  const likeCount = Number(data?.likeCount);
+  if (!userId || userId === '0' || !Number.isFinite(likeCount) || likeCount <= 0) return null;
+  return {
+    playerId: hashTikTokUserId(userId),
+    displayName: str(user.nickname).trim().slice(0, 120),
+    likeCount: Math.min(1_000_000, Math.floor(likeCount)),
+    receivedAtMs,
+  };
+}
+
 export class TikTokLiveAdapter implements LiveAdapter {
   readonly source = 'TIKTOK' as const;
   readonly username: string;
   private st: ConnectionStatus = 'DISCONNECTED';
   private conn: TikTokConnectionLike | null = null;
   private commentSubs = new Set<(c: RawComment) => void>();
+  private likeSubs = new Set<(like: LiveLike) => void>();
   private statusSubs = new Set<(s: ConnectionStatus) => void>();
   private manualStop = false;
   private connectedOnce = false;
@@ -130,6 +145,10 @@ export class TikTokLiveAdapter implements LiveAdapter {
   onComment(cb: (c: RawComment) => void) {
     this.commentSubs.add(cb);
     return () => void this.commentSubs.delete(cb);
+  }
+  onLike(cb: (like: LiveLike) => void) {
+    this.likeSubs.add(cb);
+    return () => void this.likeSubs.delete(cb);
   }
   onStatus(cb: (s: ConnectionStatus) => void) {
     this.statusSubs.add(cb);
@@ -208,6 +227,7 @@ export class TikTokLiveAdapter implements LiveAdapter {
       ? await this.opts.createConnection(this.username)
       : await defaultConnection(this.username, this.opts.signApiKey);
     conn.on('chat', (data: any) => this.handleChat(data));
+    conn.on('like', (data: any) => this.handleLike(data));
     conn.on('disconnected', (info: any) => this.handleDisconnected(info));
     conn.on('streamEnd', () => {
       this.lastError = 'Buổi LIVE đã kết thúc';
@@ -260,6 +280,13 @@ export class TikTokLiveAdapter implements LiveAdapter {
     }
     const comment: RawComment = { source: 'TIKTOK', ...rest, ...(sourceTimestampMs !== undefined ? { sourceTimestampMs } : {}) };
     for (const cb of [...this.commentSubs]) cb(comment);
+  }
+
+  private handleLike(data: any) {
+    const like = mapTikTokLike(data, this.opts.scheduler.now());
+    if (!like) return;
+    if (this.st === 'CONNECTED') this.markConnectionStable();
+    for (const cb of [...this.likeSubs]) cb(like);
   }
 
   private handleDisconnected(info: any) {

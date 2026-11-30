@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CinemaMediaRecord } from '@quiz/contracts';
+import type { CinemaCrowdVariant, CinemaMediaRecord } from '@quiz/contracts';
 import { cinemaApi, type CinemaMediaCommandInput, type CinemaStateResponse } from './cinemaApi';
 import './cinema.css';
 
@@ -41,16 +41,21 @@ export function CinemaPage({ token }: { token: string }) {
   const [seekValue, setSeekValue] = useState(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [audienceCount, setAudienceCount] = useState(70);
+  const [likeLeaders, setLikeLeaders] = useState<Array<{ rank: number; safeDisplayName: string; likeCount: number }>>([]);
+  const [likeCountsApproximate, setLikeCountsApproximate] = useState(true);
+  const [crowdVariant, setCrowdVariant] = useState<CinemaCrowdVariant>('A');
   const fileInput = useRef<HTMLInputElement>(null);
-  const audienceDragging = useRef(false);
 
   const refresh = useCallback(async () => {
     try {
-      const [next, list] = await Promise.all([cinemaApi.getState(), token ? cinemaApi.listMedia(token) : Promise.resolve({ media: [] })]);
+      const [next, list, likes] = await Promise.all([
+        cinemaApi.getState(), token ? cinemaApi.listMedia(token) : Promise.resolve({ media: [] }), cinemaApi.getTopLikes(),
+      ]);
       setState(next);
       setMedia(list.media);
-      if (!audienceDragging.current) setAudienceCount(next.cinema.audience.slots.length);
+      setCrowdVariant(next.cinema.audience.variant);
+      setLikeLeaders(likes.leaders);
+      setLikeCountsApproximate(likes.approximate);
       setSeekValue(next.cinema.media.positionMs);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Không tải được trạng thái Cinema.');
@@ -97,15 +102,27 @@ export function CinemaPage({ token }: { token: string }) {
     }
   }
 
-  async function changeAudience(count: number) {
-    setAudienceCount(count);
+  async function changeCrowd(variant: CinemaCrowdVariant) {
+    setCrowdVariant(variant);
     if (!state || !token) return;
     setBusy(true);
     try {
-      const ack = await cinemaApi.setAudience(token, count, state.revision);
-      if (!ack.ok) throw new Error(ack.message ?? 'Không cập nhật được số slot.');
+      const ack = await cinemaApi.setCrowdVariant(token, variant, state.revision);
+      if (!ack.ok) throw new Error(ack.message ?? 'Không cập nhật được phương án khán giả.');
       await refresh();
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'Không cập nhật được số slot.'); }
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Không cập nhật được phương án khán giả.'); }
+    finally { setBusy(false); }
+  }
+
+  async function resetLikes() {
+    if (!state || !token) return;
+    setBusy(true);
+    try {
+      const ack = await cinemaApi.resetLikes(token, state.revision);
+      if (!ack.ok) throw new Error(ack.message ?? 'Không đặt lại được buổi xem.');
+      setMessage('Đã đặt lại bảng tim cho buổi xem hiện tại.');
+      await refresh();
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Không đặt lại được buổi xem.'); }
     finally { setBusy(false); }
   }
 
@@ -142,7 +159,20 @@ export function CinemaPage({ token }: { token: string }) {
         </div>
         <div className="cinema-seek-row"><input aria-label="Vị trí video" type="range" min="0" max={mediaState?.durationMs ?? 0} step="1000" value={Math.min(seekValue, mediaState?.durationMs ?? 0)} disabled={!canControl || !selected} onChange={(event) => setSeekValue(Number(event.currentTarget.value))} /><span>{Math.floor(seekValue / 1000)}s / {Math.floor((mediaState?.durationMs ?? 0) / 1000)}s</span><button type="button" disabled={!canControl || !selected} onClick={() => void runCommand({ type: 'SEEK', positionMs: seekValue })}>Tua</button></div>
         <div className="cinema-schedule"><label>Hẹn giờ phát<input aria-label="Hẹn giờ phát" type="datetime-local" value={scheduleValue} onChange={(event) => setScheduleValue(event.currentTarget.value)} /></label><button type="button" disabled={!canControl || !selected} onClick={() => { const startsAtServerMs = new Date(scheduleValue).getTime(); if (!Number.isFinite(startsAtServerMs)) { setMessage('Chọn thời điểm phát hợp lệ.'); return; } void runCommand({ type: 'PLAY', startsAtServerMs }); }}>Đặt lịch</button><small>Overlay mở muộn sẽ tự tua theo giờ máy chủ.</small></div>
-        <div className="cinema-audience-control"><label>Khán giả giả lập <b>{audienceCount}</b><input aria-label="Số slot khán giả" type="range" min="40" max="100" step="1" value={audienceCount} disabled={busy || !token} onPointerDown={() => { audienceDragging.current = true; }} onChange={(event) => setAudienceCount(Number(event.currentTarget.value))} onPointerUp={(event) => { audienceDragging.current = false; void changeAudience(Number(event.currentTarget.value)); }} onPointerCancel={() => { audienceDragging.current = false; }} onKeyDown={(event) => { if (event.key.startsWith('Arrow')) audienceDragging.current = true; }} onKeyUp={(event) => { if (event.key.startsWith('Arrow')) { audienceDragging.current = false; void changeAudience(Number(event.currentTarget.value)); } }} /></label><small>Tên giả lập MOCK · tối đa 12 nameplate.</small></div>
+        <div className="cinema-audience-control" data-testid="cinema-crowd-variant-control">
+          <label htmlFor="cinema-crowd-variant">Phương án khán giả</label>
+          <select id="cinema-crowd-variant" aria-label="Phương án khán giả" value={crowdVariant} disabled={!canControl} onChange={(event) => void changeCrowd(event.currentTarget.value as CinemaCrowdVariant)}>
+            <option value="A">A · 30 người</option><option value="B">B · 40 người</option><option value="C">C · 50 người</option>
+          </select>
+          <small>Overlay có thể chọn riêng bằng ?crowd=A, B hoặc C. Mỗi người hiển thị tên.</small>
+        </div>
+        <section className="cinema-like-leaderboard" data-testid="cinema-like-leaderboard" aria-label="Top 20 thả tim">
+          <div className="cinema-card-title"><div><span className="eyebrow">BUỔI XEM HIỆN TẠI</span><h3>Top 20 thả tim</h3></div><button type="button" disabled={!canControl} onClick={() => void resetLikes()}>Đặt lại buổi xem</button></div>
+          <p className="cinema-hint">Số tim gần đúng vì TikTok gộp và lấy mẫu sự kiện khi phòng đông.</p>
+          <ol>{likeLeaders.map((leader) => <li key={`${leader.rank}-${leader.safeDisplayName}`}><b>{leader.safeDisplayName}</b><span>♥ {leader.likeCount.toLocaleString('vi-VN')}</span></li>)}</ol>
+          {!likeLeaders.length && <p className="cinema-empty">Chưa nhận được lượt tim trong buổi xem này.</p>}
+          <small>{likeCountsApproximate ? 'Làm mới theo nhịp 5 giây · điểm đang giữ trong RAM.' : ''}</small>
+        </section>
         <p className="cinema-poll-state">Bình chọn: <b>IDLE</b> · Phase 1 không nhận comment.</p>
       </section>
     </div>

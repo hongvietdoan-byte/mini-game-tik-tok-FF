@@ -49,6 +49,7 @@
     "vitest": "^3.0.0",
     "ws": "^8.18.0",
     "@quiz/contracts": "workspace:*",
+    "@quiz/cinema-core": "workspace:*",
     "@quiz/quiz-core": "workspace:*",
     "@quiz/persistence": "workspace:*",
     "@quiz/live-adapters": "workspace:*",

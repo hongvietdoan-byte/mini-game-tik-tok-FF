@@ -226,7 +226,8 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     const snapshot = rt?.publicSnapshot();
     if (!snapshot?.round || ['IDLE', 'LOBBY', 'ROUND_END', 'INTERMISSION', 'VICTORY'].includes(snapshot.state)) return null;
     return { state: snapshot.state, roundNumber: snapshot.round.roundNumber };
-  });
+  }, (name, playerId) => nameFilter.evaluateTransient(name, playerId, scheduler.now()).safeDisplayName,
+  () => pushCinemaSnapshots(), (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
   const voicePlayerIdentities = () => {
     const identities = new Set(rt?.voiceIdentityValues() ?? []);
     // Pre-generation may run before a session exists; still reject identities retained by the local player store.
@@ -240,6 +241,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   const overlaySessions = new Map<WebSocket, OverlaySession>();
   const adminClients = new Set<WebSocket>();
   let unsub: (() => void) | null = null;
+  let unsubscribeCinemaLikes: (() => void) | null = null;
   let lastAck: { stateVersion: number; atMs: number } | null = null;
   let ackPendingSinceMs = scheduler.now();
   let observedStateVersion = 0;
@@ -284,7 +286,9 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     for (const ws of adminClients) if (ws.readyState === 1) ws.send(adminMessage);
   }
 
-  function attachRuntime(next: SessionRuntime) {
+  function attachRuntime(next: SessionRuntime, stopCinemaLikes: (() => void) | undefined = undefined) {
+    unsubscribeCinemaLikes?.();
+    unsubscribeCinemaLikes = stopCinemaLikes ?? null;
     unsub?.();
     rt?.dispose();
     rt = next;
@@ -1040,20 +1044,22 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
         message: 'Đang có phiên mở — dừng phiên đó trước khi tạo phiên mới',
         sessionId: rt.id,
       });
+    const sessionAdapter = adapterFactory(parsed.data.config.mode, parsed.data.config);
+    const stopCinemaLikes = sessionAdapter.onLike?.((like) => { cinema.ingestLike(like); });
     const runtime = await SessionRuntime.create(
       {
         store,
         scheduler,
         nameFilter,
         characterPool: opts.characterPool,
-        adapter: adapterFactory(parsed.data.config.mode, parsed.data.config),
+        adapter: sessionAdapter,
         preflight: (session) => makePreflight(session),
         warn: (message) => console.warn(message),
         mcVoice: mcVoiceRuntime,
       },
       parsed.data,
     );
-    attachRuntime(runtime);
+    attachRuntime(runtime, stopCinemaLikes);
     const snapshot = runtime.adminSnapshot();
     return reply.code(201).send({ sessionId: runtime.id, snapshot: { ...snapshot, public: withHudVersion(snapshot.public) } });
   });
@@ -1379,23 +1385,28 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     async recover() {
       const row = store.latestOpenSession();
       if (!row) return null;
+      const recoveredAdapter = adapterFactory(row.mode === 'TIKTOK' ? 'TIKTOK' : 'MOCK', row.config);
+      const stopCinemaLikes = recoveredAdapter.onLike?.((like) => { cinema.ingestLike(like); });
       const r = await SessionRuntime.recover(
         {
           store,
           scheduler,
           nameFilter,
           characterPool: opts.characterPool,
-          adapter: adapterFactory(row.mode === 'TIKTOK' ? 'TIKTOK' : 'MOCK', row.config),
+          adapter: recoveredAdapter,
           preflight: (session) => makePreflight(session),
           warn: (message) => console.warn(message),
           mcVoice: mcVoiceRuntime,
         },
         row,
       );
-      attachRuntime(r);
+      attachRuntime(r, stopCinemaLikes);
       return r;
     },
     async close() {
+      unsubscribeCinemaLikes?.();
+      unsubscribeCinemaLikes = null;
+      cinema.dispose();
       unsub?.();
       rt?.dispose();
       rt = null;

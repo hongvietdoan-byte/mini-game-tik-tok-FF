@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import type { CinemaSnapshot } from '@quiz/contracts';
+import type { CinemaCrowdVariant, CinemaSnapshot } from '@quiz/contracts';
 import { themeAssetChildUrl, useTheme } from '../theme';
 import {
   cinemaAudienceLayout,
@@ -23,7 +23,9 @@ export function useCinemaState() {
     let active = true;
     const refresh = async () => {
       try {
-        const response = await fetch('/api/cinema/state', { cache: 'no-store' });
+        const crowd = new URLSearchParams(window.location.search).get('crowd');
+        const stateUrl = crowd === 'B' || crowd === 'C' ? `/api/cinema/state?crowd=${crowd}` : '/api/cinema/state';
+        const response = await fetch(stateUrl, { cache: 'no-store' });
         if (!response.ok) return;
         const next = await response.json() as CinemaStateResponse;
         if (!next || !['QUIZ', 'CINEMA'].includes(next.appMode) || !Number.isFinite(next.serverTimeMs)
@@ -97,11 +99,14 @@ const defaultCinemaSilk = '/assets/cinema-ffa/nguon/nen-lua-vang-3840x2160.png';
 function Audience({ snapshot }: { snapshot: CinemaSnapshot }) {
   const theme = useTheme();
   const spriteIds = theme.cinemaSprites ?? [];
-  const layout = useMemo(() => cinemaAudienceLayout(snapshot.audience.slots, spriteIds), [snapshot.audience.slots, spriteIds]);
+  const queryVariant = new URLSearchParams(window.location.search).get('crowd');
+  const variant: CinemaCrowdVariant = queryVariant === 'B' || queryVariant === 'C' ? queryVariant : 'A';
+  const showRankOverlay = new URLSearchParams(window.location.search).get('rank') === '1';
+  const layout = useMemo(() => cinemaAudienceLayout(snapshot.audience.slots, spriteIds, variant), [snapshot.audience.slots, spriteIds, variant]);
   const spriteDirectory = theme.cinemaAssets?.['cinema.chibiBank'];
   const frontRowBank = (theme.cinemaAssets as Record<string, string> | undefined)?.['cinema.frontRowBank'];
   const names = layout.filter((item) => item.nameplate);
-  return <section className="cinema-audience" data-layer="7" data-testid="cinema-audience" aria-label={normalizeCinemaText(CINEMA_COPY.audienceLabel)}>
+  return <section className="cinema-audience" data-layer="7" data-testid="cinema-audience" data-crowd={variant} aria-label={normalizeCinemaText(CINEMA_COPY.audienceLabel)}>
     {layout.map((item) => {
       const frontIndex = FRONT_ROW_SPRITES.indexOf(item.spriteId as typeof FRONT_ROW_SPRITES[number]);
       const frontSpriteUrl = frontRowBank && frontIndex >= 0
@@ -111,11 +116,19 @@ function Audience({ snapshot }: { snapshot: CinemaSnapshot }) {
     })}
     <div className="cinema-nameplates" data-layer="9" data-testid="cinema-nameplates">
       {names.map((item) => <span key={item.slot.slotId} data-testid="cinema-nameplate" data-slot-id={item.slot.slotId}
-        style={{ left: `${item.nameplateLeft}px`, top: `${item.nameplateTop}px`, width: `${item.nameplateWidth}px` }}>
-        <i className="cinema-nameplate-crown" aria-hidden="true">♛</i>
+        data-rank={item.rank} data-row={item.row} data-column={item.column} data-max-name-chars={item.nameplateMaxChars}
+        className={item.rank <= 3 ? 'cinema-nameplate-top-three' : ''}
+        style={{ left: `${item.nameplateLeft}px`, top: `${item.nameplateTop}px`, width: `${item.nameplateWidth}px`, height: `${item.nameplateHeight}px`, fontSize: `${item.nameplateFontSize}px` }}>
+        {item.rank <= 3 && <i className="cinema-nameplate-crown" aria-hidden="true">♛</i>}
         <b>{normalizeCinemaText(item.nameplateText ?? '')}</b>
+        {item.rank <= 12 && <small aria-label={`${item.nameplateHearts} lượt thích`}>♥ {item.nameplateHearts.toLocaleString('vi-VN')}</small>}
+        <i className="cinema-nameplate-pointer" aria-hidden="true" />
       </span>)}
     </div>
+    {showRankOverlay && <div className="cinema-rank-debug" data-testid="cinema-rank-debug" aria-hidden="true">
+      <div className="cinema-rank-comment-region" />
+      {layout.map((item) => <b key={`seat-rank-${item.slot.slotId}`} data-rank={item.rank} style={{ left: `${item.x}px`, top: `${item.y + item.height * 0.68}px` }}>{item.rank}</b>)}
+    </div>}
   </section>;
 }
 

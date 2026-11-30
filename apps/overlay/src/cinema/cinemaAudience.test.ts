@@ -1,95 +1,101 @@
 import { describe, expect, it } from 'vitest';
-import {
-  CINEMA_AUDIENCE_ROW_DEFINITIONS,
-  CINEMA_NAMEPLATE_COUNT,
-  cinemaAudienceLayout,
-  cinemaAudienceRowCounts,
-  truncateCinemaName,
-} from './cinemaAudience';
+import { CINEMA_COMMENT_REGION, CINEMA_CROWD_VARIANTS, CINEMA_SLOT_PRIORITY } from '@quiz/cinema-core';
+import { cinemaAudienceLayout, cinemaAudienceMeasurements, truncateCinemaName } from './cinemaAudience';
 
 const spriteIds = Array.from({ length: 63 }, (_, index) => `chibi-${String(index + 1).padStart(3, '0')}`);
+const names = [
+  'Nguyễn Thị Minh Anh', 'Lê Ánh', 'ThanhNguyenVeryLongName20', 'Hà My', 'Phạm Gia Bảo',
+  'Mai Phương', 'Trần Quỳnh Như', 'Võ Khánh Linh', 'Hoàng Đức Anh', 'Đặng Hải Yến',
+];
 const slots = (count: number) => Array.from({ length: count }, (_, index) => ({
   slotId: `slot-${index}`,
-  playerId: `player-${index}`,
+  playerId: `opaque-${index}`,
   spriteId: spriteIds[index % spriteIds.length]!,
-  name: `Khán giả ${index + 1}`,
-  likeCount: index * 17,
+  name: names[index % names.length]!,
+  likeCount: (count - index) * 17,
+  rank: index + 1,
 }));
 
-describe('cinema five-row audience composition', () => {
-  it.each([
-    [40, [5, 6, 9, 10, 10]],
-    [70, [5, 12, 16, 18, 19]],
-    [100, [5, 18, 23, 26, 28]],
-  ])('chia %i người đều thành 5 hàng', (count, expectedRows) => {
-    expect(cinemaAudienceRowCounts(count)).toEqual(expectedRows);
-  });
+const variants = [
+  ['A', 30, [5, 7, 8, 10]],
+  ['B', 40, [6, 7, 8, 9, 10]],
+  ['C', 50, [8, 9, 10, 11, 12]],
+] as const;
 
-  it.each([40, 70, 100])('giữ hình học ổn định giữa các trạng thái ở %i slot', (count) => {
-    const input = slots(count);
-    const first = cinemaAudienceLayout(input, spriteIds);
-    const repeated = cinemaAudienceLayout(input, spriteIds);
-    expect(first).toEqual(repeated);
-    expect(first).toHaveLength(count);
+describe('Cinema A/B/C audience nameplate geometry', () => {
+  it.each(variants)('keeps %s exact rows, equal steps, margins and readable plates', (variant, total, rowCounts) => {
+    const input = slots(total);
+    const layout = cinemaAudienceLayout(input, spriteIds, variant);
+    expect(cinemaAudienceLayout(input, spriteIds, variant)).toEqual(layout);
+    expect(layout).toHaveLength(total);
+    expect(layout.filter((item) => item.nameplate)).toHaveLength(total);
+    const measurements = cinemaAudienceMeasurements(layout);
+    expect(measurements.minPlateGapPx).toBeGreaterThanOrEqual(16);
+    expect(measurements.maxHeadOcclusionPercent).toBeLessThanOrEqual(15);
+    expect(measurements.maxMarginViolationPx).toBeLessThanOrEqual(0.01);
+    expect(measurements.maxAlignmentErrorPx).toBeLessThanOrEqual(4);
 
-    const expectedCounts = cinemaAudienceRowCounts(count);
-    for (let row = 0; row < 5; row += 1) {
-      const items = first.filter((item) => item.row === row);
-      expect(items).toHaveLength(expectedCounts[row]!);
-      if (!items.length) continue;
-      expect(items.every((item) => item.height === CINEMA_AUDIENCE_ROW_DEFINITIONS[row]!.height)).toBe(true);
-      const step = 1080 / items.length;
-      for (const item of items) {
-        const expectedFoot = CINEMA_AUDIENCE_ROW_DEFINITIONS[row]!.foot;
-        expect(Math.abs(item.y + item.height - expectedFoot)).toBeLessThanOrEqual(4);
-        expect(Math.abs(item.jitterX)).toBeLessThanOrEqual(3);
-        expect(Math.abs(item.jitterY)).toBeLessThanOrEqual(4);
-        const phase = row % 2 === 1 ? step / 2 : 0;
-        const safeHalfWidth = item.width / 2 + 1;
-        const expectedX = Math.max(safeHalfWidth, Math.min(1080 - safeHalfWidth, (item.column + 0.5) * step + phase + item.jitterX));
-        expect(item.x).toBeCloseTo(expectedX, 8);
-        expect(item.x - safeHalfWidth).toBeGreaterThanOrEqual(0);
-        expect(item.x + safeHalfWidth).toBeLessThanOrEqual(1080);
-        expect(item.depth).toBeGreaterThan(0);
+    for (let row = 0; row < rowCounts.length; row += 1) {
+      const people = layout.filter((item) => item.row === row).sort((a, b) => a.column - b.column);
+      expect(people).toHaveLength(rowCounts[row]!);
+      expect(people.every((item) => item.nameplateFontSize >= 14)).toBe(true);
+      expect(people.every((item) => item.depth === [1, 0.85, 0.72, 0.62, 0.55][row])).toBe(true);
+      expect(people.every((item) => item.jitterX === 0 && item.jitterY === 0)).toBe(true);
+      expect(people.every((item) => item.nameplateText!.length <= item.nameplateMaxChars)).toBe(true);
+      expect(people.every((item) => item.nameplateGap >= 6 && item.nameplateGap <= 10)).toBe(true);
+      const rowHeight = CINEMA_CROWD_VARIANTS[variant].heights[row]!;
+      const rowWidth = rowHeight * (row === 0 ? 0.52 : 0.39);
+      const leftCenter = 24 + rowWidth / 2;
+      const expectedStep = (1080 - 48 - rowWidth) / (row % 2 ? people.length : people.length - 1);
+      expect(people[0]!.x).toBeCloseTo(leftCenter + (row % 2 ? expectedStep : 0), 5);
+      const steps = people.slice(1).map((item, index) => item.x - people[index]!.x);
+      if (steps.length) {
+        const mean = steps.reduce((sum, value) => sum + value, 0) / steps.length;
+        const deviation = Math.sqrt(steps.reduce((sum, value) => sum + (value - mean) ** 2, 0) / steps.length);
+        expect(deviation).toBeLessThan(1);
+        expect(people.every((item) => item.nameplateWidth! <= expectedStep - 24 + 0.01)).toBe(true);
       }
-      for (let index = 1; index < items.length; index += 1)
-        expect(items[index]!.spriteId).not.toBe(items[index - 1]!.spriteId);
+      for (let index = 1; index < people.length; index += 1) {
+        const left = people[index - 1]!;
+        const right = people[index]!;
+        expect(left.nameplateWidth!).toBeLessThanOrEqual(right.x - left.x - 24 + 0.01);
+        const gap = right.nameplateLeft! - (left.nameplateLeft! + left.nameplateWidth!);
+        expect(gap).toBeGreaterThanOrEqual(16);
+        expect(right.x - left.x).toBeGreaterThan(0);
+      }
     }
 
-    const front = first.filter((item) => item.frontRow);
-    expect(front).toHaveLength(5);
-    expect(Math.max(...front.map((item) => item.y + item.height))).toBeLessThanOrEqual(1964);
-    expect(Math.min(...first.map((item) => item.y + item.height))).toBeGreaterThanOrEqual(1206);
-    expect(first.filter((item) => item.nameplate)).toHaveLength(CINEMA_NAMEPLATE_COUNT);
-  });
-
-  it('giữ top 12 nameplate không chồng, có số tim và không chạm màn chiếu', () => {
-    const layout = cinemaAudienceLayout(slots(70), spriteIds);
-    const plates = layout.filter((item) => item.nameplate);
-    expect(plates).toHaveLength(12);
-    for (const item of plates) {
-      expect(item.nameplateText).toBe(item.slot.name);
-      expect(item.nameplateHearts).toBe(item.slot.likeCount);
-      expect(item.nameplateLeft).toBeGreaterThanOrEqual(0);
-      expect(item.nameplateLeft! + item.nameplateWidth!).toBeLessThanOrEqual(1080);
-      expect(item.nameplateTop).toBeGreaterThanOrEqual(940);
-      expect(item.nameplateTop! + 34).toBeLessThanOrEqual(1400);
-    }
-    for (let left = 0; left < plates.length; left += 1) {
-      for (let right = left + 1; right < plates.length; right += 1) {
-        const a = plates[left]!;
-        const b = plates[right]!;
-        const overlapX = a.nameplateLeft! < b.nameplateLeft! + b.nameplateWidth! && b.nameplateLeft! < a.nameplateLeft! + a.nameplateWidth!;
-        const overlapY = a.nameplateTop! < b.nameplateTop! + 34 && b.nameplateTop! < a.nameplateTop! + 34;
-        expect(overlapX && overlapY).toBe(false);
+    for (const plate of layout) {
+      for (const other of layout) {
+        if (plate.slot.slotId === other.slot.slotId) continue;
+        const intersects = plate.nameplateLeft! < other.headLeft + other.headWidth
+          && plate.nameplateLeft! + plate.nameplateWidth! > other.headLeft
+          && plate.nameplateTop! < other.headTop + other.headHeight
+          && plate.nameplateTop! + plate.nameplateHeight! > other.headTop;
+        expect(intersects).toBe(false);
       }
     }
   });
 
-  it('chỉ rút gọn tên dài tại ranh giới từ và chặn handle không có khoảng trắng', () => {
-    expect(truncateCinemaName('Mai Anh')).toBe('Mai Anh');
-    expect(truncateCinemaName('Nguyễn Thị Minh Anh')).toBe('Nguyễn Thị Minh…');
-    expect(truncateCinemaName('A'.repeat(30))).toBe(`${'A'.repeat(15)}…`);
-    expect(truncateCinemaName('Lê Ánh')).toBe('Lê Ánh');
+  it('uses the approved A seat table as data, and keeps every variant top three clear of comments', () => {
+    const aExpected = [3, 4, 8, 7, 9, 6, 10, 2, 1, 0, 15, 16, 14, 17, 5, 11, 13, 18, 24, 25, 23, 26, 12, 19, 22, 27, 21, 28, 20, 29];
+    expect(CINEMA_SLOT_PRIORITY.A).toEqual(aExpected);
+    for (const variant of ['A', 'B', 'C'] as const) {
+      const layout = cinemaAudienceLayout(slots(CINEMA_CROWD_VARIANTS[variant].people), spriteIds, variant);
+      for (const item of layout.filter((seat) => seat.rank <= 3)) {
+        const left = item.nameplateLeft!;
+        const right = left + item.nameplateWidth!;
+        const top = item.nameplateTop!;
+        const bottom = top + item.nameplateHeight! + 6;
+        const overlapsComments = left < CINEMA_COMMENT_REGION.right && right > CINEMA_COMMENT_REGION.left
+          && top < CINEMA_COMMENT_REGION.bottom && bottom > CINEMA_COMMENT_REGION.top;
+        expect(overlapsComments).toBe(false);
+      }
+    }
+  });
+
+  it('normalizes Vietnamese and truncates long names by code point with an ellipsis', () => {
+    expect(truncateCinemaName('Lê Ánh', 8)).toBe('Lê Ánh');
+    expect(truncateCinemaName('ThanhNguyenVeryLongName20', 8)).toBe('ThanhNg…');
   });
 });

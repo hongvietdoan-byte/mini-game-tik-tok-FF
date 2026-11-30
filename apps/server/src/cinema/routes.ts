@@ -1,7 +1,7 @@
 import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { ChangeAppModeSchema, CinemaAudienceSettingsSchema, CinemaMediaCommandSchema } from '@quiz/contracts';
+import { ChangeAppModeSchema, CinemaAudienceSettingsSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema } from '@quiz/contracts';
 import type { CinemaRuntime } from './cinema-runtime';
 import { CinemaMediaError, CinemaMediaLibrary, MAX_CINEMA_MEDIA_BYTES, parseByteRange } from './media-library';
 
@@ -18,16 +18,22 @@ export async function registerCinemaRoutes(options: {
   const { app, runtime, library, guard, now, broadcast } = options;
   app.addContentTypeParser('application/x-cinema-video', (_request, payload, done) => done(null, payload));
 
-  app.get('/api/cinema/state', async () => {
+  app.get<{ Querystring: { crowd?: string } }>('/api/cinema/state', async (request) => {
     await runtime.reconcileMediaFile();
+    const queryVariant = CinemaCrowdVariantSchema.safeParse(request.query.crowd);
     return {
       appMode: runtime.mode,
       modeEpoch: runtime.modeEpoch,
       revision: runtime.revision,
       modeSwitchDisabledReason: runtime.modeLockReason(runtime.mode === 'QUIZ' ? 'CINEMA' : 'QUIZ'),
-      cinema: runtime.snapshot(),
+      cinema: runtime.snapshot(queryVariant.success ? queryVariant.data : undefined),
       serverTimeMs: now(),
     };
+  });
+
+  app.get('/api/cinema/likes/top', async (request, reply) => {
+    if (!guard(request, reply, false)) return reply;
+    return { leaders: runtime.topLikes(20), approximate: true, refreshedEveryMs: 5_000 };
   });
 
   app.get('/api/cinema/media', async (request, reply) => {
@@ -74,7 +80,26 @@ export async function registerCinemaRoutes(options: {
     if (!guard(request, reply, true)) return reply;
     const parsed = CinemaAudienceSettingsSchema.safeParse(request.body ?? {});
     if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Số lượng khán giả phải từ 40 đến 100.' });
-    const ack = runtime.setAudienceCount(parsed.data);
+    const variant = parsed.data.count <= 50 ? 'A' : parsed.data.count <= 70 ? 'B' : 'C';
+    const ack = runtime.setCrowdVariant({ ...parsed.data, variant });
+    if (ack.ok) broadcast();
+    return reply.code(ack.ok ? 200 : 409).send(ack);
+  });
+
+  app.patch('/api/cinema/crowd', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    const parsed = CinemaCrowdSettingsSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Chọn phương án A, B hoặc C.' });
+    const ack = runtime.setCrowdVariant(parsed.data);
+    if (ack.ok) broadcast();
+    return reply.code(ack.ok ? 200 : 409).send(ack);
+  });
+
+  app.post('/api/cinema/likes/reset', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    const parsed = CinemaLikeResetSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Lệnh đặt lại không hợp lệ.' });
+    const ack = runtime.resetLikes(parsed.data);
     if (ack.ok) broadcast();
     return reply.code(ack.ok ? 200 : 409).send(ack);
   });

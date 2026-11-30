@@ -1,4 +1,4 @@
-import type { AppMode, CinemaMediaRecord, CinemaSnapshot } from '@quiz/contracts';
+import type { AppMode, CinemaCrowdVariant, CinemaMediaRecord, CinemaSnapshot } from '@quiz/contracts';
 import { ApiError } from './api/client';
 
 export type CinemaStateResponse = {
@@ -56,6 +56,19 @@ export const cinemaApi = {
   setAudience(token: string, count: number, revision: number) {
     return request<CinemaAck>('/api/cinema/audience', token, {
       method: 'PUT', body: JSON.stringify({ commandId: crypto.randomUUID(), expectedRevision: revision, count }),
+    });
+  },
+  setCrowdVariant(token: string, variant: CinemaCrowdVariant, revision: number) {
+    return request<CinemaAck>('/api/cinema/crowd', token, {
+      method: 'PATCH', body: JSON.stringify({ commandId: crypto.randomUUID(), expectedRevision: revision, variant }),
+    });
+  },
+  getTopLikes() {
+    return request<{ leaders: Array<{ rank: number; safeDisplayName: string; likeCount: number }>; approximate: boolean; refreshedEveryMs: number }>('/api/cinema/likes/top', null);
+  },
+  resetLikes(token: string, revision: number) {
+    return request<CinemaAck>('/api/cinema/likes/reset', token, {
+      method: 'POST', body: JSON.stringify({ commandId: crypto.randomUUID(), expectedRevision: revision }),
     });
   },
   async importMedia(token: string, file: File) {
