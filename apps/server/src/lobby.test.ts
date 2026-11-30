@@ -2,7 +2,7 @@ import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CreateSessionRequestSchema, type CommandBody, type QuestionSnapshot } from '@quiz/contracts';
 import { ManualScheduler, MockAdapter } from '@quiz/live-adapters';
 import { DEMO_PACK, DEMO_QUESTIONS } from '../../../fixtures/questions';
@@ -34,6 +34,7 @@ afterEach(async () => {
     await item.store.closeAsync();
     await rm(item.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
+  vi.restoreAllMocks();
 });
 
 async function makeRuntime(options: { worker?: boolean; fastTimers?: boolean; singleComments?: boolean } = {}): Promise<Harness> {
@@ -175,6 +176,7 @@ describe('ghế giành được ở LOBBY', () => {
 
   it('chia batch >500 theo lô 500, nhường event loop và vẫn chấm theo thời điểm nhận ban đầu', async () => {
     const harness = await makeRuntime();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await openLobby(harness);
     const { runtime, scheduler, adapter, store } = harness;
     expect(command(runtime, scheduler, { type: 'START_ROUND' }).result.ok).toBe(true);
@@ -207,6 +209,9 @@ describe('ghế giành được ở LOBBY', () => {
     expect(runtime.metrics.accepted).toBe(comments.length);
     expect(runtime.engine.state).toBe('REVEAL');
     expect(store.answersForRound(roundId)).toHaveLength(comments.length);
+    const characterRepairWarnings = warn.mock.calls.filter(([message]) =>
+      String(message).includes('Missing character assignment repaired before public snapshot'));
+    expect(characterRepairWarnings).toHaveLength(0);
   });
 
   it('chỉ qua cổng auto-start khi đủ ghế, sảnh đủ 30 giây, voice câu 1 sẵn sàng và preflight không FAIL', async () => {
