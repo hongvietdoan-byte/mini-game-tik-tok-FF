@@ -1,10 +1,8 @@
 import { performance } from 'node:perf_hooks';
 
 const BATCH_SIZE = 1_000;
-// Keep the batch comfortably inside the server's 1.5s ACCEPTING window while
-// still exercising the required burst during the first two seconds.
-const BURST_MS = 1_200;
-const POLL_MS = 40;
+const BURST_LIMIT_MS = 1_000;
+const POLL_MS = 20;
 const API_TIMEOUT_MS = 15_000;
 
 let stopRequested = false;
@@ -46,17 +44,12 @@ async function request(base, token, path, init = {}) {
   return payload;
 }
 
-async function sendBatches({ base, token, sessionId, players, textForPlayer, eventPrefix, onSent, onResult }) {
-  const startedAt = performance.now();
-  const batchCount = Math.ceil(players / BATCH_SIZE);
-  const replies = [];
-  for (let batch = 0; batch < batchCount; batch += 1) {
-    await wait(startedAt + (BURST_MS * batch) / batchCount - performance.now());
-    if (stopRequested) break;
-    const firstPlayer = batch * BATCH_SIZE;
+function prepareBatches({ players, playerOffset, textForPlayer, eventPrefix }) {
+  const batches = [];
+  for (let firstPlayer = 0; firstPlayer < players; firstPlayer += BATCH_SIZE) {
     const end = Math.min(players, firstPlayer + BATCH_SIZE);
-    const comments = Array.from({ length: end - firstPlayer }, (_, offset) => {
-      const player = firstPlayer + offset;
+    batches.push(Array.from({ length: end - firstPlayer }, (_, offset) => {
+      const player = playerOffset + firstPlayer + offset;
       const userId = `bench-${String(player + 1).padStart(5, '0')}`;
       return {
         userId,
@@ -64,9 +57,17 @@ async function sendBatches({ base, token, sessionId, players, textForPlayer, eve
         text: textForPlayer(player),
         eventId: `${eventPrefix}-${userId}`,
       };
-    });
+    }));
+  }
+  return batches;
+}
+
+async function sendPreparedBatches({ base, token, sessionId, batches, onSent, onResult }) {
+  const startedAt = performance.now();
+  if (stopRequested) return { dispatchMs: 0, responseMs: 0 };
+  const replies = batches.map((comments, batch) => {
     onSent(comments.length);
-    replies.push(request(base, token, `/api/sessions/${encodeURIComponent(sessionId)}/comments/batch`, {
+    return request(base, token, `/api/sessions/${encodeURIComponent(sessionId)}/comments/batch`, {
       method: 'POST',
       body: JSON.stringify(comments),
     }).then((result) => {
@@ -74,18 +75,24 @@ async function sendBatches({ base, token, sessionId, players, textForPlayer, eve
       if (result.received !== comments.length)
         throw new Error(`Batch ${batch + 1}: server nhận ${result.received}/${comments.length}.`);
       onResult(result, comments.length);
-    }));
-  }
+    });
+  });
+  const dispatchMs = Number((performance.now() - startedAt).toFixed(1));
   await Promise.all(replies);
-  const durationMs = Number((performance.now() - startedAt).toFixed(1));
-  return { durationMs };
+  const responseMs = Number((performance.now() - startedAt).toFixed(1));
+  if (dispatchMs > BURST_LIMIT_MS)
+    throw new Error(`Đã gửi hết payload sau ${dispatchMs}ms, vượt giới hạn ${BURST_LIMIT_MS}ms.`);
+  return { dispatchMs, responseMs };
 }
 
 async function run(options) {
-  const { base, token, sessionId, players } = options;
+  const { base, token, sessionId, players, playerOffset = 0, producerId = 'p1', totalPlayers = players } = options;
   if (typeof base !== 'string' || !base.startsWith('http://127.0.0.1:')) throw new Error('Base URL không phải localhost của benchmark.');
   if (typeof token !== 'string' || !token || typeof sessionId !== 'string' || !sessionId) throw new Error('Thiếu cấu hình phát tải.');
   if (!Number.isInteger(players) || players < 1 || players > 20_000) throw new Error('Số người chơi ngoài giới hạn 1–20000.');
+  if (!Number.isInteger(playerOffset) || playerOffset < 0 || !Number.isInteger(totalPlayers)
+    || totalPlayers < players || playerOffset + players > totalPlayers || typeof producerId !== 'string' || !producerId)
+    throw new Error('Dải player producer không hợp lệ.');
 
   const totals = {
     lobbySent: 0, lobbyReceived: 0, lobbyJoined: 0,
@@ -93,6 +100,7 @@ async function run(options) {
     questions: 0,
   };
   const seenQuestions = new Set();
+  let preparedQuestion = null;
   let lobbySent = false;
   try {
     while (!stopRequested) {
@@ -103,63 +111,75 @@ async function run(options) {
         const sentBefore = totals.lobbySent;
         const receivedBefore = totals.lobbyReceived;
         const joinedBefore = totals.lobbyJoined;
-        const { durationMs } = await sendBatches({
-          base, token, sessionId, players,
+        const batches = prepareBatches({
+          players, playerOffset,
           textForPlayer: () => 'Free Fire',
           eventPrefix: 'bench-lobby',
+        });
+        const { dispatchMs, responseMs } = await sendPreparedBatches({
+          base, token, sessionId, batches,
           onSent: (count) => { totals.lobbySent += count; },
           onResult: (result) => {
             totals.lobbyReceived += Number(result.received) || 0;
             totals.lobbyJoined += Number(result.audienceAdded) || 0;
           },
         });
-        const afterLobby = await request(base, token, `/api/sessions/${encodeURIComponent(sessionId)}/state`);
-        const audience = afterLobby.public?.audience;
-        const occupied = audience?.seats?.filter((seat) => seat.occupant !== null).length ?? 0;
         const lobbyResult = {
-          type: 'lobby_complete',
+          type: 'lobby_complete', producerId,
           sent: totals.lobbySent - sentBefore,
           received: totals.lobbyReceived - receivedBefore,
           joined: totals.lobbyJoined - joinedBefore,
-          occupied,
-          queued: audience?.queued ?? -1,
-          total: audience?.total ?? -1,
-          durationMs,
+          dispatchMs,
+          responseMs,
         };
-        console.log(`LOAD_LOBBY sent=${lobbyResult.sent} received=${lobbyResult.received} joined=${lobbyResult.joined} seated=${lobbyResult.occupied} queued=${lobbyResult.queued} total=${lobbyResult.total} durationMs=${durationMs}`);
+        console.log(`LOAD_LOBBY producer=${producerId} sent=${lobbyResult.sent} received=${lobbyResult.received} joined=${lobbyResult.joined} dispatchMs=${dispatchMs} responseMs=${responseMs}`);
         process.send?.(lobbyResult);
-        if (lobbyResult.sent !== players || lobbyResult.received !== players || lobbyResult.joined !== players
-          || lobbyResult.occupied !== Math.min(30, players) || lobbyResult.queued !== Math.max(0, players - 30)
-          || lobbyResult.total !== players)
-          throw new Error(`Sảnh không khớp 30 ghế/hàng chờ: ${JSON.stringify(lobbyResult)}.`);
+        if (lobbyResult.sent !== players || lobbyResult.received !== players || lobbyResult.joined !== players)
+          throw new Error(`Producer ${producerId}: tải sảnh gửi/nhận/tham gia không khớp: ${JSON.stringify(lobbyResult)}.`);
       }
-      const question = snapshot.public?.state === 'ACCEPTING' ? snapshot.current : null;
-      if (question && !seenQuestions.has(question.questionInstanceId)) {
+      const readingQuestion = snapshot.public?.state === 'READING' ? snapshot.current : null;
+      if (readingQuestion && !seenQuestions.has(readingQuestion.questionInstanceId)
+        && preparedQuestion?.questionInstanceId !== readingQuestion.questionInstanceId) {
+        preparedQuestion = {
+          questionInstanceId: readingQuestion.questionInstanceId,
+          batches: prepareBatches({
+            players, playerOffset,
+            textForPlayer: () => readingQuestion.correctOptionId,
+            eventPrefix: `bench-${readingQuestion.questionInstanceId}`,
+          }),
+        };
+        console.log(`LOAD_PREPARED producer=${producerId} question=${readingQuestion.questionInstanceId} state=READING rows=${players} batches=${preparedQuestion.batches.length}`);
+      }
+      const acceptingQuestion = snapshot.public?.state === 'ACCEPTING' ? snapshot.current : null;
+      if (acceptingQuestion && !seenQuestions.has(acceptingQuestion.questionInstanceId)) {
+        if (preparedQuestion?.questionInstanceId !== acceptingQuestion.questionInstanceId)
+          throw new Error(`Producer ${producerId}: chưa chuẩn bị payload khi câu ${acceptingQuestion.questionInstanceId} mở nhận đáp án.`);
+        const question = acceptingQuestion;
         seenQuestions.add(question.questionInstanceId);
         totals.questions += 1;
         const sentBefore = totals.answerSent;
         const receivedBefore = totals.answerReceived;
         const acceptedBefore = totals.answerAccepted;
-        const { durationMs } = await sendBatches({
-          base, token, sessionId, players,
-          textForPlayer: () => question.correctOptionId,
-          eventPrefix: `bench-${question.questionInstanceId}`,
+        const { dispatchMs, responseMs } = await sendPreparedBatches({
+          base, token, sessionId, batches: preparedQuestion.batches,
           onSent: (count) => { totals.answerSent += count; },
           onResult: (result) => {
             totals.answerReceived += Number(result.received) || 0;
             totals.answerAccepted += Number(result.accepted) || 0;
           },
         });
-        console.log(`LOAD_QUESTION question=${question.questionInstanceId} sent=${totals.answerSent - sentBefore} received=${totals.answerReceived - receivedBefore} accepted=${totals.answerAccepted - acceptedBefore} durationMs=${durationMs}`);
+        console.log(`LOAD_QUESTION producer=${producerId} question=${question.questionInstanceId} sent=${totals.answerSent - sentBefore} received=${totals.answerReceived - receivedBefore} accepted=${totals.answerAccepted - acceptedBefore} dispatchMs=${dispatchMs} responseMs=${responseMs}`);
+        preparedQuestion = null;
       } else {
         await wait(POLL_MS);
       }
     }
-    console.log(`LOAD_TOTAL questions=${totals.questions} lobbySent=${totals.lobbySent} lobbyReceived=${totals.lobbyReceived} lobbyJoined=${totals.lobbyJoined} answerSent=${totals.answerSent} answerReceived=${totals.answerReceived} answerAccepted=${totals.answerAccepted}`);
+    console.log(`LOAD_TOTAL producer=${producerId} questions=${totals.questions} lobbySent=${totals.lobbySent} lobbyReceived=${totals.lobbyReceived} lobbyJoined=${totals.lobbyJoined} answerSent=${totals.answerSent} answerReceived=${totals.answerReceived} answerAccepted=${totals.answerAccepted}`);
     if (!lobbySent || totals.lobbySent !== players || totals.lobbyReceived !== players || totals.lobbyJoined !== players
       || totals.questions === 0 || totals.answerSent !== players * totals.questions
       || totals.answerReceived !== totals.answerSent || totals.answerAccepted !== totals.answerSent)
-      throw new Error(`Tổng phát tải không khớp: ${JSON.stringify(totals)}.`);
+      throw new Error(`Producer ${producerId}: tổng phát tải không khớp: ${JSON.stringify(totals)}.`);
+    process.send?.({ type: 'producer_complete', producerId, ...totals, totalPlayers });
   } finally {
     if (process.connected) process.disconnect();
   }
