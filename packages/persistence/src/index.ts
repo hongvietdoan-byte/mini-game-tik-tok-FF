@@ -30,8 +30,6 @@ const PLAYER_TOUCH_INTERVAL_MS = 30_000;
 const SYNC_FALLBACK_TRANSACTION_ROWS = 5_000;
 const BATCH_VALUES = (width: number, count: number) =>
   Array.from({ length: count }, () => `(${Array.from({ length: width }, () => '?').join(', ')})`).join(', ');
-const isRoundStructureWrite = (row: (string | number | null)[]) =>
-  /^\s*INSERT\s+INTO\s+(rounds|round_questions)\b/i.test(String(row[0]));
 
 type CommentBatchInput = { source: string; userId: string; eventId?: string };
 type PendingCommentBatch = {
@@ -717,37 +715,61 @@ export class Store {
   }
 
   private persistCommentPayload(payload: CommentWritePayload) {
-    this.insertCommentRows('players', 'id, source, source_user_id, display_name, unique_id, first_seen_at_ms, last_seen_at_ms', 7, payload.players ?? [],
-      'ON CONFLICT (source, source_user_id) DO NOTHING');
-    this.insertCommentRows('processed_events', 'source, event_id, question_instance_id, received_at_ms', 4, payload.processed_events ?? [],
-      'ON CONFLICT (source, event_id) DO NOTHING');
-    const databaseOps = payload.database_ops ?? [];
-    const roundStructureOps = databaseOps.filter(isRoundStructureWrite);
-    const deferredDatabaseOps = databaseOps.filter((row) => !isRoundStructureWrite(row));
-    for (const [sql, paramsJson] of roundStructureOps)
-      this.raw.prepare(String(sql)).run(...JSON.parse(String(paramsJson)) as (string | number | null)[]);
-    this.insertCommentRows('answers', 'question_instance_id, round_id, player_id, option_id, received_at_ms, source_event_id', 6, payload.answers ?? [],
-      'ON CONFLICT (question_instance_id, player_id) DO NOTHING');
-    this.insertCommentRows('round_players', 'round_id, player_id, joined_at_ms', 3, payload.round_players ?? [],
-      'ON CONFLICT (round_id, player_id) DO NOTHING');
-    this.insertCommentRows('character_assignments', 'round_id, player_id, character_id, assigned_at_ms', 4, payload.character_assignments ?? [],
-      'ON CONFLICT (round_id, player_id) DO NOTHING');
-    this.insertCommentRows('audience_states', 'round_id, rotation_id, state_json, updated_at_ms', 4, payload.audience_states ?? [],
-      'ON CONFLICT (round_id) DO UPDATE SET rotation_id = excluded.rotation_id, state_json = excluded.state_json, updated_at_ms = excluded.updated_at_ms');
-    this.insertCommentRows('score_events', 'round_id, question_instance_id, player_id, score_reason, points, created_at_ms', 6,
-      payload.score_events ?? [], 'ON CONFLICT (round_id, question_instance_id, player_id, score_reason) DO NOTHING');
-    for (const [roundId, questionInstanceId, correctOptionId] of payload.round_player_streak_resets ?? [])
-      this.stmt.roundPlayerResetQuestionMisses.run(roundId, roundId, questionInstanceId, correctOptionId);
-    this.updateRoundPlayerScores(payload.round_player_scores ?? []);
-    this.updateCommentTouches(new Map((payload.touches ?? []).map((row) => {
-      const [id, displayName, now, uniqueId] = row as [string, string, number, string | null];
-      return [id, { displayName, now, uniqueId }] as const;
-    })));
-    for (const [sql, paramsJson] of deferredDatabaseOps)
-      this.raw.prepare(String(sql)).run(...JSON.parse(String(paramsJson)) as (string | number | null)[]);
-    for (const [id, atMs] of payload.heartbeats ?? [])
-      this.raw.prepare('UPDATE live_sessions SET last_heartbeat_ms = MAX(COALESCE(last_heartbeat_ms, 0), ?) WHERE id = ?')
-        .run(Math.floor(Number(atMs)), id);
+    for (const [table, rows] of Object.entries(payload) as [keyof CommentWritePayload, (string | number | null)[][]][]) {
+      if (!rows?.length) continue;
+      switch (table) {
+        case 'players':
+          this.insertCommentRows('players', 'id, source, source_user_id, display_name, unique_id, first_seen_at_ms, last_seen_at_ms', 7, rows,
+            'ON CONFLICT (source, source_user_id) DO NOTHING');
+          break;
+        case 'processed_events':
+          this.insertCommentRows('processed_events', 'source, event_id, question_instance_id, received_at_ms', 4, rows,
+            'ON CONFLICT (source, event_id) DO NOTHING');
+          break;
+        case 'answers':
+          this.insertCommentRows('answers', 'question_instance_id, round_id, player_id, option_id, received_at_ms, source_event_id', 6, rows,
+            'ON CONFLICT (question_instance_id, player_id) DO NOTHING');
+          break;
+        case 'round_players':
+          this.insertCommentRows('round_players', 'round_id, player_id, joined_at_ms', 3, rows,
+            'ON CONFLICT (round_id, player_id) DO NOTHING');
+          break;
+        case 'character_assignments':
+          this.insertCommentRows('character_assignments', 'round_id, player_id, character_id, assigned_at_ms', 4, rows,
+            'ON CONFLICT (round_id, player_id) DO NOTHING');
+          break;
+        case 'score_events':
+          this.insertCommentRows('score_events', 'round_id, question_instance_id, player_id, score_reason, points, created_at_ms', 6, rows,
+            'ON CONFLICT (round_id, question_instance_id, player_id, score_reason) DO NOTHING');
+          break;
+        case 'audience_states':
+          this.insertCommentRows('audience_states', 'round_id, rotation_id, state_json, updated_at_ms', 4, rows,
+            'ON CONFLICT (round_id) DO UPDATE SET rotation_id = excluded.rotation_id, state_json = excluded.state_json, updated_at_ms = excluded.updated_at_ms');
+          break;
+        case 'round_player_streak_resets':
+          for (const [roundId, questionInstanceId, correctOptionId] of rows)
+            this.stmt.roundPlayerResetQuestionMisses.run(roundId, roundId, questionInstanceId, correctOptionId);
+          break;
+        case 'round_player_scores':
+          this.updateRoundPlayerScores(rows);
+          break;
+        case 'touches':
+          this.updateCommentTouches(new Map(rows.map((row) => {
+            const [id, displayName, now, uniqueId] = row as [string, string, number, string | null];
+            return [id, { displayName, now, uniqueId }] as const;
+          })));
+          break;
+        case 'heartbeats':
+          for (const [id, atMs] of rows)
+            this.raw.prepare('UPDATE live_sessions SET last_heartbeat_ms = MAX(COALESCE(last_heartbeat_ms, 0), ?) WHERE id = ?')
+              .run(Math.floor(Number(atMs)), id);
+          break;
+        case 'database_ops':
+          for (const [sql, paramsJson] of rows)
+            this.raw.prepare(String(sql)).run(...JSON.parse(String(paramsJson)) as (string | number | null)[]);
+          break;
+      }
+    }
   }
 
   endCommentBatch() {
