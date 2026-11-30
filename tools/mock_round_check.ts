@@ -10,6 +10,10 @@ import { analyzeMockRound, type MockRoundSample } from './mock_round_check_analy
 type CheckRow = { id: string; status: string; reason: string };
 type SessionCreated = { sessionId: string; snapshot: AdminSnapshot };
 type Options = { base: string; dataDir: string; questions: 10 | 15 | 20; players: number; timeoutMs: number; externalLoad: boolean };
+export type MockRoundCheckHooks = {
+  onAcceptingQuestionStart?: () => void;
+  onAcceptingQuestionEnd?: () => void;
+};
 type SnapshotEnvelope = { type?: string; payload?: unknown; serverTimeMs?: number };
 type EventLoopDelayStats = { resolutionMs: number; samples: number; p50Ms: number; p95Ms: number; p99Ms: number; maxMs: number; meanMs: number };
 type SimulatorStopMetrics = { ok: boolean; running: boolean; eventLoopDelay?: EventLoopDelayStats; eventLoopDelayByPhase?: Record<string, EventLoopDelayStats> };
@@ -335,7 +339,10 @@ function waitForProducerMessage<T extends LoadProducerLobbyMessage | LoadProduce
   });
 }
 
-export async function runMockRoundCheck(args: readonly string[] = process.argv.slice(2)): Promise<string | null> {
+export async function runMockRoundCheck(
+  args: readonly string[] = process.argv.slice(2),
+  hooks: MockRoundCheckHooks = {},
+): Promise<string | null> {
   const options = parseMockRoundArgs(args);
   if ('help' in options) {
     console.log(usage());
@@ -417,8 +424,16 @@ export async function runMockRoundCheck(args: readonly string[] = process.argv.s
     sessionId = created.sessionId;
     console.log(`Phiên MOCK: ${sessionId} · ${options.questions} câu`);
 
+    let profileAcceptingQuestion = false;
     monitor = await AdminSnapshotMonitor.connect(options.base, token, (snapshot) => {
       const state = snapshot.public.state;
+      if (state === 'ACCEPTING' && !profileAcceptingQuestion) {
+        profileAcceptingQuestion = true;
+        hooks.onAcceptingQuestionStart?.();
+      } else if (state !== 'ACCEPTING' && profileAcceptingQuestion) {
+        profileAcceptingQuestion = false;
+        hooks.onAcceptingQuestionEnd?.();
+      }
       console.log(`  Pha: ${state}`);
     });
     await monitor.waitForSnapshot((snapshot) => snapshot.public.sessionId === sessionId, ADMIN_SNAPSHOT_TIMEOUT_MS);
