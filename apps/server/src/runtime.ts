@@ -639,6 +639,7 @@ export class SessionRuntime {
     this.audienceChanged = this.audience.reorderByRank(
       this.ranked,
       this.throne.holder?.playerId ?? null,
+      this.scheduler.now(),
     ) || this.audienceChanged;
     const qid = currentQuestionInstanceId(this.engine);
     if (qid) {
@@ -960,6 +961,7 @@ export class SessionRuntime {
       this.audienceChanged = this.benchPhaseStep(phaseProfile, 'reorder-audience-by-rank', () => this.audience.reorderByRank(
           this.ranked,
           this.throne.holder?.playerId ?? null,
+          now,
         )) || this.audienceChanged;
     }
     return integrity;
@@ -1275,6 +1277,7 @@ export class SessionRuntime {
     this.throneStreaks = new Map(standings.map((entry) => [entry.playerId, entry.streak]));
     // SQLite's BINARY and JS's string comparison have identical order for ASCII
     // provider IDs; retain the previous comparator for any unusual Unicode ID.
+    let requiresFallbackSort = false;
     for (let i = 1; i < standings.length; i += 1) {
       const previous = standings[i - 1]!;
       const current = standings[i]!;
@@ -1283,11 +1286,12 @@ export class SessionRuntime {
         (previous.score === current.score && previous.correctCount < current.correctCount) ||
         (previous.score === current.score && previous.correctCount === current.correctCount && previous.playerId > current.playerId)
       ) {
-        this.ranked = rankPlayers(standings);
-        return;
+        requiresFallbackSort = true;
+        break;
       }
     }
-    this.ranked = rankSortedPlayers(standings);
+    this.ranked = requiresFallbackSort ? rankPlayers(standings) : rankSortedPlayers(standings);
+    this.audience.ensureRoundCharacters(this.ranked.slice(0, 10).map((entry) => entry.playerId), this.scheduler.now());
   }
 
   /** Kiểm toàn vẹn khi khôi phục: tính lại vòng hiện tại và so với sổ cái đã lưu (không ghi gì). */
@@ -3382,6 +3386,7 @@ export class SessionRuntime {
       resolveSafeDisplayName: (playerId, fallback) => this.safeDisplayNameFor(playerId, fallback, now),
     });
     if (!ranking) return previous;
+    this.audience.ensureRoundCharacters(ranking.entries.map((entry) => entry.playerId), now);
     const saved = this.store.saveRankingSnapshot({
       roundId,
       scope: 'QUESTION',
@@ -3409,6 +3414,7 @@ export class SessionRuntime {
       ? singleQuestionStageScores(onlyQuestion.questionInstanceId, input.answers, input.scoreEvents, resolveSafeDisplayName)
       : stageScores(stage, input.questions, input.answers, input.scoreEvents, resolveSafeDisplayName);
     const ranking = buildStageTop3(scores);
+    this.audience.ensureRoundCharacters(ranking.entries.map((entry) => entry.playerId), now);
     const key = rankingSnapshotKey('STAGE', stage.stageId, 'STAGE_CHAMPION');
     const saved = this.store.saveRankingSnapshot({
       roundId,
@@ -3457,6 +3463,7 @@ export class SessionRuntime {
 
   private persistAchievementResults(roundId: string, results: readonly AchievementSnapshotResult[], now: number) {
     for (const result of results) {
+      this.audience.ensureRoundCharacters(result.entries.map((entry) => entry.playerId), now);
       const key = rankingSnapshotKey(result.scope, result.scopeId, result.achievementId);
       const saved = this.store.saveAchievementSnapshot({
         roundId,
