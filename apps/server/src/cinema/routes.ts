@@ -2,6 +2,7 @@ import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ChangeAppModeSchema, CinemaAudienceSettingsSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema } from '@quiz/contracts';
+import type { CinemaSnapshot } from '@quiz/contracts';
 import type { CinemaRuntime } from './cinema-runtime';
 import { CinemaMediaError, CinemaMediaLibrary, MAX_CINEMA_MEDIA_BYTES, parseByteRange } from './media-library';
 
@@ -14,19 +15,21 @@ export async function registerCinemaRoutes(options: {
   guard: CinemaGuard;
   now: () => number;
   broadcast: () => void;
+  decorateSnapshot?: (snapshot: CinemaSnapshot, nowMs: number) => CinemaSnapshot;
 }) {
-  const { app, runtime, library, guard, now, broadcast } = options;
+  const { app, runtime, library, guard, now, broadcast, decorateSnapshot } = options;
   app.addContentTypeParser('application/x-cinema-video', (_request, payload, done) => done(null, payload));
 
   app.get<{ Querystring: { crowd?: string } }>('/api/cinema/state', async (request) => {
     await runtime.reconcileMediaFile();
     const queryVariant = CinemaCrowdVariantSchema.safeParse(request.query.crowd);
+    const snapshot = runtime.snapshot(queryVariant.success ? queryVariant.data : undefined);
     return {
       appMode: runtime.mode,
       modeEpoch: runtime.modeEpoch,
       revision: runtime.revision,
       modeSwitchDisabledReason: runtime.modeLockReason(runtime.mode === 'QUIZ' ? 'CINEMA' : 'QUIZ'),
-      cinema: runtime.snapshot(queryVariant.success ? queryVariant.data : undefined),
+      cinema: decorateSnapshot ? decorateSnapshot(snapshot, now()) : snapshot,
       serverTimeMs: now(),
     };
   });

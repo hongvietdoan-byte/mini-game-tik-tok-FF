@@ -37,7 +37,6 @@ export class CinemaRuntime {
   private readonly likeTopIndex = new CinemaLikeTopIndex(100);
   private topLikeCache: CinemaLikePlayer[] = [];
   private likeSeats: Record<CinemaCrowdVariant, CinemaLikeSeat[]> = { A: [], B: [], C: [] };
-  private readonly characterCaches: Record<CinemaCrowdVariant, { updatedAtMs: number; playerIds: string[]; characters: Map<string, string> } | null> = { A: null, B: null, C: null };
   private likeRefreshHandle: unknown = null;
   private resultLightingUntilMs = 0;
   private readonly acknowledgements = new Map<string, CinemaAck>();
@@ -212,9 +211,6 @@ export class CinemaRuntime {
     this.likeTopIndex.clear();
     this.topLikeCache = [];
     this.likeSeats = { A: [], B: [], C: [] };
-    this.characterCaches.A = null;
-    this.characterCaches.B = null;
-    this.characterCaches.C = null;
     if (incrementRevision) this.currentRevision += 1;
     this.onLikeSnapshot();
   }
@@ -225,22 +221,20 @@ export class CinemaRuntime {
   }
 
   snapshot(variant: CinemaCrowdVariant = this.audienceVariant): CinemaSnapshot {
-    const now = this.now();
-    const ranked = this.likeSeats[variant].flatMap((seat) => {
+    const rankedSlots = this.likeSeats[variant].flatMap((seat) => {
       const player = this.likePlayers.get(seat.playerId);
       if (!player) return [];
       const rank = CINEMA_SLOT_PRIORITY[variant].indexOf(seat.seatIndex) + 1;
-      return [{ seat, player, rank }];
+      return [{
+        slotId: `cinema-seat-${seat.seatIndex + 1}`,
+        playerId: player.playerId,
+        spriteId: `front-placeholder-${String((rank - 1) % 12 + 1).padStart(2, '0')}`,
+        name: player.safeDisplayName,
+        likeCount: player.likeCount,
+        rank,
+      }];
     }).sort((a, b) => a.rank - b.rank);
-    const characterByPlayer = this.charactersForSeats(variant, ranked.map(({ player }) => player.playerId), now);
-    const rankedSlots = ranked.map(({ seat, player, rank }) => ({
-      slotId: `cinema-seat-${seat.seatIndex + 1}`,
-      playerId: player.playerId,
-      spriteId: characterByPlayer.get(player.playerId) ?? `front-placeholder-${String((rank - 1) % 12 + 1).padStart(2, '0')}`,
-      name: player.safeDisplayName,
-      likeCount: player.likeCount,
-      rank,
-    }));
+    const now = this.now();
     const lighting: CinemaLighting = this.media.status === 'PLAYING' && (this.media.startsAtServerMs ?? 0) <= now ? 'PLAYING'
       : this.media.status === 'ENDED' && now < this.resultLightingUntilMs ? 'RESULT' : 'WAITING';
     return {
@@ -276,16 +270,6 @@ export class CinemaRuntime {
       C: updateCinemaLikeSeats(players, this.likeSeats.C, this.now(), 'C'),
     };
     this.onLikeSnapshot();
-  }
-
-  private charactersForSeats(variant: CinemaCrowdVariant, playerIds: string[], now: number) {
-    const cached = this.characterCaches[variant];
-    const samePlayers = cached?.playerIds.length === playerIds.length
-      && cached.playerIds.every((playerId, index) => playerId === playerIds[index]);
-    if (cached && samePlayers && now - cached.updatedAtMs < CINEMA_LIKE_REFRESH_MS) return cached.characters;
-    const characters = playerIds.length ? this.store.latestCharacterOf(playerIds) : new Map<string, string>();
-    this.characterCaches[variant] = { updatedAtMs: now, playerIds: [...playerIds], characters };
-    return characters;
   }
 
   private saveTop100Snapshot() {

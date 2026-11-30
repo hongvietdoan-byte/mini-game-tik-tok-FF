@@ -71,6 +71,7 @@ import {
   type OverlaySession,
 } from './overlay-sessions';
 import { CinemaRuntime } from './cinema/cinema-runtime';
+import { CinemaCharacterEnricher, loadCinemaBackSpriteIds } from './cinema/character-enrichment';
 import { CinemaMediaLibrary } from './cinema/media-library';
 import { registerCinemaRoutes } from './cinema/routes';
 
@@ -222,6 +223,10 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
 
   let rt: SessionRuntime | null = null;
   const cinemaMedia = new CinemaMediaLibrary(store, opts.cinemaMediaDir ?? join(dirname(store.path), 'cinema', 'media'), () => scheduler.now());
+  const cinemaCharacterEnricher = new CinemaCharacterEnricher(
+    loadCinemaBackSpriteIds(opts.webRoots?.assets ?? join(opts.repositoryRoot ?? process.cwd(), 'assets-local')),
+    (playerIds) => store.latestCharacterOf(playerIds),
+  );
   const cinema = new CinemaRuntime(store, cinemaMedia, () => scheduler.now(), () => {
     const snapshot = rt?.publicSnapshot();
     if (!snapshot?.round || ['IDLE', 'LOBBY', 'ROUND_END', 'INTERMISSION', 'VICTORY'].includes(snapshot.state)) return null;
@@ -359,7 +364,10 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     return true;
   }
 
-  await registerCinemaRoutes({ app, runtime: cinema, library: cinemaMedia, guard, now: () => scheduler.now(), broadcast: pushCinemaSnapshots });
+  await registerCinemaRoutes({
+    app, runtime: cinema, library: cinemaMedia, guard, now: () => scheduler.now(), broadcast: pushCinemaSnapshots,
+    decorateSnapshot: (snapshot, nowMs) => cinemaCharacterEnricher.decorate(snapshot, nowMs),
+  });
 
   function priorityTopicSettingsSnapshot() {
     const stored = PriorityTopicSettingsSchema.safeParse(store.getJsonSetting(PRIORITY_TOPIC_SETTINGS_KEY));
