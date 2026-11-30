@@ -8,10 +8,22 @@ export type BenchSpanRecorder = (label: string, startMs: number, endMs: number) 
 const BENCH_PROFILE_ENABLED = process.env.QUIZ_BENCH_PROFILE_STEPS === '1';
 const BENCH_STALL_LOG_PATH = process.env.QUIZ_BENCH_STALL_LOG?.trim();
 const BENCH_RUN_ID = process.env.QUIZ_BENCH_RUN_ID?.trim() || 'unknown';
+const MINIMAL_BENCH_LOGS = process.env.QUIZ_BENCH_LOG_MODE === 'minimal';
+const bufferedStallLines: string[] = [];
 const TRACE_CAPACITY = 2_000;
 const traceRing: (BenchTraceSpan | undefined)[] = new Array(TRACE_CAPACITY);
 let traceNext = 0;
 let traceCount = 0;
+
+if (MINIMAL_BENCH_LOGS && BENCH_STALL_LOG_PATH) {
+  process.once('exit', () => {
+    if (!bufferedStallLines.length) return;
+    try { appendFileSync(BENCH_STALL_LOG_PATH, `${bufferedStallLines.join('\n')}\n`, 'utf8'); }
+    catch (error) {
+      process.stderr.write(`[bench-stall] final append failed path=${BENCH_STALL_LOG_PATH}: ${error instanceof Error ? error.message : String(error)}\n`);
+    }
+  });
+}
 
 /** hrtime is monotonic and shares its clock across Node worker threads. */
 export function benchNowMs() {
@@ -91,6 +103,10 @@ export function reportBenchStall(expectedAtMs: number, observedAtMs: number, pha
   const line = `[bench-stall] run=${BENCH_RUN_ID} phase=${phase} windowMs=${windowMs.toFixed(2)}` +
     ` coveredMs=${coveredMs.toFixed(2)} coveragePct=${coveragePct.toFixed(1)} top=${JSON.stringify(top)}` +
     ` workerCheckpoints=${JSON.stringify(checkpoints.map(({ label, overlapMs }) => ({ label, overlapMs: Number(overlapMs.toFixed(2)) })))}`;
+  if (MINIMAL_BENCH_LOGS) {
+    bufferedStallLines.push(line);
+    return;
+  }
   console.log(line);
   if (BENCH_STALL_LOG_PATH) {
     try { appendFileSync(BENCH_STALL_LOG_PATH, `${line}\n`, 'utf8'); }

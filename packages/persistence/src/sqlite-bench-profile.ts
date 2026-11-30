@@ -115,19 +115,18 @@ export function instrumentSqliteConnection(database: Database.Database, record: 
     writable: true,
     value: (...args: unknown[]) => {
       const transaction = originalTransaction(...args);
-      return new Proxy(transaction, {
-        apply(target, _thisArg, callArgs) {
-          return measure('sqlite.Database.transaction', 'transaction', record,
-            () => Reflect.apply(target, target, callArgs));
-        },
-        get(target, property) {
-          const member = Reflect.get(target, property, target) as unknown;
-          if (['immediate', 'deferred', 'exclusive'].includes(String(property)) && typeof member === 'function')
-            return (...callArgs: unknown[]) => measure(`sqlite.Database.transaction.${String(property)}`, 'transaction', record,
-              () => Reflect.apply(member, target, callArgs));
-          return member;
-        },
-      });
+      const wrapped = (...callArgs: unknown[]) => measure('sqlite.Database.transaction', 'transaction', record,
+        () => Reflect.apply(transaction, transaction, callArgs));
+      for (const method of ['immediate', 'deferred', 'exclusive'] as const) {
+        const member = transaction[method].bind(transaction);
+        Object.defineProperty(wrapped, method, {
+          configurable: true,
+          writable: true,
+          value: (...callArgs: unknown[]) => measure(`sqlite.Database.transaction.${method}`, 'transaction', record,
+            () => Reflect.apply(member, transaction, callArgs)),
+        });
+      }
+      return wrapped;
     },
   });
   return database;

@@ -1055,6 +1055,8 @@ export type RankingSnapshotEntries = {
   aggregateCount?: number;
   /** ID nhận thưởng nội bộ để đồng hạng qua ngưỡng cũng idempotent; không đưa vào PublicSnapshot. */
   awardPlayerIds?: string[];
+  /** Compact full tie awards; public ranking entries remain capped to Top N. */
+  awardGroups?: { rank: number; metricValue: number; tied: boolean; playerIds: string[] }[];
 };
 
 /** Bản public đã opaque playerId và lọc tên; snapshot cũ không cần trường này. */

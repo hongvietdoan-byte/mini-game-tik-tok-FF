@@ -6,13 +6,43 @@ import Database from 'better-sqlite3';
 if (!parentPort) throw new Error('Comment persistence worker requires a parent port.');
 
 const db = new Database(workerData.path);
+// Keep each multi-row INSERT below SQLite's default variable limit (4k * 7).
 const SQLITE_WRITE_CHUNK_ROWS = 2_000;
-const WAL_PASSIVE_THRESHOLD_BYTES = 64 * 1024 * 1024;
-const WAL_PASSIVE_MIN_INTERVAL_MS = 5_000;
+const WAL_PASSIVE_THRESHOLD_BYTES = 128 * 1024;
+const WAL_TRUNCATE_PHYSICAL_THRESHOLD_BYTES = 256 * 1024;
 const WAL_PASSIVE_IDLE_MS = 5_000;
-let lastPassiveCheckpointAtMs = 0;
+const minimalBenchLogs = process.env.QUIZ_BENCH_LOG_MODE === 'minimal';
 let passiveCheckpointTimer = null;
 const traceCheckpoints = workerData.traceCheckpoints === true;
+const traceWalPayloads = workerData.traceWalPayloads === true;
+let checkpointSafeWindow = workerData.checkpointSafeWindow === true;
+let lastQuestionInstanceId = null;
+const walPageBytes = Number(db.pragma('page_size', { simple: true }));
+const checkpointSamples = [];
+
+function recordCheckpointSample(mode, durationMs, walBytesBefore, walBytesAfter) {
+  checkpointSamples.push({ mode, durationMs, walBytesBefore, walBytesAfter });
+}
+
+function checkpointSummary() {
+  const byMode = {};
+  for (const mode of new Set(checkpointSamples.map((sample) => sample.mode))) {
+    const durations = checkpointSamples.filter((sample) => sample.mode === mode)
+      .map((sample) => sample.durationMs).sort((left, right) => left - right);
+    byMode[mode] = {
+      count: durations.length,
+      p99Ms: durations[Math.min(durations.length - 1, Math.ceil(durations.length * 0.99) - 1)] ?? 0,
+      maxMs: durations.at(-1) ?? 0,
+    };
+  }
+  return {
+    count: checkpointSamples.length,
+    walPhysicalMaxBytes: checkpointSamples.reduce(
+      (max, sample) => Math.max(max, sample.walBytesBefore, sample.walBytesAfter), 0,
+    ),
+    byMode,
+  };
+}
 
 function monotonicMs() {
   return Number(process.hrtime.bigint()) / 1_000_000;
@@ -22,13 +52,13 @@ function reportCheckpoint(label, startMs, endMs) {
   if (traceCheckpoints) parentPort.postMessage({ type: 'checkpoint-span', label, startMs, endMs });
 }
 db.pragma('journal_mode = WAL');
-db.pragma('journal_size_limit = 67108864');
+db.pragma('journal_size_limit = 1048576');
 db.pragma('synchronous = NORMAL');
 db.pragma('foreign_keys = ON');
 db.pragma('busy_timeout = 5000');
 if (Number.isInteger(workerData.walAutoCheckpointPages) && workerData.walAutoCheckpointPages >= 0)
   db.pragma(`wal_autocheckpoint = ${workerData.walAutoCheckpointPages}`);
-if (workerData.profilePragmas) {
+if (workerData.profilePragmas && !minimalBenchLogs) {
   console.log(`[sqlite-pragmas] connection=comment-worker journal_mode=${db.pragma('journal_mode', { simple: true })}` +
     ` journal_size_limit=${db.pragma('journal_size_limit', { simple: true })}` +
     ` synchronous=${db.pragma('synchronous', { simple: true })}` +
@@ -133,19 +163,6 @@ const applyRows = ({ table, rows }) => {
     return;
   }
 
-  if (table === 'round_player_streak_resets') {
-    const resetMisses = db.prepare(`
-      UPDATE round_players SET streak = 0
-      WHERE round_id = ? AND streak <> 0 AND player_id NOT IN (
-        SELECT player_id FROM answers
-        WHERE round_id = ? AND question_instance_id = ? AND option_id = ?
-      )
-    `);
-    for (const [roundId, questionInstanceId, correctOptionId] of rows)
-      resetMisses.run(roundId, roundId, questionInstanceId, correctOptionId);
-    return;
-  }
-
   const spec = specs[table];
   if (!spec) throw new Error(`Unknown comment persistence table: ${table}`);
   const width = rows[0]?.length ?? 0;
@@ -153,32 +170,100 @@ const applyRows = ({ table, rows }) => {
   const placeholders = rows.map(() => `(${Array.from({ length: width }, () => '?').join(', ')})`).join(', ');
   db.prepare(`INSERT INTO ${table} (${spec.columns}) VALUES ${placeholders} ${spec.conflict}`).run(...rows.flat());
 };
-const insertRows = db.transaction((items) => {
+const insertRowsTransaction = db.transaction((items) => {
   db.pragma('defer_foreign_keys = ON');
   for (const item of items) applyRows(item);
 });
 
-function maybePassiveCheckpoint() {
-  let walBytes = 0;
-  try { walBytes = statSync(`${workerData.path}-wal`).size; }
-  catch { return; }
-  const now = Date.now();
-  if (walBytes < WAL_PASSIVE_THRESHOLD_BYTES || now - lastPassiveCheckpointAtMs < WAL_PASSIVE_MIN_INTERVAL_MS) return;
-  lastPassiveCheckpointAtMs = now;
+function insertRows(items) {
+  const ledgerItems = items.filter((item) => item.table === 'score_events');
+  if (!ledgerItems.some((item) => item.rows.length > SQLITE_WRITE_CHUNK_ROWS)) {
+    insertRowsTransaction(items);
+    return;
+  }
+
+  // Persist FK parents and the rest of the transition first, then split the
+  // idempotent score ledger. This keeps large rounds from building one huge WAL
+  // transaction when their round/question parents arrive in the same payload.
+  const otherItems = items.filter((item) => item.table !== 'score_events');
+  if (otherItems.length) insertRowsTransaction(otherItems);
+
+  for (const item of ledgerItems) {
+    for (let offset = 0; offset < item.rows.length; offset += SQLITE_WRITE_CHUNK_ROWS) {
+      insertRowsTransaction([{ table: item.table, rows: item.rows.slice(offset, offset + SQLITE_WRITE_CHUNK_ROWS) }]);
+      maybePassiveCheckpoint();
+    }
+  }
+}
+
+function checkpointWal(mode) {
   const startedAt = performance.now();
   const checkpointStartMs = monotonicMs();
+  let checkpointMode = mode;
+  const walBytesBefore = physicalWalBytes();
   try {
-    const checkpoint = db.pragma('wal_checkpoint(PASSIVE)');
+    let checkpoint;
+    if (checkpointMode === 'TRUNCATE') db.pragma('busy_timeout = 0');
+    try {
+      checkpoint = db.pragma(`wal_checkpoint(${checkpointMode})`);
+    } finally {
+      if (checkpointMode === 'TRUNCATE') db.pragma('busy_timeout = 5000');
+    }
+    const checkpointBusy = Array.isArray(checkpoint) ? Number(checkpoint[0]?.busy ?? 0) : Number(checkpoint?.busy ?? 0);
+    if (checkpointMode === 'TRUNCATE' && checkpointBusy > 0) {
+      checkpointMode = 'PASSIVE';
+      checkpoint = db.pragma('wal_checkpoint(PASSIVE)');
+    }
     const checkpointEndMs = monotonicMs();
-    reportCheckpoint('worker.wal-checkpoint.PASSIVE', checkpointStartMs, checkpointEndMs);
     const durationMs = Number((performance.now() - startedAt).toFixed(2));
-    let walBytesAfter = walBytes;
+    let walBytesAfter = 0;
     try { walBytesAfter = statSync(`${workerData.path}-wal`).size; } catch { /* File may disappear after checkpoint. */ }
-    console.log(`[wal-checkpoint] mode=PASSIVE triggerBytes=${walBytes} walBytesAfter=${walBytesAfter}` +
-      ` durationMs=${durationMs} result=${JSON.stringify(checkpoint)}`);
+    recordCheckpointSample(checkpointMode, durationMs, walBytesBefore, walBytesAfter);
+    reportCheckpoint(`worker.wal-checkpoint.${checkpointMode}`, checkpointStartMs, checkpointEndMs);
+    const frameCount = Array.isArray(checkpoint) ? Number(checkpoint[0]?.log ?? 0) : Number(checkpoint?.log ?? 0);
+    if (!minimalBenchLogs) {
+      console.log(`[wal-checkpoint] question=${lastQuestionInstanceId ?? 'none'} mode=${checkpointMode}` +
+        ` walBytesAfter=${walBytesAfter} walFrameBytes=${frameCount * walPageBytes}` +
+        ` durationMs=${durationMs} result=${JSON.stringify(checkpoint)}`);
+    }
   } catch (error) {
-    console.warn(`[quiz] SQLite worker PASSIVE checkpoint WAL lỗi: ${error instanceof Error ? error.message : String(error)}`);
+    console.warn(`[quiz] SQLite worker WAL checkpoint lỗi: ${error instanceof Error ? error.message : String(error)}`);
   }
+}
+
+function checkpointAtSafeWindowBoundary() {
+  const pendingBytes = uncheckpointedWalBytes();
+  const physicalBytes = physicalWalBytes();
+  // PASSIVE copies frames but preserves the allocation on disk. Reclaim that
+  // space during a quiet state transition so sustained traffic cannot leave a
+  // multi-megabyte WAL behind after its contents were already checkpointed.
+  if (pendingBytes > 0 || physicalBytes > WAL_TRUNCATE_PHYSICAL_THRESHOLD_BYTES) checkpointWal('TRUNCATE');
+}
+
+function uncheckpointedWalBytes() {
+  try {
+    const progress = db.pragma('wal_checkpoint(NOOP)');
+    const row = Array.isArray(progress) ? progress[0] : progress;
+    const frames = Math.max(0, Number(row?.log ?? 0) - Number(row?.checkpointed ?? 0));
+    return frames * walPageBytes;
+  } catch {
+    try { return statSync(`${workerData.path}-wal`).size; }
+    catch { return 0; }
+  }
+}
+
+function physicalWalBytes() {
+  try { return statSync(`${workerData.path}-wal`).size; }
+  catch { return 0; }
+}
+
+function maybePassiveCheckpoint() {
+  const pendingBytes = uncheckpointedWalBytes();
+  if (pendingBytes < WAL_PASSIVE_THRESHOLD_BYTES) return;
+  // Reset the worker-owned WAL in bounded row chunks so its high-water mark
+  // stays low. With busy_timeout=0, TRUNCATE falls back immediately to PASSIVE
+  // when another connection has a reader open.
+  checkpointWal('TRUNCATE');
 }
 
 function schedulePassiveCheckpoint() {
@@ -190,6 +275,13 @@ function schedulePassiveCheckpoint() {
 }
 
 parentPort.on('message', (message) => {
+  if (message?.type === 'checkpoint-window') {
+    const previous = checkpointSafeWindow;
+    checkpointSafeWindow = message.safe === true;
+    if (!previous && checkpointSafeWindow) checkpointAtSafeWindowBoundary();
+    return;
+  }
+
   if (message?.type === 'checkpoint') {
     if (passiveCheckpointTimer) clearTimeout(passiveCheckpointTimer);
     passiveCheckpointTimer = null;
@@ -197,10 +289,14 @@ parentPort.on('message', (message) => {
       const mode = message.mode === 'PASSIVE' ? 'PASSIVE' : 'TRUNCATE';
       const startedAt = performance.now();
       const checkpointStartMs = monotonicMs();
+      const walBytesBefore = physicalWalBytes();
       const result = db.pragma(`wal_checkpoint(${mode})`);
       const checkpointEndMs = monotonicMs();
-      reportCheckpoint(`worker.wal-checkpoint.${mode}`, checkpointStartMs, checkpointEndMs);
       const durationMs = Number((performance.now() - startedAt).toFixed(2));
+      let walBytesAfter = 0;
+      try { walBytesAfter = statSync(`${workerData.path}-wal`).size; } catch { /* WAL may disappear after checkpoint. */ }
+      recordCheckpointSample(mode, durationMs, walBytesBefore, walBytesAfter);
+      reportCheckpoint(`worker.wal-checkpoint.${mode}`, checkpointStartMs, checkpointEndMs);
       parentPort.postMessage({ type: 'checkpoint', requestId: message.requestId, durationMs, result });
     } catch (error) {
       parentPort.postMessage({
@@ -212,9 +308,44 @@ parentPort.on('message', (message) => {
     return;
   }
 
+  if (message?.type === 'benchmark-summary') {
+    parentPort.postMessage({ type: 'benchmark-summary', summary: checkpointSummary() });
+    return;
+  }
+
   const { items, ackSeq } = message ?? {};
   try {
+    let walBytesBefore = 0;
+    try { walBytesBefore = statSync(`${workerData.path}-wal`).size; } catch { /* WAL is created by first write. */ }
+    for (const item of items) {
+      const row = item.rows[0];
+      if (!row?.length) continue;
+      if (item.table === 'answers') lastQuestionInstanceId = String(row[0]);
+      else if (item.table === 'processed_events') lastQuestionInstanceId = String(row[2]);
+      else if (item.table === 'score_events') lastQuestionInstanceId = String(row[1]);
+    }
     insertRows(items);
+    if (traceWalPayloads && !minimalBenchLogs) {
+      let walBytesAfter = 0;
+      try { walBytesAfter = statSync(`${workerData.path}-wal`).size; } catch { /* A checkpoint may remove an empty WAL. */ }
+      const tables = {};
+      let questionInstanceId = null;
+      for (const item of items) {
+        const payloadBytes = Buffer.byteLength(JSON.stringify(item.rows), 'utf8');
+        const summary = tables[item.table] ??= { rows: 0, payloadBytes: 0 };
+        summary.rows += item.rows.length;
+        summary.payloadBytes += payloadBytes;
+        if (!questionInstanceId && item.table === 'answers' && item.rows.length)
+          questionInstanceId = String(item.rows[0][0]);
+        if (!questionInstanceId && item.table === 'processed_events' && item.rows.length)
+          questionInstanceId = String(item.rows[0][2]);
+        if (!questionInstanceId && item.table === 'score_events' && item.rows.length)
+          questionInstanceId = String(item.rows[0][1]);
+      }
+      console.log(`[bench-wal-payload] question=${questionInstanceId ?? 'none'}` +
+        ` walBeforeBytes=${walBytesBefore} walAfterBytes=${walBytesAfter}` +
+        ` walDeltaBytes=${Math.max(0, walBytesAfter - walBytesBefore)} tables=${JSON.stringify(tables)}`);
+    }
     // Sustained TikTok traffic may never leave a 5-second idle gap. Check the
     // size threshold after each worker transaction so WAL stays bounded.
     maybePassiveCheckpoint();
