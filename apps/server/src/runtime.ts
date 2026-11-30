@@ -92,6 +92,7 @@ import {
   type LedgerEntry,
   type PreparedRound,
   type PlayerTotals,
+  type RankInput,
 } from '@quiz/quiz-core';
 import { MockAdapter, MockSimulator, type LiveAdapter, type Scheduler, type SimPlayer } from '@quiz/live-adapters';
 import type { FilteredPlayerName } from '@quiz/name-filter';
@@ -120,6 +121,65 @@ const COUNTDOWN_SCRIPT: Readonly<Record<number, string>> = {
 function scoreLedgerKey(row: { questionInstanceId: string; playerId: string; reason: string; points: number }) {
   return `${row.questionInstanceId}\u0000${row.playerId}\u0000${row.reason}\u0000${row.points}`;
 }
+function compareRankInputs(a: RankInput, b: RankInput) {
+  return b.score - a.score || b.correctCount - a.correctCount ||
+    (a.playerId < b.playerId ? -1 : a.playerId > b.playerId ? 1 : 0);
+}
+const COMPACT_SCORE_REASON = 'CORRECT_TOTAL';
+
+/** Persist one idempotent total per correct player/question instead of 2–3 reason rows. */
+function compactScoreLedgerRows(rows: readonly RuntimeRoundLedgerRow[]): RuntimeRoundLedgerRow[] {
+  const totals: RuntimeRoundLedgerRow[] = [];
+  for (const row of rows) {
+    // Score reasons for one player/question are emitted together. Fold them
+    // into the previous row instead of allocating a Map key for every reason.
+    const current = totals[totals.length - 1];
+    if (current?.questionInstanceId === row.questionInstanceId && current.playerId === row.playerId)
+      current.points += row.points;
+    else totals.push({ ...row, reason: COMPACT_SCORE_REASON });
+  }
+  return totals;
+}
+
+/** Keep legacy reason rows for a question already written by an older build. */
+function ledgerRowsForPersistence(
+  rows: readonly RuntimeRoundLedgerRow[],
+  existingByQuestion: ReadonlyMap<string, readonly RuntimeRoundLedgerRow[]>,
+): RuntimeRoundLedgerRow[] {
+  if (!rows.length) return [];
+  const firstQuestionId = rows[0]!.questionInstanceId;
+  let singleQuestion = true;
+  for (let index = 1; index < rows.length; index += 1) {
+    if (rows[index]!.questionInstanceId !== firstQuestionId) {
+      singleQuestion = false;
+      break;
+    }
+  }
+  if (singleQuestion) {
+    const existing = existingByQuestion.get(firstQuestionId) ?? [];
+    const alreadyCompact = existing.some((row) => row.reason === COMPACT_SCORE_REASON ||
+      row.reason === `VOID_REVERSAL:${COMPACT_SCORE_REASON}`);
+    if (!existing.length || alreadyCompact) return compactScoreLedgerRows(rows);
+    return [...rows];
+  }
+
+  const rowsByQuestion = new Map<string, RuntimeRoundLedgerRow[]>();
+  for (const row of rows) {
+    const questionRows = rowsByQuestion.get(row.questionInstanceId) ?? [];
+    questionRows.push(row);
+    rowsByQuestion.set(row.questionInstanceId, questionRows);
+  }
+  const persisted: RuntimeRoundLedgerRow[] = [];
+  for (const [questionId, questionRows] of rowsByQuestion) {
+    const existing = existingByQuestion.get(questionId) ?? [];
+    const alreadyCompact = existing.some((row) => row.reason === COMPACT_SCORE_REASON ||
+      row.reason === `VOID_REVERSAL:${COMPACT_SCORE_REASON}`);
+    if (!existing.length || alreadyCompact) persisted.push(...compactScoreLedgerRows(questionRows));
+    else persisted.push(...questionRows);
+  }
+  return persisted;
+}
+
 const SPAM_REMINDER_TEXT = 'Nhắc nhẹ nè: mỗi người chỉ một đáp án, bình luận đầu tiên mới được tính nhé!';
 const COUNTDOWN_SECONDS = [10, 5, 4, 3, 2, 1] as const;
 const MC_CHAT_QUEUE_LIMIT = 5;
@@ -321,13 +381,16 @@ export class SessionRuntime {
   private roundJoinOrder: string[] = [];
   private roundScores = new Map<string, PlayerTotals>();
   private roundPlayersWithStreak = new Set<string>();
+  private roundRankingAddedPlayerIds = new Set<string>();
   private roundAchievementAnsweredCounts = new Map<string, number>();
   private roundAchievementLongestStreak = new Map<string, number>();
   private roundAchievementClosedQuestions = new Set<string>();
   private roundAchievementCacheValid = false;
   private roundAnswers: RuntimeRoundAnswer[] = [];
   private roundAnswersByQuestion = new Map<string, RuntimeRoundAnswer[]>();
+  private correctAnswerRowsByQuestion = new Map<string, RuntimeRoundAnswer[]>();
   private correctAnswerPlayerIdsByQuestion = new Map<string, Set<string>>();
+  private firstCorrectReceivedAtByQuestion = new Map<string, number>();
   private roundLedgerRows: RuntimeRoundLedgerRow[] = [];
   private roundLedgerRowsByQuestion = new Map<string, RuntimeRoundLedgerRow[]>();
   private roundLeaderboardHistory: { questionInstanceId: string | null; entries: LeaderboardEntry[] }[] = [];
@@ -344,7 +407,6 @@ export class SessionRuntime {
   private ranked: LeaderboardEntry[] = [];
   private top1 = new Map<string, number>();
   private throne: ThroneReplay = { unlocked: false, holder: null, correctElapsedMs: new Map() };
-  private throneStreaks = new Map<string, number>();
   private publicPlayerIds = new Map<string, string>();
   private fastestCorrectByQuestion = new Map<string, { playerId: string; responseMs: number } | null>();
   private seenEvents = new Set<string>();
@@ -488,7 +550,11 @@ export class SessionRuntime {
   }
 
   private rememberClosedQuestionDelaySample(questionInstanceId: string) {
-    const sample = this.store.correctAnswerElapsedMsForQuestion(questionInstanceId);
+    const question = this.questionRows.get(questionInstanceId);
+    const firstCorrectAtMs = this.firstCorrectReceivedAtByQuestion.get(questionInstanceId);
+    const sample = question?.openedAtMs != null && firstCorrectAtMs !== undefined
+      ? Math.max(0, firstCorrectAtMs - question.openedAtMs)
+      : null;
     if (sample !== null) this.streamDelaySamples = [sample, ...this.streamDelaySamples].slice(0, 5);
     this.recomputeNextQuestionDelay();
   }
@@ -555,6 +621,8 @@ export class SessionRuntime {
   }
 
   private async attach() {
+    const phase = effectiveState(this.engine);
+    this.store.setCommentPersistenceCheckpointWindow(phase === 'LEADERBOARD' || phase === 'PREPARE');
     this.store.primeCommentIngestCache(this.scheduler.now());
     if (this.adapter.onCommentBatch)
       this.unsubs.push(this.adapter.onCommentBatch((comments) => this.safe(() => this.ingestBatch(comments))));
@@ -591,15 +659,6 @@ export class SessionRuntime {
     this.roundJoinOrder = joined.map((player) => player.playerId);
     this.roundPlayerIds = new Set(this.roundJoinOrder);
     this.roundPlayerNames = this.store.displayNames(this.roundJoinOrder);
-    this.roundScores = new Map(this.store.rankedStandings(r.roundId).map((entry) => [entry.playerId, {
-      playerId: entry.playerId,
-      score: entry.score,
-      correctCount: entry.correctCount,
-      streak: entry.streak,
-    }]));
-    this.roundPlayersWithStreak = new Set([...this.roundScores.values()]
-      .filter((total) => total.streak > 0)
-      .map((total) => total.playerId));
     this.roundAnswers = this.store.rankingAnswersForRound(r.roundId).map((answer) => ({
       answerId: answer.answerId,
       questionInstanceId: answer.questionInstanceId,
@@ -609,17 +668,39 @@ export class SessionRuntime {
       displayName: answer.displayName,
     }));
     this.roundAnswersByQuestion = new Map();
+    this.correctAnswerRowsByQuestion = new Map();
     this.correctAnswerPlayerIdsByQuestion = new Map();
+    this.firstCorrectReceivedAtByQuestion = new Map();
     for (const answer of this.roundAnswers) {
       const rows = this.roundAnswersByQuestion.get(answer.questionInstanceId) ?? [];
       rows.push(answer);
       this.roundAnswersByQuestion.set(answer.questionInstanceId, rows);
       if (answer.option === this.snapshots.get(answer.questionInstanceId)?.correctOptionId) {
+        const correctRows = this.correctAnswerRowsByQuestion.get(answer.questionInstanceId) ?? [];
+        correctRows.push(answer);
+        this.correctAnswerRowsByQuestion.set(answer.questionInstanceId, correctRows);
         const correct = this.correctAnswerPlayerIdsByQuestion.get(answer.questionInstanceId) ?? new Set<string>();
         correct.add(answer.playerId);
         this.correctAnswerPlayerIdsByQuestion.set(answer.questionInstanceId, correct);
+        const first = this.firstCorrectReceivedAtByQuestion.get(answer.questionInstanceId);
+        if (first === undefined || answer.receivedAtMs < first)
+          this.firstCorrectReceivedAtByQuestion.set(answer.questionInstanceId, answer.receivedAtMs);
       }
     }
+    // round_players is a final-round projection, not the live score source.
+    // Rebuild the current standings from durable answers so a restart during
+    // ACCEPTING does not depend on per-question score writes having completed.
+    const recoveredTotals = computeRoundScores(
+      this.scoringQuestions(r),
+      this.roundAnswers,
+      { mode: this.config.scoringMode ?? 'CLASSIC', speedBonusMax: this.config.speedBonusMax ?? 0 },
+    ).totals;
+    this.roundScores = new Map(this.roundJoinOrder.map((playerId) => [playerId,
+      recoveredTotals.get(playerId) ?? { playerId, score: 0, correctCount: 0, streak: 0 },
+    ]));
+    this.roundPlayersWithStreak = new Set([...this.roundScores.values()]
+      .filter((total) => total.streak > 0)
+      .map((total) => total.playerId));
     this.roundAnswerOrder = this.roundAnswers.reduce((max, answer) => Math.max(max, answer.answerId), 0);
     this.roundLedgerRows = this.store.ledgerRows(r.roundId);
     this.roundLedgerRowsByQuestion = new Map();
@@ -770,6 +851,20 @@ export class SessionRuntime {
     const phaseProfile = process.env.QUIZ_BENCH_PROFILE_STEPS === '1'
       ? res.state.state === 'ACCEPTING' ? 'ANSWER' : res.state.state
       : undefined;
+    const stageRoundId = res.state.round?.roundId;
+    const finalizedStageWork: Array<{
+      roundId: string;
+      questionInstanceId: string;
+      kind: 'AFTER_QUESTION' | 'AFTER_VOID';
+    }> = [];
+    if (stageRoundId) {
+      for (const event of res.events) {
+        if (event.type === 'QUESTION_CLOSED')
+          finalizedStageWork.push({ roundId: stageRoundId, questionInstanceId: event.questionInstanceId, kind: 'AFTER_QUESTION' });
+        else if (event.type === 'QUESTION_VOIDED' && event.afterReveal)
+          finalizedStageWork.push({ roundId: stageRoundId, questionInstanceId: event.questionInstanceId, kind: 'AFTER_VOID' });
+      }
+    }
 
     let integrityError: string | null = null;
     try {
@@ -823,6 +918,19 @@ export class SessionRuntime {
     serverCpuProfiler.transition(prev, res.state);
 
     this.benchPhaseStep(phaseProfile, 'publish-outbox', () => this.publish(phaseProfile));
+    for (const stageWork of finalizedStageWork) {
+      setImmediate(() => this.safe(() => this.benchPhaseStep(
+        phaseProfile,
+        'persist-finalized-stage-after-publish',
+        () => this.persistFinalizedStageRankings(
+          stageWork.roundId,
+          stageWork.questionInstanceId,
+          now,
+          stageWork.kind,
+          phaseProfile,
+        ),
+      )));
+    }
     this.benchPhaseStep(phaseProfile, 'arm-next-timer', () => this.arm());
     this.benchPhaseStep(phaseProfile, 'after-commit-effects', () => this.afterCommit(res.events, input));
     if (integrityError) this.apply({ kind: 'FATAL', code: 'SCORE_INTEGRITY', message: integrityError });
@@ -867,13 +975,16 @@ export class SessionRuntime {
           this.roundJoinOrder = [];
           this.roundScores.clear();
           this.roundPlayersWithStreak.clear();
+          this.roundRankingAddedPlayerIds.clear();
           this.roundAchievementAnsweredCounts.clear();
           this.roundAchievementLongestStreak.clear();
           this.roundAchievementClosedQuestions.clear();
           this.roundAchievementCacheValid = true;
           this.roundAnswers = [];
           this.roundAnswersByQuestion.clear();
+          this.correctAnswerRowsByQuestion.clear();
           this.correctAnswerPlayerIdsByQuestion.clear();
+          this.firstCorrectReceivedAtByQuestion.clear();
           this.roundLedgerRows = [];
           this.roundLedgerRowsByQuestion.clear();
           this.roundLeaderboardHistory = [];
@@ -884,7 +995,6 @@ export class SessionRuntime {
           this.fastestCorrectByQuestion.clear();
           this.top1 = new Map();
           this.throne = { unlocked: false, holder: null, correctElapsedMs: new Map() };
-          this.throneStreaks.clear();
           this.audience.startRound(e.roundId, now);
           this.telemetryRoundId = e.roundId;
           this.roundStartedAtMs = now;
@@ -903,12 +1013,15 @@ export class SessionRuntime {
           this.countsQid = e.questionInstanceId;
           this.counts = ZERO_COUNTS();
           this.answerPlayerIdsByQuestion.set(e.questionInstanceId, new Set());
+          this.correctAnswerRowsByQuestion.set(e.questionInstanceId, []);
           this.correctAnswerPlayerIdsByQuestion.set(e.questionInstanceId, new Set());
           if (this.engine.round) {
             const end = this.engine.round.questionIndex;
             const keep = new Set(this.engine.round.questionInstanceIds.slice(Math.max(0, end - 2), end + 1));
             for (const questionId of this.answerPlayerIdsByQuestion.keys())
               if (!keep.has(questionId)) this.answerPlayerIdsByQuestion.delete(questionId);
+            for (const questionId of this.correctAnswerRowsByQuestion.keys())
+              if (!keep.has(questionId)) this.correctAnswerRowsByQuestion.delete(questionId);
             for (const questionId of this.correctAnswerPlayerIdsByQuestion.keys())
               if (!keep.has(questionId)) this.correctAnswerPlayerIdsByQuestion.delete(questionId);
           }
@@ -927,6 +1040,8 @@ export class SessionRuntime {
             status: 'VOIDED', voidedAfterReveal: e.afterReveal,
           });
           this.fastestCorrectByQuestion.delete(e.questionInstanceId);
+          this.correctAnswerRowsByQuestion.delete(e.questionInstanceId);
+          this.firstCorrectReceivedAtByQuestion.delete(e.questionInstanceId);
           this.reloadStreamDelaySamples();
           if (e.afterReveal) {
             integrity = this.scoreRound(now, 'AFTER_VOID', e.questionInstanceId) ?? integrity;
@@ -934,12 +1049,14 @@ export class SessionRuntime {
           break;
         case 'ROUND_ABORTED':
           this.store.setRoundStatus(e.roundId, 'ABORTED', now);
+          this.store.saveRoundPlayers(e.roundId, this.roundTotalsForPersistence(), now);
           this.finalizeRoundTelemetry(now, e.roundId);
           break;
         case 'LOBBY_AUTO_START_SET':
           break;
         case 'ROUND_ENDED':
           this.store.setRoundStatus(e.roundId, 'COMPLETED', now);
+          this.store.saveRoundPlayers(e.roundId, this.roundTotalsForPersistence(), now);
           this.finalizeRoundTelemetry(now, e.roundId);
           this.store.saveLeaderboardSnapshot({
             roundId: e.roundId,
@@ -952,12 +1069,15 @@ export class SessionRuntime {
           this.benchPhaseStep(phaseProfile, 'persist-round-achievements', () => this.persistRoundAchievements(e.roundId, now));
           break;
         case 'SESSION_STOPPED':
+          if (this.engine.round) this.store.saveRoundPlayers(this.engine.round.roundId, this.roundTotalsForPersistence(), now);
           this.store.closeSession(this.id, now);
           break;
         case 'STATE_CHANGED': {
+          this.store.setCommentPersistenceCheckpointWindow(
+            e.to === 'LEADERBOARD' || e.to === 'PREPARE' || e.to === 'ROUND_END' || e.to === 'VICTORY',
+          );
           if (e.to === 'LOBBY') {
             this.throne = { unlocked: false, holder: null, correctElapsedMs: new Map() };
-            this.throneStreaks.clear();
             this.audience.openLobby();
             this.lobbyOpenedAtMs = now;
             this.lobbyCountdownEndsAtMs = null;
@@ -1003,15 +1123,13 @@ export class SessionRuntime {
     const questions = this.benchPhaseStep(phaseProfile, 'load-scoring-questions', () => this.scoringQuestions(r));
     const scoringOptions = { mode: this.config.scoringMode ?? 'CLASSIC', speedBonusMax: this.config.speedBonusMax ?? 0 } as const;
     let ledger: LedgerEntry[];
-    let totals: Iterable<PlayerTotals>;
     let scoringQuestion: (typeof questions)[number] | null = null;
     let scoringRows: QuestionScoringRow[] = [];
-    let changedQuestionTotals: PlayerTotals[] = [];
     let expectedTotals: Map<string, PlayerTotals> | null = null;
+    let changedScorePlayerIds: Set<string> | null = null;
     if (kind === 'AFTER_VOID') {
       const full = computeRoundScores(questions, this.roundAnswers, scoringOptions);
       ledger = full.ledger;
-      totals = full.totals.values();
       expectedTotals = full.totals;
       this.roundScores = new Map(full.totals);
       this.roundPlayersWithStreak = new Set([...full.totals.values()]
@@ -1036,32 +1154,40 @@ export class SessionRuntime {
       scoringQuestion = questions.find((entry) => entry.questionInstanceId === qid) ?? null;
       if (!scoringQuestion) throw new Error(`Thiếu câu hỏi ${qid} khi chấm điểm.`);
       // Chấm từ đáp án và standings đã có trong RAM; timer không truy vấn bảng answers/round_players.
-      scoringRows = (this.roundAnswersByQuestion.get(qid) ?? [])
-        .filter((answer) => answer.option === scoringQuestion!.correctOptionId)
-        .map((answer) => ({
-          ...(this.roundScores.get(answer.playerId) ?? { playerId: answer.playerId, score: 0, correctCount: 0, streak: 0 }),
+      scoringRows = [];
+      for (const answer of this.correctAnswerRowsByQuestion.get(qid) ?? []) {
+        const previous = this.roundScores.get(answer.playerId)
+          ?? { playerId: answer.playerId, score: 0, correctCount: 0, streak: 0 };
+        scoringRows.push({
+          ...previous,
+          // Scores for players who missed the previous question are lazily
+          // reset when ranking below. Preserve the streak only for players
+          // that were correct in that immediately preceding question.
+          streak: this.roundPlayersWithStreak.has(answer.playerId) ? previous.streak : 0,
           questionInstanceId: answer.questionInstanceId,
           playerId: answer.playerId,
           option: answer.option,
           receivedAtMs: answer.receivedAtMs,
-        }));
+        });
+      }
       const delta = this.benchPhaseStep(phaseProfile, 'compute-question-score-delta', () => computeQuestionScoreDeltaFromCorrectRows(
           scoringQuestion!,
           scoringRows,
           scoringOptions,
         ));
       ledger = delta.ledger;
-      totals = delta.totals;
-      changedQuestionTotals = delta.totals;
+      const changedPlayerIds = this.correctAnswerPlayerIdsByQuestion.get(qid) ?? new Set<string>();
+      changedScorePlayerIds = changedPlayerIds;
       this.benchPhaseStep(phaseProfile, 'update-round-score-cache', () => {
-        for (const playerId of this.roundPlayersWithStreak) {
-          const total = this.roundScores.get(playerId);
-          if (total && total.streak !== 0) this.roundScores.set(playerId, { ...total, streak: 0 });
-        }
-        this.roundPlayersWithStreak.clear();
+        // `roundPlayersWithStreak` is the validity index for cached streaks:
+        // entries outside the set are treated as zero on reads/persistence.
+        // Replacing the set avoids visiting every prior correct player on each
+        // question close (up to 20k synchronous object/map updates).
+        // Correct-answer membership is already indexed for this question.
+        // Reuse that set rather than copying up to 20k ids in REVEAL.
+        this.roundPlayersWithStreak = changedPlayerIds;
         for (const total of delta.totals) {
           this.roundScores.set(total.playerId, total);
-          if (total.streak > 0) this.roundPlayersWithStreak.add(total.playerId);
         }
         if (this.roundAchievementCacheValid) {
           for (const total of delta.totals) {
@@ -1071,6 +1197,10 @@ export class SessionRuntime {
         }
       });
     }
+    const existingQuestionRows = this.roundLedgerRowsByQuestion.get(qid) ?? [];
+    const ledgerHadExistingRows = existingQuestionRows.length > 0;
+    const persistedLedger = this.benchPhaseStep(phaseProfile, 'compact-score-ledger', () =>
+      ledgerRowsForPersistence(ledger, this.roundLedgerRowsByQuestion));
     // Câu hỏi đang chấm chưa có ledger trước đó trong đường chạy bình thường.
     // Chỉ tạo khóa idempotency khi câu này đã có ledger (recovery); đường chạy
     // nóng không cần tạo thêm một chuỗi khóa cho từng người trả lời.
@@ -1080,12 +1210,11 @@ export class SessionRuntime {
         // set only on this uncommon path rather than allocating 10k keys after
         // every normal question close.
         const existingKeys = new Set(this.roundLedgerRows.map(scoreLedgerKey));
-        return ledger.filter((row) => !existingKeys.has(scoreLedgerKey(row)));
+        return persistedLedger.filter((row) => !existingKeys.has(scoreLedgerKey(row)));
       }
-      const questionLedgerRows = this.roundLedgerRowsByQuestion.get(qid);
-      if (!questionLedgerRows?.length) return ledger;
-      const existingKeys = new Set(questionLedgerRows.map(scoreLedgerKey));
-      return ledger.filter((row) => !existingKeys.has(scoreLedgerKey(row)));
+      if (!existingQuestionRows.length) return persistedLedger;
+      const existingKeys = new Set(existingQuestionRows.map(scoreLedgerKey));
+      return persistedLedger.filter((row) => !existingKeys.has(scoreLedgerKey(row)));
     });
     const insertedLedger = this.benchPhaseStep(phaseProfile, 'insert-score-ledger', () => this.store.insertLedger(r.roundId, missingLedger, now));
     const insertedRows = this.benchPhaseStep(phaseProfile, 'slice-inserted-score-ledger', () => missingLedger.slice(0, insertedLedger));
@@ -1093,9 +1222,8 @@ export class SessionRuntime {
     this.benchPhaseStep(phaseProfile, 'index-round-ledger-rows', () => this.appendRoundLedgerRowsByQuestion(insertedRows));
     let integrity: string | null = null;
     if (kind === 'AFTER_VOID') {
-      this.store.saveRoundPlayers(r.roundId, totals, now);
       integrity = this.compareLedger(r.roundId, expectedTotals!);
-    } else if (insertedLedger !== ledger.length) {
+    } else if (ledgerHadExistingRows || insertedLedger !== missingLedger.length) {
       // Khởi động lại/ghi dở có thể để lại một phần sổ cái; dựng lại toàn vòng để
       // không cộng lặp điểm khi sửa các dòng round_players.
       this.roundAchievementCacheValid = false;
@@ -1104,14 +1232,13 @@ export class SessionRuntime {
       this.roundPlayersWithStreak = new Set([...full.totals.values()]
         .filter((total) => total.streak > 0)
         .map((total) => total.playerId));
-      this.store.saveRoundPlayers(r.roundId, full.totals.values(), now);
+      changedScorePlayerIds = null;
       integrity = this.compareLedger(r.roundId, full.totals)
-        ?? `Không ghi đủ bút toán chấm điểm ở câu ${qid} (${insertedLedger}/${ledger.length}).`;
-    } else {
-      this.benchPhaseStep(phaseProfile, 'persist-question-totals', () =>
-        this.store.applyQuestionTotals(r.roundId, qid, scoringQuestion!.correctOptionId, changedQuestionTotals));
+        ?? (insertedLedger !== missingLedger.length
+          ? `Không ghi đủ bút toán chấm điểm ở câu ${qid} (${insertedLedger}/${missingLedger.length}).`
+          : null);
     }
-    this.benchPhaseStep(phaseProfile, 'rank-round', () => this.rankRound());
+    this.benchPhaseStep(phaseProfile, 'rank-round', () => this.rankRound(changedScorePlayerIds ?? undefined));
     this.participants = this.roundPlayerIds.size;
     const snapshotEntries = this.benchPhaseStep(phaseProfile, 'build-top10-and-save-snapshot', () => {
       const entries = topN(this.ranked, 10);
@@ -1127,12 +1254,11 @@ export class SessionRuntime {
     });
     this.roundLeaderboardHistory.push({ questionInstanceId: qid, entries: snapshotEntries });
     this.top1 = this.benchPhaseStep(phaseProfile, 'compute-top1-history', () => top1Streaks(this.roundLeaderboardHistory));
-    if (kind === 'AFTER_VOID' || insertedLedger !== ledger.length)
+    if (kind === 'AFTER_VOID' || ledgerHadExistingRows || insertedLedger !== missingLedger.length)
       this.benchPhaseStep(phaseProfile, 'rebuild-throne', () => this.rebuildThrone(r.roundId));
     else this.benchPhaseStep(phaseProfile, 'update-throne-after-question', () =>
-      this.updateThroneAfterQuestion(r.roundId, scoringQuestion!, scoringRows));
+      this.updateThroneAfterQuestion(r.roundId, scoringQuestion!));
     this.benchPhaseStep(phaseProfile, 'persist-question-ranking', () => this.persistQuestionRanking(r.roundId, qid, now));
-    this.benchPhaseStep(phaseProfile, 'persist-stage-rankings', () => this.persistFinalizedStageRankings(r.roundId, qid, now, kind, phaseProfile));
     if (kind === 'AFTER_QUESTION' && this.roundAchievementCacheValid &&
       !this.roundAchievementClosedQuestions.has(qid)) {
       this.roundAchievementClosedQuestions.add(qid);
@@ -1142,6 +1268,13 @@ export class SessionRuntime {
       });
     }
     return integrity;
+  }
+
+  private *roundTotalsForPersistence(): IterableIterator<PlayerTotals> {
+    for (const total of this.roundScores.values()) {
+      if (this.roundPlayersWithStreak.has(total.playerId) || total.streak === 0) yield total;
+      else yield { ...total, streak: 0 };
+    }
   }
 
   private appendRoundLedgerRowsByQuestion(rows: readonly RuntimeRoundLedgerRow[]) {
@@ -1181,7 +1314,6 @@ export class SessionRuntime {
     const round = this.engine.round;
     if (!round || round.roundId !== roundId) {
       this.throne = { unlocked: false, holder: null, correctElapsedMs: new Map() };
-      this.throneStreaks.clear();
       return;
     }
     const order = [...new Set([
@@ -1211,15 +1343,8 @@ export class SessionRuntime {
   }
 
   /** Cập nhật holder theo câu vừa chốt; chỉ replay toàn vòng khi recovery/VOID. */
-  private updateThroneAfterQuestion(roundId: string, question: ThroneQuestion, correctRows: QuestionScoringRow[]) {
+  private updateThroneAfterQuestion(roundId: string, question: ThroneQuestion) {
     const correctElapsedMs = this.throne.correctElapsedMs;
-    for (const answer of correctRows) {
-      if (answer.receivedAtMs === undefined) continue;
-      const rawElapsed = question.openedAtMs == null ? 0 : Math.max(0, answer.receivedAtMs - question.openedAtMs);
-      const elapsed = question.streamDelayMs == null ? rawElapsed : effectiveElapsedMs(rawElapsed, question.streamDelayMs);
-      correctElapsedMs.set(answer.playerId, (correctElapsedMs.get(answer.playerId) ?? 0) + elapsed);
-    }
-
     if (question.index + 1 < 5) {
       this.throne = { unlocked: false, holder: null, correctElapsedMs };
       return;
@@ -1241,7 +1366,9 @@ export class SessionRuntime {
       playerId: entry.playerId,
       score: entry.score,
       correctCount: entry.correctCount,
-      streak: this.throneStreaks.get(entry.playerId) ?? 0,
+      streak: this.roundPlayersWithStreak.has(entry.playerId)
+        ? this.roundScores.get(entry.playerId)?.streak ?? 0
+        : 0,
       correctElapsedMs: correctElapsedMs.get(entry.playerId) ?? 0,
       joinOrder: joinOrderIndex(entry.playerId),
     }));
@@ -1295,28 +1422,99 @@ export class SessionRuntime {
       : null;
   }
 
-  private rankRound() {
-    const standings = [...this.roundScores.values()].map((total) => ({
-      ...total,
-      displayName: this.roundPlayerNames.get(total.playerId) ?? 'Người chơi',
-    }));
-    this.throneStreaks = new Map(standings.map((entry) => [entry.playerId, entry.streak]));
-    // SQLite's BINARY and JS's string comparison have identical order for ASCII
-    // provider IDs; retain the previous comparator for any unusual Unicode ID.
-    let requiresFallbackSort = false;
-    for (let i = 1; i < standings.length; i += 1) {
-      const previous = standings[i - 1]!;
-      const current = standings[i]!;
-      if (
-        previous.score < current.score ||
-        (previous.score === current.score && previous.correctCount < current.correctCount) ||
-        (previous.score === current.score && previous.correctCount === current.correctCount && previous.playerId > current.playerId)
-      ) {
-        requiresFallbackSort = true;
-        break;
+  private rankRound(changedPlayerIds?: ReadonlySet<string>) {
+    const previous = this.ranked;
+    if (!changedPlayerIds) {
+      const standings: RankInput[] = [];
+      for (const cached of this.roundScores.values()) {
+        const total = this.roundPlayersWithStreak.has(cached.playerId) || cached.streak === 0
+          ? cached
+          : { ...cached, streak: 0 };
+        if (total !== cached) this.roundScores.set(total.playerId, total);
+        standings.push({
+          playerId: total.playerId,
+          score: total.score,
+          correctCount: total.correctCount,
+          displayName: this.roundPlayerNames.get(total.playerId) ?? 'Người chơi',
+        });
       }
+      this.roundRankingAddedPlayerIds.clear();
+      // SQLite's BINARY and JS's string comparison have identical order for ASCII
+      // provider IDs; retain the previous comparator for any unusual Unicode ID.
+      let requiresFallbackSort = false;
+      for (let i = 1; i < standings.length; i += 1) {
+        const previousStanding = standings[i - 1]!;
+        const currentStanding = standings[i]!;
+        if (
+          previousStanding.score < currentStanding.score ||
+          (previousStanding.score === currentStanding.score && previousStanding.correctCount < currentStanding.correctCount) ||
+          (previousStanding.score === currentStanding.score && previousStanding.correctCount === currentStanding.correctCount && previousStanding.playerId > currentStanding.playerId)
+        ) {
+          requiresFallbackSort = true;
+          break;
+        }
+      }
+      this.ranked = requiresFallbackSort ? rankPlayers(standings) : rankSortedPlayers(standings);
+    } else {
+      let changed: ReadonlySet<string> = changedPlayerIds;
+      if (this.roundRankingAddedPlayerIds.size > 0) {
+        const combined = new Set(changedPlayerIds);
+        for (const playerId of this.roundRankingAddedPlayerIds) combined.add(playerId);
+        changed = combined;
+      }
+      this.roundRankingAddedPlayerIds.clear();
+      if (!changed.size) {
+        this.audience.ensureRoundCharacters(this.ranked.slice(0, 10).map((entry) => entry.playerId), this.scheduler.now());
+        return;
+      }
+      const changedRows: RankInput[] = [];
+      for (const playerId of changed) {
+        const cached = this.roundScores.get(playerId);
+        if (!cached) continue;
+        const total = this.roundPlayersWithStreak.has(playerId) || cached.streak === 0
+          ? cached
+          : { ...cached, streak: 0 };
+        if (total !== cached) this.roundScores.set(playerId, total);
+        changedRows.push({
+          playerId,
+          score: total.score,
+          correctCount: total.correctCount,
+          displayName: this.roundPlayerNames.get(playerId) ?? 'Người chơi',
+        });
+      }
+      if (previous.length === 0) {
+        this.ranked = rankSortedPlayers(changedRows.sort(compareRankInputs));
+        this.audience.ensureRoundCharacters(this.ranked.slice(0, 10).map((entry) => entry.playerId), this.scheduler.now());
+        return;
+      }
+      const stable: RankInput[] = [];
+      for (const entry of previous) {
+        if (changed.has(entry.playerId)) continue;
+        stable.push({
+          playerId: entry.playerId,
+          score: entry.score,
+          correctCount: entry.correctCount,
+          displayName: this.roundPlayerNames.get(entry.playerId) ?? entry.displayName,
+        });
+      }
+      changedRows.sort(compareRankInputs);
+      if (stable.length === 0) {
+        this.ranked = rankSortedPlayers(changedRows);
+        this.audience.ensureRoundCharacters(this.ranked.slice(0, 10).map((entry) => entry.playerId), this.scheduler.now());
+        return;
+      }
+      const merged: RankInput[] = [];
+      let stableIndex = 0;
+      let changedIndex = 0;
+      while (stableIndex < stable.length && changedIndex < changedRows.length) {
+        if (compareRankInputs(stable[stableIndex]!, changedRows[changedIndex]!) <= 0)
+          merged.push(stable[stableIndex++]!);
+        else merged.push(changedRows[changedIndex++]!);
+      }
+      for (; stableIndex < stable.length; stableIndex += 1) merged.push(stable[stableIndex]!);
+      for (; changedIndex < changedRows.length; changedIndex += 1) merged.push(changedRows[changedIndex]!);
+      this.ranked = rankSortedPlayers(merged);
     }
-    this.ranked = requiresFallbackSort ? rankPlayers(standings) : rankSortedPlayers(standings);
     this.audience.ensureRoundCharacters(this.ranked.slice(0, 10).map((entry) => entry.playerId), this.scheduler.now());
   }
 
@@ -2667,8 +2865,10 @@ export class SessionRuntime {
     else this.deps.nameFilter?.forgetFlaggedName(accepted.playerId);
     if (!accepted.inserted) return this.rejectAnswer('DUPLICATE_ANSWER', now, ev, accepted.playerId, accepted.filtered.safeDisplayName);
     this.roundPlayerNames.set(accepted.playerId, accepted.filtered.safeDisplayName);
-    if (!this.roundScores.has(accepted.playerId))
+    if (!this.roundScores.has(accepted.playerId)) {
       this.roundScores.set(accepted.playerId, { playerId: accepted.playerId, score: 0, correctCount: 0, streak: 0 });
+      this.roundRankingAddedPlayerIds.add(accepted.playerId);
+    }
     const cachedAnswer: RuntimeRoundAnswer = {
       answerId: ++this.roundAnswerOrder,
       questionInstanceId: qid,
@@ -2688,9 +2888,25 @@ export class SessionRuntime {
     }
     this.answerPlayerIdsByQuestion.set(qid, answeredPlayerIds);
     if (decision.option === this.snapshots.get(qid)?.correctOptionId) {
+      const correctRows = this.correctAnswerRowsByQuestion.get(qid) ?? [];
+      correctRows.push(cachedAnswer);
+      this.correctAnswerRowsByQuestion.set(qid, correctRows);
       const correctPlayerIds = this.correctAnswerPlayerIdsByQuestion.get(qid) ?? new Set<string>();
       correctPlayerIds.add(accepted.playerId);
       this.correctAnswerPlayerIdsByQuestion.set(qid, correctPlayerIds);
+      this.roundRankingAddedPlayerIds.delete(accepted.playerId);
+      const question = this.questionRows.get(qid);
+      if (question?.openedAtMs != null) {
+        const rawElapsed = Math.max(0, now - question.openedAtMs);
+        const elapsed = question.streamDelayMs == null
+          ? rawElapsed
+          : effectiveElapsedMs(rawElapsed, question.streamDelayMs);
+        const correctElapsedMs = this.throne.correctElapsedMs;
+        correctElapsedMs.set(accepted.playerId, (correctElapsedMs.get(accepted.playerId) ?? 0) + elapsed);
+      }
+      const firstCorrectAtMs = this.firstCorrectReceivedAtByQuestion.get(qid);
+      if (firstCorrectAtMs === undefined || now < firstCorrectAtMs)
+        this.firstCorrectReceivedAtByQuestion.set(qid, now);
     }
     if (accepted.participantAdded) {
       this.roundPlayerIds.add(accepted.playerId);
@@ -3525,7 +3741,7 @@ export class SessionRuntime {
       questionInstanceId,
       correctOptionId: snapshot.correctOptionId,
       openedAtMs: question.openedAtMs,
-      answers: this.roundAnswersByQuestion.get(questionInstanceId) ?? [],
+      answers: this.correctAnswerRowsByQuestion.get(questionInstanceId) ?? [],
       resolveSafeDisplayName: (playerId, fallback) => this.safeDisplayNameFor(playerId, fallback, now),
     });
     if (!ranking) return previous;

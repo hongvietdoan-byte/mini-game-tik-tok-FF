@@ -14,7 +14,7 @@ for (let index = 2; index < process.argv.length; index += 2) {
   const key = process.argv[index];
   const value = process.argv[index + 1];
   if (!key?.startsWith('--') || !value || value.startsWith('--'))
-    throw new Error('Dùng: node tools/run_mock_round_bench.mjs [--players 20000] [--questions 15] [--timeout-ms 1200000] [--run-id name] [--artifact-dir path]');
+    throw new Error('Dùng: node tools/run_mock_round_bench.mjs [--players 20000] [--questions 15] [--timeout-ms 1200000] [--run-id name] [--artifact-dir path] [--cpu-profile-state ACCEPTING|ANSWER|REVEAL] [--log-mode full|minimal]');
   flags.set(key.slice(2), value);
 }
 
@@ -24,17 +24,23 @@ const timeoutMs = Number(flags.get('timeout-ms') ?? 1_200_000);
 const runId = String(flags.get('run-id') ?? new Date().toISOString().replace(/[:.]/g, '-'))
   .replace(/[^a-zA-Z0-9_-]/g, '_');
 const artifactDir = resolve(flags.get('artifact-dir') ?? 'E:/temp/quiz-c0456');
+const cpuProfileState = flags.get('cpu-profile-state') ?? '';
+const logMode = flags.get('log-mode') ?? 'full';
 if (!Number.isInteger(players) || players < 1 || players > 20_000) throw new Error('--players phải từ 1 đến 20000.');
 if (![10, 15, 20].includes(questions)) throw new Error('--questions chỉ nhận 10, 15 hoặc 20.');
 if (!Number.isInteger(timeoutMs) || timeoutMs < 30_000 || timeoutMs > 1_200_000) throw new Error('--timeout-ms không hợp lệ.');
+if (cpuProfileState && !['ACCEPTING', 'ANSWER', 'REVEAL'].includes(cpuProfileState))
+  throw new Error('--cpu-profile-state chỉ nhận ACCEPTING, ANSWER hoặc REVEAL.');
+if (!['full', 'minimal'].includes(logMode)) throw new Error('--log-mode chỉ nhận full hoặc minimal.');
 
 mkdirSync(artifactDir, { recursive: true });
 const dataDir = join(artifactDir, `${runId}.data`);
 const serverLogPath = join(artifactDir, `${runId}.server.log`);
 const stallsLogPath = join(artifactDir, 'stalls.log');
-const cpuProfilePath = join(artifactDir, `${runId}.cpuprofile`);
+const cpuProfilePath = cpuProfileState ? join(artifactDir, `${runId}.cpuprofile`) : '';
 writeFileSync(serverLogPath, '', { encoding: 'utf8', flag: 'wx' });
-appendFileSync(stallsLogPath, `\n=== run ${runId} starts ===\n`, 'utf8');
+if (logMode === 'full') appendFileSync(stallsLogPath, `\n=== run ${runId} starts ===\n`, 'utf8');
+else writeFileSync(stallsLogPath, '', 'utf8');
 
 const serverLog = createWriteStream(serverLogPath, { flags: 'a' });
 const port = await reservePort();
@@ -52,8 +58,10 @@ const server = spawn(process.execPath, [tsxCli, resolve(root, 'apps/server/src/m
     QUIZ_BENCH_LOAD_ENDPOINT: '1',
     QUIZ_BENCH_STALL_LOG: stallsLogPath,
     QUIZ_BENCH_RUN_ID: runId,
+    QUIZ_BENCH_LOG_MODE: logMode,
     QUIZ_BENCH_CPU_PROFILE_PATH: cpuProfilePath,
     QUIZ_BENCH_CPU_PROFILE_QUESTION: '8',
+    QUIZ_BENCH_CPU_PROFILE_STATE: cpuProfileState || 'ACCEPTING',
   },
   stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   windowsHide: true,
@@ -93,7 +101,7 @@ try {
   appendFileSync(stallsLogPath, `=== run ${runId} ends ===\n`, 'utf8');
 }
 
-console.log(`BENCH_ARTIFACTS run=${runId} serverLog=${serverLogPath} stallsLog=${stallsLogPath} cpuProfile=${cpuProfilePath}`);
+console.log(`BENCH_ARTIFACTS run=${runId} serverLog=${serverLogPath} stallsLog=${stallsLogPath} cpuProfile=${cpuProfilePath || '(disabled)'}`);
 process.exitCode = exitCode;
 
 async function reservePort() {

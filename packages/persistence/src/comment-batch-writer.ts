@@ -1,21 +1,27 @@
 import { Worker } from 'node:worker_threads';
 
-const WRITE_BATCH_ROWS = 2_000;
+const WRITE_BATCH_ROWS = 4_000;
 const WRITE_BATCH_INTERVAL_MS = 100;
 const WORKER_RETRY_MS = 100;
 
-export type CommentWriteTable = 'players' | 'processed_events' | 'answers' | 'round_players' | 'character_assignments' | 'score_events' | 'round_player_streak_resets' | 'round_player_scores' | 'touches' | 'heartbeats' | 'audience_states' | 'database_ops';
+export type CommentWriteTable = 'players' | 'processed_events' | 'answers' | 'round_players' | 'character_assignments' | 'score_events' | 'round_player_scores' | 'touches' | 'heartbeats' | 'audience_states' | 'database_ops';
 export type CommentWritePayload = Partial<Record<CommentWriteTable, (string | number | null)[][]>>;
 export type CommentWriteSegment = { table: CommentWriteTable; rows: (string | number | null)[][] };
 export type CommentWriteBatch = CommentWritePayload | CommentWriteSegment[];
 
 type WorkItem = { seq: number; table: CommentWriteTable; rows: (string | number | null)[][]; atomic?: boolean };
 type WorkerItem = { table: CommentWriteTable; rows: (string | number | null)[][] };
+type WorkerCheckpointSummary = {
+  count: number;
+  walPhysicalMaxBytes: number;
+  byMode: Record<string, { count: number; p99Ms: number; maxMs: number }>;
+};
 export type CommentCheckpointResult = { durationMs: number; result: unknown };
 
 type WorkerMessage = { type: 'ready' }
   | { type: 'ack' | 'error'; seq: number; message?: string; tables?: string[] }
   | { type: 'checkpoint-span'; label: string; startMs: number; endMs: number }
+  | { type: 'benchmark-summary'; summary: WorkerCheckpointSummary }
   | { type: 'checkpoint'; requestId: number; durationMs: number; result: unknown }
   | { type: 'checkpoint-error'; requestId: number; message: string };
 
@@ -34,6 +40,7 @@ export class CommentBatchWriter {
     resolve: (result: CommentCheckpointResult | null) => void;
     timer: ReturnType<typeof setTimeout>;
   }>();
+  private benchmarkSummaryWaiter: { worker: Worker; resolve: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
   private nextSeq = 0;
   private nextCheckpointRequestId = 0;
   private acknowledgedSeq = 0;
@@ -69,9 +76,18 @@ export class CommentBatchWriter {
   private readonly walAutoCheckpointPages?: number;
   private readonly profilePragmas: boolean;
   private readonly onBenchSpan?: (label: string, startMs: number, endMs: number) => void;
+  private checkpointSafeWindow = false;
 
   setRoundId(roundId: string | null) {
     this.currentRoundId = roundId;
+  }
+
+  setCheckpointSafeWindow(safe: boolean) {
+    if (this.checkpointSafeWindow === safe) return;
+    this.checkpointSafeWindow = safe;
+    const worker = this.worker;
+    if (worker && worker === this.readyWorker && !this.stopping)
+      worker.postMessage({ type: 'checkpoint-window', safe });
   }
 
   resumeForRound(roundId: string) {
@@ -235,10 +251,25 @@ export class CommentBatchWriter {
       this.dispatch();
       await new Promise<void>((resolve) => this.waiters.push({ seq: target, resolve: () => resolve() }));
     }
+    const worker = this.worker;
+    if (worker && this.profilePragmas && process.env.QUIZ_BENCH_LOG_MODE === 'minimal') {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          this.benchmarkSummaryWaiter = null;
+          resolve();
+        }, 2_000);
+        this.benchmarkSummaryWaiter = { worker, resolve, timer };
+        try { worker.postMessage({ type: 'benchmark-summary' }); }
+        catch {
+          clearTimeout(timer);
+          this.benchmarkSummaryWaiter = null;
+          resolve();
+        }
+      });
+    }
     this.stopping = true;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
-    const worker = this.worker;
     this.worker = null;
     if (worker) await worker.terminate();
   }
@@ -285,6 +316,8 @@ export class CommentBatchWriter {
           walAutoCheckpointPages: this.walAutoCheckpointPages,
           profilePragmas: this.profilePragmas,
           traceCheckpoints: !!this.onBenchSpan,
+          traceWalPayloads: this.profilePragmas,
+          checkpointSafeWindow: this.checkpointSafeWindow,
         },
       });
       this.worker = worker;
@@ -293,8 +326,19 @@ export class CommentBatchWriter {
           this.onBenchSpan?.(message.label, message.startMs, message.endMs);
           return;
         }
+        if (message.type === 'benchmark-summary') {
+          console.log(`[bench-checkpoint-summary] ${JSON.stringify(message.summary)}`);
+          const waiter = this.benchmarkSummaryWaiter;
+          if (waiter?.worker === worker) {
+            clearTimeout(waiter.timer);
+            this.benchmarkSummaryWaiter = null;
+            waiter.resolve();
+          }
+          return;
+        }
         if (message.type === 'ready') {
           this.readyWorker = worker;
+          worker.postMessage({ type: 'checkpoint-window', safe: this.checkpointSafeWindow });
           for (const resolve of this.readyWaiters.splice(0)) resolve();
           this.dispatch();
           return;

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PerformanceObserver } from 'node:perf_hooks';
+import { format } from 'node:util';
 import { questionLengthWarnings } from '@quiz/contracts';
 import { RealScheduler } from '@quiz/live-adapters';
 import { Store } from '@quiz/persistence';
@@ -10,6 +11,19 @@ import { DEMO_PACK, DEMO_QUESTIONS } from '../../../fixtures/index';
 import { buildApp, loadOrCreateAdminToken } from './app';
 import { configuredMcVoiceRuntime } from './voice/configured-runtime';
 import { recordBenchSpan, traceBenchScheduler } from './bench-profiler';
+
+const MINIMAL_BENCH_LOGS = process.env.QUIZ_BENCH_LOG_MODE === 'minimal';
+if (MINIMAL_BENCH_LOGS) {
+  const finalSummaryLines: string[] = [];
+  console.log = (...args: unknown[]) => {
+    const line = format(...args);
+    if (line.startsWith('[bench-sql-counts]') || line.startsWith('[bench-checkpoint-summary]'))
+      finalSummaryLines.push(line);
+  };
+  process.once('exit', () => {
+    if (finalSummaryLines.length) process.stdout.write(`${finalSummaryLines.join('\n')}\n`);
+  });
+}
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '..', '..', '..', '..');
 const DATA = process.env.QUIZ_DATA_DIR ?? join(ROOT, 'data');

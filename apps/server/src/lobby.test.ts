@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CreateSessionRequestSchema, type CommandBody, type QuestionSnapshot } from '@quiz/contracts';
+import { rankPlayers } from '@quiz/quiz-core';
 import { ManualScheduler, MockAdapter } from '@quiz/live-adapters';
 import { DEMO_PACK, DEMO_QUESTIONS } from '../../../fixtures/questions';
 import { Store } from '@quiz/persistence';
@@ -24,6 +25,14 @@ type RuntimeInternals = {
   questionVoiceKey(snapshot: QuestionSnapshot): string;
   lobbyOpenedAtMs: number | null;
   lobbyAutoStartGatesPass(now: number): boolean;
+  roundScores: Map<string, { playerId: string; score: number; correctCount: number; streak: number }>;
+  roundPlayersWithStreak: Set<string>;
+  correctAnswerRowsByQuestion: Map<string, Array<{ answerId: number; playerId: string; option: string; receivedAtMs: number }>>;
+  throne: { correctElapsedMs: Map<string, number> };
+  roundTotalsForPersistence(): IterableIterator<{ playerId: string; score: number; correctCount: number; streak: number }>;
+  roundPlayerNames: Map<string, string>;
+  ranked: Array<{ playerId: string; score: number; correctCount: number; displayName: string; rank: number; tied: boolean }>;
+  rankRound(changedPlayerIds?: ReadonlySet<string>): void;
 };
 
 const opened: Harness[] = [];
@@ -98,6 +107,147 @@ async function openLobby(harness: Harness) {
 }
 
 describe('ghế giành được ở LOBBY', () => {
+  it('duy trì cùng thứ tự và hạng khi merge phần người chơi vừa đổi điểm', async () => {
+    const harness = await makeRuntime();
+    await openLobby(harness);
+    const { runtime, scheduler } = harness;
+    reserve(runtime, 4);
+    expect(command(runtime, scheduler, { type: 'START_ROUND' }).result.ok).toBe(true);
+    const state = internals(runtime);
+    const totals = [
+      { playerId: 'MOCK:viewer-0', score: 50, correctCount: 2, streak: 0 },
+      { playerId: 'MOCK:viewer-1', score: 30, correctCount: 1, streak: 0 },
+      { playerId: 'MOCK:viewer-2', score: 30, correctCount: 1, streak: 0 },
+      { playerId: 'MOCK:viewer-3', score: 0, correctCount: 0, streak: 0 },
+    ];
+    state.roundScores = new Map(totals.map((total) => [total.playerId, total]));
+    state.roundPlayerNames = new Map(totals.map((total) => [total.playerId, total.playerId]));
+    const expected = () => rankPlayers(totals.map((total) => ({
+      playerId: total.playerId,
+      score: state.roundScores.get(total.playerId)!.score,
+      correctCount: state.roundScores.get(total.playerId)!.correctCount,
+      displayName: state.roundPlayerNames.get(total.playerId)!,
+    })));
+
+    state.rankRound();
+    expect(state.ranked).toEqual(expected());
+
+    state.roundScores.set('MOCK:viewer-2', { playerId: 'MOCK:viewer-2', score: 60, correctCount: 2, streak: 0 });
+    state.rankRound(new Set(['MOCK:viewer-2']));
+    expect(state.ranked).toEqual(expected());
+
+    state.roundScores.set('MOCK:viewer-0', { playerId: 'MOCK:viewer-0', score: 30, correctCount: 1, streak: 0 });
+    state.rankRound(new Set(['MOCK:viewer-0']));
+    expect(state.ranked).toEqual(expected());
+  });
+
+  it('giữ chuỗi đúng liên tiếp và reset chuỗi khi bỏ lỡ câu hỏi', async () => {
+    const harness = await makeRuntime({ fastTimers: true });
+    await openLobby(harness);
+    const { runtime, scheduler, store } = harness;
+    reserve(runtime, 35);
+    expect(command(runtime, scheduler, { type: 'START_ROUND' }).result.ok).toBe(true);
+    const roundId = runtime.engine.round!.roundId;
+    const playerId = 'MOCK:streak-player';
+
+    const advanceUntilAccepting = (questionIndex: number) => {
+      for (let step = 0; step < 30; step += 1) {
+        if (runtime.engine.state === 'ACCEPTING' && runtime.engine.round?.questionIndex === questionIndex) return;
+        const deadline = runtime.engine.timer?.deadlineMs;
+        expect(deadline).not.toBeNull();
+        scheduler.advance(Math.max(0, deadline! - scheduler.now()));
+      }
+      expect(runtime.engine.state).toBe('ACCEPTING');
+      expect(runtime.engine.round?.questionIndex).toBe(questionIndex);
+    };
+    const closeCurrentQuestion = () => {
+      const deadline = runtime.engine.timer?.deadlineMs;
+      expect(deadline).not.toBeNull();
+      scheduler.advance(Math.max(0, deadline! - scheduler.now()));
+    };
+    const answerCorrectly = (questionIndex: number) => {
+      const question = store.roundQuestions(roundId)[questionIndex]!;
+      scheduler.advance(250);
+      expect(runtime.ingest({
+        source: 'MOCK', userId: 'streak-player', displayName: 'Streak Player',
+        text: question.snapshot.correctOptionId,
+      })).toEqual({ accepted: true });
+      return question;
+    };
+
+    advanceUntilAccepting(0);
+    answerCorrectly(0);
+    const firstQuestionInstanceId = runtime.engine.round!.questionInstanceIds[0]!;
+    const state = internals(runtime);
+    const elapsedBeforeReveal = state.throne.correctElapsedMs.get(playerId);
+    expect(elapsedBeforeReveal).toBeGreaterThan(0);
+    expect(state.correctAnswerRowsByQuestion.get(firstQuestionInstanceId)?.map((answer) => answer.playerId))
+      .toEqual([playerId]);
+    closeCurrentQuestion();
+    expect(state.roundPlayersWithStreak.has(playerId)).toBe(true);
+    expect(state.throne.correctElapsedMs.get(playerId)).toBe(elapsedBeforeReveal);
+    const ranking = store.latestRankingSnapshot(roundId, 'QUESTION', firstQuestionInstanceId, 'FASTEST_CORRECT');
+    expect(ranking?.entries.map((entry) => entry.playerId)).toEqual([playerId]);
+    expect(ranking?.totalQualified).toBe(1);
+
+    advanceUntilAccepting(1);
+    closeCurrentQuestion(); // bỏ lỡ câu thứ hai
+    expect(internals(runtime).roundPlayersWithStreak.has(playerId)).toBe(false);
+    expect([...internals(runtime).roundTotalsForPersistence()].find((total) => total.playerId === playerId)?.streak).toBe(0);
+
+    advanceUntilAccepting(2);
+    answerCorrectly(2);
+    closeCurrentQuestion();
+    expect(internals(runtime).roundPlayersWithStreak.has(playerId)).toBe(true);
+  });
+
+  it('khôi phục đúng điểm sau restart giữa ACCEPTING dù round_players chưa ghi điểm từng câu', async () => {
+    const harness = await makeRuntime();
+    await openLobby(harness);
+    const { runtime, scheduler, store } = harness;
+    expect(command(runtime, scheduler, { type: 'START_ROUND' }).result.ok).toBe(true);
+    const advanceUntil = (state: string) => {
+      for (let step = 0; step < 30 && runtime.engine.state !== state; step += 1) {
+        const deadline = runtime.engine.timer?.deadlineMs;
+        expect(deadline).not.toBeNull();
+        scheduler.advance(Math.max(0, deadline! - scheduler.now()));
+      }
+      expect(runtime.engine.state).toBe(state);
+    };
+    advanceUntil('ACCEPTING');
+
+    const roundId = runtime.engine.round!.roundId;
+    const questionId = runtime.engine.round!.questionInstanceIds[0]!;
+    const playerId = 'MOCK:recover-scored-player';
+    const correctOption = store.roundQuestions(roundId)[0]!.snapshot.correctOptionId;
+    expect(runtime.ingest({ source: 'MOCK', userId: 'recover-scored-player', displayName: 'Recovered', text: correctOption })).toEqual({ accepted: true });
+    const acceptedDeadline = runtime.engine.timer!.deadlineMs!;
+    scheduler.advance(Math.max(0, acceptedDeadline - scheduler.now()));
+    expect(runtime.engine.round!.closed).toContain(questionId);
+    const scoreBeforeRestart = internals(runtime).roundScores.get(playerId)?.score;
+    expect(scoreBeforeRestart).toBeGreaterThan(0);
+    expect(store.raw.prepare(
+      'SELECT score_reason AS reason, points FROM score_events WHERE round_id = ? AND question_instance_id = ? AND player_id = ?',
+    ).all(roundId, questionId, playerId)).toEqual([{ reason: 'CORRECT_TOTAL', points: scoreBeforeRestart }]);
+    expect(store.rankedStandings(roundId).find((entry) => entry.playerId === playerId)?.score).toBe(0);
+
+    advanceUntil('ACCEPTING');
+    expect(runtime.engine.round!.questionIndex).toBe(1);
+    runtime.dispose();
+    await store.closeAsync();
+
+    const recoveredStore = new Store(join(harness.root, 'quiz.db'));
+    const recoveredAdapter = new MockAdapter();
+    harness.store = recoveredStore;
+    harness.adapter = recoveredAdapter;
+    harness.runtime = await SessionRuntime.recover(
+      { store: recoveredStore, scheduler, adapter: recoveredAdapter },
+      recoveredStore.getSession(runtime.id)!,
+    );
+    expect(internals(harness.runtime).roundScores.get(playerId)?.score).toBe(scoreBeforeRestart);
+    expect(recoveredStore.rankedStandings(roundId).find((entry) => entry.playerId === playerId)?.score).toBe(0);
+  });
+
   it('hoàn tất đủ vòng theo timer khi worker bị treo và DB đang khóa; chỉ drain sau Victory', async () => {
     const harness = await makeRuntime({ worker: true, fastTimers: true, singleComments: true });
     const { runtime, scheduler, store, adapter } = harness;

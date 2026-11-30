@@ -234,6 +234,7 @@ export const answers = sqliteTable(
   (t) => [
     // THẨM QUYỀN CUỐI CÙNG: mỗi người chơi một đáp án cho mỗi câu — đáp án đầu tiên thắng.
     uniqueIndex('answers_question_player_uq').on(t.questionInstanceId, t.playerId),
+    // Used by answersForRound / rankingAnswersForRound and session analytics (round_id filters).
     index('answers_round_idx').on(t.roundId),
   ],
 );
@@ -251,15 +252,16 @@ export const scoreEvents = sqliteTable(
     playerId: text('player_id')
       .notNull()
       .references(() => players.id),
-    /** CORRECT | STREAK_3 | STREAK_5 | STREAK_10 | VOID_REVERSAL:<reason> */
+    /** New runtime rows use CORRECT_TOTAL; older rows may retain CORRECT/SPEED/STREAK reason details. */
     scoreReason: text('score_reason').notNull(),
     points: integer('points').notNull(),
     createdAtMs: integer('created_at_ms').notNull(),
   },
   (t) => [
     // Sổ cái chỉ-ghi-thêm; khoá duy nhất làm việc chấm lại trở nên idempotent.
+    // Prefix (round_id, question_instance_id) also serves void-reversal lookups,
+    // so a second index over those two columns only adds WAL writes.
     uniqueIndex('score_events_ledger_uq').on(t.roundId, t.questionInstanceId, t.playerId, t.scoreReason),
-    index('score_events_round_question_idx').on(t.roundId, t.questionInstanceId),
   ],
 );
 
@@ -410,7 +412,11 @@ export const processedEvents = sqliteTable(
     questionInstanceId: text('question_instance_id').notNull(),
     receivedAtMs: integer('received_at_ms').notNull(),
   },
-  (t) => [primaryKey({ columns: [t.source, t.eventId] }), index('processed_events_received_idx').on(t.receivedAtMs)],
+  (t) => [
+    primaryKey({ columns: [t.source, t.eventId] }),
+    // Used by startup/reconnect cache priming and retention pruning by received_at_ms.
+    index('processed_events_received_idx').on(t.receivedAtMs),
+  ],
 );
 
 /** Trạng thái 35 ghế khán giả của một vòng (V3 §6) — khôi phục đúng bố cục sau khi khởi động lại. */
