@@ -4,8 +4,14 @@ import { AudienceManager } from './audience';
 
 function makeManager() {
   const names = new Map<string, string>();
+  const assignments = new Map<string, string>();
   const store = {
-    assignCharacter: (_roundId: string, playerId: string, proposed: string) => proposed,
+    assignCharacter: (_roundId: string, playerId: string, proposed: string) => {
+      const existing = assignments.get(playerId);
+      if (existing) return existing;
+      assignments.set(playerId, proposed);
+      return proposed;
+    },
     displayNames: (playerIds: readonly string[]) => new Map(playerIds.map((id) => [id, names.get(id) ?? id])),
     saveAudienceState: () => {},
   } as unknown as Store;
@@ -36,6 +42,33 @@ function orderedSeatNames(manager: AudienceManager) {
 }
 
 describe('AudienceManager rank-based seating', () => {
+  it('không cảnh báo khi sửa nhân vật cho người đã biết nhưng đang chờ ghế', () => {
+    const manager = makeManager();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    manager.startRound('round-1', 0);
+    manager.onAccepted('player-0', 'Player 0', 1);
+    const assigned = manager.characterOf('player-0', 2);
+    (manager as unknown as { chars: Map<string, string> }).chars.delete('player-0');
+
+    const snapshot = manager.view(null, 3);
+    expect(snapshot?.seats.find((seat) => seat.occupant?.safeDisplayName === 'Player 0')?.occupant?.characterId).toBe(assigned);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('cảnh báo khi sửa nhân vật cho người chưa từng được biết', () => {
+    const manager = makeManager();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    manager.startRound('round-1', 0);
+
+    expect(manager.characterOf('unknown-player', 1)).toBeTruthy();
+    expect(warn).toHaveBeenCalledWith(
+      'Missing character assignment repaired before public snapshot.',
+      expect.objectContaining({ playerId: 'unknown-player' }),
+    );
+    warn.mockRestore();
+  });
+
   it('selects the Top 30 of 40 standings, excludes the throne holder, and promotes rank 31 after overtaking rank 30', () => {
     const manager = makeManager();
     addPlayers(manager, 40);

@@ -1,4 +1,5 @@
 import { Worker } from 'node:worker_threads';
+import { statSync } from 'node:fs';
 
 const WRITE_BATCH_ROWS = 4_000;
 const WRITE_BATCH_INTERVAL_MS = 100;
@@ -17,6 +18,17 @@ type WorkerCheckpointSummary = {
   byMode: Record<string, { count: number; p99Ms: number; maxMs: number }>;
 };
 type NumericSummary = { count: number; p50: number; p99: number; max: number };
+export type CommentBatchWriterDiagnostics = {
+  queuedRows: number;
+  queuedItems: number;
+  inFlight: boolean;
+  inFlightSeq: number | null;
+  inFlightRows: number;
+  inFlightElapsedMs: number;
+  workerReady: boolean;
+  workerActivity: { operation: string; seq: number | null; startedAtMs: number; elapsedMs: number } | null;
+  walPhysicalBytes: number;
+};
 
 function summarizeSamples(samples: number[]): NumericSummary {
   const sorted = [...samples].sort((left, right) => left - right);
@@ -33,6 +45,7 @@ export type CommentCheckpointResult = { durationMs: number; result: unknown };
 
 type WorkerMessage = { type: 'ready' }
   | { type: 'ack' | 'error'; seq: number; message?: string; tables?: string[] }
+  | { type: 'worker-activity'; phase: 'start' | 'end'; operation: string; seq: number | null; atMs: number }
   | { type: 'checkpoint-span'; label: string; startMs: number; endMs: number }
   | { type: 'benchmark-summary'; summary: WorkerCheckpointSummary }
   | { type: 'checkpoint'; requestId: number; durationMs: number; result: unknown }
@@ -44,6 +57,10 @@ export class CommentBatchWriter {
   private readyWorker: Worker | null = null;
   private readyWaiters: (() => void)[] = [];
   private inFlight = false;
+  private inFlightSeq: number | null = null;
+  private inFlightRows = 0;
+  private inFlightStartedAtMs = 0;
+  private workerActivity: { operation: string; seq: number | null; startedAtMs: number } | null = null;
   private readonly queue: WorkItem[] = [];
   private queuedRows = 0;
   private maxQueuedRows = 0;
@@ -185,7 +202,29 @@ export class CommentBatchWriter {
     if (this.profilePragmas) this.answerStartQueueRows.push(this.queuedRows);
   }
 
-  reportBenchmarkSummary(shutdownFlushMs: number, shutdownFlushAcknowledged: boolean) {
+  diagnostics(): CommentBatchWriterDiagnostics {
+    let walPhysicalBytes = 0;
+    try { walPhysicalBytes = statSync(`${this.databasePath}-wal`).size; } catch { /* WAL may not exist or may be checkpointed. */ }
+    const now = Date.now();
+    const activity = this.workerActivity;
+    return {
+      queuedRows: this.queuedRows,
+      queuedItems: this.queue.length,
+      inFlight: this.inFlight,
+      inFlightSeq: this.inFlightSeq,
+      inFlightRows: this.inFlightRows,
+      inFlightElapsedMs: this.inFlightStartedAtMs ? Math.max(0, now - this.inFlightStartedAtMs) : 0,
+      workerReady: this.worker !== null && this.worker === this.readyWorker,
+      workerActivity: activity ? { ...activity, elapsedMs: Math.max(0, now - activity.startedAtMs) } : null,
+      walPhysicalBytes,
+    };
+  }
+
+  reportBenchmarkSummary(
+    shutdownFlushMs: number,
+    shutdownFlushAcknowledged: boolean,
+    flushDiagnostics?: Record<string, unknown>,
+  ) {
     if (!this.profilePragmas) return;
     console.log(`[bench-persistence-summary] ${JSON.stringify({
       commitLagMs: summarizeSamples(this.commitLagSamplesMs),
@@ -195,6 +234,7 @@ export class CommentBatchWriter {
       shutdownFlushMs: Number(shutdownFlushMs.toFixed(2)),
       shutdownFlushAcknowledged,
       queueRowsAtShutdown: this.queuedRows,
+      flushDiagnostics: flushDiagnostics ?? null,
     })}`);
   }
 
@@ -255,6 +295,10 @@ export class CommentBatchWriter {
     if (worker) this.resolveCheckpointWaiters(worker, null);
     if (worker) await worker.terminate();
     this.inFlight = false;
+    this.inFlightSeq = null;
+    this.inFlightRows = 0;
+    this.inFlightStartedAtMs = 0;
+    this.workerActivity = null;
   }
 
   /** Mark queued writes as handled after Store commits the retained payloads synchronously. */
@@ -263,6 +307,9 @@ export class CommentBatchWriter {
     this.queuedRows = 0;
     this.pendingSinceMs = null;
     this.inFlight = false;
+    this.inFlightSeq = null;
+    this.inFlightRows = 0;
+    this.inFlightStartedAtMs = 0;
     this.acknowledgedSeq = this.nextSeq;
     this.ackCallbacks.clear();
     this.resolveWaiters();
@@ -355,6 +402,7 @@ export class CommentBatchWriter {
           path: this.databasePath,
           walAutoCheckpointPages: this.walAutoCheckpointPages,
           profilePragmas: this.profilePragmas,
+          diagnosticActivity: process.env.QUIZ_BENCH_FLUSH_DIAGNOSTIC === '1',
           traceCheckpoints: !!this.onBenchSpan,
           traceWalPayloads: this.profilePragmas,
           checkpointSafeWindow: this.checkpointSafeWindow,
@@ -364,6 +412,13 @@ export class CommentBatchWriter {
       worker.on('message', (message: WorkerMessage) => {
         if (message.type === 'checkpoint-span') {
           this.onBenchSpan?.(message.label, message.startMs, message.endMs);
+          return;
+        }
+        if (message.type === 'worker-activity') {
+          if (message.phase === 'start')
+            this.workerActivity = { operation: message.operation, seq: message.seq, startedAtMs: message.atMs };
+          else if (this.workerActivity?.operation === message.operation && this.workerActivity.seq === message.seq)
+            this.workerActivity = null;
           return;
         }
         if (message.type === 'benchmark-summary') {
@@ -424,6 +479,9 @@ export class CommentBatchWriter {
           this.queuedRows -= this.queue.shift()!.rows.length;
         }
         this.inFlight = false;
+        this.inFlightSeq = null;
+        this.inFlightRows = 0;
+        this.inFlightStartedAtMs = 0;
         this.acknowledgedSeq = message.seq;
         this.retryDelayMs = WORKER_RETRY_MS;
         this.ackCallbacks.forEach((callbacks, seq) => {
@@ -447,6 +505,10 @@ export class CommentBatchWriter {
         if (this.worker === worker) this.worker = null;
         if (this.readyWorker === worker) this.readyWorker = null;
         this.inFlight = false;
+        this.inFlightSeq = null;
+        this.inFlightRows = 0;
+        this.inFlightStartedAtMs = 0;
+        this.workerActivity = null;
         this.scheduleRetry();
       });
       worker.on('exit', (code) => {
@@ -455,6 +517,10 @@ export class CommentBatchWriter {
         this.worker = null;
         if (this.readyWorker === worker) this.readyWorker = null;
         this.inFlight = false;
+        this.inFlightSeq = null;
+        this.inFlightRows = 0;
+        this.inFlightStartedAtMs = 0;
+        this.workerActivity = null;
         if (this.stopping) return;
         this.noteWorkerDeath(worker);
         if (code !== 0) this.warn(`[quiz] SQLite worker thoát mã ${code}; giữ và phát lại lô chưa ACK.`);
@@ -490,6 +556,9 @@ export class CommentBatchWriter {
     }
     if (!items.length) return;
     this.inFlight = true;
+    this.inFlightSeq = items.at(-1)!.seq;
+    this.inFlightRows = items.reduce((sum, item) => sum + item.rows.length, 0);
+    this.inFlightStartedAtMs = Date.now();
     const workerItems: WorkerItem[] = [];
     for (const item of items) {
       const previous = workerItems.at(-1);
@@ -499,6 +568,9 @@ export class CommentBatchWriter {
     try { worker.postMessage({ items: workerItems, ackSeq: items.at(-1)!.seq }); }
     catch (error) {
       this.inFlight = false;
+      this.inFlightSeq = null;
+      this.inFlightRows = 0;
+      this.inFlightStartedAtMs = 0;
       this.warn(`[quiz] Không gửi được lô SQLite seq=${head.seq}: ${error instanceof Error ? error.message : String(error)}.`);
       this.noteWorkerDeath(worker);
       void worker.terminate();
