@@ -374,6 +374,7 @@ export class SessionRuntime {
   private pendingCommentIngestOffset = 0;
   private pendingCommentIngestScheduled = false;
   private deferredTimerFire: (() => void) | null = null;
+  private deferredTimerDeadlineMs: number | null = null;
   private telemetryRoundId: string | null = null;
   private roundStartedAtMs: number | null = null;
   private outageStartedAtMs: number | null = null;
@@ -688,6 +689,7 @@ export class SessionRuntime {
     this.pendingCommentIngest = [];
     this.pendingCommentIngestOffset = 0;
     this.deferredTimerFire = null;
+    this.deferredTimerDeadlineMs = null;
     this.cancelPendingRoundStart();
     for (const h of [
       this.timerHandle,
@@ -1424,8 +1426,10 @@ export class SessionRuntime {
     const fire = () => {
       this.timerHandle = null;
       if (this.disposed || this.engine.stateVersion !== version) return;
-      if (this.pendingCommentIngestOffset < this.pendingCommentIngest.length) {
+      const nextPendingComment = this.pendingCommentIngest[this.pendingCommentIngestOffset];
+      if (nextPendingComment && nextPendingComment.receivedAtMs <= deadline) {
         this.deferredTimerFire = fire;
+        this.deferredTimerDeadlineMs = deadline;
         return;
       }
       const left = deadline - this.scheduler.now();
@@ -2684,8 +2688,22 @@ export class SessionRuntime {
   private processPendingCommentIngest() {
     if (this.pendingCommentIngestScheduled || this.pendingCommentIngestOffset >= this.pendingCommentIngest.length) return;
     const end = Math.min(this.pendingCommentIngest.length, this.pendingCommentIngestOffset + 500);
-    const chunk = this.pendingCommentIngest.slice(this.pendingCommentIngestOffset, end);
-    this.pendingCommentIngestOffset = end;
+    let chunkEnd = end;
+    if (this.deferredTimerDeadlineMs !== null) {
+      while (chunkEnd > this.pendingCommentIngestOffset &&
+        this.pendingCommentIngest[chunkEnd - 1]!.receivedAtMs > this.deferredTimerDeadlineMs)
+        chunkEnd -= 1;
+      if (chunkEnd === this.pendingCommentIngestOffset) {
+        const deferredTimerFire = this.deferredTimerFire;
+        this.deferredTimerFire = null;
+        this.deferredTimerDeadlineMs = null;
+        deferredTimerFire?.();
+        this.processPendingCommentIngest();
+        return;
+      }
+    }
+    const chunk = this.pendingCommentIngest.slice(this.pendingCommentIngestOffset, chunkEnd);
+    this.pendingCommentIngestOffset = chunkEnd;
     try {
       this.ingestBatchChunk(chunk);
     } catch (error) {
@@ -2693,6 +2711,7 @@ export class SessionRuntime {
       this.pendingCommentIngestOffset = 0;
       const deferredTimerFire = this.deferredTimerFire;
       this.deferredTimerFire = null;
+      this.deferredTimerDeadlineMs = null;
       deferredTimerFire?.();
       throw error;
     }
@@ -2701,6 +2720,7 @@ export class SessionRuntime {
       this.pendingCommentIngestOffset = 0;
       const deferredTimerFire = this.deferredTimerFire;
       this.deferredTimerFire = null;
+      this.deferredTimerDeadlineMs = null;
       deferredTimerFire?.();
       return;
     }
