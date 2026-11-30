@@ -1032,6 +1032,7 @@ export class SessionRuntime {
           integrity = this.benchPhaseStep(phaseProfile, 'score-round', () =>
             this.scoreRound(now, 'AFTER_QUESTION', e.questionInstanceId, phaseProfile)) ?? integrity;
           this.rememberClosedQuestionDelaySample(e.questionInstanceId);
+          this.store.recordCommentPersistenceQuestionBoundary();
           break;
         case 'QUESTION_VOIDED':
           this.roundAchievementCacheValid = false;

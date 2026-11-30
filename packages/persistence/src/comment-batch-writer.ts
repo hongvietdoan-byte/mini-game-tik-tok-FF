@@ -16,6 +16,19 @@ type WorkerCheckpointSummary = {
   walPhysicalMaxBytes: number;
   byMode: Record<string, { count: number; p99Ms: number; maxMs: number }>;
 };
+type NumericSummary = { count: number; p50: number; p99: number; max: number };
+
+function summarizeSamples(samples: number[]): NumericSummary {
+  const sorted = [...samples].sort((left, right) => left - right);
+  const percentile = (ratio: number) => sorted[Math.max(0, Math.ceil(sorted.length * ratio) - 1)] ?? 0;
+  const rounded = (value: number) => Number(value.toFixed(2));
+  return {
+    count: sorted.length,
+    p50: rounded(percentile(0.5)),
+    p99: rounded(percentile(0.99)),
+    max: rounded(sorted.at(-1) ?? 0),
+  };
+}
 export type CommentCheckpointResult = { durationMs: number; result: unknown };
 
 type WorkerMessage = { type: 'ready' }
@@ -33,6 +46,9 @@ export class CommentBatchWriter {
   private inFlight = false;
   private readonly queue: WorkItem[] = [];
   private queuedRows = 0;
+  private maxQueuedRows = 0;
+  private readonly commitLagSamplesMs: number[] = [];
+  private readonly questionBoundaryQueueRows: number[] = [];
   private readonly ackCallbacks = new Map<number, (() => void)[]>();
   private waiters: { seq: number; resolve: (acked: boolean) => void }[] = [];
   private readonly checkpointWaiters = new Map<number, {
@@ -117,6 +133,7 @@ export class CommentBatchWriter {
         this.queue.push({ seq, table, rows, atomic: true });
         this.queuedRows += rows.length;
       }
+      if (this.profilePragmas) this.maxQueuedRows = Math.max(this.maxQueuedRows, this.queuedRows);
       if (onAck) {
         const callbacks = this.ackCallbacks.get(seq) ?? [];
         callbacks.push(onAck);
@@ -137,6 +154,7 @@ export class CommentBatchWriter {
         logicalBatchLastSeq = seq;
       }
     }
+    if (this.profilePragmas) this.maxQueuedRows = Math.max(this.maxQueuedRows, this.queuedRows);
     if (logicalBatchLastSeq === this.acknowledgedSeq) {
       onAck?.();
       return logicalBatchLastSeq;
@@ -156,6 +174,22 @@ export class CommentBatchWriter {
 
   get slowPendingRows() {
     return this.pendingSinceMs !== null && Date.now() - this.pendingSinceMs >= 5_000 ? this.queuedRows : 0;
+  }
+
+  recordQuestionBoundary() {
+    if (this.profilePragmas) this.questionBoundaryQueueRows.push(this.queuedRows);
+  }
+
+  reportBenchmarkSummary(shutdownFlushMs: number, shutdownFlushAcknowledged: boolean) {
+    if (!this.profilePragmas) return;
+    console.log(`[bench-persistence-summary] ${JSON.stringify({
+      commitLagMs: summarizeSamples(this.commitLagSamplesMs),
+      workerQueueDepthMaxRows: this.maxQueuedRows,
+      questionBoundaryQueueDepthRows: summarizeSamples(this.questionBoundaryQueueRows),
+      shutdownFlushMs: Number(shutdownFlushMs.toFixed(2)),
+      shutdownFlushAcknowledged,
+      queueRowsAtShutdown: this.queuedRows,
+    })}`);
   }
 
   async flush(timeoutMs = 5_000, warnOnTimeout = true): Promise<boolean> {
@@ -366,6 +400,19 @@ export class CommentBatchWriter {
           this.noteWorkerDeath(worker);
           void worker.terminate();
           return;
+        }
+        if (this.profilePragmas) {
+          const acknowledgedAtMs = Date.now();
+          for (const item of this.queue) {
+            if (item.seq > message.seq) break;
+            if (item.table !== 'answers') continue;
+            for (const row of item.rows) {
+              const receivedAtMs = Number(row[4]);
+              const lagMs = acknowledgedAtMs - receivedAtMs;
+              if (Number.isFinite(receivedAtMs) && Number.isFinite(lagMs) && lagMs >= 0)
+                this.commitLagSamplesMs.push(lagMs);
+            }
+          }
         }
         while (this.queue.length && this.queue[0]!.seq <= message.seq) {
           this.queuedRows -= this.queue.shift()!.rows.length;

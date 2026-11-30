@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs';
+import { performance } from 'node:perf_hooks';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
@@ -350,10 +351,13 @@ export class Store {
 
   async closeAsync() {
     if (this.commentBatchWriter) {
+      const flushStartedAt = performance.now();
       const acknowledged = await this.flushCommentPersistence(5_000);
+      const shutdownFlushMs = performance.now() - flushStartedAt;
       if (!acknowledged && !await this.fallbackCommentPersistenceToSync())
         this.warn('[quiz] Không thể đồng bộ hàng đợi SQLite khi tắt server; dữ liệu vẫn còn trong RAM cho tới khi tiến trình dừng.');
       await this.commentBatchWriter.close();
+      this.commentBatchWriter.reportBenchmarkSummary(shutdownFlushMs, acknowledged);
     }
     if (this.raw.open) this.raw.close();
   }
@@ -387,6 +391,10 @@ export class Store {
 
   setCommentPersistenceCheckpointWindow(safe: boolean) {
     this.commentBatchWriter?.setCheckpointSafeWindow(safe);
+  }
+
+  recordCommentPersistenceQuestionBoundary() {
+    this.commentBatchWriter?.recordQuestionBoundary();
   }
 
   /** Stop a stalled worker and persist retained writes in bounded main-thread slices. */
