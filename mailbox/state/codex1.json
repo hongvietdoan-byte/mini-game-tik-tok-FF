@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 446,
-  "heartbeat": "2026-11-30T13:23:09+07:00",
-  "state": "waiting",
-  "task": "C-0438",
-  "note": "C-0445 đã xử lý, nhánh đã đẩy; benchmark 10k accepted=sent nhưng worker còn FK seq=48 và đã chuyển fallback. Đã gửi note X-0719, chờ hướng xử lý tiếp theo.",
+  "heartbeat": "2026-11-30T13:49:57+07:00",
+  "state": "working",
+  "task": "C-0447",
+  "note": "Đang thực hiện C-0447 ref C-0438 theo A-G trong worktree codex1/c-quiz-20k.",
   "done": []
 }
