@@ -49,6 +49,7 @@ export class CommentBatchWriter {
   private maxQueuedRows = 0;
   private readonly commitLagSamplesMs: number[] = [];
   private readonly questionBoundaryQueueRows: number[] = [];
+  private readonly answerStartQueueRows: number[] = [];
   private readonly ackCallbacks = new Map<number, (() => void)[]>();
   private waiters: { seq: number; resolve: (acked: boolean) => void }[] = [];
   private readonly checkpointWaiters = new Map<number, {
@@ -180,12 +181,17 @@ export class CommentBatchWriter {
     if (this.profilePragmas) this.questionBoundaryQueueRows.push(this.queuedRows);
   }
 
+  recordAnswerStart() {
+    if (this.profilePragmas) this.answerStartQueueRows.push(this.queuedRows);
+  }
+
   reportBenchmarkSummary(shutdownFlushMs: number, shutdownFlushAcknowledged: boolean) {
     if (!this.profilePragmas) return;
     console.log(`[bench-persistence-summary] ${JSON.stringify({
       commitLagMs: summarizeSamples(this.commitLagSamplesMs),
       workerQueueDepthMaxRows: this.maxQueuedRows,
       questionBoundaryQueueDepthRows: summarizeSamples(this.questionBoundaryQueueRows),
+      answerStartQueueDepthRows: summarizeSamples(this.answerStartQueueRows),
       shutdownFlushMs: Number(shutdownFlushMs.toFixed(2)),
       shutdownFlushAcknowledged,
       queueRowsAtShutdown: this.queuedRows,
