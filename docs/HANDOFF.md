@@ -1,10 +1,10 @@
 # HANDOFF — phiên coordinator (cập nhật 30/11/2026 ~21:15)
 
-**ĐỌC ĐẦU TIÊN: khối "Mới nhất 01/12 ~01:40", rồi tới các khối cũ hơn.**
+**ĐÃ NHẬN 01/12 ~02:45: khối "Mới nhất 01/12 ~01:40", rồi tới các khối cũ hơn.**
 
 ## Mới nhất 01/12 ~01:40 — đọc trước
 - Phiên trước chạm hạn mức. Bật lại watcher (`scratchpad/watch.sh`: `mb.py wait --for coordinator --timeout 3600 --interval 120 || true`).
-- **Codex 1:** nhận C-0471 (tiêu đề ghi C-0472) — luồng chính đã đạt (physical-retry 20k: REVEAL p99 66/max 108 ms, accepted 300k), KHÔNG thiết kế lại, đo commit-lag, nghiệm thu 10k×2+20k×2. Đã push `48a20404` (commit-lag). Status 01:36 ghi "nghiệm thu C-0471 đã trượt, chờ chỉ đạo" nhưng CHƯA gửi thư → đọc log mới nhất ở `E:/temp/quiz-c0457/`, tự xác định lượt/pha trượt, gửi plan cố định.
+- **Codex 1:** 02:45 đã gửi C-0472 (10k-a đạt, chốt tiêu chí ghi đĩa: commitLag max<5 s, queue=0 lúc mở ANSWER kế, checkpoint max<1 s; chạy 10k-b/20k-a/20k-b rồi chuẩn bị gộp). Trước đó: nhận C-0471 — luồng chính đã đạt (physical-retry 20k: REVEAL p99 66/max 108 ms, accepted 300k), KHÔNG thiết kế lại, đo commit-lag, nghiệm thu 10k×2+20k×2. Đã push `48a20404` (commit-lag). Status 01:36 ghi "nghiệm thu C-0471 đã trượt, chờ chỉ đạo" nhưng CHƯA gửi thư → đọc log mới nhất ở `E:/temp/quiz-c0457/`, tự xác định lượt/pha trượt, gửi plan cố định.
 - **Codex 2 / Cinema:** người dùng chấm bản CSS (C-0469) 1/10. Đã đổi hướng: nền render sẵn + ít lớp động. Mẫu thử + spec PDF ở `E:/Temp/C-0471-mau-cach1/` (đã gửi người dùng). Người dùng tự gen asset bằng ChatGPT → `assets-local/cinema-ffa/v2/`; khi có thì ghép thử, so concept, rồi mới giao Codex 2. Codex 2 đang rảnh; KHÔNG gộp nhánh cinema.
 
 ## Mới nhất 30/11 ~21:15 — đọc trước
