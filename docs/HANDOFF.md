@@ -1,6 +1,53 @@
-# HANDOFF — phiên coordinator (cập nhật 30/11/2026 ~16:15)
+# HANDOFF — phiên coordinator (cập nhật 30/11/2026 ~21:15)
 
-**ĐÃ NHẬN 30/11 18:05 — đọc: khối "Mới nhất 30/11 ~16:15", rồi tới các khối cũ hơn.**
+**ĐỌC ĐẦU TIÊN: khối "Mới nhất 30/11 ~21:15", rồi tới các khối cũ hơn.**
+
+## Mới nhất 30/11 ~21:15 — đọc trước
+- **Hòm thư:** lúc bàn giao không còn thư chưa xử lý. Thư cuối đã gửi là C-0468.
+  - Đọc hòm thư từ checkout chính: `cd "E:/Ai/2026/Trend mini game tiktok" && py -X utf8 tools/mb.py read --for coordinator`.
+  - Phiên mới tự viết lại `scratchpad/watch.sh` (`mb.py wait --for coordinator --timeout 3600 --interval 120 || true`) rồi chạy nền. Nhận thông báo xong thì bật lại ngay.
+- **Cách làm giữ nguyên:**
+  - Codex kẹt thì coordinator tự soi code và log, rồi gửi plan cố định có tiêu chí xong.
+  - Ảnh UI: soi phóng to, so với concept/KV, rồi mới gửi người dùng.
+
+### Codex 1 — C-0420 Quiz 20k (nhánh `codex1/c-quiz-20k`)
+- **Bản tốt nhất là v7:** checkpoint chia lô, WAL khoảng 1 MiB.
+  - LOBBY 47 ms, READING p99 13 / max 35 ms, ANSWER p99 48 / max 223 ms, accepted 300k/300k.
+  - Còn REVEAL p99 khoảng 201 ms.
+- **C-0462:** chấp nhận ngoại lệ checkpoint max (đuôi I/O của HDD), kèm 4 điều kiện:
+  1. checkpoint chạy trên worker;
+  2. WAL ≤ 16 MiB và checkpoint p99 < 250 ms;
+  3. luồng chính không có đỉnh > 250 ms;
+  4. `flush` < 5 s.
+- **Lượt mới nhất xấu đi** (do nới WAL lên 12 MiB): REVEAL 338 ms, READING 307 ms, checkpoint 1,48 s.
+- **C-0468 (đang làm):**
+  1. quay về cấu hình v7 (≤ 2 MiB);
+  2. kiểm giả thuyết: stall không gán được là do luồng chính ghi log đồng bộ (stdout ra file, appendFileSync) lúc HDD bận checkpoint. Đối chiếu mốc thời gian, chạy so log đầy đủ với log tối thiểu;
+  3. nếu đúng thì chuyển log sang async/worker;
+  4. sửa REVEAL `arm/fire`, đạt p99 < 100 ms;
+  5. report so với v7.
+- Sau đó: bước 5 của C-0452, rồi nghiệm thu 10k × 2 + 20k × 2, lần gộp đầu mặc định `QUIZ_PERSIST_MODE=sync`.
+- Đánh giá đúng số: "READING 5 s" trong report là **thời lượng pha**, không phải độ trễ. Đọc bảng event-loop theo pha trong `harness.log`.
+
+### Codex 2 — Cinema P1 (nhánh `codex2/c-cinema-p1`, commit mới nhất `406c5d3b`)
+- **Người dùng đã CHỐT phương án A:** 30 người, hàng 5/7/8/10, AI CŨNG HIỆN TÊN (≥ 6 ký tự).
+  - Thứ tự chỗ đứng `slotPriority` theo bản đồ C-0461, né vùng bình luận TikTok (x 29–657, y 1407–1806).
+  - Top 1–2 ở hàng trước bên phải, top 3 ở giữa hàng 2.
+  - B và C chỉ giữ sau cờ cấu hình.
+- **Các lệnh đang mở (làm chung một đợt):**
+  - **C-0464:** ánh xạ nhân vật qua `character_assignments` (persistence, chỉ tra top N, cache 5 s, dự phòng bằng hash). KHÔNG sửa `runtime.ts`. Sửa ♥ thay cho ▼, cỡ chữ top 1–3 bằng cả hàng, frame video ngang.
+  - **C-0465:** A thành mặc định. Ảnh cuối ở `E:\Temp\C-0465-cinema`.
+  - **C-0466 + C-0467:** người dùng chê nhân vật "lơ lửng" và muốn đúng vibe KV (`assets-local/cinema-ffa/nguon/KV-cup-FFA.jpg`).
+    - Hành lang vinh danh vàng–đồng: tường poster hai bên, sàn nâu có chỉ sáng vàng hội tụ về màn kèm chấm sao.
+    - Quầng vàng sau màn chiếu, bậc viền vàng champagne, bóng dưới chân, lụa cam–vàng ở hai góc dưới, bụi vàng.
+    - Nameplate theo kiểu HUD_FFA.
+    - KHÔNG dùng xanh/tím.
+    - Ảnh ở `E:\Temp\C-0467-cinema` (có `compare-KV-A.png`).
+- **Khi có report:**
+  - soi phóng to `compare-KV-A`, `A-hud-tall`, `zoom-chan-hang1-2` cạnh KV và concept, rồi gửi người dùng duyệt;
+  - chỉ gộp main khi người dùng duyệt và không đang live;
+  - Cinema P2 (ModeRouter) làm sau khi đã gộp C-0420.
+- Asset nằm ở checkout chính (không commit): `assets-local/chibi-clean-back`, `assets-local/cinema-ffa/{front-row,nguon,concept}`, `2026-11-11_chibi_kho_back`.
 
 ## Mới nhất 30/11 ~16:15 — đọc trước
 - **Cách làm (người dùng 30/11):** Codex bị kẹt thì coordinator tự soi code và log, rồi gửi **plan cố định nhiều bước, mỗi bước có tiêu chí xong** (mẫu C-0447/C-0452/C-0456). Không gợi ý lẻ, không để Codex mò.
