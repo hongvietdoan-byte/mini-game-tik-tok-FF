@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { CinemaCrowdVariant, CinemaSnapshot } from '@quiz/contracts';
 import { themeAssetChildUrl, useTheme } from '../theme';
 import {
   cinemaAudienceLayout,
+  formatCinemaLikeBadge,
   type CinemaAudiencePosition,
 } from './cinemaAudience';
 import { CINEMA_COPY, normalizeCinemaText } from './cinemaText';
@@ -115,15 +116,20 @@ function Audience({ snapshot }: { snapshot: CinemaSnapshot }) {
       return <Figure key={item.slot.slotId} item={item} spriteUrl={safeSpriteUrl(spriteDirectory, item.spriteId, spriteIds)} frontSpriteUrl={frontSpriteUrl} />;
     })}
     <div className="cinema-nameplates" data-layer="9" data-testid="cinema-nameplates">
-      {names.map((item) => <span key={item.slot.slotId} data-testid="cinema-nameplate" data-slot-id={item.slot.slotId}
-        data-rank={item.rank} data-row={item.row} data-column={item.column} data-max-name-chars={item.nameplateMaxChars}
-        className={item.rank <= 3 ? 'cinema-nameplate-top-three' : ''}
-        style={{ left: `${item.nameplateLeft}px`, top: `${item.nameplateTop}px`, width: `${item.nameplateWidth}px`, height: `${item.nameplateHeight}px`, fontSize: `${item.nameplateFontSize}px` }}>
-        {item.rank <= 3 && <i className="cinema-nameplate-crown" aria-hidden="true">♛</i>}
-        <b>{normalizeCinemaText(item.nameplateText ?? '')}</b>
-        {item.rank <= 12 && <small aria-label={`${item.nameplateHearts} lượt thích`}>♥ {item.nameplateHearts.toLocaleString('vi-VN')}</small>}
-        <i className="cinema-nameplate-pointer" aria-hidden="true" />
-      </span>)}
+      {names.map((item) => <Fragment key={item.slot.slotId}>
+        <span data-testid="cinema-nameplate" data-slot-id={item.slot.slotId}
+          data-rank={item.rank} data-row={item.row} data-column={item.column} data-max-name-chars={item.nameplateMaxChars}
+          className={`cinema-nameplate${item.rank <= 3 ? ' cinema-nameplate-top-three' : ''}`}
+          style={{ left: `${item.nameplateLeft}px`, top: `${item.nameplateTop}px`, width: `${item.nameplateWidth}px`, height: `${item.nameplateHeight}px`, fontSize: `${item.nameplateFontSize}px` }}>
+          <b>{normalizeCinemaText(item.nameplateText ?? '')}</b>
+          <i className="cinema-nameplate-pointer" aria-hidden="true" />
+        </span>
+        {item.rank <= 3 && <span className="cinema-like-badge" data-testid="cinema-like-badge" data-rank={item.rank} data-row={item.row}
+          data-like-count={item.nameplateHearts} aria-label={`${item.nameplateHearts} lượt thích`}
+          style={{ left: `${item.x}px`, top: `${(item.nameplateTop ?? 0) + (item.nameplateHeight ?? 0) + item.pointerOffset + 4}px`, fontSize: '14px' }}>
+          {formatCinemaLikeBadge(item.nameplateHearts)}
+        </span>}
+      </Fragment>)}
     </div>
     {showRankOverlay && <div className="cinema-rank-debug" data-testid="cinema-rank-debug" aria-hidden="true">
       <div className="cinema-rank-comment-region" />

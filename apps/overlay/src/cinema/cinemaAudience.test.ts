@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CINEMA_COMMENT_REGION, CINEMA_CROWD_VARIANTS, CINEMA_SLOT_PRIORITY } from '@quiz/cinema-core';
-import { cinemaAudienceLayout, cinemaAudienceMeasurements, truncateCinemaName } from './cinemaAudience';
+import { cinemaAudienceLayout, cinemaAudienceMeasurements, formatCinemaLikeBadge, truncateCinemaName } from './cinemaAudience';
 
 const spriteIds = Array.from({ length: 63 }, (_, index) => `chibi-${String(index + 1).padStart(3, '0')}`);
 const names = [
@@ -19,7 +19,7 @@ const slots = (count: number) => Array.from({ length: count }, (_, index) => ({
 const variants = [
   ['A', 30, [5, 7, 8, 10]],
   ['B', 40, [6, 7, 8, 9, 10]],
-  ['C', 50, [8, 9, 10, 11, 12]],
+  ['C', 46, [8, 8, 9, 10, 11]],
 ] as const;
 
 describe('Cinema A/B/C audience nameplate geometry', () => {
@@ -42,6 +42,7 @@ describe('Cinema A/B/C audience nameplate geometry', () => {
       expect(people.every((item) => item.depth === [1, 0.85, 0.72, 0.62, 0.55][row])).toBe(true);
       expect(people.every((item) => item.jitterX === 0 && item.jitterY === 0)).toBe(true);
       expect(people.every((item) => item.nameplateText!.length <= item.nameplateMaxChars)).toBe(true);
+      expect(Math.min(...people.map((item) => item.nameplateMaxChars))).toBeGreaterThanOrEqual(6);
       expect(people.every((item) => item.nameplateGap >= 6 && item.nameplateGap <= 10)).toBe(true);
       const rowHeight = CINEMA_CROWD_VARIANTS[variant].heights[row]!;
       const rowWidth = rowHeight * (row === 0 ? 0.52 : 0.39);
@@ -89,7 +90,7 @@ describe('Cinema A/B/C audience nameplate geometry', () => {
         const bottom = top + item.nameplateHeight! + 6;
         const overlapsComments = left < CINEMA_COMMENT_REGION.right && right > CINEMA_COMMENT_REGION.left
           && top < CINEMA_COMMENT_REGION.bottom && bottom > CINEMA_COMMENT_REGION.top;
-        expect(overlapsComments).toBe(false);
+        expect(overlapsComments, `${variant} top${item.rank} keeps clear of comment region`).toBe(false);
       }
     }
   });
@@ -97,5 +98,21 @@ describe('Cinema A/B/C audience nameplate geometry', () => {
   it('normalizes Vietnamese and truncates long names by code point with an ellipsis', () => {
     expect(truncateCinemaName('Lê Ánh', 8)).toBe('Lê Ánh');
     expect(truncateCinemaName('ThanhNguyenVeryLongName20', 8)).toBe('ThanhNg…');
+  });
+
+  it.each(variants)('keeps top-three name capacity independent from the like badge in %s', (variant, total) => {
+    const long = 'ThanhNguyenVeryLongName20';
+    const layout = cinemaAudienceLayout(slots(total).map((slot) => ({ ...slot, name: long })), spriteIds, variant);
+    const topThree = layout.filter((item) => item.rank <= 3);
+    expect(topThree).toHaveLength(3);
+    for (const item of topThree) expect(Array.from(item.nameplateText ?? '')).toHaveLength(item.nameplateMaxChars);
+    expect(formatCinemaLikeBadge(18_830)).toBe('♥ 18,8K');
+    expect(formatCinemaLikeBadge(20_000)).toBe('♥ 20K');
+  });
+
+  it('uses an existing Quiz sprite assignment when the Cinema theme contains that character', () => {
+    const expected = spriteIds[17]!;
+    const layout = cinemaAudienceLayout([{ ...slots(1)[0]!, spriteId: expected }], spriteIds, 'A');
+    expect(layout.find((item) => item.rank === 1)!.spriteId).toBe(expected);
   });
 });

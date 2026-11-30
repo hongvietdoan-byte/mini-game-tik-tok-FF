@@ -400,19 +400,13 @@
   text-overflow: clip;
   line-height: 1.05;
 }
-.cinema-nameplates span > small {
-  flex: 0 0 auto;
-  color: #ff9ba2;
-  font-size: .72em;
-  font-weight: 800;
-  line-height: 1;
-}
 .cinema-nameplates .cinema-nameplate-top-three {
   border: 2px solid #ffd54f;
   background: linear-gradient(180deg, #543e0cf7, #1b1309fa);
   box-shadow: 0 0 8px #ffd54f9c, 0 2px 6px #000d;
 }
-.cinema-nameplate-crown { font-size: .72em; }
+.cinema-nameplates span.cinema-nameplate-top-three { padding-inline: 4px; }
+.cinema-nameplate-top-three > b { flex: 0 0 auto; overflow: visible; font-size: 14px; transform: scaleX(.82); }
 .cinema-nameplate-pointer {
   position: absolute;
   left: calc(50% - 3px);
@@ -423,6 +417,25 @@
   clip-path: polygon(0 0, 100% 0, 50% 100%);
 }
 .cinema-nameplate-top-three .cinema-nameplate-pointer { background: #ffd54f; }
+.cinema-nameplates span.cinema-like-badge {
+  z-index: 2;
+  width: max-content;
+  min-width: 66px;
+  height: 22px;
+  transform: translateX(-50%);
+  justify-content: center;
+  gap: 0;
+  padding: 1px 7px;
+  border: 1px solid #d68079;
+  border-radius: 12px;
+  color: #fff2ef;
+  background: linear-gradient(180deg, #5a1e25f5, #261014fa);
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 18px;
+  text-shadow: 0 1px 2px #000;
+  pointer-events: none;
+}
 .cinema-rank-debug { position: absolute; z-index: 4000; inset: 0; pointer-events: none; }
 .cinema-rank-debug > b { position: absolute; display: grid; place-items: center; width: 25px; height: 25px; transform: translateX(-50%); border: 1px solid #fff; border-radius: 50%; color: #fff; background: #16110de8; font: 800 13px/1 Arial, sans-serif; text-shadow: 0 1px 2px #000; }
 .cinema-rank-comment-region { position: absolute; left: 29px; top: 1407px; width: 628px; height: 399px; border: 2px dashed #ff5269; background: #ff25431c; }

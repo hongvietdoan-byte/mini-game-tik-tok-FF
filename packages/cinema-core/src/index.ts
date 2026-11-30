@@ -102,7 +102,7 @@ export function isMediaEpochCurrent(messageEpoch: number, currentEpoch: number):
 export const CINEMA_CROWD_VARIANTS = {
   A: { people: 30, rows: [5, 7, 8, 10], heights: [400, 290, 220, 170], feet: [1920, 1640, 1430, 1260] },
   B: { people: 40, rows: [6, 7, 8, 9, 10], heights: [360, 270, 210, 170, 140], feet: [1920, 1660, 1470, 1320, 1190] },
-  C: { people: 50, rows: [8, 9, 10, 11, 12], heights: [300, 240, 190, 160, 135], feet: [1920, 1700, 1520, 1370, 1240] },
+  C: { people: 46, rows: [8, 8, 9, 10, 11], heights: [300, 240, 190, 160, 135], feet: [1920, 1700, 1520, 1370, 1240] },
 } as const;
 export type CinemaCrowdVariant = keyof typeof CINEMA_CROWD_VARIANTS;
 export type CinemaCrowdSeat = { row: number; column: number; index: number; x: number; top: number; height: number; plateLeft: number; plateTop: number; plateWidth: number; plateHeight: number };
@@ -120,7 +120,9 @@ function variantSeats(variant: CinemaCrowdVariant): CinemaCrowdSeat[] {
     const step = centerSpan / (row % 2 ? count : Math.max(1, count - 1));
     const font = row === 0 ? 18 : row === 1 ? 16 : 14;
     const plateHeight = font + 12;
-    const plateWidth = Math.max(0, step - 30);
+    // Keep the approved A1/A2 plates outside the lower-left comment box.
+    const plateGap = variant === 'A' && row === 0 ? 30 : 24;
+    const plateWidth = Math.max(0, step - plateGap);
     for (let column = 0; column < count; column += 1) {
       // Even rows fill the safe center span. Odd rows shift exactly half a step,
       // while using a slightly smaller step so their bodies still keep 24px margins.

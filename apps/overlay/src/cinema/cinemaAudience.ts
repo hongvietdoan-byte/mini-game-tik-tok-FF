@@ -50,6 +50,15 @@ export function truncateCinemaName(name: string, maxCharacters = 20) {
   return characters.length <= max ? normalized : `${characters.slice(0, Math.max(1, max - 1)).join('')}…`;
 }
 
+export function formatCinemaLikeBadge(likeCount: number) {
+  const count = Number.isFinite(likeCount) ? Math.max(0, Math.floor(likeCount)) : 0;
+  if (count < 1_000) return `♥ ${count.toLocaleString('vi-VN')}`;
+  const divisor = count >= 1_000_000 ? 1_000_000 : 1_000;
+  const suffix = count >= 1_000_000 ? 'M' : 'K';
+  const compact = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 }).format(Math.round(count / divisor * 10) / 10);
+  return `♥ ${compact}${suffix}`;
+}
+
 function hash(value: string) {
   let result = 2166136261;
   for (const character of value) {
@@ -73,7 +82,9 @@ function spriteAssignments(slots: readonly CinemaAudienceSlot[], ids: readonly s
   const used = new Set<string>();
   for (const slot of slots) {
     const id = identity(slot);
-    const start = hash(id) % ids.length;
+    const preferred = slot.spriteId?.trim();
+    const preferredIndex = preferred ? ids.indexOf(preferred) : -1;
+    const start = preferredIndex >= 0 ? preferredIndex : hash(id) % ids.length;
     let selected = ids[start]!;
     for (let attempt = 0; attempt < ids.length; attempt += 1) {
       const candidate = ids[(start + attempt) % ids.length]!;
@@ -100,7 +111,9 @@ export function cinemaAudienceLayout(
     const step = centerSpan / (row % 2 === 1 ? rowCount : Math.max(1, rowCount - 1));
     const font = row === 0 ? 18 : row === 1 ? 16 : 14;
     const plateHeight = font + 12;
-    const plateWidth = Math.max(1, step - 30);
+    // A1/A2 sit beside the lower-left comment region, so retain the wider gap there.
+    const plateGap = variant === 'A' && row === 0 ? 30 : 24;
+    const plateWidth = Math.max(1, step - plateGap);
     for (let column = 0; column < rowCount; column += 1) {
       // Odd rows shift half a step on the same even-row grid. Their step is
       // reduced so the shifted edge seats keep the required body margins.

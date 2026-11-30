@@ -162,7 +162,7 @@ export function CinemaPage({ token }: { token: string }) {
         <div className="cinema-audience-control" data-testid="cinema-crowd-variant-control">
           <label htmlFor="cinema-crowd-variant">Phương án khán giả</label>
           <select id="cinema-crowd-variant" aria-label="Phương án khán giả" value={crowdVariant} disabled={!canControl} onChange={(event) => void changeCrowd(event.currentTarget.value as CinemaCrowdVariant)}>
-            <option value="A">A · 30 người</option><option value="B">B · 40 người</option><option value="C">C · 50 người</option>
+            <option value="A">A · 30 người</option><option value="B">B · 40 người</option><option value="C">C · 46 người</option>
           </select>
           <small>Overlay có thể chọn riêng bằng ?crowd=A, B hoặc C. Mỗi người hiển thị tên.</small>
         </div>
