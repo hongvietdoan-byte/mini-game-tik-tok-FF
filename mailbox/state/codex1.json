@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 468,
-  "heartbeat": "2026-11-30T23:35:37+07:00",
+  "heartbeat": "2026-11-30T23:37:46+07:00",
   "state": "working",
   "task": "C-0457",
-  "note": "Không có thư mới; thử batch 2k làm LOBBY p99 107.4ms và ACK timeout nên đã hoàn nguyên về 4k. Mốc 20k trước đó REVEAL p99 68.6ms, LOBBY 53.2ms; WAL 4.37MiB và checkpoint p99 338ms vẫn vượt mục tiêu.",
+  "note": "Không có thư mới. Thử batch 1k/2k gây ACK timeout; batch 2k cho LOBBY p99 107.4ms. Đã hoàn nguyên về 4k; WAL 4.37MiB và checkpoint p99 338ms vẫn vượt ngưỡng.",
   "done": []
 }
