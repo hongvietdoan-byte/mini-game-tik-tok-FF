@@ -1542,6 +1542,7 @@ export class SessionRuntime {
       }
       if (e.type === 'STATE_CHANGED') this.advanceSimulatorPhaseEventLoopDelay(e.to);
       if (e.type === 'STATE_CHANGED' && e.to === 'ACCEPTING') {
+        if (e.from === 'READING') this.store.recordCommentPersistenceAnswerStart();
         const questionId = currentQuestionInstanceId(this.engine);
         if (questionId) {
           this.scheduleQuestionCountdown(questionId);
