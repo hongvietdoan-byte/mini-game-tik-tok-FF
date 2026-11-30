@@ -17,7 +17,8 @@ if (MINIMAL_BENCH_LOGS) {
   const finalSummaryLines: string[] = [];
   console.log = (...args: unknown[]) => {
     const line = format(...args);
-    if (line.startsWith('[bench-sql-counts]') || line.startsWith('[bench-checkpoint-summary]'))
+    if (line.startsWith('[bench-sql-counts]') || line.startsWith('[bench-checkpoint-summary]') ||
+      line.startsWith('[bench-persistence-summary]'))
       finalSummaryLines.push(line);
   };
   process.once('exit', () => {
