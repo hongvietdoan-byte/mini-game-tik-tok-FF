@@ -26,7 +26,7 @@ const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.sv
 const AUDIO_EXTENSIONS = new Set(['.mp3', '.ogg', '.wav']);
 const VIDEO_EXTENSIONS = new Set(['.webm', '.mp4']);
 const STATE_FILE = 'theme-settings.json';
-const CINEMA_FRONT_ROW_FILES = Array.from({ length: 5 }, (_, index) => `front-${String(index + 1).padStart(2, '0')}.png`);
+const CINEMA_FRONT_ROW_FILES = Array.from({ length: 12 }, (_, index) => `front-${String(index + 1).padStart(2, '0')}.png`);
 
 type ThemeState = { activeThemeId: string | null; version: number };
 type LoadedTheme = { id: string; name: string; manifest: ThemeManifest; directory: string; skinSlots?: ThemeSlotRegistry };

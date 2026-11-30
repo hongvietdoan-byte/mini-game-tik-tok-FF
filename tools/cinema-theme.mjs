@@ -23,10 +23,10 @@ function findLocalAssetRoot() {
 }
 const localAssets = findLocalAssetRoot();
 const source = join(localAssets, 'cinema-ffa');
-const chibiSource = join(localAssets, 'chibi');
+const chibiSource = join(localAssets, 'chibi-clean-back');
 const chibiManifest = JSON.parse(readFileSync(join(chibiSource, 'manifest.json'), 'utf8'));
 const chibis = chibiManifest.characters.map((character) => {
-  const id = character.id;
+  const id = basename(character.front, '.png');
   const sourcePath = resolve(localAssets, character.file);
   const relativePath = relative(chibiSource, sourcePath);
   if (!/^[a-zA-Z0-9_-]{1,80}$/u.test(id) || isAbsolute(relativePath) || relativePath === '..'
@@ -34,6 +34,17 @@ const chibis = chibiManifest.characters.map((character) => {
     || basename(relativePath) !== `${id}.png`) throw new Error(`Sprite chibi không an toàn: ${id}`);
   if (!existsSync(sourcePath)) throw new Error(`Thiếu sprite chibi: ${sourcePath}`);
   return { id, sourcePath, relativePath };
+});
+const frontRowIds = [
+  'chibi-002-a124', 'chibi-010-dasha', 'chibi-016-iris', 'chibi-018-jota',
+  'chibi-021-kapella', 'chibi-025-kla', 'chibi-027-laura', 'chibi-036-moco',
+  'chibi-042-olivia', 'chibi-046-paloma', 'chibi-049-ryden', 'chibi-057-tatsuya',
+];
+const frontRow = frontRowIds.map((id, index) => {
+  if (!chibis.some((chibi) => chibi.id === id)) throw new Error(`Thiếu nhân vật hàng trước: ${id}`);
+  const sourcePath = join(source, 'front-row', `front-${String(index + 1).padStart(2, '0')}.png`);
+  if (!existsSync(sourcePath)) throw new Error(`Thiếu sprite hàng trước: ${sourcePath}`);
+  return { id, sourcePath, filename: `front-${String(index + 1).padStart(2, '0')}.png` };
 });
 const files = [
   ['logo-ffa-tach-nen.png', join(source, 'logo-ffa-tach-nen.png'), 'assets/logo.png'],
@@ -54,11 +65,14 @@ for (const [, sourcePath, relativePath] of files) {
 const chibiTarget = join(target, 'assets', 'chibi');
 mkdirSync(chibiTarget, { recursive: true });
 for (const chibi of chibis) copyFileSync(chibi.sourcePath, join(chibiTarget, `${chibi.id}.png`));
+const frontRowTarget = join(target, 'assets', 'cinema-front-row');
+mkdirSync(frontRowTarget, { recursive: true });
+for (const item of frontRow) copyFileSync(item.sourcePath, join(frontRowTarget, item.filename));
 const manifest = {
   schemaVersion: 1,
   id: 'ffa-awards',
   name: 'Free Fire Awards',
-  description: 'Gói Cinema: logo và nền chờ cục bộ; bố cục luôn do ứng dụng cố định.',
+  description: 'Gói Cinema dùng chibi quay lưng cùng nhân vật Quiz; ảnh hàng trước được tối ưu cục bộ.',
   tokens: { gold: '#E5BD65', ink: '#090806', 'font-display': 'Georgia, "Times New Roman", serif' },
   cinemaTokens: {
     'cinema.background': '#090806',
@@ -74,6 +88,7 @@ const manifest = {
     'cinema.logo': 'assets/logo.png',
     'cinema.waitingBackground': 'assets/waiting.png',
     'cinema.chibiBank': 'assets/chibi',
+    'cinema.frontRowBank': 'assets/cinema-front-row',
   },
   cinemaSprites: chibis.map(({ id }) => id),
   fonts: [],

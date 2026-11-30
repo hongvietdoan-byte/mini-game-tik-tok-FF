@@ -3,10 +3,7 @@ import type { CinemaSnapshot } from '@quiz/contracts';
 import { themeAssetChildUrl, useTheme } from '../theme';
 import {
   cinemaAudienceLayout,
-  cinemaDecorativeCrowdLayout,
-  cinemaFrontRowLayout,
   type CinemaAudiencePosition,
-  type CinemaFrontFigure,
 } from './cinemaAudience';
 import { CINEMA_COPY, normalizeCinemaText } from './cinemaText';
 import './cinema.css';
@@ -53,23 +50,35 @@ function safeSpriteUrl(directory: string | undefined, spriteId: string, spriteId
   return mappedId ? themeAssetChildUrl(directory, `${mappedId}.png`) : '';
 }
 
-function Figure({ item, spriteUrl }: { item: CinemaAudiencePosition; spriteUrl: string }) {
+const FRONT_ROW_SPRITES = [
+  'chibi-002-a124', 'chibi-010-dasha', 'chibi-016-iris', 'chibi-018-jota',
+  'chibi-021-kapella', 'chibi-025-kla', 'chibi-027-laura', 'chibi-036-moco',
+  'chibi-042-olivia', 'chibi-046-paloma', 'chibi-049-ryden', 'chibi-057-tatsuya',
+] as const;
+
+function Figure({ item, spriteUrl, frontSpriteUrl }: {
+  item: CinemaAudiencePosition;
+  spriteUrl: string;
+  frontSpriteUrl: string;
+}) {
   const [spriteFailed, setSpriteFailed] = useState(false);
-  useEffect(() => setSpriteFailed(false), [spriteUrl]);
+  const selectedSpriteUrl = item.frontRow && frontSpriteUrl ? frontSpriteUrl : spriteUrl;
+  useEffect(() => setSpriteFailed(false), [selectedSpriteUrl]);
   return <div
-    className={`cinema-figure cinema-figure-row-${item.row} cinema-figure-middle tone-${item.index % 4}`}
+    className={`cinema-figure cinema-figure-row-${item.row} cinema-figure-middle${item.frontRow ? ' cinema-figure-front-row' : ''} tone-${item.index % 4}`}
     data-testid="cinema-audience-slot"
     data-slot-id={item.slot.slotId}
     data-player-id={item.slot.playerId ?? item.slot.slotId}
     data-sprite-id={item.spriteId}
     data-row={item.row}
     data-column={item.column}
+    data-front-row={item.frontRow ? 'true' : 'false'}
     data-jitter-x={item.jitterX}
     data-jitter-y={item.jitterY}
     data-depth={item.depth}
     style={{ left: `${item.x}px`, top: `${item.y}px`, width: `${item.width}px`, height: `${item.height}px`, zIndex: Math.round(item.y), transform: 'translateX(-50%)', '--cinema-depth': item.depth } as CSSProperties}
   >
-    {spriteUrl && !spriteFailed ? <img src={spriteUrl} alt="" aria-hidden="true" onError={() => setSpriteFailed(true)} /> : <>
+    {selectedSpriteUrl && !spriteFailed ? <img src={selectedSpriteUrl} alt="" aria-hidden="true" onError={() => setSpriteFailed(true)} /> : <>
       <i className="cinema-figure-shadow" aria-hidden="true" />
       <i className="cinema-figure-hair" aria-hidden="true" />
       <i className="cinema-figure-head" aria-hidden="true" />
@@ -83,55 +92,23 @@ function Figure({ item, spriteUrl }: { item: CinemaAudiencePosition; spriteUrl: 
   </div>;
 }
 
-function DecorativeCrowd() {
-  const heads = useMemo(() => cinemaDecorativeCrowdLayout(), []);
-  return <div className="cinema-decorative-crowd" data-layer="7" data-testid="cinema-decorative-crowd" aria-hidden="true">
-    {heads.map((head) => <i key={head.id} className={`cinema-distant-person tone-${head.tone}`} style={{
-      left: `${head.x}px`, top: `${head.y}px`, width: `${head.width}px`, height: `${head.height}px`, zIndex: Math.round(head.y),
-      '--cinema-depth': head.depth,
-    } as CSSProperties} />)}
-  </div>;
-}
-
-function FrontFigure({ item, bank }: { item: CinemaFrontFigure; bank?: string }) {
-  const [spriteFailed, setSpriteFailed] = useState(false);
-  const spriteId = `front-${String(item.index + 1).padStart(2, '0')}`;
-  const spriteUrl = bank ? themeAssetChildUrl(bank, `${spriteId}.png`) : '';
-  useEffect(() => setSpriteFailed(false), [spriteUrl]);
-  return <div
-    className={`cinema-front-figure tone-${item.tone}`}
-    data-testid="cinema-front-figure"
-    data-front-sprite-id={spriteId}
-    data-depth={item.depth}
-    style={{ left: `${item.x}px`, top: `${item.y}px`, width: `${item.width}px`, height: `${item.height}px`, zIndex: Math.round(item.y), transform: 'translateX(-50%)', '--cinema-depth': item.depth } as CSSProperties}
-  >
-    {spriteUrl && !spriteFailed ? <img src={spriteUrl} alt="" aria-hidden="true" onError={() => setSpriteFailed(true)} /> : <>
-      <i className="cinema-figure-shadow" aria-hidden="true" />
-      <i className="cinema-figure-hair" aria-hidden="true" />
-      <i className="cinema-figure-head" aria-hidden="true" />
-      <i className="cinema-figure-neck" aria-hidden="true" />
-      <i className="cinema-figure-body" aria-hidden="true" />
-      <i className="cinema-figure-arm cinema-figure-arm-left" aria-hidden="true" />
-      <i className="cinema-figure-arm cinema-figure-arm-right" aria-hidden="true" />
-      <i className="cinema-figure-leg cinema-figure-leg-left" aria-hidden="true" />
-      <i className="cinema-figure-leg cinema-figure-leg-right" aria-hidden="true" />
-    </>}
-  </div>;
-}
+const defaultCinemaSilk = '/assets/cinema-ffa/nguon/nen-lua-vang-3840x2160.png';
 
 function Audience({ snapshot }: { snapshot: CinemaSnapshot }) {
   const theme = useTheme();
   const spriteIds = theme.cinemaSprites ?? [];
   const layout = useMemo(() => cinemaAudienceLayout(snapshot.audience.slots, spriteIds), [snapshot.audience.slots, spriteIds]);
-  const frontFigures = useMemo(() => cinemaFrontRowLayout(), []);
   const spriteDirectory = theme.cinemaAssets?.['cinema.chibiBank'];
   const frontRowBank = (theme.cinemaAssets as Record<string, string> | undefined)?.['cinema.frontRowBank'];
   const names = layout.filter((item) => item.nameplate);
   return <section className="cinema-audience" data-layer="7" data-testid="cinema-audience" aria-label={normalizeCinemaText(CINEMA_COPY.audienceLabel)}>
-    {layout.map((item) => <Figure key={item.slot.slotId} item={item} spriteUrl={safeSpriteUrl(spriteDirectory, item.spriteId, spriteIds)} />)}
-    <div className="cinema-front-crowd" data-layer="8" data-testid="cinema-front-crowd" aria-hidden="true">
-      {frontFigures.map((item) => <FrontFigure key={item.id} item={item} bank={frontRowBank} />)}
-    </div>
+    {layout.map((item) => {
+      const frontIndex = FRONT_ROW_SPRITES.indexOf(item.spriteId as typeof FRONT_ROW_SPRITES[number]);
+      const frontSpriteUrl = frontRowBank && frontIndex >= 0
+        ? themeAssetChildUrl(frontRowBank, `front-${String(frontIndex + 1).padStart(2, '0')}.png`)
+        : '';
+      return <Figure key={item.slot.slotId} item={item} spriteUrl={safeSpriteUrl(spriteDirectory, item.spriteId, spriteIds)} frontSpriteUrl={frontSpriteUrl} />;
+    })}
     <div className="cinema-nameplates" data-layer="9" data-testid="cinema-nameplates">
       {names.map((item) => <span key={item.slot.slotId} data-testid="cinema-nameplate" data-slot-id={item.slot.slotId}
         style={{ left: `${item.nameplateLeft}px`, top: `${item.nameplateTop}px`, width: `${item.nameplateWidth}px` }}>
@@ -254,6 +231,7 @@ function CinemaScreen({ state, clockOffsetMs }: { state: CinemaStateResponse; cl
 export function CinemaStage({ state, clockOffsetMs = 0 }: { state: CinemaStateResponse; clockOffsetMs?: number }) {
   const theme = useTheme();
   const logo = theme.cinemaAssets?.['cinema.logo'];
+  const silk = theme.cinemaAssets?.['cinema.curtain'] ?? defaultCinemaSilk;
   const lighting = state.cinema.lighting;
   return <div
     className="cinema-stage"
@@ -262,21 +240,17 @@ export function CinemaStage({ state, clockOffsetMs = 0 }: { state: CinemaStateRe
     data-media-state={state.cinema.media.state}
   >
     <div className="cinema-theater-background" data-layer="0" />
-    <div className="cinema-silk" data-layer="1" aria-hidden="true">
-      <svg viewBox="0 0 1080 1920" preserveAspectRatio="none">
-        <defs><linearGradient id="cinema-silk-gold" x1="0" x2="1"><stop stopColor="#8e351e"/><stop offset=".48" stopColor="#ffd66d"/><stop offset="1" stopColor="#a44b23"/></linearGradient></defs>
-        <path d="M-30 0 C115 72 136 215 338 286" />
-        <path d="M1110 0 C965 72 944 215 742 286" />
-        <path d="M-30 1920 C116 1850 152 1727 382 1668" />
-        <path d="M1110 1920 C964 1850 928 1727 698 1668" />
-      </svg>
+    <div className="cinema-silk" data-layer="1" aria-hidden="true" style={{ '--cinema-silk-image': `url("${silk}")` } as CSSProperties}>
+      <i className="cinema-silk-crop silk-top-left" />
+      <i className="cinema-silk-crop silk-top-right" />
+      <i className="cinema-silk-crop silk-bottom-left" />
+      <i className="cinema-silk-crop silk-bottom-right" />
     </div>
     <div className="cinema-logo" data-layer="2" data-testid="cinema-logo">{logo ? <img src={logo} alt="FREE FIRE AWARDS" /> : <span>FREE FIRE<br/><b>AWARDS</b></span>}</div>
     <div className="cinema-screen-frame" data-layer="3" data-testid="cinema-screen-frame" aria-hidden="true"><i/><b/><i/></div>
     <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} clockOffsetMs={clockOffsetMs} /></div>
     <div className="cinema-lighting" data-layer="5" data-testid="cinema-lighting" aria-hidden="true"><i/><i/><i/><i/><i/></div>
     <div className="cinema-floor" data-layer="6" aria-hidden="true" />
-    <DecorativeCrowd />
     <Audience snapshot={state.cinema} />
     <div className="cinema-cue-layer" data-layer="10" aria-hidden="true" />
   </div>;

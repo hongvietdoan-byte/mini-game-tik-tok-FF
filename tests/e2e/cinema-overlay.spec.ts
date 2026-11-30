@@ -1,14 +1,21 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { getE2eAssetDirectory, getE2eTempDirectory } from './assets';
 
 const mediaPath = resolve(getE2eTempDirectory(), 'cinema-overlay-testsrc-h264.mp4');
-const evidenceDirectory = 'E:\\Temp\\C-0450-cinema';
+const evidenceDirectory = 'E:\\Temp\\C-0455-cinema';
 const localCinemaAssets = join(getE2eAssetDirectory(), 'cinema-ffa');
+const chibiBackDirectory = join(getE2eAssetDirectory(), 'chibi-clean-back');
+const frontRowDirectory = join(localCinemaAssets, 'front-row');
 const logoPath = join(localCinemaAssets, 'logo-ffa-tach-nen.png');
 const waitingPath = join(localCinemaAssets, 'nguon', 'nen-lua-vang-3840x2160.png');
+const cinemaSprites = [
+  'chibi-002-a124', 'chibi-010-dasha', 'chibi-016-iris', 'chibi-018-jota',
+  'chibi-021-kapella', 'chibi-025-kla', 'chibi-027-laura', 'chibi-036-moco',
+  'chibi-042-olivia', 'chibi-046-paloma', 'chibi-049-ryden', 'chibi-057-tatsuya',
+];
 
 type CinemaMode = 'PLAYING' | 'WAITING' | 'RESULT' | 'ENDED' | 'ERROR' | 'MISSING';
 let currentMode: CinemaMode = 'WAITING';
@@ -36,7 +43,7 @@ function stateFor(mode: CinemaMode) {
       audience: { slots: Array.from({ length: audienceCount }, (_, index) => ({
         slotId: `audience-${index + 1}`,
         playerId: `fake-player-${index + 1}`,
-        spriteId: `front-placeholder-${String(index % 12 + 1).padStart(2, '0')}`,
+        spriteId: cinemaSprites[index % cinemaSprites.length]!,
         name: `Khán giả ${String(index + 1).padStart(2, '0')}`,
       })) },
       mc: { visible: false, text: null },
@@ -56,14 +63,28 @@ async function interceptCinema(page: Page) {
     cinemaAssets: {
       'cinema.logo': '/themes/ffa-awards/assets/logo.png?v=1',
       'cinema.waitingBackground': '/themes/ffa-awards/assets/waiting.png?v=1',
+      'cinema.chibiBank': '/themes/ffa-awards/assets/chibi?v=1',
+      'cinema.frontRowBank': '/themes/ffa-awards/assets/cinema-front-row?v=1',
+      'cinema.curtain': '/assets/cinema-ffa/nguon/nen-lua-vang-3840x2160.png',
     },
-    cinemaSprites: [],
+    cinemaSprites,
   } : {
     id: 'default', name: 'Giao diện mặc định', version: 1, tokens: {}, fonts: [], assets: {}, cinemaTokens: {}, cinemaAssets: {},
   } }));
   if (actualTheme) {
     await page.route('**/themes/ffa-awards/assets/logo.png*', (route) => route.fulfill({ path: logoPath, contentType: 'image/png' }));
     await page.route('**/themes/ffa-awards/assets/waiting.png*', (route) => route.fulfill({ path: waitingPath, contentType: 'image/png' }));
+    await page.route('**/themes/ffa-awards/assets/chibi/*.png*', (route) => {
+      const filename = new URL(route.request().url()).pathname.split('/').pop() ?? '';
+      const path = join(chibiBackDirectory, filename);
+      return existsSync(path) ? route.fulfill({ path, contentType: 'image/png' }) : route.abort();
+    });
+    await page.route('**/themes/ffa-awards/assets/cinema-front-row/*.png*', (route) => {
+      const filename = new URL(route.request().url()).pathname.split('/').pop() ?? '';
+      const path = join(frontRowDirectory, filename);
+      return existsSync(path) ? route.fulfill({ path, contentType: 'image/png' }) : route.abort();
+    });
+    await page.route('**/assets/cinema-ffa/nguon/nen-lua-vang-3840x2160.png', (route) => route.fulfill({ path: waitingPath, contentType: 'image/png' }));
   }
   await page.route('**/cinema/media/e2e-clip', async (route) => {
     if (currentMode === 'MISSING') return route.fulfill({ status: 404, contentType: 'text/plain', body: 'media missing' });
@@ -111,7 +132,7 @@ async function captureLayout(page: Page) {
     const box = node.getBoundingClientRect();
     return [node.getAttribute('data-slot-id'), box.x, box.y, box.width, box.height];
   }));
-  const front = await page.getByTestId('cinema-front-figure').evaluateAll((nodes) => nodes.map((node) => {
+  const front = await page.locator('.cinema-figure-front-row').evaluateAll((nodes) => nodes.map((node) => {
     const box = node.getBoundingClientRect();
     return [node.getAttribute('data-front-sprite-id'), box.x, box.y, box.width, box.height];
   }));
@@ -158,14 +179,19 @@ test('Cinema matches the standing audience concept, keeps stable geometry, and s
     const realLogo = await page.getByTestId('cinema-logo').locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth);
     expect(realLogo).toBeGreaterThan(0);
     expect(await page.getByTestId('cinema-audience-slot').count()).toBe(70);
-    expect(await page.getByTestId('cinema-decorative-crowd').locator('.cinema-distant-person').count()).toBe(220);
-    expect(await page.getByTestId('cinema-front-crowd').locator('.cinema-front-figure').count()).toBe(5);
-    expect(await page.locator('.cinema-figure img,.cinema-front-figure img').count()).toBe(0);
-    expect(await page.locator('.cinema-figure-head,.cinema-front-figure .cinema-figure-head').count()).toBe(75);
-    expect(await page.getByTestId('cinema-nameplate').count()).toBeLessThanOrEqual(12);
+    expect(await page.getByTestId('cinema-decorative-crowd').count()).toBe(0);
+    expect(await page.locator('.cinema-distant-person').count()).toBe(0);
+    await expect(page.locator('.cinema-silk-crop')).toHaveCount(4);
+    expect(await page.locator('.cinema-silk').evaluate((node) => getComputedStyle(node).getPropertyValue('--cinema-silk-image')))
+      .toContain('/assets/cinema-ffa/nguon/nen-lua-vang-3840x2160.png');
+    expect(await page.locator('.cinema-figure-front-row').count()).toBe(5);
+    expect(await page.locator('.cinema-figure img').count()).toBe(70);
+    expect(await page.locator('.cinema-figure-front-row img').count()).toBe(5);
+    expect(await page.getByTestId('cinema-nameplate').count()).toBe(12);
     expect(await page.locator('.cinema-chairs,.cinema-seat-row,.podium,.leaderboard').count()).toBe(0);
     const floorBackground = await page.locator('.cinema-floor').evaluate((node) => getComputedStyle(node).backgroundImage);
     expect(floorBackground).not.toContain('repeating-linear-gradient');
+    expect(await page.locator('.cinema-floor').evaluate((node) => getComputedStyle(node).clipPath)).toBe('none');
     const layout = await captureLayout(page);
     expect(layout.screen).toMatchObject({ x: 28, y: 340, width: 1024, height: 576 });
     for (const slot of layout.bboxes) {
@@ -175,8 +201,8 @@ test('Cinema matches the standing audience concept, keeps stable geometry, and s
     for (const [slotId, left, top, width, height] of layout.plates) {
       expect(Number(left)).toBeGreaterThanOrEqual(0);
       expect(Number(left) + Number(width)).toBeLessThanOrEqual(1080);
-      expect(Number(top)).toBeGreaterThanOrEqual(1030);
-      expect(Number(top) + Number(height)).toBeLessThanOrEqual(1260);
+      expect(Number(top)).toBeGreaterThanOrEqual(940);
+      expect(Number(top) + Number(height)).toBeLessThanOrEqual(1400);
       expect(Number(height)).toBe(34);
       const plate = page.locator(`[data-testid="cinema-nameplate"][data-slot-id="${slotId}"]`);
       expect(await plate.count()).toBe(1);
@@ -190,7 +216,7 @@ test('Cinema matches the standing audience concept, keeps stable geometry, and s
         if (overlapY) expect(Number(a[1]) + Number(a[3]) <= Number(b[1]) || Number(b[1]) + Number(b[3]) <= Number(a[1])).toBe(true);
       }
     }
-    const rowBboxes = Array.from({ length: 4 }, (_, row) => {
+    const rowBboxes = Array.from({ length: 5 }, (_, row) => {
       const items = layout.audience.filter((item) => Number(item[5]) === row);
       return {
         row,
@@ -206,6 +232,7 @@ test('Cinema matches the standing audience concept, keeps stable geometry, and s
     else expect(layout).toEqual(referenceLayouts[0]);
     if (run === 1) {
       await page.screenshot({ path: join(evidenceDirectory, 'asset-playing.png'), fullPage: true, animations: 'disabled' });
+      await page.screenshot({ path: join(evidenceDirectory, 'sanh-70.png'), fullPage: true, animations: 'disabled' });
       await page.screenshot({ path: join(evidenceDirectory, 'nameplates-zoom.png'), clip: { x: 0, y: 1010, width: 1080, height: 330 }, animations: 'disabled' });
     }
     if (run === 1) {
@@ -251,6 +278,14 @@ test('Cinema matches the standing audience concept, keeps stable geometry, and s
   await loadMode(page, 'PLAYING');
   await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(100);
   await page.screenshot({ path: join(evidenceDirectory, 'asset-100-playing.png'), fullPage: true, animations: 'disabled' });
+
+  audienceCount = 40;
+  await loadMode(page, 'WAITING');
+  await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(40);
+  const fortyLayout = await captureLayout(page);
+  expect([0, 1, 2, 3, 4].map((row) => fortyLayout.audience.filter((item) => Number(item[5]) === row).length))
+    .toEqual([5, 6, 9, 10, 10]);
+  await page.screenshot({ path: join(evidenceDirectory, 'sanh-40.png'), fullPage: true, animations: 'disabled' });
 
   actualTheme = false;
   audienceCount = 70;
