@@ -23,7 +23,7 @@ export const CINEMA_THEME_TOKEN_KEYS = [
 export const CinemaThemeTokenKeySchema = z.enum(CINEMA_THEME_TOKEN_KEYS);
 export type CinemaThemeTokenKey = z.infer<typeof CinemaThemeTokenKeySchema>;
 export const CINEMA_THEME_ASSET_KEYS = [
-  'cinema.logo', 'cinema.waitingBackground', 'cinema.curtain', 'cinema.chibiBank',
+  'cinema.logo', 'cinema.waitingBackground', 'cinema.curtain', 'cinema.chibiBank', 'cinema.frontRowBank',
 ] as const;
 export const CinemaThemeAssetKeySchema = z.enum(CINEMA_THEME_ASSET_KEYS);
 export type CinemaThemeAssetKey = z.infer<typeof CinemaThemeAssetKeySchema>;

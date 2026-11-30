@@ -26,6 +26,7 @@ const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.sv
 const AUDIO_EXTENSIONS = new Set(['.mp3', '.ogg', '.wav']);
 const VIDEO_EXTENSIONS = new Set(['.webm', '.mp4']);
 const STATE_FILE = 'theme-settings.json';
+const CINEMA_FRONT_ROW_FILES = Array.from({ length: 5 }, (_, index) => `front-${String(index + 1).padStart(2, '0')}.png`);
 
 type ThemeState = { activeThemeId: string | null; version: number };
 type LoadedTheme = { id: string; name: string; manifest: ThemeManifest; directory: string; skinSlots?: ThemeSlotRegistry };
@@ -139,7 +140,7 @@ export class ThemeStore {
       else validatePath(rawPath, `assets.${slot}`, false, expectedExtensions(slot));
     }
     for (const [slot, rawPath] of Object.entries(manifest.cinemaAssets ?? {})) {
-      const directoryPath = slot === 'cinema.chibiBank';
+      const directoryPath = slot === 'cinema.chibiBank' || slot === 'cinema.frontRowBank';
       if (directoryPath) validatePath(rawPath, `cinemaAssets.${slot}`, true);
       else validatePath(rawPath, `cinemaAssets.${slot}`, false, IMAGE_EXTENSIONS);
     }
@@ -148,6 +149,17 @@ export class ThemeStore {
       throw new Error('cinemaSprites: cần khai báo cinemaAssets.cinema.chibiBank.');
     for (const spriteId of manifest.cinemaSprites ?? [])
       validatePath(`${chibiBank}/${spriteId}.png`, `cinemaSprites.${spriteId}`, false, new Set(['.png']));
+    const frontRowBank = manifest.cinemaAssets?.['cinema.frontRowBank'];
+    if (frontRowBank) for (const filename of CINEMA_FRONT_ROW_FILES) {
+      const relativeFile = validatePath(`${frontRowBank}/${filename}`, `cinema.frontRowBank.${filename}`, false, new Set(['.png']));
+      const image = readFileSync(join(directory, ...relativeFile.split('/')));
+      if (image.byteLength < 26 || image.toString('ascii', 1, 4) !== 'PNG')
+        throw new Error(`cinema.frontRowBank.${filename}: PNG hỏng hoặc thiếu IHDR.`);
+      const width = image.readUInt32BE(16);
+      const height = image.readUInt32BE(20);
+      if (width < 1 || height < 1 || Math.max(width, height) < 600)
+        throw new Error(`cinema.frontRowBank.${filename}: cạnh ảnh dài nhất phải từ 600 px.`);
+    }
     const skinAssets = manifest.skinAssets ?? {};
     for (const [slotId, directoryPath] of Object.entries(skinAssets)) {
       validatePath(directoryPath, `skinAssets.${slotId}`, true);

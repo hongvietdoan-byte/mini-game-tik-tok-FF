@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { ACHIEVEMENT_IDS, AchievementDisplaySlotSchema, THEME_DEFAULT_ACHIEVEMENTS, THEME_DEFAULT_TEXTS, THEME_DEFAULT_TOKENS, ThemeSlotRegistrySchema, ThemeTextsSchema, type AchievementId, type AchievementThemePresentation, type ResolvedTheme, type ThemeAssetSlot, type ThemeFont } from '@quiz/contracts';
 import { THEME_SKIN_TARGETS, skinAssetUrl } from './theme-skins';
+import { normalizeCinemaThemeStrings } from './cinema/cinemaText';
 
 const EMPTY_THEME: ResolvedTheme = { id: 'default', name: 'Giao diện mặc định', version: 0, tokens: {}, fonts: [], assets: {}, texts: { ...THEME_DEFAULT_TEXTS } };
 const ThemeContext = createContext<ResolvedTheme>(EMPTY_THEME);
@@ -81,7 +82,7 @@ function parseResolvedTheme(value: unknown): ResolvedTheme | null {
     ? row.cinemaAssets as Record<string, unknown> : {};
   const cinemaAssets: Record<string, string> = {};
   for (const [slot, url] of Object.entries(rawCinemaAssets)) {
-    if (/^cinema\.(?:logo|waitingBackground|curtain|chibiBank)$/u.test(slot)
+    if (/^cinema\.(?:logo|waitingBackground|curtain|chibiBank|frontRowBank)$/u.test(slot)
       && typeof url === 'string' && url.startsWith('/themes/')) cinemaAssets[slot] = url;
   }
   const cinemaSprites = Array.isArray(row.cinemaSprites)
@@ -92,7 +93,7 @@ function parseResolvedTheme(value: unknown): ResolvedTheme | null {
     if (/^[KIH]\d{2,3}$/u.test(slot) && typeof directoryUrl === 'string' && directoryUrl.startsWith('/themes/')) skinAssets[slot] = directoryUrl;
   }
   const skinSlotsParsed = ThemeSlotRegistrySchema.safeParse(row.skinSlots);
-  return {
+  return normalizeCinemaThemeStrings({
     id: row.id,
     name: row.name,
     version: row.version,
@@ -106,7 +107,7 @@ function parseResolvedTheme(value: unknown): ResolvedTheme | null {
     ...(skinSlotsParsed.success ? { skinSlots: skinSlotsParsed.data } : {}),
     texts: { ...THEME_DEFAULT_TEXTS, ...textsParsed.data },
     achievements,
-  };
+  });
 }
 
 /** Thêm một tệp con vào URL thư mục theme mà vẫn giữ query version ở cuối. */

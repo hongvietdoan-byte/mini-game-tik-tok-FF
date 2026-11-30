@@ -26,10 +26,15 @@ describe('ThemeManifestSchema', () => {
   it('nhận token Cinema theo allowlist và chặn key/cú pháp làm thay đổi bố cục', () => {
     const cinema = ThemeManifestSchema.safeParse({ ...valid,
       cinemaTokens: { 'cinema.background': '#090807', 'cinema.frame': 'linear-gradient(90deg, #d8ad55, #fff0b8)' },
-      cinemaAssets: { 'cinema.logo': 'assets/cinema-logo.png', 'cinema.waitingBackground': 'assets/waiting.jpg' },
+      cinemaAssets: {
+        'cinema.logo': 'assets/cinema-logo.png',
+        'cinema.waitingBackground': 'assets/waiting.jpg',
+        'cinema.frontRowBank': 'assets/cinema/front-row',
+      },
       cinemaSprites: ['chibi-002-a124', 'chibi-004-alvaro'],
     });
     expect(cinema.success).toBe(true);
+    expect(ThemeManifestSchema.safeParse({ ...valid, cinemaAssets: { 'cinema.frontRowBank': '../outside' } }).success).toBe(false);
     expect(ThemeManifestSchema.safeParse({ ...valid, cinemaSprites: ['../outside'] }).success).toBe(false);
     expect(ThemeManifestSchema.safeParse({ ...valid, cinemaSprites: ['chibi-002-a124', 'chibi-002-a124'] }).success).toBe(false);
     expect(ThemeManifestSchema.safeParse({ ...valid, cinemaTokens: { 'cinema.width': '1080px' } }).success).toBe(false);

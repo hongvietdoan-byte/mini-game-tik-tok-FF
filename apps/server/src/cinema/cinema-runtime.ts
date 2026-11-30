@@ -32,6 +32,7 @@ export class CinemaRuntime {
   private currentRevision = 0;
   private media: MediaState = emptyMediaState();
   private audienceCount = 70;
+  private resultLightingUntilMs = 0;
   private readonly acknowledgements = new Map<string, CinemaAck>();
 
   constructor(
@@ -99,6 +100,7 @@ export class CinemaRuntime {
         return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'CINEMA_MEDIA_DURATION_UNKNOWN', message: 'Không xác định được thời lượng video.' });
       next = transitionMedia(next, { type: 'LOAD', mediaId: record.id });
       next = transitionMedia(next, { type: 'READY', durationMs: record.durationMs });
+      this.resultLightingUntilMs = 0;
     } else if (command.type === 'NEXT') {
       const records = await this.library.list();
       const index = records.findIndex((record) => record.id === this.media.mediaId);
@@ -134,6 +136,7 @@ export class CinemaRuntime {
       await this.library.size(this.media.mediaId);
       if (this.media.durationMs !== null && mediaPositionAt(this.media, this.now()) >= this.media.durationMs && this.media.status === 'PLAYING') {
         this.media = transitionMedia(this.media, { type: 'ENDED' });
+        this.resultLightingUntilMs = this.now() + 8_000;
         this.currentRevision += 1;
       }
     }
@@ -157,18 +160,18 @@ export class CinemaRuntime {
   }
 
   snapshot(): CinemaSnapshot {
-    let nameplateCount = 0;
     const slots = Array.from({ length: this.audienceCount }, (_, index) => {
-      const isNearRow = index % 6 === 5;
-      const name = isNearRow && nameplateCount < 12 ? `Khán giả ${String(++nameplateCount).padStart(2, '0')}` : null;
+      const name = `Khán giả ${String(index + 1).padStart(2, '0')}`;
       return {
         slotId: `audience-${index + 1}`,
+        playerId: `fake-player-${index + 1}`,
         spriteId: `front-placeholder-${String((index % 12) + 1).padStart(2, '0')}`,
         name,
       };
     });
-    const lighting: CinemaLighting = this.media.status === 'ENDED' ? 'RESULT'
-      : this.media.status === 'PLAYING' && (this.media.startsAtServerMs ?? 0) <= this.now() ? 'PLAYING' : 'WAITING';
+    const now = this.now();
+    const lighting: CinemaLighting = this.media.status === 'PLAYING' && (this.media.startsAtServerMs ?? 0) <= now ? 'PLAYING'
+      : this.media.status === 'ENDED' && now < this.resultLightingUntilMs ? 'RESULT' : 'WAITING';
     return {
       revision: this.currentRevision,
       media: {

@@ -15,6 +15,28 @@ import { testTempRootAsync } from '../../../../tests/support/tempRoot';
 type Opened = { root: string; runtime: SessionRuntime; store: Store };
 const opened: Opened[] = [];
 
+function waitForMcChatStatus(runtime: SessionRuntime, expected: string) {
+  const matches = () => runtime.adminSnapshot().mcChatQueue?.[0]?.status === expected;
+  if (matches()) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      unsubscribe();
+      reject(new Error(`MC chat không chuyển sang ${expected} sau khi phát sự kiện trạng thái.`));
+    }, 5_000);
+    const unsubscribe = runtime.subscribe((batch) => {
+      if (!batch.some((item) => item.audience === 'admin') || !matches()) return;
+      clearTimeout(timeout);
+      unsubscribe();
+      resolve();
+    });
+    if (matches()) {
+      clearTimeout(timeout);
+      unsubscribe();
+      resolve();
+    }
+  });
+}
+
 afterEach(async () => {
   for (const item of opened.splice(0)) {
     item.runtime.dispose();
@@ -123,9 +145,10 @@ describe('MC chat', () => {
       }
     });
     runtime.engine.state = 'READING';
+    const queued = waitForMcChatStatus(runtime, 'QUEUED');
     const accepted = runtime.sendMcChat({ text: '  Xin chào khán giả  ', speak: true });
     expect(accepted.result).toMatchObject({ ok: true, item: { text: 'Xin chào khán giả', status: 'GENERATING', speak: true } });
-    await vi.waitFor(() => expect(runtime.adminSnapshot().mcChatQueue?.[0]?.status).toBe('QUEUED'));
+    await queued;
     scheduler.advance(20_000);
     expect(runtime.publicSnapshot().mcChatBubble).toBeNull();
     expect(publicSnapshots).toHaveLength(0);
@@ -211,8 +234,9 @@ describe('MC chat', () => {
     await vi.waitFor(() => expect(synthesize.mock.calls.filter(([request]) => request.text.includes(target))).toHaveLength(1));
     scheduler.advance(30_000);
     expect(runtime.adminSnapshot().mcChatQueue?.[0]?.status).toBe('GENERATING');
+    const queued = waitForMcChatStatus(runtime, 'QUEUED');
     resolveSynthesis({ bytes: Buffer.from('mock-thirty-second-chat'), durationMs: 30_000, format: 'mp3' });
-    await vi.waitFor(() => expect(runtime.adminSnapshot().mcChatQueue?.[0]?.status).toBe('QUEUED'));
+    await queued;
   });
 
   it('nhận asset MC chat 34 giây và loại asset 36 giây', async () => {
