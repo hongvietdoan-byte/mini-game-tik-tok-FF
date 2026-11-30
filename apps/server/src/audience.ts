@@ -37,6 +37,7 @@ export class AudienceManager {
   private throneHolderId: string | null = null;
   private warnedUnacceptedRankedPlayer = false;
   private dirty = false;
+  private lastFlushAtMs = 0;
   private answersCache: { qid: string; answers: Map<string, OptionId> } | null = null;
 
   constructor(
@@ -70,6 +71,7 @@ export class AudienceManager {
     this.joined = 0;
     this.answersCache = null;
     this.dirty = false;
+    this.lastFlushAtMs = 0;
     this.lobbyReservation = true;
     this.lobbyKey = null;
   }
@@ -95,8 +97,9 @@ export class AudienceManager {
         this.chars.set(playerId, assigned);
         this.assignedCharacterIds.add(assigned);
       }
-      this.store.saveAudienceState(roundId, 0, this.state, now);
+      this.store.saveAudienceState(roundId, this.state.rotationId, this.compactState(), now);
       this.dirty = false;
+      this.lastFlushAtMs = now;
       return;
     }
     this.roundId = roundId;
@@ -108,8 +111,9 @@ export class AudienceManager {
     this.joinOrderIndices.clear();
     this.joined = 0;
     this.answersCache = null;
-    this.store.saveAudienceState(roundId, 0, this.state, now);
+    this.store.saveAudienceState(roundId, this.state.rotationId, this.compactState(), now);
     this.dirty = false;
+    this.lastFlushAtMs = now;
     this.lobbyReservation = false;
   }
 
@@ -118,10 +122,16 @@ export class AudienceManager {
     this.lobbyReservation = false;
     this.throneHolderId = null;
     this.roundId = roundId;
-    const savedState = this.store.loadAudienceState<AudienceState>(roundId);
+    const savedState = this.store.loadAudienceState<Partial<AudienceState>>(roundId);
     let repairedState = false;
-    if (savedState) {
-      const hydrated = hydrateAudienceState(savedState);
+    if (savedState?.seats && typeof savedState.seats === 'object') {
+      const hydrated = hydrateAudienceState({
+        rotationId: Number.isInteger(savedState.rotationId) ? savedState.rotationId! : 0,
+        seats: savedState.seats,
+        queue: [],
+        lastActiveAt: {},
+        joinOrder: [],
+      });
       const currentSlotIds = this.slots.map((slot) => slot.slotId).sort();
       const savedSlotIds = Object.keys(hydrated.seats).sort();
       this.state = currentSlotIds.length === savedSlotIds.length && currentSlotIds.every((id, index) => id === savedSlotIds[index])
@@ -130,41 +140,58 @@ export class AudienceManager {
       repairedState = this.state !== hydrated;
     } else {
       this.state = createAudienceState(this.slots);
-    }
-    repairedState ||= !!savedState && !Array.isArray(savedState.joinOrder);
-    const originalJoinOrder = [...(this.state.joinOrder ?? [])];
-    const roundPlayers = this.store.roundPlayerJoinOrder(roundId);
-    const presentBeforeRepair = new Set([
-      ...Object.values(this.state.seats).flatMap((occupant) => occupant ? [occupant.playerId] : []),
-      ...this.state.queue,
-    ]);
-    const recoveredRoundPlayers = roundPlayers.filter((player) => !presentBeforeRepair.has(player.playerId));
-    for (const player of roundPlayers) {
-      if (presentBeforeRepair.has(player.playerId)) continue;
-      this.state = onPlayerJoined(this.state, player.playerId, player.joinedAtMs).state;
-      presentBeforeRepair.add(player.playerId);
       repairedState = true;
     }
-    if (recoveredRoundPlayers.length) {
-      const rankByPlayer = new Map(roundPlayers.map((player, index) => [player.playerId, index]));
-      const recoveredIds = new Set(recoveredRoundPlayers.map((player) => player.playerId));
-      const restoredOrder = [...new Set([
-        ...originalJoinOrder,
-        ...Object.values(this.state.seats).flatMap((occupant) => occupant ? [occupant.playerId] : []),
-        ...this.state.queue,
-      ])].filter((playerId) => !recoveredIds.has(playerId));
-      for (const player of recoveredRoundPlayers) {
-        const playerRank = rankByPlayer.get(player.playerId)!;
-        const nextRankedPlayer = restoredOrder.findIndex((playerId) => {
-          const existingRank = rankByPlayer.get(playerId);
-          return existingRank !== undefined && existingRank > playerRank;
-        });
-        if (nextRankedPlayer < 0) restoredOrder.push(player.playerId);
-        else restoredOrder.splice(nextRankedPlayer, 0, player.playerId);
-      }
-      this.state.joinOrder = restoredOrder;
+    const roundPlayers = this.store.roundPlayerJoinOrder(roundId);
+    const seatedBeforeRepair = new Set(this.visiblePlayerIds());
+    for (const player of roundPlayers) {
+      if (seatedBeforeRepair.has(player.playerId) || this.occupiedSeats >= this.slots.length) continue;
+      this.state = onPlayerJoined(this.state, player.playerId, player.joinedAtMs).state;
+      seatedBeforeRepair.add(player.playerId);
+      repairedState = true;
     }
+    const seatedIds = new Set(this.visiblePlayerIds());
+    const playerOrder = new Set<string>();
+    const lastActiveAt: Record<string, number> = {};
+    const queue: string[] = [];
+    for (const player of roundPlayers) {
+      if (playerOrder.has(player.playerId)) continue;
+      playerOrder.add(player.playerId);
+      lastActiveAt[player.playerId] = player.joinedAtMs;
+      if (!seatedIds.has(player.playerId)) queue.push(player.playerId);
+    }
+    // Read older full snapshots once so participants not yet written to round_players
+    // survive migration. New snapshots contain only rotationId and seats.
+    const legacyQueue = [
+      ...this.state.queue,
+      ...(Array.isArray(savedState?.queue) ? savedState.queue : []),
+    ];
+    for (const playerId of legacyQueue) {
+      if (playerOrder.has(playerId) || seatedIds.has(playerId)) continue;
+      playerOrder.add(playerId);
+      queue.push(playerId);
+      const previousActivity = savedState?.lastActiveAt?.[playerId];
+      if (Number.isFinite(previousActivity)) lastActiveAt[playerId] = previousActivity!;
+    }
+    const legacyJoinOrder = Array.isArray(savedState?.joinOrder) ? savedState.joinOrder : [];
+    for (const playerId of legacyJoinOrder) {
+      if (playerOrder.has(playerId) || !seatedIds.has(playerId)) continue;
+      playerOrder.add(playerId);
+      const previousActivity = savedState?.lastActiveAt?.[playerId];
+      if (Number.isFinite(previousActivity)) lastActiveAt[playerId] = previousActivity!;
+    }
+    const restoredJoinOrder = [...playerOrder];
+    for (const slot of this.orderedSlots()) {
+      const playerId = this.state.seats[slot.slotId]?.playerId;
+      if (!playerId || playerOrder.has(playerId)) continue;
+      playerOrder.add(playerId);
+      restoredJoinOrder.push(playerId);
+      const previousActivity = savedState?.lastActiveAt?.[playerId];
+      lastActiveAt[playerId] = Number.isFinite(previousActivity) ? previousActivity! : now;
+    }
+    this.state = { ...this.state, queue, joinOrder: restoredJoinOrder, lastActiveAt };
     this.dirty = repairedState;
+    this.lastFlushAtMs = now;
     this.chars = this.store.characterAssignments(roundId);
     this.assignedCharacterIds = new Set(this.chars.values());
     const joinOrder = this.state.joinOrder ?? [];
@@ -284,7 +311,7 @@ export class AudienceManager {
       this.chars.set(playerId, assigned);
       this.assignedCharacterIds.add(assigned);
     }
-    this.dirty = true;
+    this.dirty ||= hasVacantSeat;
     // LOBBY also displays the waiting count, so every new participant changes
     // the public audience view even when all 30 seats are already occupied.
     return true;
@@ -461,21 +488,31 @@ export class AudienceManager {
     const changed = seatsChanged || nextQueue !== previous.queue;
     this.throneHolderId = throneHolderId;
     if (changed) this.state = { ...previous, seats: nextSeats, queue: nextQueue };
-    if (changed) this.dirty = true;
+    if (seatsChanged) this.dirty = true;
     return changed;
   }
 
   /** Ghi trạng thái nếu có thay đổi (gọi trong transaction của mỗi lần chuyển trạng thái hoặc theo nhịp). */
-  flush(now: number, phaseProfile?: string) {
-    if (!this.dirty || !this.state || !this.roundId) return;
+  shouldFlushAtBeat(now: number) {
+    return !!this.state && !!this.roundId && (this.dirty || now - this.lastFlushAtMs >= 10_000);
+  }
+
+  flush(now: number, phaseProfile?: string, force = false) {
+    if ((!this.dirty && !force) || !this.state || !this.roundId) return;
     const profile = process.env.QUIZ_BENCH_PROFILE_STEPS === '1';
     const startedAt = profile ? performance.now() : 0;
-    const jsonBytes = this.store.saveAudienceState(this.roundId, this.state.rotationId, this.state, now);
+    const jsonBytes = this.store.saveAudienceState(this.roundId, this.state.rotationId, this.compactState(), now);
     if (profile) {
       const durationMs = performance.now() - startedAt;
       console.log(`[bench-audience-flush] phase=${phaseProfile ?? 'unknown'} jsonBytes=${jsonBytes} durationMs=${durationMs.toFixed(2)}`);
     }
     this.dirty = false;
+    this.lastFlushAtMs = now;
+  }
+
+  private compactState() {
+    if (!this.state) throw new Error('Audience state is not initialized.');
+    return { rotationId: this.state.rotationId, seats: this.state.seats };
   }
 
   private orderedSlots(): Slot[] {

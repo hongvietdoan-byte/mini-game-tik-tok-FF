@@ -2169,7 +2169,7 @@ export class SessionRuntime {
       : undefined;
     this.benchPhaseStep(phaseProfile, 'beat', () => {
       this.store.heartbeat(this.id, now);
-      this.audience.flush(now, phaseProfile);
+      if (this.audience.shouldFlushAtBeat(now)) this.audience.flush(now, phaseProfile, true);
       this.checkLobbyAutomation(now);
       this.speakLobbyReminder(now);
       // Admin-only telemetry must advance even when no comments or game commands arrive.
