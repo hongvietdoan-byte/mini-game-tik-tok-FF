@@ -335,7 +335,7 @@ describe('CommentBatchWriter', () => {
       await writer.waitUntilReady();
       writer.pauseDispatchForTest();
       applyTransition(syncStore);
-      applyTransition(workerStore);
+      workerStore.transaction(() => applyTransition(workerStore));
       const queued = (writer as unknown as { queue: { seq: number; atomic?: boolean }[] }).queue;
       expect(queued.length).toBeGreaterThan(1);
       expect(new Set(queued.map((item) => item.seq)).size).toBe(1);
