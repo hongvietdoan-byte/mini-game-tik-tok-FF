@@ -270,6 +270,49 @@ describe('CommentBatchWriter', () => {
     }
   }, 10_000);
 
+  it('runs soft WAL checkpoints on entry to a safe window, not when leaving it', async () => {
+    const { store: syncStore } = fixture();
+    const checkpointSpans: string[] = [];
+    let resolveFirstCheckpoint: (() => void) | undefined;
+    let firstCheckpoint = new Promise<void>((resolve) => { resolveFirstCheckpoint = resolve; });
+    const workerStore = new Store(syncStore.path, {
+      commentPersistenceMode: 'worker',
+      walAutoCheckpointPages: 0,
+      benchSpanRecorder: (label) => {
+        if (!label.startsWith('worker.wal-checkpoint.')) return;
+        checkpointSpans.push(label);
+        resolveFirstCheckpoint?.();
+        resolveFirstCheckpoint = undefined;
+      },
+    });
+    syncStore.close();
+    try {
+      workerStore.saveAudienceState('round', 0, { queue: [] }, 1);
+      expect(await workerStore.flushCommentPersistence(4_000)).toBe(true);
+      expect(await workerStore.checkpointCommentPersistence(4_000)).not.toBeNull();
+      checkpointSpans.length = 0;
+      firstCheckpoint = new Promise<void>((resolve) => { resolveFirstCheckpoint = resolve; });
+      workerStore.saveAudienceState('round', 1, { queue: ['u1'] }, 10);
+      expect(await workerStore.flushCommentPersistence(4_000)).toBe(true);
+      expect(checkpointSpans).toEqual([]);
+
+      workerStore.setCommentPersistenceCheckpointWindow(true);
+      await Promise.race([
+        firstCheckpoint,
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('safe-window checkpoint timed out')), 4_000)),
+      ]);
+      expect(checkpointSpans).toEqual(['worker.wal-checkpoint.TRUNCATE']);
+
+      workerStore.saveAudienceState('round', 2, { queue: ['u1', 'u2'] }, 20);
+      expect(await workerStore.flushCommentPersistence(4_000)).toBe(true);
+      workerStore.setCommentPersistenceCheckpointWindow(false);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(checkpointSpans).toEqual(['worker.wal-checkpoint.TRUNCATE']);
+    } finally {
+      await workerStore.closeAsync();
+    }
+  }, 10_000);
+
   it('persists a large score transition as one atomic worker payload matching sync rows', async () => {
     const syncFixture = fixture();
     const workerFixture = fixture();
@@ -306,7 +349,6 @@ describe('CommentBatchWriter', () => {
     };
     const applyTransition = (store: Store) => store.transactionForTransition(() => {
       expect(store.insertLedger('round', ledger, 50)).toBe(playerCount);
-      store.applyQuestionTotals('round', 'qid', 'A', totals);
       store.saveRoundPlayers('round', totals, 50);
       store.saveLeaderboardSnapshot({
         roundId: 'round', questionInstanceId: 'qid', kind: 'AFTER_QUESTION', entries: [], participantCount: playerCount, now: 50,

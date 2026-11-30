@@ -85,6 +85,11 @@ export type RoundAchievementPlayerSummary = {
 type MetricPlayer = { playerId: string; safeDisplayName: string; metricValue: number };
 const compareText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const answerName = (answer: AchievementAnswer) => answer.safeDisplayName || answer.displayName || 'Người chơi';
+const correctScoreEventSign = (reason: string): 1 | -1 | 0 => {
+  if (reason === 'CORRECT' || reason === 'CORRECT_TOTAL') return 1;
+  if (reason === 'VOID_REVERSAL:CORRECT' || reason === 'VOID_REVERSAL:CORRECT_TOTAL') return -1;
+  return 0;
+};
 
 function rankMetric(
   players: readonly MetricPlayer[],
@@ -146,11 +151,10 @@ export function evaluateRoundAchievements(
   const questionIndexById = new Map(questions.map((question) => [question.questionInstanceId, question.questionIndex]));
   const correctByQuestion = new Map<string, Map<string, number>>();
   for (const event of input.scoreEvents) {
-    if (!validQuestionIds.has(event.questionInstanceId) ||
-      (event.reason !== 'CORRECT' && event.reason !== 'VOID_REVERSAL:CORRECT')) continue;
+    const sign = correctScoreEventSign(event.reason);
+    if (!validQuestionIds.has(event.questionInstanceId) || sign === 0) continue;
     const byPlayer = correctByQuestion.get(event.questionInstanceId) ?? new Map<string, number>();
-    byPlayer.set(event.playerId, (byPlayer.get(event.playerId) ?? 0) +
-      (event.reason === 'CORRECT' ? 1 : -1));
+    byPlayer.set(event.playerId, (byPlayer.get(event.playerId) ?? 0) + sign);
     correctByQuestion.set(event.questionInstanceId, byPlayer);
   }
 
@@ -265,7 +269,7 @@ export function evaluateStageAchievements(
     if (stageQuestionIds.size === 1) {
       const [questionId] = stageQuestionIds;
       for (const event of input.scoreEvents)
-        if (event.questionInstanceId === questionId && event.reason === 'CORRECT' && event.points > 0)
+        if (event.questionInstanceId === questionId && correctScoreEventSign(event.reason) === 1 && event.points > 0)
           perfectCount += 1;
     }
     const results = [countOnly('PERFECT_STAGE', 'STAGE', stage.stageId, perfectCount)];
@@ -274,11 +278,10 @@ export function evaluateStageAchievements(
   }
   const correctByQuestion = new Map<string, Map<string, number>>();
   for (const event of input.scoreEvents) {
-    if (!stageQuestionIds.has(event.questionInstanceId) ||
-      (event.reason !== 'CORRECT' && event.reason !== 'VOID_REVERSAL:CORRECT')) continue;
+    const sign = correctScoreEventSign(event.reason);
+    if (!stageQuestionIds.has(event.questionInstanceId) || sign === 0) continue;
     const playerCounts = correctByQuestion.get(event.questionInstanceId) ?? new Map<string, number>();
-    playerCounts.set(event.playerId, (playerCounts.get(event.playerId) ?? 0) +
-      (event.reason === 'CORRECT' ? 1 : -1));
+    playerCounts.set(event.playerId, (playerCounts.get(event.playerId) ?? 0) + sign);
     correctByQuestion.set(event.questionInstanceId, playerCounts);
   }
 

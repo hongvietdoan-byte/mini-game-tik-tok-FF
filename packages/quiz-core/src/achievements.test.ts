@@ -88,6 +88,24 @@ describe('V5 achievement registry and evaluator', () => {
     expect(result(round, 'FIRST_CORRECT')).toMatchObject({ aggregateCount: 3, totalQualified: 3, entries: [] });
   });
 
+  it('đếm CORRECT_TOTAL là đáp án đúng và đảo đúng khi câu bị void', () => {
+    const input: AchievementEvaluationInput = {
+      roundId: 'round-compact-ledger', questions: questions(1),
+      answers: [answer('kept', 1), answer('voided', 1)],
+      scoreEvents: [
+        { questionInstanceId: 'q1', playerId: 'kept', reason: 'CORRECT_TOTAL', points: 850 },
+        { questionInstanceId: 'q1', playerId: 'voided', reason: 'CORRECT_TOTAL', points: 1_000 },
+        { questionInstanceId: 'q1', playerId: 'voided', reason: 'VOID_REVERSAL:CORRECT_TOTAL', points: -1_000 },
+      ],
+      leaderboardSnapshots: [],
+    };
+    const round = evaluateRoundAchievements(input);
+    expect(result(round, 'MOST_CORRECT').entries.map(({ playerId, metricValue }) => [playerId, metricValue]))
+      .toEqual([['kept', 1]]);
+    const stage = evaluateStageAchievements(input, stageDefinitions(1, 1)[0]!);
+    expect(result(stage, 'PERFECT_STAGE').aggregateCount).toBe(1);
+  });
+
   it('tính trực tiếp từ cache runtime, bỏ câu/người trùng và dùng tên đã làm mới theo chính sách', () => {
     const input: AchievementEvaluationInput = {
       roundId: 'round-runtime-cache', questions: questions(3),
