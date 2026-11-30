@@ -1033,7 +1033,7 @@ export class Store {
       const existing = this.cachedWorkerCharacters.get(playerId);
       if (existing) return existing;
       this.cachedWorkerCharacters.set(playerId, characterId);
-      this.commentBatchWriter!.enqueue({ character_assignments: [[roundId, playerId, characterId, Math.floor(now)]] });
+      this.enqueueWorkerPayload({ character_assignments: [[roundId, playerId, characterId, Math.floor(now)]] });
       return characterId;
     }
     this.raw
@@ -1151,7 +1151,7 @@ export class Store {
       // A worker transaction may hold SQLite's WAL write lock for seconds while
       // flushing a burst. Never let the event loop wait on that lock for liveness
       // telemetry; coalesce these writes in the same worker queue instead.
-      this.commentBatchWriter!.enqueue({ heartbeats: [[id, Math.floor(now)]] });
+      this.enqueueWorkerPayload({ heartbeats: [[id, Math.floor(now)]] });
       return;
     }
     if (this.commentPersistenceMode === 'worker' && this.commentPersistenceFellBackToSync) {
