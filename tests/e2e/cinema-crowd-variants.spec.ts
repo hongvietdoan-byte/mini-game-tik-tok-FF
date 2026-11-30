@@ -11,10 +11,13 @@ const mediaPath = resolve(getE2eTempDirectory(), 'cinema-crowd-variant-e2e.mp4')
 const evidenceThemeDirectory = process.env.CINEMA_EVIDENCE_THEME_DIR;
 const evidenceVideoPath = process.env.CINEMA_EVIDENCE_VIDEO;
 const evidenceConceptPath = process.env.CINEMA_EVIDENCE_CONCEPT;
+const evidenceKvPath = process.env.CINEMA_EVIDENCE_KV;
+const evidenceBackManifestPath = process.env.CINEMA_EVIDENCE_BACK_MANIFEST;
 const outputDirectory = process.env.CINEMA_EVIDENCE_DIR ?? evidenceDirectory;
 const variantConfig = CINEMA_CROWD_VARIANTS;
 let activeVariant: keyof typeof variantConfig = 'A';
 let activeMode: 'PLAYING' | 'RESULT' = 'PLAYING';
+let activeMockLikeWave = 0;
 let media: Buffer;
 let mediaContentType = 'video/mp4';
 let generatedMedia = false;
@@ -41,20 +44,23 @@ function stateFor() {
       },
       poll: { state: 'IDLE' },
       audience: { variant: activeVariant, slots: (() => {
+        let frontSpriteIndex = 0;
         let backSpriteIndex = 0;
         const backSpriteIds = evidenceSpriteIds.filter((id) => !frontRowSpriteIds.includes(id));
         return Array.from({ length: count }, (_, index) => {
           const seatIndex = CINEMA_SLOT_PRIORITY[activeVariant][index]!;
           const isFrontRow = seatIndex < variantConfig[activeVariant].rows[0];
+          const useFrontBank = isFrontRow || index < 5;
+          const playerIndex = (index + activeMockLikeWave * 7) % count;
           const spriteId = evidenceSpriteIds.length
-            ? isFrontRow
-              ? frontRowSpriteIds[index % frontRowSpriteIds.length]!
-              : backSpriteIds[backSpriteIndex++ % backSpriteIds.length]!
-            : `placeholder-${String(index + 1).padStart(2, '0')}`;
+            ? useFrontBank
+              ? frontRowSpriteIds[(frontSpriteIndex++ + activeMockLikeWave * 3) % frontRowSpriteIds.length]!
+              : backSpriteIds[(backSpriteIndex++ + activeMockLikeWave * 7) % backSpriteIds.length]!
+            : `placeholder-${String(playerIndex + 1).padStart(2, '0')}`;
           return {
-            slotId: `crowd-${activeVariant}-${index + 1}`, playerId: `opaque-${index + 1}`,
+            slotId: `cinema-seat-${seatIndex + 1}`, playerId: `mock-viewer-${playerIndex + 1}`,
             spriteId,
-            name: namePool[index % namePool.length]!, likeCount: Math.max(0, 20_000 - index * 117), rank: index + 1,
+            name: namePool[playerIndex % namePool.length]!, likeCount: Math.max(0, 20_000 - index * 117), rank: index + 1,
           };
         });
       })() },
@@ -111,19 +117,54 @@ async function openVariant(page: Page, variant: keyof typeof variantConfig, mode
   await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lighting', mode);
   await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(variantConfig[variant].people);
   await expect(page.getByTestId('cinema-nameplate')).toHaveCount(variantConfig[variant].people);
+  await expect(page.getByTestId('cinema-tier')).toHaveCount(variantConfig[variant].rows.length);
+  const physicalRows = await page.locator('[data-testid="cinema-audience-slot"]').evaluateAll((nodes) => nodes.map((node) => {
+    const row = Number(node.getAttribute('data-row'));
+    const figure = node.getBoundingClientRect();
+    const figureWidth = Number.parseFloat(getComputedStyle(node).width);
+    const tier = document.querySelector<HTMLElement>(`.cinema-tier[data-row="${row}"]`);
+    const face = tier?.querySelector<HTMLElement>('.cinema-tier-face');
+    const shadow = node.querySelector<HTMLElement>('.cinema-contact-shadow');
+    if (!tier || !face || !shadow) return { valid: false, footError: Number.POSITIVE_INFINITY, shadowWidth: 0, expectedShadowWidth: 0, shadowHeight: 0, expectedShadowHeight: 0, shadowFilter: '', shadowOpacity: 0 };
+    const shadowStyle = getComputedStyle(shadow);
+    return {
+      valid: true,
+      footError: Math.abs(figure.bottom - face.getBoundingClientRect().bottom),
+      shadowWidth: Number.parseFloat(shadowStyle.width),
+      expectedShadowWidth: figureWidth * .7,
+      shadowHeight: Number.parseFloat(shadowStyle.height),
+      expectedShadowHeight: figureWidth * .7 * .18,
+      shadowFilter: shadowStyle.filter,
+      shadowOpacity: Number(shadowStyle.opacity),
+    };
+  }));
+  expect(physicalRows, `${variant}: all figures align to a tier and have contact shadows`).toHaveLength(variantConfig[variant].people);
+  expect(physicalRows.every((row) => row.valid)).toBe(true);
+  expect(Math.max(...physicalRows.map((row) => row.footError)), `${variant}: feet within 4px of each tier`).toBeLessThanOrEqual(4);
+  for (const row of physicalRows) {
+    expect(Math.abs(row.shadowWidth - row.expectedShadowWidth), `shadow width: ${JSON.stringify(row)}`).toBeLessThanOrEqual(1);
+    expect(Math.abs(row.shadowHeight - row.expectedShadowHeight), `shadow height: ${JSON.stringify(row)}`).toBeLessThanOrEqual(1);
+    expect(row.shadowFilter).toContain('blur(6px)');
+    expect(row.shadowOpacity).toBeCloseTo(.55, 2);
+  }
   if (mode === 'PLAYING') {
     await expect(page.getByTestId('cinema-screen-video')).toBeVisible();
     await page.getByTestId('cinema-screen-video').evaluate(async (video: HTMLVideoElement) => {
       if (video.readyState < 2) await new Promise<void>((resolve) => video.addEventListener('loadeddata', () => resolve(), { once: true }));
       await new Promise<void>((resolve) => video.requestVideoFrameCallback(() => resolve()));
     });
+    const screenAspectRatio = await page.getByTestId('cinema-screen-video').evaluate((video: HTMLVideoElement) => video.videoWidth / video.videoHeight);
+    expect(screenAspectRatio, 'the evidence frame uses a real 16:9 source').toBeCloseTo(16 / 9, 2);
     if (evidenceThemeDirectory) {
       await expect(page.locator('html')).toHaveAttribute('data-theme-id', 'ffa-awards');
       await expect(page.locator('.cinema-figure img')).toHaveCount(variantConfig[variant].people);
       const failedImages = await page.locator('.cinema-figure img').evaluateAll((images) => images
         .filter((image) => !(image instanceof HTMLImageElement) || image.naturalWidth === 0).length);
       expect(failedImages, `${variant}: every audience sprite uses a real local theme image`).toBe(0);
-      await expect(page.locator('.cinema-figure-front-row img')).toHaveCount(variantConfig[variant].rows[0]);
+      const frontSeatCount = CINEMA_SLOT_PRIORITY[variant].filter((seatIndex, rankIndex) => seatIndex < variantConfig[variant].rows[0] || rankIndex < 5).length;
+      await expect(page.locator('.cinema-figure-front-row img')).toHaveCount(frontSeatCount);
+      for (let rank = 1; rank <= 5; rank += 1)
+        await expect(page.locator(`[data-testid="cinema-audience-slot"][data-rank="${rank}"]`)).toHaveAttribute('data-front-row', 'true');
     }
   }
 }
@@ -133,8 +174,17 @@ test.beforeAll(() => {
   mkdirSync(outputDirectory, { recursive: true });
   if (evidenceThemeDirectory) {
     evidenceTheme = JSON.parse(readFileSync(join(evidenceThemeDirectory, 'theme.json'), 'utf8')) as Record<string, unknown>;
-    evidenceSpriteIds = Array.isArray(evidenceTheme.cinemaSprites)
+    const themeSpriteIds = Array.isArray(evidenceTheme.cinemaSprites)
       ? evidenceTheme.cinemaSprites.filter((id): id is string => typeof id === 'string') : [];
+    if (evidenceBackManifestPath) {
+      const backManifest = JSON.parse(readFileSync(evidenceBackManifestPath, 'utf8')) as { characters?: Array<{ id?: string }> };
+      const manifestCharacterIds = (backManifest.characters ?? []).flatMap((character) => {
+        const id = character.id?.replace(/-back$/u, '');
+        return id ? [id] : [];
+      });
+      evidenceSpriteIds = manifestCharacterIds.filter((id) => themeSpriteIds.includes(id));
+    } else evidenceSpriteIds = themeSpriteIds;
+    if (frontRowSpriteIds.some((id) => !evidenceSpriteIds.includes(id))) throw new Error('Theme/manifest must map every selected front-row character.');
     if (evidenceSpriteIds.length < 63) throw new Error('Bộ theme nghiệm thu phải có đủ 63 sprite chibi thật.');
   }
   if (evidenceVideoPath) {
@@ -157,6 +207,15 @@ test('A/B/C Cinema crowd rows, nameplates, comment-safe rank map and evidence', 
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1080, height: 1920 });
   await intercept(page);
+  await page.goto('/?effects=0');
+  await expect(page.getByTestId('cinema-audience')).toHaveAttribute('data-crowd', 'A');
+  await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-effects', 'off');
+  await expect(page.getByTestId('cinema-award-dust')).toHaveCount(0);
+  await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(30);
+  await page.goto('/');
+  await expect(page.getByTestId('cinema-audience')).toHaveAttribute('data-crowd', 'A');
+  await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-effects', 'on');
+  await expect(page.getByTestId('cinema-award-dust').locator('i')).toHaveCount(20);
   const playingImages = new Map<string, Buffer>();
   const rankImages = new Map<string, Buffer>();
   const zoomImages = new Map<string, { topThree: Buffer; frontRow: Buffer; rowTwo: Buffer; lastRow: Buffer }>();
@@ -215,15 +274,26 @@ test('A/B/C Cinema crowd rows, nameplates, comment-safe rank map and evidence', 
       if (nameNode) nameRange.selectNodeContents(nameNode);
       const textBox = nameRange.getBoundingClientRect();
       const plateStyle = getComputedStyle(node);
+      const row = Number(node.getAttribute('data-row'));
+      const sameRowName = [...document.querySelectorAll<HTMLElement>(`.cinema-nameplate[data-row="${row}"] b`)][0];
       const contentLeft = box.left + Number.parseFloat(plateStyle.borderLeftWidth) + Number.parseFloat(plateStyle.paddingLeft);
       const contentRight = box.right - Number.parseFloat(plateStyle.borderRightWidth) - Number.parseFloat(plateStyle.paddingRight);
       const badge = document.querySelector<HTMLElement>(`[data-testid="cinema-like-badge"][data-rank="${node.getAttribute('data-rank')}"]`);
+      const heartIcon = badge?.querySelector<SVGSVGElement>('.cinema-like-badge-heart') ?? null;
+      const heartPath = heartIcon?.querySelector('path') ?? null;
+      const count = badge?.querySelector<HTMLElement>(':scope > span') ?? null;
+      const heartBox = heartIcon?.getBoundingClientRect();
       return {
         rank: Number(node.getAttribute('data-rank')),
+        row,
         nameLength: Array.from(name).length,
         capacity,
         containsLikes: node.querySelector('small') !== null,
         badgeFontSize: badge ? Number.parseFloat(getComputedStyle(badge).fontSize) : 0,
+        badgeHasHeartIcon: !!badge?.querySelector('svg.cinema-like-badge-heart path'),
+        badgeHeartVisible: !!heartBox && heartBox.width >= 14 && heartBox.height >= 14,
+        badgeHeartFill: heartPath ? getComputedStyle(heartPath).fill : '',
+        badgeCountPosition: count ? getComputedStyle(count).position : '',
         badgeBelow: badge ? badge.getBoundingClientRect().top >= box.bottom : false,
         nameOverflowPx: Math.max(contentLeft - textBox.left, textBox.right - contentRight, 0),
         nameText: name,
@@ -232,6 +302,7 @@ test('A/B/C Cinema crowd rows, nameplates, comment-safe rank map and evidence', 
         plateWidth: box.width,
         crownWidth: crown?.getBoundingClientRect().width ?? 0,
         computedNameFontSize: nameNode ? Number.parseFloat(getComputedStyle(nameNode).fontSize) : 0,
+        sameRowFontSize: sameRowName ? Number.parseFloat(getComputedStyle(sameRowName).fontSize) : 0,
       };
     }));
     expect(topThree).toHaveLength(3);
@@ -239,10 +310,14 @@ test('A/B/C Cinema crowd rows, nameplates, comment-safe rank map and evidence', 
       expect(item.nameLength, `${variant} top${item.rank} keeps full name capacity`).toBe(item.capacity);
       expect(item.containsLikes, `${variant} top${item.rank} plate contains only the name`).toBe(false);
       expect(item.badgeFontSize, `${variant} top${item.rank} badge font`).toBeGreaterThanOrEqual(14);
+      expect(item.badgeHasHeartIcon, `${variant} top${item.rank} badge uses a heart SVG`).toBe(true);
+      expect(item.badgeHeartVisible, `${variant} top${item.rank} heart is visible`).toBe(true);
+      expect(item.badgeHeartFill, `${variant} top${item.rank} heart has an opaque warm fill`).toMatch(/^rgb\(255, 141, 120\)$/u);
+      expect(item.badgeCountPosition, `${variant} top${item.rank} count remains next to the heart`).toBe('static');
       expect(item.badgeBelow, `${variant} top${item.rank} likes are below the nameplate`).toBe(true);
       expect(item.nameOverflowPx, `${variant} top${item.rank} name fits the plate: ${JSON.stringify(item)}`).toBeLessThanOrEqual(0);
       expect(item.crownWidth, `${variant} top${item.rank} nameplate contains no added label`).toBe(0);
-      expect(item.computedNameFontSize, `${variant} top${item.rank} name font`).toBeGreaterThanOrEqual(14);
+      expect(item.computedNameFontSize, `${variant} top${item.rank} name font`).toBe(item.sameRowFontSize);
     }
     expect(await page.locator('[data-testid="cinema-like-badge"]').evaluateAll((nodes) => nodes.map((node) => Number(node.getAttribute('data-rank'))).sort((a, b) => a - b))).toEqual([1, 2, 3]);
 
@@ -280,6 +355,17 @@ test('A/B/C Cinema crowd rows, nameplates, comment-safe rank map and evidence', 
     await page.setViewportSize({ width: 1080, height: 1920 });
   }
 
+  activeMockLikeWave = 0;
+  await openVariant(page, 'A', 'PLAYING');
+  await page.screenshot({ path: join(outputDirectory, 'mock-likes-01.png'), fullPage: true, animations: 'disabled' });
+  for (const wave of [1, 2]) {
+    activeMockLikeWave = wave;
+    await page.waitForTimeout(10_000);
+    await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(30);
+    await page.screenshot({ path: join(outputDirectory, `mock-likes-0${wave + 1}.png`), fullPage: true, animations: 'disabled' });
+  }
+  activeMockLikeWave = 0;
+
   const conceptPath = evidenceConceptPath ?? 'E:\\Temp\\C-0455-cinema\\asset-playing.png';
   const concept = existsSync(conceptPath) ? readFileSync(conceptPath) : Buffer.from('');
   const compare = await page.context().newPage();
@@ -290,6 +376,21 @@ test('A/B/C Cinema crowd rows, nameplates, comment-safe rank map and evidence', 
   ];
   await compare.setContent(`<style>html,body{margin:0;background:#14110d;color:#fff;font:700 24px Arial}.grid{height:100vh;display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:12px;box-sizing:border-box}.card{display:grid;grid-template-rows:42px 1fr;min-width:0;border:1px solid #ba9852;background:#211a12}.card b{text-align:center;padding:8px}.card img{width:100%;height:100%;object-fit:contain;background:#080706}</style><div class="grid">${cards.map(([label, source]) => `<div class="card"><b>${label}</b>${source ? `<img src="${source}"/>` : '<div>Concept ảnh cũ chưa có</div>'}</div>`).join('')}</div>`);
   await compare.screenshot({ path: join(outputDirectory, 'compare-ABC-concept.png'), fullPage: true, animations: 'disabled' });
+
+  const compareA = await page.context().newPage();
+  await compareA.setViewportSize({ width: 1920, height: 1080 });
+  await compareA.setContent(`<style>html,body{margin:0;background:#14110d;color:#fff;font:700 24px Arial}.grid{height:100vh;display:grid;grid-template-columns:repeat(2,1fr);gap:12px;padding:12px;box-sizing:border-box}.card{display:grid;grid-template-rows:42px 1fr;min-width:0;border:1px solid #ba9852;background:#211a12}.card b{text-align:center;padding:8px}.card img{width:100%;height:100%;object-fit:contain;background:#080706}</style><div class="grid"><div class="card"><b>Concept</b>${conceptSource ? `<img src="${conceptSource}"/>` : '<div>Chưa có concept</div>'}</div><div class="card"><b>Phương án A · 30 người</b><img src="data:image/png;base64,${playingImages.get('A')!.toString('base64')}"/></div></div>`);
+  await compareA.screenshot({ path: join(outputDirectory, 'compare-A-concept.png'), fullPage: true, animations: 'disabled' });
+
+  if (evidenceKvPath && existsSync(evidenceKvPath)) {
+    const kvSource = `data:image/jpeg;base64,${readFileSync(evidenceKvPath).toString('base64')}`;
+    await compareA.setContent(`<style>html,body{margin:0;background:#14110d;color:#fff;font:700 24px Arial}.grid{height:100vh;display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:12px;box-sizing:border-box}.card{display:grid;grid-template-rows:42px 1fr;min-width:0;border:1px solid #ba9852;background:#211a12}.card b{text-align:center;padding:8px}.card img{width:100%;height:100%;object-fit:contain;background:#080706}</style><div class="grid"><div class="card"><b>KV FFA</b><img src="${kvSource}"/></div><div class="card"><b>Concept</b>${conceptSource ? `<img src="${conceptSource}"/>` : '<div>Chưa có concept</div>'}</div><div class="card"><b>Phương án A · 30 người</b><img src="data:image/png;base64,${playingImages.get('A')!.toString('base64')}"/></div></div>`);
+    await compareA.screenshot({ path: join(outputDirectory, 'compare-KV-A.png'), fullPage: true, animations: 'disabled' });
+  }
+
+  await page.setViewportSize({ width: 2160, height: 3840 });
+  await openVariant(page, 'A', 'PLAYING');
+  await page.screenshot({ path: join(outputDirectory, 'zoom-chan-hang1-2.png'), clip: { x: 0, y: 2600, width: 2160, height: 1240 }, animations: 'disabled' });
 
   const rankPage = await page.context().newPage();
   await rankPage.setViewportSize({ width: 1920, height: 1080 });

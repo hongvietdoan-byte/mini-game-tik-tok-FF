@@ -96,7 +96,7 @@ function spriteAssignments(slots: readonly CinemaAudienceSlot[], ids: readonly s
   return result;
 }
 
-/** Deterministic 30/40/50-person rows; no jitter and rank-to-seat mapping is entirely config-driven. */
+/** Deterministic 30/40/46-person rows; no jitter and rank-to-seat mapping is entirely config-driven. */
 export function cinemaAudienceLayout(
   inputSlots: readonly CinemaAudienceSlot[], spriteIds: readonly string[] = [], variant: CinemaCrowdVariant = 'A',
 ): CinemaAudiencePosition[] {
@@ -129,7 +129,7 @@ export function cinemaAudienceLayout(
       seats.push({
         index: index++, row, column, rowCount, x, y, width, height,
         headLeft, headTop, headWidth, headHeight, depth: [1, 0.85, 0.72, 0.62, 0.55][row] ?? 0.55,
-        frontRow: row === 0, nameplateFontSize: font, nameplateMaxChars: Math.max(1, Math.floor((plateWidth - 25) / (font * 0.54))),
+      frontRow: row === 0, nameplateFontSize: font, nameplateMaxChars: Math.max(1, Math.floor((plateWidth - 12) / (font * 0.72))),
         nameplateGap: CINEMA_NAMEPLATE_GAP, pointerOffset: 6,
         nameplateLeft: x - plateWidth / 2, nameplateTop, nameplateWidth: plateWidth, nameplateHeight: plateHeight,
         jitterX: 0, jitterY: 0,
@@ -150,6 +150,7 @@ export function cinemaAudienceLayout(
       ...seat,
       slot,
       index: rankIndex,
+      frontRow: seat.row === 0 || rank <= 5,
       spriteId: spriteBySlot.get(slot.slotId) ?? slot.spriteId,
       nameplate: true,
       nameplateText: text,
@@ -168,6 +169,7 @@ export function cinemaAudienceLayout(
     const rank = rankIndex + 1;
     positions.push({
       ...seat, index: rankIndex,
+      frontRow: seat.row === 0 || rank <= 5,
       slot: { slotId: `placeholder-${variant}-${rank}`, spriteId: `front-placeholder-${String((rankIndex % 12) + 1).padStart(2, '0')}`, name: `Khán giả ${String(rank).padStart(2, '0')}`, likeCount: 0, rank },
       spriteId: `front-placeholder-${String((rankIndex % 12) + 1).padStart(2, '0')}`,
       nameplate: true, nameplateText: `Khán giả ${String(rank).padStart(2, '0')}`, nameplateHearts: 0, rank,

@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Store } from '@quiz/persistence';
 import { CinemaRuntime } from './cinema-runtime';
 import { CinemaMediaLibrary } from './media-library';
@@ -106,6 +106,44 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       cinema.dispose();
       store.close();
       await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('uses persisted Quiz characters for only occupied top seats and caches lookups for 5 seconds', () => {
+    const store = new Store(':memory:');
+    let now = 10_000;
+    let scheduled: (() => void) | undefined;
+    const lookup = vi.spyOn(store, 'latestCharacterOf').mockImplementation((playerIds) =>
+      new Map(playerIds.map((playerId) => [playerId, `quiz-character-${playerId}`])),
+    );
+    const cinema = new CinemaRuntime(
+      store, new CinemaMediaLibrary(store, 'unused'), () => now, () => null,
+      (name) => name, () => undefined,
+      (callback) => { scheduled = () => { scheduled = undefined; callback(); }; return 'like-refresh'; },
+      () => { scheduled = undefined; },
+    );
+    try {
+      cinema.changeMode({ commandId: 'to-cinema-characters', expectedRevision: cinema.modeEpoch, appMode: 'CINEMA' });
+      for (let index = 0; index < 60; index += 1) {
+        cinema.ingestLike({ playerId: `mock-viewer-${index}`, displayName: `Viewer ${index}`, likeCount: 100 - index, receivedAtMs: now });
+      }
+      scheduled?.();
+      cinema.setCrowdVariant({ commandId: 'variant-c-characters', expectedRevision: cinema.revision, variant: 'C' });
+      const first = cinema.snapshot('C');
+      expect(first.audience.slots).toHaveLength(46);
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(lookup.mock.calls[0]?.[0]).toHaveLength(46);
+      expect(first.audience.slots[0]?.spriteId).toBe(`quiz-character-${first.audience.slots[0]?.playerId}`);
+
+      now += 4_999;
+      cinema.snapshot('C');
+      expect(lookup).toHaveBeenCalledTimes(1);
+      now += 1;
+      cinema.snapshot('C');
+      expect(lookup).toHaveBeenCalledTimes(2);
+    } finally {
+      cinema.dispose();
+      store.close();
     }
   });
 });

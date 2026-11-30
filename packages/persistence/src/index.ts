@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
@@ -165,6 +166,7 @@ export class Store {
   readonly raw: Database.Database;
   readonly db: ReturnType<typeof drizzle<typeof schema>>;
   private stmt: ReturnType<typeof prepareStatements>;
+  private readonly cinemaPlayerIdByLiveIdentity = new Map<string, string>();
 
   constructor(readonly path: string) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
@@ -176,6 +178,10 @@ export class Store {
     this.db = drizzle(this.raw, { schema });
     migrate(this.db, { migrationsFolder: migrationsDir() });
     this.stmt = prepareStatements(this.raw);
+    const knownPlayers = this.raw.prepare("SELECT id, source, source_user_id AS sourceUserId FROM players WHERE source IN ('TIKTOK', 'MOCK')").all() as {
+      id: string; source: string; sourceUserId: string;
+    }[];
+    for (const player of knownPlayers) this.rememberCinemaPlayer(player.source, player.sourceUserId, player.id);
   }
 
   close() {
@@ -363,6 +369,38 @@ export class Store {
     return new Map(rows.map((r) => [r.p, r.c]));
   }
 
+  /** Latest Quiz character for the supplied Cinema like identities; callers should pass only current top-seat players. */
+  latestCharacterOf(playerIds: string[]): Map<string, string> {
+    const canonicalByInput = new Map(playerIds.map((playerId) => [playerId, this.cinemaPlayerIdByLiveIdentity.get(playerId) ?? playerId]));
+    const canonicalIds = [...new Set(canonicalByInput.values())];
+    if (!canonicalIds.length) return new Map();
+    const placeholders = canonicalIds.map(() => '?').join(', ');
+    const rows = this.raw.prepare(`
+      WITH ranked_assignments AS (
+        SELECT player_id, character_id,
+          ROW_NUMBER() OVER (PARTITION BY player_id ORDER BY assigned_at_ms DESC, round_id DESC) AS assignment_rank
+        FROM character_assignments
+        WHERE player_id IN (${placeholders})
+      )
+      SELECT player_id AS playerId, character_id AS characterId
+      FROM ranked_assignments WHERE assignment_rank = 1
+    `).all(...canonicalIds) as { playerId: string; characterId: string }[];
+    const characterByCanonicalId = new Map(rows.map((row) => [row.playerId, row.characterId]));
+    const result = new Map<string, string>();
+    for (const [inputId, canonicalId] of canonicalByInput) {
+      const characterId = characterByCanonicalId.get(canonicalId);
+      if (characterId) result.set(inputId, characterId);
+    }
+    return result;
+  }
+
+  private rememberCinemaPlayer(source: string, sourceUserId: string, playerId: string) {
+    const liveIdentity = source === 'TIKTOK'
+      ? createHash('sha256').update(sourceUserId).digest('hex')
+      : sourceUserId;
+    this.cinemaPlayerIdByLiveIdentity.set(liveIdentity, playerId);
+  }
+
   /** Accepted participants in stable first-answer order; used only as the fallback when audience history is missing. */
   roundPlayerJoinOrder(roundId: string): { playerId: string; joinedAtMs: number }[] {
     return this.raw
@@ -530,10 +568,12 @@ export class Store {
     const found = this.stmt.playerGet.get(source, sourceUserId) as { id: string } | undefined;
     if (found) {
       if (uniqueId) this.touchPlayer(found.id, displayName, now, uniqueId);
+      this.rememberCinemaPlayer(source, sourceUserId, found.id);
       return found.id;
     }
     const id = `${source}:${sourceUserId}`;
     this.stmt.playerInsert.run(id, source, sourceUserId, displayName, uniqueId?.trim() || null, now, now);
+    this.rememberCinemaPlayer(source, sourceUserId, id);
     return id;
   }
 

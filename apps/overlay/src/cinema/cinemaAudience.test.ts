@@ -115,4 +115,35 @@ describe('Cinema A/B/C audience nameplate geometry', () => {
     const layout = cinemaAudienceLayout([{ ...slots(1)[0]!, spriteId: expected }], spriteIds, 'A');
     expect(layout.find((item) => item.rank === 1)!.spriteId).toBe(expected);
   });
+
+  it('keeps the assigned back character while that sprite is available in the Cinema theme', () => {
+    const assigned = 'chibi-002-a124';
+    const layout = cinemaAudienceLayout([{ ...slots(1)[0]!, playerId: 'TIKTOK:privacy-safe-key', spriteId: assigned }], [assigned, 'chibi-004-alvaro'], 'A');
+    expect(layout.find((item) => item.rank === 1)!.spriteId).toBe(assigned);
+  });
+
+  it('uses stable player hash when no Quiz assignment exists or its back asset is unavailable', () => {
+    const available = spriteIds.slice(0, 8);
+    const players = Array.from({ length: 8 }, (_, index) => ({
+      ...slots(8)[index]!, spriteId: index === 0 ? '' : 'character-without-back-asset',
+    }));
+    const first = cinemaAudienceLayout(players, available, 'A');
+    const second = cinemaAudienceLayout(players, available, 'A');
+    expect(first.map((item) => item.spriteId)).toEqual(second.map((item) => item.spriteId));
+    expect(first.filter((item) => item.slot.playerId).every((item) => available.includes(item.spriteId))).toBe(true);
+    for (const row of new Set(first.map((item) => item.row))) {
+      const people = first.filter((item) => item.row === row).sort((a, b) => a.column - b.column);
+      for (let index = 1; index < people.length; index += 1)
+        expect(people[index]!.spriteId).not.toBe(people[index - 1]!.spriteId);
+    }
+  });
+
+  it('falls back to the stable player hash when an assigned character has no back asset', () => {
+    const available = spriteIds.slice(0, 12);
+    const playerId = 'player-with-missing-back-image';
+    const assignedCharacter = cinemaAudienceLayout([{ ...slots(1)[0]!, playerId, spriteId: 'character-not-in-back-manifest' }], available, 'A').find((item) => item.rank === 1)!.spriteId;
+    const hashedFallback = cinemaAudienceLayout([{ ...slots(1)[0]!, playerId, spriteId: '' }], available, 'A').find((item) => item.rank === 1)!.spriteId;
+    expect(assignedCharacter).toBe(hashedFallback);
+    expect(available).toContain(assignedCharacter);
+  });
 });
