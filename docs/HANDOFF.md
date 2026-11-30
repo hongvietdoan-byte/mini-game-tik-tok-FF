@@ -1,6 +1,6 @@
 # HANDOFF — phiên coordinator (cập nhật 30/11/2026 ~21:15)
 
-**ĐỌC ĐẦU TIÊN: khối "Mới nhất 30/11 ~21:15", rồi tới các khối cũ hơn.**
+**ĐÃ NHẬN 30/11 ~21:30: khối "Mới nhất 30/11 ~21:15", rồi tới các khối cũ hơn.**
 
 ## Mới nhất 30/11 ~21:15 — đọc trước
 - **Hòm thư:** lúc bàn giao không còn thư chưa xử lý. Thư cuối đã gửi là C-0468.
