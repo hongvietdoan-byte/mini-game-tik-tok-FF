@@ -1,6 +1,6 @@
 # HANDOFF — phiên coordinator (cập nhật 30/11/2026 ~16:15)
 
-**ĐỌC ĐẦU TIÊN: khối "Mới nhất 30/11 ~16:15", rồi tới các khối cũ hơn.**
+**ĐÃ NHẬN 30/11 18:05 — đọc: khối "Mới nhất 30/11 ~16:15", rồi tới các khối cũ hơn.**
 
 ## Mới nhất 30/11 ~16:15 — đọc trước
 - **Cách làm (người dùng 30/11):** Codex bị kẹt thì coordinator tự soi code và log, rồi gửi **plan cố định nhiều bước, mỗi bước có tiêu chí xong** (mẫu C-0447/C-0452/C-0456). Không gợi ý lẻ, không để Codex mò.
