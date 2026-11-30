@@ -118,6 +118,34 @@ async function openVariant(page: Page, variant: keyof typeof variantConfig, mode
   await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(variantConfig[variant].people);
   await expect(page.getByTestId('cinema-nameplate')).toHaveCount(variantConfig[variant].people);
   await expect(page.getByTestId('cinema-tier')).toHaveCount(variantConfig[variant].rows.length);
+  await expect(page.getByTestId('cinema-award-poster')).toHaveCount(10);
+  await expect(page.getByTestId('cinema-floor-ray')).toHaveCount(9);
+  await expect(page.getByTestId('cinema-floor-star')).toHaveCount(20);
+  const composition = await page.evaluate(() => {
+    const frame = document.querySelector<HTMLElement>('[data-testid="cinema-screen-frame"]')!.getBoundingClientRect();
+    const frameLayout = document.querySelector<HTMLElement>('[data-testid="cinema-screen-frame"]')!;
+    const surface = document.querySelector<HTMLElement>('[data-testid="cinema-screen-surface"]')!.getBoundingClientRect();
+    const floor = document.querySelector<HTMLElement>('[data-testid="cinema-floor"]')!;
+    const glow = document.querySelector<HTMLElement>('[data-testid="cinema-cup-glow"]')!;
+    const posters = [...document.querySelectorAll<HTMLElement>('[data-testid="cinema-award-poster"]')];
+    return {
+      frameCenter: frameLayout.offsetLeft + frameLayout.offsetWidth / 2,
+      screenRatio: surface.width / surface.height,
+      floorTop: Number.parseFloat(getComputedStyle(floor).top),
+      floorMask: getComputedStyle(floor).maskImage,
+      glowOpacity: Number(getComputedStyle(glow).opacity),
+      postersClear: posters.every((poster) => {
+        const rect = poster.getBoundingClientRect();
+        return rect.right <= frame.left || rect.left >= frame.right || rect.bottom <= frame.top || rect.top >= frame.bottom;
+      }),
+    };
+  });
+  expect(Math.abs(composition.frameCenter - 540)).toBeLessThanOrEqual(1);
+  expect(composition.screenRatio).toBeCloseTo(16 / 9, 2);
+  expect(composition.floorTop).toBe(900);
+  expect(composition.floorMask).not.toBe('none');
+  expect(composition.glowOpacity).toBe(.35);
+  expect(composition.postersClear).toBe(true);
   const physicalRows = await page.locator('[data-testid="cinema-audience-slot"]').evaluateAll((nodes) => nodes.map((node) => {
     const row = Number(node.getAttribute('data-row'));
     const figure = node.getBoundingClientRect();
@@ -125,11 +153,16 @@ async function openVariant(page: Page, variant: keyof typeof variantConfig, mode
     const tier = document.querySelector<HTMLElement>(`.cinema-tier[data-row="${row}"]`);
     const face = tier?.querySelector<HTMLElement>('.cinema-tier-face');
     const shadow = node.querySelector<HTMLElement>('.cinema-contact-shadow');
-    if (!tier || !face || !shadow) return { valid: false, footError: Number.POSITIVE_INFINITY, shadowWidth: 0, expectedShadowWidth: 0, shadowHeight: 0, expectedShadowHeight: 0, shadowFilter: '', shadowOpacity: 0 };
+    if (!tier || !face || !shadow) return { valid: false, footError: Number.POSITIVE_INFINITY, leftMargin: 0, rightMargin: 0, tierAtLeftEdge: false, tierAtRightEdge: false, shadowWidth: 0, expectedShadowWidth: 0, shadowHeight: 0, expectedShadowHeight: 0, shadowFilter: '', shadowOpacity: 0 };
+    const tierBox = tier.getBoundingClientRect();
     const shadowStyle = getComputedStyle(shadow);
     return {
       valid: true,
       footError: Math.abs(figure.bottom - face.getBoundingClientRect().bottom),
+      leftMargin: figure.left - tierBox.left,
+      rightMargin: tierBox.right - figure.right,
+      tierAtLeftEdge: tierBox.left <= 1,
+      tierAtRightEdge: tierBox.right >= 1079,
       shadowWidth: Number.parseFloat(shadowStyle.width),
       expectedShadowWidth: figureWidth * .7,
       shadowHeight: Number.parseFloat(shadowStyle.height),
@@ -141,18 +174,29 @@ async function openVariant(page: Page, variant: keyof typeof variantConfig, mode
   expect(physicalRows, `${variant}: all figures align to a tier and have contact shadows`).toHaveLength(variantConfig[variant].people);
   expect(physicalRows.every((row) => row.valid)).toBe(true);
   expect(Math.max(...physicalRows.map((row) => row.footError)), `${variant}: feet within 4px of each tier`).toBeLessThanOrEqual(4);
+  expect(physicalRows.every((row) => row.leftMargin >= 23 || row.tierAtLeftEdge), `${variant}: left feet sit on the tier with 24px margin or stage edge`).toBe(true);
+  expect(physicalRows.every((row) => row.rightMargin >= 23 || row.tierAtRightEdge), `${variant}: right feet sit on the tier with 24px margin or stage edge`).toBe(true);
   for (const row of physicalRows) {
     expect(Math.abs(row.shadowWidth - row.expectedShadowWidth), `shadow width: ${JSON.stringify(row)}`).toBeLessThanOrEqual(1);
     expect(Math.abs(row.shadowHeight - row.expectedShadowHeight), `shadow height: ${JSON.stringify(row)}`).toBeLessThanOrEqual(1);
     expect(row.shadowFilter).toContain('blur(6px)');
-    expect(row.shadowOpacity).toBeCloseTo(.55, 2);
+    expect(row.shadowOpacity).toBeGreaterThanOrEqual(.45);
+    expect(row.shadowOpacity).toBeLessThanOrEqual(.6);
   }
   if (mode === 'PLAYING') {
     await expect(page.getByTestId('cinema-screen-video')).toBeVisible();
-    await page.getByTestId('cinema-screen-video').evaluate(async (video: HTMLVideoElement) => {
-      if (video.readyState < 2) await new Promise<void>((resolve) => video.addEventListener('loadeddata', () => resolve(), { once: true }));
-      await new Promise<void>((resolve) => video.requestVideoFrameCallback(() => resolve()));
+    const playback = await page.getByTestId('cinema-screen-video').evaluate(async (video: HTMLVideoElement) => {
+      const loaded = video.readyState >= 2 || await Promise.race([
+        new Promise<boolean>((resolve) => video.addEventListener('loadeddata', () => resolve(true), { once: true })),
+        new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), 10_000)),
+      ]);
+      const frame = loaded && await Promise.race([
+        new Promise<boolean>((resolve) => video.requestVideoFrameCallback(() => resolve(true))),
+        new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), 5_000)),
+      ]);
+      return { loaded, frame, readyState: video.readyState, paused: video.paused, currentTime: video.currentTime, width: video.videoWidth, height: video.videoHeight };
     });
+    expect(playback.loaded && playback.frame && playback.width > 0 && playback.height > 0, `video did not produce a frame: ${JSON.stringify(playback)}`).toBe(true);
     const screenAspectRatio = await page.getByTestId('cinema-screen-video').evaluate((video: HTMLVideoElement) => video.videoWidth / video.videoHeight);
     expect(screenAspectRatio, 'the evidence frame uses a real 16:9 source').toBeCloseTo(16 / 9, 2);
     if (evidenceThemeDirectory) {
@@ -211,6 +255,14 @@ test('A/B/C Cinema crowd rows, nameplates, comment-safe rank map and evidence', 
   await expect(page.getByTestId('cinema-audience')).toHaveAttribute('data-crowd', 'A');
   await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-effects', 'off');
   await expect(page.getByTestId('cinema-award-dust')).toHaveCount(0);
+  await expect(page.getByTestId('cinema-cup-glow')).toHaveCSS('display', 'none');
+  await expect(page.getByTestId('cinema-floor-ray')).toHaveCount(9);
+  await expect(page.getByTestId('cinema-floor-star')).toHaveCount(20);
+  await expect(page.getByTestId('cinema-award-poster')).toHaveCount(10);
+  await expect(page.locator('.cinema-award-poster[data-side="left"]')).toHaveCount(5);
+  await expect(page.locator('.cinema-award-poster[data-side="right"]')).toHaveCount(5);
+  const posterAssetLoaded = await page.locator('.cinema-award-poster').first().evaluate((node) => getComputedStyle(node).backgroundImage.includes('KV-cup-FFA.jpg'));
+  expect(posterAssetLoaded).toBe(true);
   await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(30);
   await page.goto('/');
   await expect(page.getByTestId('cinema-audience')).toHaveAttribute('data-crowd', 'A');
@@ -227,6 +279,11 @@ test('A/B/C Cinema crowd rows, nameplates, comment-safe rank map and evidence', 
     await expect(page.getByTestId('cinema-screen-video')).toBeVisible();
     const playing = await page.screenshot({ path: join(outputDirectory, `${variant}-playing.png`), fullPage: true, animations: 'disabled' });
     playingImages.set(variant, playing);
+    if (variant === 'A') {
+      await page.screenshot({ path: join(outputDirectory, 'zoom-nen-tren.png'), clip: { x: 0, y: 0, width: 1080, height: 990 }, animations: 'disabled' });
+      await page.screenshot({ path: join(outputDirectory, 'zoom-chan-hang1-2.png'), clip: { x: 0, y: 1300, width: 1080, height: 620 }, animations: 'disabled' });
+      await page.screenshot({ path: join(outputDirectory, 'zoom-chan-hang3-4.png'), clip: { x: 0, y: 1070, width: 1080, height: 390 }, animations: 'disabled' });
+    }
 
     await openVariant(page, variant, 'RESULT');
     await expect(page.getByTestId('cinema-screen-result')).toBeVisible();

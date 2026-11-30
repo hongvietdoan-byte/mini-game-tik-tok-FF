@@ -70,22 +70,26 @@ const CINEMA_FLOOR_STARS = [
   [303, 444], [777, 444], [244, 528], [836, 528], [185, 612], [895, 612], [126, 696],
   [954, 696], [67, 780], [1013, 780], [8, 864], [1072, 864], [540, 870],
 ] as const;
+const CINEMA_AWARD_POSTER_TOPS = [42, 230, 418, 606, 794] as const;
 
 function CinemaFloor({ effectsEnabled }: { effectsEnabled: boolean }) {
-  const rayEnds = [0, 135, 270, 405, 540, 675, 810, 945, 1080];
   return <div className="cinema-floor" data-layer="6" data-testid="cinema-floor" aria-hidden="true">
-    <svg className="cinema-floor-inlay" viewBox="0 0 1080 930" preserveAspectRatio="none">
-      <g className="cinema-floor-rays">
-        {rayEnds.map((end) => <path key={end} d={`M540 0 L${end} 930`} />)}
-      </g>
-      <g className="cinema-floor-stars">
-        {CINEMA_FLOOR_STARS.map(([x, y], index) => <path key={index} transform={`translate(${x} ${y})`} d="M0 -6 1.8 -1.8 6 0 1.8 1.8 0 6 -1.8 1.8 -6 0 -1.8 -1.8Z" />)}
-      </g>
-    </svg>
     {effectsEnabled && <div className="cinema-award-dust" data-testid="cinema-award-dust">
       {CINEMA_DUST_POINTS.map(([x, y], index) => <i key={index} style={{ left: `${x}%`, top: `${y}%`, animationDelay: `${(index % 7) * -0.7}s`, '--dust-drift': `${(index % 3) + 3}px` } as CSSProperties} />)}
     </div>}
   </div>;
+}
+
+function CinemaTierInlay() {
+  const rayEnds = [0, 135, 270, 405, 540, 675, 810, 945, 1080];
+  return <svg className="cinema-floor-inlay cinema-tier-inlay" viewBox="0 0 1080 1920" preserveAspectRatio="none" aria-hidden="true">
+    <g className="cinema-floor-rays">
+      {rayEnds.map((end) => <path key={end} data-testid="cinema-floor-ray" d={`M540 900 L${end} 1920`} />)}
+    </g>
+    <g className="cinema-floor-stars">
+      {CINEMA_FLOOR_STARS.map(([x, y], index) => <path key={index} data-testid="cinema-floor-star" transform={`translate(${x} ${y + 900})`} d="M0 -6 1.8 -1.8 6 0 1.8 1.8 0 6 -1.8 1.8 -6 0 -1.8 -1.8Z" />)}
+    </g>
+  </svg>;
 }
 
 function Figure({ item, spriteUrl, frontSpriteUrl }: {
@@ -141,9 +145,13 @@ function Audience({ snapshot, silk }: { snapshot: CinemaSnapshot; silk: string }
     let start = 990;
     return [...feetByRow.keys()].sort((left, right) => right - left).map((row) => {
       const feet = feetByRow.get(row)!;
+      const rowItems = layout.filter((item) => item.row === row);
+      const minFigureX = Math.min(...rowItems.map((item) => item.x - item.width / 2));
+      const maxFigureX = Math.max(...rowItems.map((item) => item.x + item.width / 2));
       const faceHeight = [36, 28, 22, 18][row] ?? 18;
-      const width = 650 + (3 - row) * 143;
-      const tier = { row, top: start, height: feet - start, feet, faceHeight, width, left: (1080 - width) / 2 };
+      const left = Math.max(0, minFigureX - 24);
+      const right = Math.min(1080, maxFigureX + 24);
+      const tier = { row, top: start, height: feet - start, feet, faceHeight, width: right - left, left };
       start = feet;
       return tier;
     });
@@ -158,6 +166,7 @@ function Audience({ snapshot, silk }: { snapshot: CinemaSnapshot; silk: string }
         <b className="cinema-tier-tread" /><b className="cinema-tier-face" />
       </i>)}
     </div>
+    <CinemaTierInlay />
     <div className="cinema-audience-silk" data-testid="cinema-audience-silk" aria-hidden="true" style={{ '--cinema-silk-image': `url("${silk}")` } as CSSProperties}>
       <i className="cinema-audience-silk-left" /><i className="cinema-audience-silk-right" />
     </div>
@@ -304,7 +313,7 @@ function CinemaScreen({ state, clockOffsetMs }: { state: CinemaStateResponse; cl
 export function CinemaStage({ state, clockOffsetMs = 0 }: { state: CinemaStateResponse; clockOffsetMs?: number }) {
   const theme = useTheme();
   const logo = theme.cinemaAssets?.['cinema.logo'];
-  const silk = theme.cinemaAssets?.['cinema.curtain'] ?? defaultCinemaSilk;
+  const silk = defaultCinemaSilk;
   const lighting = state.cinema.lighting;
   const effectsEnabled = new URLSearchParams(window.location.search).get('effects') !== '0';
   return <div
@@ -315,8 +324,12 @@ export function CinemaStage({ state, clockOffsetMs = 0 }: { state: CinemaStateRe
     data-effects={effectsEnabled ? 'on' : 'off'}
   >
     <div className="cinema-theater-background" data-layer="0" />
-    <div className="cinema-award-walls" data-layer="1" data-testid="cinema-award-walls" aria-hidden="true"><i className="cinema-award-wall-left" /><i className="cinema-award-wall-right" /></div>
-    <div className="cinema-cup-glow" data-layer="2" aria-hidden="true" />
+    <div className="cinema-award-walls" data-layer="1" data-testid="cinema-award-walls" aria-hidden="true">
+      {(['left', 'right'] as const).map((side) => <i key={side} className={`cinema-award-wall-${side}`}>
+        {CINEMA_AWARD_POSTER_TOPS.map((top, index) => <b key={top} className="cinema-award-poster" data-testid="cinema-award-poster" data-side={side} data-poster-index={index} style={{ top: `${top}px` }} />)}
+      </i>)}
+    </div>
+    <div className="cinema-cup-glow" data-layer="2" data-testid="cinema-cup-glow" aria-hidden="true" />
     <div className="cinema-logo" data-layer="2" data-testid="cinema-logo">{logo ? <img src={logo} alt="FREE FIRE AWARDS" /> : <span>FREE FIRE<br/><b>AWARDS</b></span>}</div>
     <div className="cinema-screen-frame" data-layer="3" data-testid="cinema-screen-frame" aria-hidden="true"><i/><b/><i/></div>
     <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} clockOffsetMs={clockOffsetMs} /></div>
