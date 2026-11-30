@@ -34,11 +34,85 @@ function oneAnswerBatch(): CommentWritePayload {
   };
 }
 
+function roundAndPlayerPayload(): CommentWritePayload {
+  return {
+    database_ops: [
+      [
+        'INSERT INTO rounds (id, session_id, round_number, seed, selection_mode, question_count) VALUES (?, ?, ?, ?, ?, ?)',
+        JSON.stringify(['round-next', 'session', 2, 2, 'RANDOM', 1]),
+      ],
+      [
+        'INSERT INTO round_questions (id, round_id, question_id, question_version, position, snapshot_json, correct_option_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        JSON.stringify(['qid-next', 'round-next', 'question', 1, 0, '{}', 'A']),
+      ],
+    ],
+    players: [['MOCK:u-next', 'MOCK', 'u-next', 'Next Player', null, 10, 10]],
+    round_players: [['round-next', 'MOCK:u-next', 10]],
+  };
+}
+
+function characterAndScorePayload(): CommentWritePayload {
+  return {
+    character_assignments: [['round-next', 'MOCK:u-next', 'chibi-2', 20]],
+    score_events: [['round-next', 'qid-next', 'MOCK:u-next', 'CORRECT', 1_000, 20]],
+  };
+}
+
 afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 
 describe('CommentBatchWriter', () => {
+  it('keeps FIFO order while merging only adjacent tables in one dispatch', async () => {
+    const { store: syncStore } = fixture();
+    const workerStore = new Store(syncStore.path, { commentPersistenceMode: 'worker' });
+    syncStore.close();
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    try {
+      await writer.waitUntilReady();
+      writer.pauseDispatchForTest();
+      writer.enqueue(roundAndPlayerPayload());
+      writer.enqueue(characterAndScorePayload());
+      writer.resumeDispatchForTest();
+
+      expect(await writer.flush(4_000)).toBe(true);
+      expect(workerStore.raw.prepare('SELECT id FROM rounds WHERE id = ?').get('round-next')).toEqual({ id: 'round-next' });
+      expect(workerStore.raw.prepare('SELECT player_id AS id FROM round_players WHERE round_id = ?').get('round-next'))
+        .toEqual({ id: 'MOCK:u-next' });
+      expect(workerStore.raw.prepare('SELECT character_id AS id FROM character_assignments WHERE round_id = ?').get('round-next'))
+        .toEqual({ id: 'chibi-2' });
+      expect(workerStore.raw.prepare('SELECT points FROM score_events WHERE round_id = ?').get('round-next'))
+        .toEqual({ points: 1_000 });
+    } finally {
+      await workerStore.closeAsync();
+    }
+  }, 10_000);
+
+  it('fails when dependent writes are queued before their parent round and player', async () => {
+    const { store: syncStore } = fixture();
+    const warnings: string[] = [];
+    const workerStore = new Store(syncStore.path, {
+      commentPersistenceMode: 'worker',
+      warn: (message) => warnings.push(message),
+    });
+    syncStore.close();
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    try {
+      await writer.waitUntilReady();
+      writer.pauseDispatchForTest();
+      writer.enqueue(characterAndScorePayload());
+      writer.enqueue(roundAndPlayerPayload());
+      writer.resumeDispatchForTest();
+
+      expect(await writer.flush(1_000, false)).toBe(false);
+      expect(warnings.some((message) => message.includes('SQLite worker lỗi') && message.includes('FOREIGN KEY constraint failed')))
+        .toBe(true);
+    } finally {
+      await writer.stopForSynchronousFallback();
+      await workerStore.closeAsync();
+    }
+  }, 10_000);
+
   it('persists the latest audience snapshot through the worker', async () => {
     const { store: syncStore } = fixture();
     const workerStore = new Store(syncStore.path, { commentPersistenceMode: 'worker' });
