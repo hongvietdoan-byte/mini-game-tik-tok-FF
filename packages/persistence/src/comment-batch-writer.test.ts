@@ -136,6 +136,48 @@ describe('CommentBatchWriter', () => {
     }
   }, 15_000);
 
+  it('stages round creation before character assignment in one transition worker message', async () => {
+    const { store: syncStore } = fixture();
+    const workerStore = new Store(syncStore.path, { commentPersistenceMode: 'worker' });
+    syncStore.close();
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    try {
+      await writer.waitUntilReady();
+      writer.pauseDispatchForTest();
+      workerStore.raw.prepare(
+        'INSERT INTO players (id, source, source_user_id, display_name, first_seen_at_ms, last_seen_at_ms) VALUES (?, ?, ?, ?, ?, ?)',
+      ).run('MOCK:u-new', 'MOCK', 'u-new', 'New Player', 1, 1);
+
+      workerStore.transactionForTransition(() => {
+        workerStore.createRound({
+          id: 'round-next', sessionId: 'session', roundNumber: 2, seed: 2,
+          selectionMode: 'RANDOM', snapshots: [], now: 10,
+        });
+        expect(workerStore.assignCharacter('round-next', 'MOCK:u-new', 'chibi-2', 11)).toBe('chibi-2');
+      });
+
+      const queue = (writer as unknown as {
+        queue: { seq: number; table: string; rows: (string | number | null)[][] }[];
+      }).queue;
+      const roundWrite = queue.find((item) => item.table === 'database_ops'
+        && String(item.rows[0]?.[0]).includes('INSERT INTO rounds'));
+      const characterWrite = queue.find((item) => item.table === 'character_assignments');
+      expect(roundWrite).toBeDefined();
+      expect(characterWrite).toBeDefined();
+      expect(roundWrite!.seq).toBeLessThanOrEqual(characterWrite!.seq);
+      expect(queue.indexOf(roundWrite!)).toBeLessThan(queue.indexOf(characterWrite!));
+
+      writer.resumeDispatchForTest();
+      expect(await writer.flush(4_000)).toBe(true);
+      expect(workerStore.raw.prepare('SELECT id FROM rounds WHERE id = ?').get('round-next'))
+        .toEqual({ id: 'round-next' });
+      expect(workerStore.raw.prepare('SELECT round_id, player_id, character_id FROM character_assignments WHERE round_id = ?')
+        .get('round-next')).toEqual({ round_id: 'round-next', player_id: 'MOCK:u-new', character_id: 'chibi-2' });
+    } finally {
+      await workerStore.closeAsync();
+    }
+  }, 10_000);
+
   it('allows dependent writes before parents when the same worker message contains both', async () => {
     const { store: syncStore } = fixture();
     const workerStore = new Store(syncStore.path, { commentPersistenceMode: 'worker' });
