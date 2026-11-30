@@ -1441,7 +1441,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
       const closingRuntime = rt;
       rt?.dispose();
       rt = null;
-      await closingRuntime?.flushCommentPersistence();
+      await closingRuntime?.flushCommentPersistence(30_000, 'server-shutdown', true);
       await rawCommentRecorder?.close();
       for (const ws of [...overlayClients, ...adminClients]) ws.terminate();
       await app.close();

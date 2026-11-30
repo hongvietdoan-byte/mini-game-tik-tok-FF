@@ -1674,15 +1674,15 @@ export class SessionRuntime {
   }
 
   /** Chỉ được chờ flush sau khi người xem đã xem hết cảnh Victory. */
-  private async flushAfterVictoryThenApply(input: EngineInput, expectedStateVersion: number) {
-    try {
-      const acknowledged = await this.flushCommentPersistence(5_000);
-      if (!acknowledged) await this.store.fallbackCommentPersistenceToSync();
-      if (this.disposed || this.engine.stateVersion !== expectedStateVersion) return;
-      this.safe(() => this.apply(input));
-    } catch (err) {
-      this.safe(() => { throw err; });
-    }
+  private flushAfterVictoryThenApply(input: EngineInput, expectedStateVersion: number) {
+    void this.flushCommentPersistence(30_000, 'round-end').then((acknowledged) => {
+      if (!acknowledged && !this.disposed)
+        this.deps.warn?.('[quiz] Ghi persistence cuối vòng vẫn còn trong RAM; worker sẽ tiếp tục ghi bất đồng bộ.');
+    }).catch((error) => {
+      this.deps.warn?.(`[quiz] Lỗi chờ SQLite worker cuối vòng: ${error instanceof Error ? error.message : String(error)}.`);
+    });
+    if (this.disposed || this.engine.stateVersion !== expectedStateVersion) return;
+    this.safe(() => this.apply(input));
   }
 
   private voiceEnabled() {
@@ -3104,11 +3104,15 @@ export class SessionRuntime {
     return profileIngest(() => this.store.transaction(ingest));
   }
 
-  async flushCommentPersistence(timeoutMs = 5_000) {
-    const limit = Math.max(0, Math.min(5_000, timeoutMs));
-    const acknowledged = await this.store.flushCommentPersistence(limit);
+  async flushCommentPersistence(timeoutMs = 30_000, reason = 'runtime', fallbackToSync = false) {
+    const limit = Math.max(0, Math.min(30_000, timeoutMs));
+    const acknowledged = await this.store.flushCommentPersistence(limit, fallbackToSync, reason);
     if (acknowledged || !this.store.hasPendingCommentPersistence) return acknowledged;
-    this.deps.warn?.(`[quiz] SQLite worker chưa ACK sau ${limit} ms ở điểm kết thúc vòng/tắt server; chuyển phần còn lại sang ghi đồng bộ.`);
+    if (!fallbackToSync) {
+      this.deps.warn?.(`[quiz] SQLite worker chưa hoàn tất sau ${limit} ms; hàng đợi cuối vòng vẫn được giữ trong RAM.`);
+      return false;
+    }
+    this.deps.warn?.(`[quiz] Hết ${limit} ms chờ SQLite worker khi tắt server; chuyển phần còn lại sang ghi đồng bộ.`);
     return this.store.fallbackCommentPersistenceToSync();
   }
 

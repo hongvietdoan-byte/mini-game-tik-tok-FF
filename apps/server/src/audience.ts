@@ -646,12 +646,14 @@ export class AudienceManager {
   }
 
   private repairCharacter(playerId: string, now: number): string | undefined {
+    const wasKnown = this.known.has(playerId);
     if (this.roundId) {
       const assigned = this.assignRoundCharacter(playerId, now);
       this.chars.set(playerId, assigned);
       this.known.add(playerId);
       this.joined = this.known.size;
-      console.warn('Missing character assignment repaired before public snapshot.', { roundId: this.roundId, playerId, characterId: assigned });
+      if (!wasKnown)
+        console.warn('Missing character assignment repaired before public snapshot.', { roundId: this.roundId, playerId, characterId: assigned });
       return assigned;
     }
     if (this.lobbyReservation) {
@@ -661,7 +663,8 @@ export class AudienceManager {
       this.assignedCharacterIds.add(assigned);
       this.known.add(playerId);
       this.joined = this.known.size;
-      console.warn('Missing lobby character assignment repaired before public snapshot.', { playerId, characterId: assigned });
+      if (!wasKnown)
+        console.warn('Missing lobby character assignment repaired before public snapshot.', { playerId, characterId: assigned });
       return assigned;
     }
     throw new Error(`Audience player ${playerId} has no character assignment outside a round or lobby.`);

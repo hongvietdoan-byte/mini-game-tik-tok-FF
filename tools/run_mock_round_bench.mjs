@@ -14,7 +14,7 @@ for (let index = 2; index < process.argv.length; index += 2) {
   const key = process.argv[index];
   const value = process.argv[index + 1];
   if (!key?.startsWith('--') || !value || value.startsWith('--'))
-    throw new Error('Dùng: node tools/run_mock_round_bench.mjs [--players 20000] [--questions 15] [--timeout-ms 1200000] [--run-id name] [--artifact-dir path] [--cpu-profile-state ACCEPTING|ANSWER|REVEAL] [--log-mode full|minimal]');
+    throw new Error('Dùng: node tools/run_mock_round_bench.mjs [--players 20000] [--questions 15] [--timeout-ms 1200000] [--run-id name] [--artifact-dir path] [--cpu-profile-state ACCEPTING|ANSWER|REVEAL] [--log-mode full|minimal] [--flush-diagnostic 1] [--shutdown-grace-ms 120000]');
   flags.set(key.slice(2), value);
 }
 
@@ -26,12 +26,16 @@ const runId = String(flags.get('run-id') ?? new Date().toISOString().replace(/[:
 const artifactDir = resolve(flags.get('artifact-dir') ?? 'E:/temp/quiz-c0456');
 const cpuProfileState = flags.get('cpu-profile-state') ?? '';
 const logMode = flags.get('log-mode') ?? 'full';
+const flushDiagnostic = flags.get('flush-diagnostic') === '1';
+const shutdownGraceMs = Number(flags.get('shutdown-grace-ms') ?? 10_000);
 if (!Number.isInteger(players) || players < 1 || players > 20_000) throw new Error('--players phải từ 1 đến 20000.');
 if (![10, 15, 20].includes(questions)) throw new Error('--questions chỉ nhận 10, 15 hoặc 20.');
 if (!Number.isInteger(timeoutMs) || timeoutMs < 30_000 || timeoutMs > 1_200_000) throw new Error('--timeout-ms không hợp lệ.');
 if (cpuProfileState && !['ACCEPTING', 'ANSWER', 'REVEAL'].includes(cpuProfileState))
   throw new Error('--cpu-profile-state chỉ nhận ACCEPTING, ANSWER hoặc REVEAL.');
 if (!['full', 'minimal'].includes(logMode)) throw new Error('--log-mode chỉ nhận full hoặc minimal.');
+if (!Number.isInteger(shutdownGraceMs) || shutdownGraceMs < 10_000 || shutdownGraceMs > 120_000)
+  throw new Error('--shutdown-grace-ms phải từ 10000 đến 120000.');
 
 mkdirSync(artifactDir, { recursive: true });
 const dataDir = join(artifactDir, `${runId}.data`);
@@ -59,6 +63,7 @@ const server = spawn(process.execPath, [tsxCli, resolve(root, 'apps/server/src/m
     QUIZ_BENCH_STALL_LOG: stallsLogPath,
     QUIZ_BENCH_RUN_ID: runId,
     QUIZ_BENCH_LOG_MODE: logMode,
+    QUIZ_BENCH_FLUSH_DIAGNOSTIC: flushDiagnostic ? '1' : '0',
     QUIZ_BENCH_CPU_PROFILE_PATH: cpuProfilePath,
     QUIZ_BENCH_CPU_PROFILE_QUESTION: '8',
     QUIZ_BENCH_CPU_PROFILE_STATE: cpuProfileState || 'ACCEPTING',
@@ -93,7 +98,7 @@ try {
   if (server.exitCode === null) {
     const serverExit = waitForExit(server);
     if (server.connected) server.send('QUIZ_BENCH_SHUTDOWN');
-    const fallbackKill = setTimeout(() => { if (server.exitCode === null) server.kill(); }, 10_000);
+    const fallbackKill = setTimeout(() => { if (server.exitCode === null) server.kill(); }, shutdownGraceMs);
     await serverExit;
     clearTimeout(fallbackKill);
   }

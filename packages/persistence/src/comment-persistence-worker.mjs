@@ -15,8 +15,10 @@ const minimalBenchLogs = process.env.QUIZ_BENCH_LOG_MODE === 'minimal';
 let passiveCheckpointTimer = null;
 const traceCheckpoints = workerData.traceCheckpoints === true;
 const traceWalPayloads = workerData.traceWalPayloads === true;
+const diagnosticActivity = workerData.diagnosticActivity === true;
 let checkpointSafeWindow = workerData.checkpointSafeWindow === true;
 let lastQuestionInstanceId = null;
+let activeAckSeq = null;
 const walPageBytes = Number(db.pragma('page_size', { simple: true }));
 const checkpointSamples = [];
 
@@ -50,6 +52,17 @@ function monotonicMs() {
 
 function reportCheckpoint(label, startMs, endMs) {
   if (traceCheckpoints) parentPort.postMessage({ type: 'checkpoint-span', label, startMs, endMs });
+}
+
+function reportWorkerActivity(phase, operation) {
+  if (diagnosticActivity)
+    parentPort.postMessage({ type: 'worker-activity', phase, operation, seq: activeAckSeq, atMs: Date.now() });
+}
+
+function withWorkerActivity(operation, run) {
+  reportWorkerActivity('start', operation);
+  try { return run(); }
+  finally { reportWorkerActivity('end', operation); }
 }
 db.pragma('journal_mode = WAL');
 db.pragma('journal_size_limit = 1048576');
@@ -96,7 +109,18 @@ const specs = {
   },
 };
 
-const applyRows = ({ table, rows }) => {
+function statementLabel(table, rows) {
+  const sql = table === 'touches' ? 'UPDATE players FROM updates'
+    : table === 'round_player_scores' ? 'UPDATE round_players FROM updates'
+      : table === 'heartbeats' ? 'UPDATE live_sessions'
+        : table === 'database_ops' ? 'database_ops statements'
+          : `INSERT INTO ${table}`;
+  return `${sql} (${rows.length} rows)`;
+}
+
+const applyRows = ({ table, rows }) => withWorkerActivity(statementLabel(table, rows), () => applyRowsBody({ table, rows }));
+
+const applyRowsBody = ({ table, rows }) => {
   if (rows.length > SQLITE_WRITE_CHUNK_ROWS) {
     for (let offset = 0; offset < rows.length; offset += SQLITE_WRITE_CHUNK_ROWS)
       applyRows({ table, rows: rows.slice(offset, offset + SQLITE_WRITE_CHUNK_ROWS) });
@@ -201,6 +225,8 @@ function checkpointWal(mode) {
   const checkpointStartMs = monotonicMs();
   let checkpointMode = mode;
   const walBytesBefore = physicalWalBytes();
+  let activeOperation = `PRAGMA wal_checkpoint(${checkpointMode})`;
+  reportWorkerActivity('start', activeOperation);
   try {
     let checkpoint;
     if (checkpointMode === 'TRUNCATE') db.pragma('busy_timeout = 0');
@@ -211,7 +237,10 @@ function checkpointWal(mode) {
     }
     const checkpointBusy = Array.isArray(checkpoint) ? Number(checkpoint[0]?.busy ?? 0) : Number(checkpoint?.busy ?? 0);
     if (checkpointMode === 'TRUNCATE' && checkpointBusy > 0) {
+      reportWorkerActivity('end', activeOperation);
       checkpointMode = 'PASSIVE';
+      activeOperation = `PRAGMA wal_checkpoint(${checkpointMode})`;
+      reportWorkerActivity('start', activeOperation);
       checkpoint = db.pragma('wal_checkpoint(PASSIVE)');
     }
     const checkpointEndMs = monotonicMs();
@@ -228,6 +257,8 @@ function checkpointWal(mode) {
     }
   } catch (error) {
     console.warn(`[quiz] SQLite worker WAL checkpoint lỗi: ${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    reportWorkerActivity('end', activeOperation);
   }
 }
 
@@ -287,6 +318,8 @@ parentPort.on('message', (message) => {
     passiveCheckpointTimer = null;
     try {
       const mode = message.mode === 'PASSIVE' ? 'PASSIVE' : 'TRUNCATE';
+      const activeOperation = `PRAGMA wal_checkpoint(${mode})`;
+      reportWorkerActivity('start', activeOperation);
       const startedAt = performance.now();
       const checkpointStartMs = monotonicMs();
       const walBytesBefore = physicalWalBytes();
@@ -297,6 +330,7 @@ parentPort.on('message', (message) => {
       try { walBytesAfter = statSync(`${workerData.path}-wal`).size; } catch { /* WAL may disappear after checkpoint. */ }
       recordCheckpointSample(mode, durationMs, walBytesBefore, walBytesAfter);
       reportCheckpoint(`worker.wal-checkpoint.${mode}`, checkpointStartMs, checkpointEndMs);
+      reportWorkerActivity('end', activeOperation);
       parentPort.postMessage({ type: 'checkpoint', requestId: message.requestId, durationMs, result });
     } catch (error) {
       parentPort.postMessage({
@@ -314,6 +348,7 @@ parentPort.on('message', (message) => {
   }
 
   const { items, ackSeq } = message ?? {};
+  activeAckSeq = Number.isInteger(ackSeq) ? ackSeq : null;
   try {
     let walBytesBefore = 0;
     try { walBytesBefore = statSync(`${workerData.path}-wal`).size; } catch { /* WAL is created by first write. */ }
@@ -346,8 +381,6 @@ parentPort.on('message', (message) => {
         ` walBeforeBytes=${walBytesBefore} walAfterBytes=${walBytesAfter}` +
         ` walDeltaBytes=${Math.max(0, walBytesAfter - walBytesBefore)} tables=${JSON.stringify(tables)}`);
     }
-    // Sustained TikTok traffic may never leave a 5-second idle gap. Check the
-    // size threshold after each worker transaction so WAL stays bounded.
     maybePassiveCheckpoint();
     schedulePassiveCheckpoint();
     parentPort.postMessage({ type: 'ack', seq: ackSeq });
@@ -360,6 +393,8 @@ parentPort.on('message', (message) => {
     });
     process.exitCode = 1;
     setImmediate(() => process.exit(1));
+  } finally {
+    activeAckSeq = null;
   }
 });
 
