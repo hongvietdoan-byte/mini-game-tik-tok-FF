@@ -155,6 +155,27 @@ describe('stage rankings', () => {
     expect([...totalsByPlayer.values()].every((total) => total === 0)).toBe(true);
   });
 
+  it('tính CORRECT_TOTAL gọn như một câu đúng và VOID_REVERSAL của tổng đó', () => {
+    const stage = stageDefinitions(1, 1)[0]!;
+    const questions = [{ questionInstanceId: 'q1', questionIndex: 1 }];
+    const answers: RankingStageAnswer[] = [
+      { questionInstanceId: 'q1', playerId: 'a', displayName: 'A' },
+      { questionInstanceId: 'q1', playerId: 'b', displayName: 'B' },
+    ];
+    const events: RankingScoreEvent[] = [
+      { questionInstanceId: 'q1', playerId: 'a', reason: 'CORRECT_TOTAL', points: 900 },
+      { questionInstanceId: 'q1', playerId: 'b', reason: 'CORRECT_TOTAL', points: 1_000 },
+      { questionInstanceId: 'q1', playerId: 'b', reason: 'VOID_REVERSAL:CORRECT_TOTAL', points: -1_000 },
+    ];
+
+    expect(stageScores(stage, questions, answers, events).map(({ playerId, stageScore, correctCount }) =>
+      ({ playerId, stageScore, correctCount }))).toEqual([
+      { playerId: 'a', stageScore: 900, correctCount: 1 },
+      { playerId: 'b', stageScore: 0, correctCount: 0 },
+    ]);
+    expect(singleQuestionStageScores('q1', answers, events)).toEqual(stageScores(stage, questions, answers, events));
+  });
+
   it('tính stage một câu bằng fast path, giữ điểm và số câu đúng sau VOID_REVERSAL', () => {
     const stage = stageDefinitions(1, 1)[0]!;
     const questions = [{ questionInstanceId: 'q1', questionIndex: 1 }];

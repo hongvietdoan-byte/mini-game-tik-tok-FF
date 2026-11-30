@@ -197,23 +197,6 @@ function prepareStatements(r: Database.Database) {
        ON CONFLICT (round_id, player_id) DO UPDATE SET score = excluded.score,
          correct_count = excluded.correct_count, streak = excluded.streak`,
     ),
-    roundPlayerScoreUpdate: r.prepare(
-      `UPDATE round_players SET score = ?, correct_count = ?, streak = ?
-       WHERE round_id = ? AND player_id = ?`,
-    ),
-    roundPlayerScoreUpdateBatch: r.prepare(
-      `WITH totals(player_id, score, correct_count, streak) AS (VALUES ${BATCH_VALUES(4, SCORE_WRITE_BATCH_SIZE)})
-       UPDATE round_players
-       SET score = totals.score, correct_count = totals.correct_count, streak = totals.streak
-       FROM totals WHERE round_players.round_id = ? AND round_players.player_id = totals.player_id`,
-    ),
-    roundPlayerResetQuestionMisses: r.prepare(
-      `UPDATE round_players SET streak = 0
-       WHERE round_id = ? AND streak <> 0 AND player_id NOT IN (
-         SELECT player_id FROM answers
-         WHERE round_id = ? AND question_instance_id = ? AND option_id = ?
-       )`,
-    ),
     questionScoringRows: r.prepare(
       `SELECT a.question_instance_id AS questionInstanceId, a.player_id AS playerId,
               a.option_id AS option, a.received_at_ms AS receivedAtMs,
@@ -402,6 +385,10 @@ export class Store {
     return this.commentBatchWriter.checkpoint(timeoutMs);
   }
 
+  setCommentPersistenceCheckpointWindow(safe: boolean) {
+    this.commentBatchWriter?.setCheckpointSafeWindow(safe);
+  }
+
   /** Stop a stalled worker and persist retained writes in bounded main-thread slices. */
   async fallbackCommentPersistenceToSync(): Promise<boolean> {
     if (!this.commentBatchWriter) return !this.hasPendingCommentPersistence;
@@ -420,8 +407,8 @@ export class Store {
         this.transaction(() => {
           for (let index = offset; index < end; index += 1) this.persistCommentPayload(pending[index]!);
         });
-      } catch {
-        this.warn('[quiz] SQLite worker fallback đồng bộ chưa ghi được; giữ nguyên hàng đợi trong RAM để thử lại.');
+      } catch (error) {
+        this.warn(`[quiz] SQLite worker fallback đồng bộ chưa ghi được; giữ nguyên hàng đợi trong RAM để thử lại: ${error instanceof Error ? error.message : String(error)}`);
         return false;
       }
       offset = end;
@@ -763,10 +750,6 @@ export class Store {
         case 'audience_states':
           this.insertCommentRows('audience_states', 'round_id, rotation_id, state_json, updated_at_ms', 4, rows,
             'ON CONFLICT (round_id) DO UPDATE SET rotation_id = excluded.rotation_id, state_json = excluded.state_json, updated_at_ms = excluded.updated_at_ms');
-          break;
-        case 'round_player_streak_resets':
-          for (const [roundId, questionInstanceId, correctOptionId] of rows)
-            this.stmt.roundPlayerResetQuestionMisses.run(roundId, roundId, questionInstanceId, correctOptionId);
           break;
         case 'round_player_scores':
           this.updateRoundPlayerScores(rows);
@@ -1653,37 +1636,6 @@ export class Store {
     return rows.sort((a, b) => a.receivedAtMs - b.receivedAtMs);
   }
 
-  /** Cập nhật điểm đúng theo lô và ngắt chuỗi của người sai/bỏ lỡ câu hỏi. */
-  applyQuestionTotals(
-    roundId: string,
-    questionInstanceId: string,
-    correctOptionId: OptionId,
-    totals: Iterable<PlayerTotals>,
-  ) {
-    const entries = [...totals];
-    if (this.usesCommentPersistenceWorker || this.stagedWorkerPayload) {
-      this.enqueueWorkerPayload({
-        round_player_streak_resets: [[roundId, questionInstanceId, correctOptionId]],
-        round_player_scores: entries.map((total) => [
-          roundId, total.playerId, total.score, total.correctCount, total.streak,
-        ]),
-      });
-      return;
-    }
-    this.stmt.roundPlayerResetQuestionMisses.run(roundId, roundId, questionInstanceId, correctOptionId);
-    let i = 0;
-    for (; i + SCORE_WRITE_BATCH_SIZE <= entries.length; i += SCORE_WRITE_BATCH_SIZE) {
-      const values = entries.slice(i, i + SCORE_WRITE_BATCH_SIZE).flatMap((total) => [
-        total.playerId, total.score, total.correctCount, total.streak,
-      ]);
-      this.stmt.roundPlayerScoreUpdateBatch.run(...values, roundId);
-    }
-    for (; i < entries.length; i += 1) {
-      const total = entries[i]!;
-      this.stmt.roundPlayerScoreUpdate.run(total.score, total.correctCount, total.streak, roundId, total.playerId);
-    }
-  }
-
   optionCounts(questionInstanceId: string): Record<OptionId, number> {
     const out: Record<OptionId, number> = { A: 0, B: 0, C: 0, D: 0 };
     const rows = this.raw
@@ -1824,15 +1776,32 @@ export class Store {
       tiedOverflowCount: input.tiedOverflowCount,
       ...(input.aggregateCount === undefined ? {} : { aggregateCount: input.aggregateCount }),
       ...(input.awardPlayerIds === undefined ? {} : { awardPlayerIds: [...new Set(input.awardPlayerIds)].sort() }),
+      ...(input.awardGroups === undefined ? {} : { awardGroups: input.awardGroups.map((group) => ({
+        rank: group.rank,
+        metricValue: group.metricValue,
+        tied: group.tied,
+        playerIds: [...new Set(group.playerIds)].sort(),
+      })) }),
     };
-    if (latest && JSON.stringify({
-      metricKey: latest.metricKey,
-      entries: latest.entries,
-      totalQualified: latest.totalQualified,
-      tiedOverflowCount: latest.tiedOverflowCount,
-      ...(latest.aggregateCount === undefined ? {} : { aggregateCount: latest.aggregateCount }),
-      ...(latest.awardPlayerIds === undefined ? {} : { awardPlayerIds: latest.awardPlayerIds }),
-    }) === JSON.stringify(payload)) return latest;
+    if (latest) {
+      const base = (snapshot: RankingSnapshotEntries) => ({
+        metricKey: snapshot.metricKey,
+        entries: snapshot.entries,
+        totalQualified: snapshot.totalQualified,
+        tiedOverflowCount: snapshot.tiedOverflowCount,
+        ...(snapshot.aggregateCount === undefined ? {} : { aggregateCount: snapshot.aggregateCount }),
+      });
+      const latestAwardIds = latest.awardGroups
+        ? latest.awardGroups.flatMap((group) => group.playerIds).sort()
+        : latest.awardPlayerIds;
+      const payloadAwardIds = payload.awardGroups
+        ? payload.awardGroups.flatMap((group) => group.playerIds).sort()
+        : payload.awardPlayerIds;
+      const sameAwards = latest.awardGroups
+        ? JSON.stringify(latest.awardGroups) === JSON.stringify(payload.awardGroups)
+        : JSON.stringify(latestAwardIds) === JSON.stringify(payloadAwardIds);
+      if (JSON.stringify(base(latest)) === JSON.stringify(base(payload)) && sameAwards) return latest;
+    }
 
     const revision = (latest?.revision ?? 0) + 1;
     this.writeOrQueue(
@@ -1860,9 +1829,25 @@ export class Store {
     cachedLatest?: RankingSnapshot | null,
   ): RankingSnapshot {
     return this.transaction(() => {
-      const uniqueAwardEntries = [...new Map(awardEntries.map((entry) => [entry.playerId, entry])).values()];
-      const playerIds = uniqueAwardEntries.map((entry) => entry.playerId).sort();
-      const saved = this.saveRankingSnapshot({ ...input, awardPlayerIds: playerIds }, cachedLatest);
+      const groupsByRankAndMetric = new Map<string, {
+        rank: number; metricValue: number; tied: boolean; playerIds: string[];
+      }>();
+      for (const entry of awardEntries) {
+        const key = `${entry.rank}\u0000${entry.metricValue}`;
+        const group = groupsByRankAndMetric.get(key) ?? {
+          rank: entry.rank, metricValue: entry.metricValue, tied: entry.tied, playerIds: [],
+        };
+        group.tied ||= entry.tied;
+        group.playerIds.push(entry.playerId);
+        groupsByRankAndMetric.set(key, group);
+      }
+      const awardGroups = [...groupsByRankAndMetric.values()]
+        .sort((a, b) => a.rank - b.rank || b.metricValue - a.metricValue)
+        .map((group) => ({ ...group, playerIds: [...new Set(group.playerIds)].sort() }));
+      const saved = this.saveRankingSnapshot({ ...input, awardGroups }, cachedLatest);
+      // Keep full tie membership compactly in entries_json while the table
+      // remains a bounded projection of the visible Top N rows.
+      const uniqueAwardEntries = [...new Map(input.entries.map((entry) => [entry.playerId, entry])).values()];
       for (const entry of uniqueAwardEntries) {
         this.writeOrQueue(
           `INSERT INTO achievement_awards
@@ -1887,6 +1872,18 @@ export class Store {
 
   /** Projection hiện hành; ranking_snapshots vẫn giữ lịch sử revision để kiểm tra/recovery. */
   currentAchievementAwards(roundId: string, scope: RankingScope, scopeId: string, achievementId: string) {
+    const snapshot = this.latestRankingSnapshot(roundId, scope, scopeId, achievementId);
+    if (snapshot?.awardGroups !== undefined) {
+      return snapshot.awardGroups.flatMap((group) => group.playerIds.map((playerId) => ({
+        playerId,
+        revision: snapshot.revision,
+        metricKey: snapshot.metricKey,
+        metricValue: group.metricValue,
+        rank: group.rank,
+        tied: group.tied ? 1 : 0,
+        updatedAtMs: snapshot.finalizedAtMs,
+      }))).sort((a, b) => a.rank - b.rank || (a.playerId < b.playerId ? -1 : a.playerId > b.playerId ? 1 : 0));
+    }
     return this.raw.prepare(
       `SELECT player_id AS playerId, revision, metric_key AS metricKey, metric_value AS metricValue,
               rank, tied, updated_at_ms AS updatedAtMs

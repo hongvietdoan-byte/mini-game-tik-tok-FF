@@ -177,6 +177,8 @@ export type RankingStageAnswer = {
 };
 export type RankingScoreEvent = { questionInstanceId: string; playerId: string; reason: string; points: number };
 export type StageScore = { playerId: string; safeDisplayName: string; stageScore: number; correctCount: number };
+const isCorrectScoreEvent = (reason: string) => reason === 'CORRECT' || reason === 'CORRECT_TOTAL' ||
+  reason === 'VOID_REVERSAL:CORRECT' || reason === 'VOID_REVERSAL:CORRECT_TOTAL';
 
 /**
  * Gom điểm từ score_events theo câu thuộc chặng. Bao gồm cả sự kiện đảo điểm
@@ -219,7 +221,7 @@ export function stageScores(
     if (!stageQuestionIds.has(event.questionInstanceId)) continue;
     const player = ensure(event.playerId, 'Người chơi');
     player.stageScore += event.points;
-    if (event.reason === 'CORRECT' || event.reason === 'VOID_REVERSAL:CORRECT') {
+    if (isCorrectScoreEvent(event.reason)) {
       const questionNet = correctNetByQuestion.get(event.questionInstanceId) ?? new Map<string, number>();
       questionNet.set(event.playerId, (questionNet.get(event.playerId) ?? 0) + event.points);
       correctNetByQuestion.set(event.questionInstanceId, questionNet);
@@ -267,7 +269,7 @@ export function singleQuestionStageScores(
     if (event.questionInstanceId !== questionInstanceId) continue;
     const player = ensure(event.playerId, 'Người chơi');
     player.stageScore += event.points;
-    if (event.reason === 'CORRECT' || event.reason === 'VOID_REVERSAL:CORRECT')
+    if (isCorrectScoreEvent(event.reason))
       player.correctNet += event.points;
   }
   return [...byPlayer].map(([playerId, values]) => ({

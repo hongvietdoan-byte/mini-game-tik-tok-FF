@@ -78,7 +78,12 @@ describe('Store: khởi tạo và câu hỏi', () => {
     expect(first.raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='achievement_awards'").get()).toBeTruthy();
     const scoreIndexes = first.raw.prepare('PRAGMA index_list(score_events)').all() as { name: string }[];
     expect(scoreIndexes.map((index) => index.name)).toContain('score_events_ledger_uq');
-    expect(scoreIndexes.map((index) => index.name)).toContain('score_events_round_question_idx');
+    expect(scoreIndexes.map((index) => index.name)).not.toContain('score_events_round_question_idx');
+    const voidLookupPlan = first.raw.prepare(`
+      EXPLAIN QUERY PLAN SELECT player_id, score_reason, points FROM score_events
+      WHERE round_id = ? AND question_instance_id = ? AND score_reason NOT LIKE 'VOID_REVERSAL:%'
+    `).all('round', 'question') as { detail: string }[];
+    expect(voidLookupPlan.some((row) => row.detail.includes('score_events_ledger_uq'))).toBe(true);
     first.close();
     const second = openStore(path);
     expect(second.raw.pragma('journal_mode', { simple: true })).toBe('wal');
@@ -93,6 +98,9 @@ describe('Store: khởi tạo và câu hỏi', () => {
 
     const legacy = new Database(path);
     legacy.exec('ALTER TABLE players DROP COLUMN unique_id');
+    // Rewind to the DB version immediately before unique_id was added so both
+    // the compatibility migration and the following index cleanup are replayed.
+    legacy.prepare('DELETE FROM __drizzle_migrations WHERE created_at = (SELECT MAX(created_at) FROM __drizzle_migrations)').run();
     legacy.prepare('DELETE FROM __drizzle_migrations WHERE created_at = (SELECT MAX(created_at) FROM __drizzle_migrations)').run();
     legacy.close();
 
@@ -196,6 +204,9 @@ describe('Store: khởi tạo và câu hỏi', () => {
       { playerId: playerB, safeDisplayName: 'Safe B', rank: 1, metricValue: 5, metricUnit: 'questions' as const, tied: true },
     ], totalQualified: 2 };
     expect(store.saveAchievementSnapshot(tie)).toMatchObject({ revision: 2, totalQualified: 2 });
+    expect(store.latestRankingSnapshot('award-round', 'ROUND', 'award-round', 'MOST_CORRECT')).toMatchObject({
+      awardGroups: [{ rank: 1, metricValue: 5, tied: true, playerIds: [playerA, playerB].sort() }],
+    });
     expect(store.currentAchievementAwards('award-round', 'ROUND', 'award-round', 'MOST_CORRECT')).toHaveLength(2);
 
     const voided = { ...base, entries: [], totalQualified: 0, finalizedAtMs: 1_000 };
