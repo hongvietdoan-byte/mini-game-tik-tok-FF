@@ -15,10 +15,12 @@ type EventLoopDelayStats = { resolutionMs: number; samples: number; p50Ms: numbe
 type SimulatorStopMetrics = { ok: boolean; running: boolean; eventLoopDelay?: EventLoopDelayStats; eventLoopDelayByPhase?: Record<string, EventLoopDelayStats> };
 type LoadProducerMessage =
   | { type: 'stop' }
-  | { type: 'configure'; base: string; token: string; sessionId: string; players: number }
-  | { type: 'lobby_complete'; sent: number; received: number; joined: number; occupied: number; queued: number; total: number; durationMs: number }
+  | { type: 'configure'; base: string; token: string; sessionId: string; players: number; playerOffset: number; totalPlayers: number; producerId: string }
+  | { type: 'lobby_complete'; producerId: string; sent: number; received: number; joined: number; dispatchMs: number; responseMs: number }
+  | { type: 'producer_complete'; producerId: string; lobbySent: number; lobbyReceived: number; lobbyJoined: number; answerSent: number; answerReceived: number; answerAccepted: number; questions: number; totalPlayers: number }
   | { type: 'error'; error: string };
 type LoadProducerLobbyMessage = Extract<LoadProducerMessage, { type: 'lobby_complete' }>;
+type LoadProducerCompleteMessage = Extract<LoadProducerMessage, { type: 'producer_complete' }>;
 
 const DEFAULT_BASE = 'http://127.0.0.1:8787';
 const DEFAULT_QUESTIONS = 10;
@@ -73,6 +75,19 @@ export function parseMockRoundArgs(args: readonly string[], cwd = process.cwd())
   }
   options.base = base.origin;
   return options;
+}
+
+export function splitLoadProducerRanges(totalPlayers: number) {
+  const producerCount = totalPlayers < 5_000 ? 1 : Math.min(4, Math.ceil(totalPlayers / 2_500));
+  const baseSize = Math.floor(totalPlayers / producerCount);
+  const remainder = totalPlayers % producerCount;
+  let playerOffset = 0;
+  return Array.from({ length: producerCount }, (_, index) => {
+    const players = baseSize + (index < remainder ? 1 : 0);
+    const range = { producerId: `p${index + 1}`, playerOffset, players };
+    playerOffset += players;
+    return range;
+  });
 }
 
 function isAdminSnapshot(value: unknown): value is AdminSnapshot {
@@ -270,9 +285,13 @@ function waitForExit(child: ChildProcess, timeoutMs: number) {
   });
 }
 
-function waitForProducerMessage(child: ChildProcess, timeoutMs: number) {
-  return new Promise<LoadProducerLobbyMessage>((resolveMessage, rejectMessage) => {
-    const finish = (error: Error | null, message?: LoadProducerLobbyMessage) => {
+function waitForProducerMessage<T extends LoadProducerLobbyMessage | LoadProducerCompleteMessage>(
+  child: ChildProcess,
+  isExpected: (message: LoadProducerMessage) => message is T,
+  timeoutMs: number,
+) {
+  return new Promise<T>((resolveMessage, rejectMessage) => {
+    const finish = (error: Error | null, message?: T) => {
       clearTimeout(timer);
       child.off('message', onMessage);
       child.off('exit', onExit);
@@ -281,13 +300,13 @@ function waitForProducerMessage(child: ChildProcess, timeoutMs: number) {
     };
     const onMessage = (message: LoadProducerMessage) => {
       if (message?.type === 'error') finish(new Error(message.error));
-      else if (message?.type === 'lobby_complete') finish(null, message);
+      else if (isExpected(message)) finish(null, message);
     };
     const onExit = (code: number | null, signal: NodeJS.Signals | null) =>
-      finish(new Error(`Tiến trình phát tải dừng trước lobby_complete (exit=${code ?? '—'}, signal=${signal ?? '—'}).`));
-    const timer = setTimeout(() => finish(new Error('Hết giờ chờ tiến trình phát tải gửi lobby_complete.')), timeoutMs);
+      finish(new Error(`Tiến trình phát tải dừng trước khi gửi đủ kết quả (exit=${code ?? '—'}, signal=${signal ?? '—'}).`));
+    const timer = setTimeout(() => finish(new Error('Hết giờ chờ tiến trình phát tải gửi kết quả.')), timeoutMs);
     if (child.exitCode !== null || child.signalCode !== null) {
-      finish(new Error('Tiến trình phát tải đã dừng trước thông điệp lobby_complete.'));
+      finish(new Error('Tiến trình phát tải đã dừng trước thông điệp cần chờ.'));
       return;
     }
     child.on('message', onMessage);
@@ -309,8 +328,9 @@ export async function runMockRoundCheck(args: readonly string[] = process.argv.s
   let monitor: AdminSnapshotMonitor | null = null;
   let sessionId: string | null = null;
   let simulatorStarted = false;
-  let loadProducer: ChildProcess | null = null;
-  let loadProducerLobby: Promise<LoadProducerLobbyMessage> | null = null;
+  let loadProducers: ChildProcess[] = [];
+  let loadProducerLobby: Promise<LoadProducerLobbyMessage[]> | null = null;
+  let loadProducerCompletion: Promise<LoadProducerCompleteMessage[]> | null = null;
   let roundComplete = false;
   let cleanupError: string | null = null;
   const request = <T>(path: string, init?: RequestInit) => apiRequest<T>(options.base, token, path, init);
@@ -393,38 +413,69 @@ export async function runMockRoundCheck(args: readonly string[] = process.argv.s
 
     if (options.externalLoad) {
       const producerPath = join(dirname(fileURLToPath(import.meta.url)), 'mock_round_load_producer.mjs');
-      const producer = spawn(process.execPath, [producerPath], {
+      const ranges = splitLoadProducerRanges(options.players);
+      loadProducers = ranges.map(() => spawn(process.execPath, [producerPath], {
         cwd: dirname(fileURLToPath(import.meta.url)),
         stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
         windowsHide: true,
-      });
-      loadProducer = producer;
+      }));
       const relayProducerOutput = (chunk: Buffer) => process.stdout.write(`[load producer] ${chunk.toString('utf8')}`);
-      producer.stdout?.on('data', relayProducerOutput);
-      producer.stderr?.on('data', relayProducerOutput);
-      producer.once('error', (error) => { cleanupError ??= `Không khởi động được tiến trình phát tải: ${error.message}`; });
-      loadProducerLobby = waitForProducerMessage(producer, options.timeoutMs);
-      producer.send({ type: 'configure', base: options.base, token, sessionId, players: options.players });
+      for (const producer of loadProducers) {
+        producer.stdout?.on('data', relayProducerOutput);
+        producer.stderr?.on('data', relayProducerOutput);
+        producer.once('error', (error) => { cleanupError ??= `Không khởi động được tiến trình phát tải: ${error.message}`; });
+      }
+      loadProducerLobby = Promise.all(loadProducers.map((producer) =>
+        waitForProducerMessage(producer, (message): message is LoadProducerLobbyMessage => message.type === 'lobby_complete', options.timeoutMs)));
+      loadProducerCompletion = Promise.all(loadProducers.map((producer) =>
+        waitForProducerMessage(producer, (message): message is LoadProducerCompleteMessage => message.type === 'producer_complete', options.timeoutMs)));
+      loadProducers.forEach((producer, index) => producer.send({
+        type: 'configure', base: options.base, token, sessionId, totalPlayers: options.players, ...ranges[index]!,
+      }));
     }
 
     await command({ type: 'OPEN_LOBBY' });
     await monitor.waitForState('LOBBY', 5_000);
     if (loadProducerLobby) {
       const lobby = await loadProducerLobby;
-      if (lobby.sent !== options.players || lobby.received !== options.players || lobby.joined !== options.players
-        || lobby.occupied !== Math.min(30, options.players) || lobby.queued !== Math.max(0, options.players - 30)
-        || lobby.total !== options.players)
-        throw new Error(`Số người ở sảnh sai: ${JSON.stringify(lobby)}.`);
+      const aggregate = lobby.reduce((sum, item) => ({
+        sent: sum.sent + item.sent, received: sum.received + item.received, joined: sum.joined + item.joined,
+      }), { sent: 0, received: 0, joined: 0 });
+      const state = await request<AdminSnapshot>(`/api/sessions/${encodeURIComponent(sessionId)}/state`);
+      const audience = state.public.audience;
+      const occupied = audience?.seats.filter((seat) => seat.occupant !== null).length ?? 0;
+      const queued = audience?.queued ?? -1;
+      const total = audience?.total ?? -1;
+      if (aggregate.sent !== options.players || aggregate.received !== options.players || aggregate.joined !== options.players
+        || occupied !== Math.min(30, options.players) || queued !== Math.max(0, options.players - 30) || total !== options.players)
+        throw new Error(`Số người ở sảnh sai: ${JSON.stringify({ ...aggregate, occupied, queued, total, producers: lobby })}.`);
+      console.log(`LOAD_PRODUCERS count=${loadProducers.length} players=${options.players} lobbySent=${aggregate.sent} lobbyReceived=${aggregate.received} joined=${aggregate.joined}`);
     }
     await command({ type: 'START_ROUND', questionCount: options.questions });
     await monitor.waitForState('VICTORY', options.timeoutMs);
-    if (loadProducer) {
-      const completedProducer = loadProducer;
-      if (!await waitForExit(completedProducer, 10_000))
-        throw new Error('Tiến trình phát tải không dừng sau khi server vào VICTORY.');
-      if (completedProducer.exitCode !== 0)
-        throw new Error(`Tiến trình phát tải thoát với mã ${completedProducer.exitCode}.`);
-      loadProducer = null;
+    if (loadProducerCompletion) {
+      const completions = await loadProducerCompletion;
+      const totals = completions.reduce((sum, item) => ({
+        answerSent: sum.answerSent + item.answerSent,
+        answerReceived: sum.answerReceived + item.answerReceived,
+        answerAccepted: sum.answerAccepted + item.answerAccepted,
+        lobbySent: sum.lobbySent + item.lobbySent,
+        lobbyReceived: sum.lobbyReceived + item.lobbyReceived,
+        lobbyJoined: sum.lobbyJoined + item.lobbyJoined,
+      }), { answerSent: 0, answerReceived: 0, answerAccepted: 0, lobbySent: 0, lobbyReceived: 0, lobbyJoined: 0 });
+      const expectedAnswers = options.players * options.questions;
+      if (totals.answerSent !== expectedAnswers || totals.answerReceived !== totals.answerSent
+        || totals.answerAccepted !== totals.answerSent || totals.lobbySent !== options.players
+        || totals.lobbyReceived !== options.players || totals.lobbyJoined !== options.players)
+        throw new Error(`Tổng phát tải producer không khớp: ${JSON.stringify({ ...totals, expectedAnswers, completions })}.`);
+      console.log(`LOAD_AGGREGATE sent=${totals.answerSent} received=${totals.answerReceived} accepted=${totals.answerAccepted} expected=${expectedAnswers}`);
+      for (const producer of loadProducers) {
+        if (!await waitForExit(producer, 10_000))
+          throw new Error('Tiến trình phát tải không dừng sau khi server vào VICTORY.');
+        if (producer.exitCode !== 0)
+          throw new Error(`Tiến trình phát tải thoát với mã ${producer.exitCode}.`);
+      }
+      loadProducers = [];
     }
 
     const endedAtMs = Date.now();
@@ -450,12 +501,13 @@ export async function runMockRoundCheck(args: readonly string[] = process.argv.s
     roundComplete = true;
   } finally {
     if (sessionId) {
-      if (loadProducer && loadProducer.exitCode === null && loadProducer.signalCode === null) {
+      for (const producer of loadProducers) {
+        if (producer.exitCode !== null || producer.signalCode !== null) continue;
         try {
-          loadProducer.send({ type: 'stop' } satisfies LoadProducerMessage);
-          if (!await waitForExit(loadProducer, 3_000)) loadProducer.kill('SIGTERM');
+          producer.send({ type: 'stop' } satisfies LoadProducerMessage);
+          if (!await waitForExit(producer, 3_000)) producer.kill('SIGTERM');
         } catch {
-          loadProducer.kill('SIGTERM');
+          producer.kill('SIGTERM');
         }
       }
       if (simulatorStarted) {
