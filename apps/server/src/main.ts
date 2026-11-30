@@ -8,6 +8,7 @@ import { Store } from '@quiz/persistence';
 import { DEMO_PACK, DEMO_QUESTIONS } from '../../../fixtures/index';
 import { buildApp, loadOrCreateAdminToken } from './app';
 import { configuredMcVoiceRuntime } from './voice/configured-runtime';
+import { recordBenchSpan, traceBenchScheduler } from './bench-profiler';
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '..', '..', '..', '..');
 const DATA = process.env.QUIZ_DATA_DIR ?? join(ROOT, 'data');
@@ -20,7 +21,7 @@ if (HOST !== '127.0.0.1' && HOST !== 'localhost' && process.env.QUIZ_ALLOW_REMOT
   process.exit(1);
 }
 
-const scheduler = new RealScheduler();
+const scheduler = traceBenchScheduler(new RealScheduler());
 const walAutoCheckpointValue = process.env.QUIZ_WAL_AUTOCHECKPOINT_PAGES;
 const walAutoCheckpointPages = walAutoCheckpointValue === undefined ? undefined : Number(walAutoCheckpointValue);
 if (walAutoCheckpointPages !== undefined && (!Number.isInteger(walAutoCheckpointPages) || walAutoCheckpointPages < 0))
@@ -29,6 +30,7 @@ const store = new Store(process.env.QUIZ_DB ?? join(DATA, 'quiz.db'), {
   commentPersistenceMode: process.env.QUIZ_PERSIST_MODE === 'worker' ? 'worker' : 'sync',
   walAutoCheckpointPages,
   profilePragmas: process.env.QUIZ_BENCH_PROFILE_STEPS === '1',
+  benchSpanRecorder: process.env.QUIZ_BENCH_PROFILE_STEPS === '1' ? recordBenchSpan : undefined,
 });
 if (process.env.QUIZ_BENCH_PROFILE_STEPS === '1') {
   const gcObserver = new PerformanceObserver((list) => {

@@ -26,6 +26,7 @@ import {
 } from '@quiz/contracts';
 import type { EngineState, LedgerEntry, PlayerTotals } from '@quiz/quiz-core';
 import * as schema from './schema';
+import { instrumentSqliteConnection } from './sqlite-bench-profile';
 
 // better-sqlite3 v12 ships SQLite with a 32,766-variable default limit;
 // 5,000 rows × 6 values stays below it and reduces scoring statement overhead.
@@ -88,6 +89,7 @@ export type StoreOptions = {
   warn?: (message: string) => void;
   walAutoCheckpointPages?: number;
   profilePragmas?: boolean;
+  benchSpanRecorder?: (label: string, startMs: number, endMs: number) => void;
 };
 
 export { schema };
@@ -277,6 +279,7 @@ export class Store {
     if (this.commentPersistenceMode === 'worker' && path === ':memory:')
       throw new Error('SQLite worker mode requires a file-backed database.');
     this.raw = new Database(path);
+    instrumentSqliteConnection(this.raw, options.benchSpanRecorder ?? (() => undefined));
     this.raw.pragma('journal_mode = WAL');
     this.raw.pragma('journal_size_limit = 67108864');
     this.raw.pragma('synchronous = NORMAL');
@@ -298,6 +301,7 @@ export class Store {
         warn: options.warn,
         walAutoCheckpointPages,
         profilePragmas: options.profilePragmas,
+        onBenchSpan: options.benchSpanRecorder,
         onSecondWorkerDeathInRound: (roundId) => {
           this.warn(`[quiz] SQLite worker chết lần thứ hai trong vòng ${roundId}; chuyển sang ghi đồng bộ đến hết vòng.`);
           void this.fallbackCommentPersistenceToSync().catch((error) => {

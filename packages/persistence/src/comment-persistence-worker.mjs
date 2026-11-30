@@ -12,6 +12,15 @@ const WAL_PASSIVE_MIN_INTERVAL_MS = 5_000;
 const WAL_PASSIVE_IDLE_MS = 5_000;
 let lastPassiveCheckpointAtMs = 0;
 let passiveCheckpointTimer = null;
+const traceCheckpoints = workerData.traceCheckpoints === true;
+
+function monotonicMs() {
+  return Number(process.hrtime.bigint()) / 1_000_000;
+}
+
+function reportCheckpoint(label, startMs, endMs) {
+  if (traceCheckpoints) parentPort.postMessage({ type: 'checkpoint-span', label, startMs, endMs });
+}
 db.pragma('journal_mode = WAL');
 db.pragma('journal_size_limit = 67108864');
 db.pragma('synchronous = NORMAL');
@@ -157,8 +166,11 @@ function maybePassiveCheckpoint() {
   if (walBytes < WAL_PASSIVE_THRESHOLD_BYTES || now - lastPassiveCheckpointAtMs < WAL_PASSIVE_MIN_INTERVAL_MS) return;
   lastPassiveCheckpointAtMs = now;
   const startedAt = performance.now();
+  const checkpointStartMs = monotonicMs();
   try {
     const checkpoint = db.pragma('wal_checkpoint(PASSIVE)');
+    const checkpointEndMs = monotonicMs();
+    reportCheckpoint('worker.wal-checkpoint.PASSIVE', checkpointStartMs, checkpointEndMs);
     const durationMs = Number((performance.now() - startedAt).toFixed(2));
     let walBytesAfter = walBytes;
     try { walBytesAfter = statSync(`${workerData.path}-wal`).size; } catch { /* File may disappear after checkpoint. */ }
@@ -184,7 +196,10 @@ parentPort.on('message', (message) => {
     try {
       const mode = message.mode === 'PASSIVE' ? 'PASSIVE' : 'TRUNCATE';
       const startedAt = performance.now();
+      const checkpointStartMs = monotonicMs();
       const result = db.pragma(`wal_checkpoint(${mode})`);
+      const checkpointEndMs = monotonicMs();
+      reportCheckpoint(`worker.wal-checkpoint.${mode}`, checkpointStartMs, checkpointEndMs);
       const durationMs = Number((performance.now() - startedAt).toFixed(2));
       parentPort.postMessage({ type: 'checkpoint', requestId: message.requestId, durationMs, result });
     } catch (error) {
