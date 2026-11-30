@@ -1173,6 +1173,15 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
       return mockOnly(reply, () => s.mockCommentBatch(parsed.data));
     });
 
+    app.get<{ Params: { id: string; batchId: string } }>('/api/sessions/:id/bench/ingest/:batchId', async (req, reply) => {
+      if (!guard(req, reply, false)) return reply;
+      const s = sessionOr404(req.params.id, reply);
+      if (!s) return reply;
+      const status = s.mockCommentBatchStatus(req.params.batchId);
+      if (!status) return reply.code(404).send({ ok: false, code: 'NOT_FOUND', message: 'Không tìm thấy lô ingest benchmark.' });
+      return { ok: true, ...status };
+    });
+
     app.post<{ Params: { id: string } }>('/api/sessions/:id/bench/checkpoint', async (req, reply) => {
       if (!guard(req, reply, true)) return reply;
       const s = sessionOr404(req.params.id, reply);
