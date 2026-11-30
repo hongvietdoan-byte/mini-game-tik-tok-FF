@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 468,
-  "heartbeat": "2026-11-30T22:19:16+07:00",
+  "heartbeat": "2026-11-30T22:19:27+07:00",
   "state": "working",
   "task": "C-0457",
-  "note": "Mailbox xác nhận không có thư mới ngoài C-0468 đã áp dụng. A/B 20k: minimal logs không loại REVEAL; stall timer 80–89ms, không checkpoint. Đang chia nhỏ/tiền tính scoreRound và stage ranking để đạt REVEAL p99<100ms.",
+  "note": "C-0468 đã áp dụng; tối ưu REVEAL, 20k còn p99 134–207ms; LOBBY đạt dưới 100ms",
   "done": []
 }
