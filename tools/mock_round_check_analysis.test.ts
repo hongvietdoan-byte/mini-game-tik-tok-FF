@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseMockRoundArgs } from './mock_round_check';
+import { commandWithStaleStateVersionRetry, parseMockRoundArgs } from './mock_round_check';
 import { analyzeMockRound, type MockRoundSample } from './mock_round_check_analysis';
 
 const sample = (
@@ -64,4 +64,37 @@ test('script mặc định 10 câu, nhận simulator 5.000 người và chặn s
   assert.equal('help' in load ? null : load.players, 5000);
   assert.throws(() => parseMockRoundArgs(['--questions', '3'], 'C:/quiz'), /10, 15 hoặc 20/);
   assert.throws(() => parseMockRoundArgs(['--players', '20001'], 'C:/quiz'), /1–20000/);
+});
+
+test('cleanup đọc lại stateVersion và retry STALE_STATE_VERSION tối đa 3 lần', async () => {
+  const versions = [2, 3];
+  let reads = 0;
+  const attempts: number[] = [];
+  const result = await commandWithStaleStateVersionRetry(
+    { public: { stateVersion: 1 } },
+    async () => ({ public: { stateVersion: versions[reads++]! } }),
+    async (stateVersion) => {
+      attempts.push(stateVersion);
+      if (stateVersion < 3) throw new Error('HTTP 409 — STALE_STATE_VERSION: stale state');
+      return 'stopped';
+    },
+  );
+  assert.equal(result, 'stopped');
+  assert.deepEqual(attempts, [1, 2, 3]);
+  assert.equal(reads, 2);
+});
+
+test('cleanup stops after the initial attempt and 3 stale-version retries', async () => {
+  let reads = 0;
+  let attempts = 0;
+  await assert.rejects(() => commandWithStaleStateVersionRetry(
+    { public: { stateVersion: 1 } },
+    async () => ({ public: { stateVersion: ++reads + 1 } }),
+    async () => {
+      attempts += 1;
+      throw new Error('HTTP 409 — STALE_STATE_VERSION: stale state');
+    },
+  ), /STALE_STATE_VERSION/);
+  assert.equal(attempts, 4);
+  assert.equal(reads, 3);
 });
