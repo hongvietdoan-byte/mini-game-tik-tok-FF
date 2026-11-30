@@ -370,6 +370,10 @@ export class SessionRuntime {
   private readonly sourceLatencySamples: number[] = Array.from({ length: SOURCE_LATENCY_SAMPLE_LIMIT }, () => 0);
   private sourceLatencySampleCount = 0;
   private sourceLatencySampleNext = 0;
+  private pendingCommentIngest: { comment: RawComment; receivedAtMs: number }[] = [];
+  private pendingCommentIngestOffset = 0;
+  private pendingCommentIngestScheduled = false;
+  private deferredTimerFire: (() => void) | null = null;
   private telemetryRoundId: string | null = null;
   private roundStartedAtMs: number | null = null;
   private outageStartedAtMs: number | null = null;
@@ -680,6 +684,9 @@ export class SessionRuntime {
 
   dispose() {
     this.disposed = true;
+    this.pendingCommentIngest = [];
+    this.pendingCommentIngestOffset = 0;
+    this.deferredTimerFire = null;
     this.cancelPendingRoundStart();
     for (const h of [
       this.timerHandle,
@@ -1413,6 +1420,10 @@ export class SessionRuntime {
     const fire = () => {
       this.timerHandle = null;
       if (this.disposed || this.engine.stateVersion !== version) return;
+      if (this.pendingCommentIngestOffset < this.pendingCommentIngest.length) {
+        this.deferredTimerFire = fire;
+        return;
+      }
       const left = deadline - this.scheduler.now();
       if (left > 0) {
         this.timerHandle = this.scheduler.setTimeout(fire, left);
@@ -2495,6 +2506,7 @@ export class SessionRuntime {
   private ingestInternal(
     raw: RawComment,
     insideBatchTransaction: boolean,
+    receivedAtMs = this.scheduler.now(),
   ): { accepted: true } | { accepted: false; reason: RejectReason } {
     const transaction = <T>(fn: () => T): T => insideBatchTransaction ? fn() : this.store.transaction(fn);
     const now = this.scheduler.now();
@@ -2502,7 +2514,7 @@ export class SessionRuntime {
     this.health.commentsReceived += 1;
     this.health.lastCommentAtMs = now;
     this.recordCommentRate(now);
-    const parsed = CommentEventSchema.safeParse({ ...raw, receivedAtMs: now });
+    const parsed = CommentEventSchema.safeParse({ ...raw, receivedAtMs });
     if (!parsed.success || !parsed.data.userId.trim()) return this.reject('INVALID_EVENT', now);
     const ev = parsed.data;
     if (ev.sourceTimestampMs !== undefined) this.recordSourceLatency(now - ev.sourceTimestampMs);
@@ -2658,6 +2670,44 @@ export class SessionRuntime {
   }
 
   private ingestBatch(comments: RawComment[]) {
+    if (comments.length === 0) return;
+    // Capture receipt time before yielding so chunks keep the original deadline semantics.
+    const receivedAtMs = this.scheduler.now();
+    for (const comment of comments) this.pendingCommentIngest.push({ comment, receivedAtMs });
+    this.processPendingCommentIngest();
+  }
+
+  private processPendingCommentIngest() {
+    if (this.pendingCommentIngestScheduled || this.pendingCommentIngestOffset >= this.pendingCommentIngest.length) return;
+    const end = Math.min(this.pendingCommentIngest.length, this.pendingCommentIngestOffset + 500);
+    const chunk = this.pendingCommentIngest.slice(this.pendingCommentIngestOffset, end);
+    this.pendingCommentIngestOffset = end;
+    try {
+      this.ingestBatchChunk(chunk);
+    } catch (error) {
+      this.pendingCommentIngest = [];
+      this.pendingCommentIngestOffset = 0;
+      const deferredTimerFire = this.deferredTimerFire;
+      this.deferredTimerFire = null;
+      deferredTimerFire?.();
+      throw error;
+    }
+    if (this.pendingCommentIngestOffset >= this.pendingCommentIngest.length) {
+      this.pendingCommentIngest = [];
+      this.pendingCommentIngestOffset = 0;
+      const deferredTimerFire = this.deferredTimerFire;
+      this.deferredTimerFire = null;
+      deferredTimerFire?.();
+      return;
+    }
+    this.pendingCommentIngestScheduled = true;
+    setImmediate(() => this.safe(() => {
+      this.pendingCommentIngestScheduled = false;
+      this.processPendingCommentIngest();
+    }));
+  }
+
+  private ingestBatchChunk(comments: { comment: RawComment; receivedAtMs: number }[]) {
     const phaseProfile = process.env.QUIZ_BENCH_PROFILE_STEPS === '1'
       ? this.engine.state === 'ACCEPTING' ? 'ANSWER' : this.engine.state
       : undefined;
@@ -2670,13 +2720,17 @@ export class SessionRuntime {
           ? this.engine.round?.roundId ?? null
           : state === 'ACCEPTING' ? this.engine.round?.roundId ?? null : null;
         const questionInstanceId = acceptWindow(this.engine) ? currentQuestionInstanceId(this.engine) : null;
-        this.store.beginCommentBatch({ roundId, questionInstanceId, comments });
+        this.store.beginCommentBatch({
+          roundId,
+          questionInstanceId,
+          comments: comments.map(({ comment, receivedAtMs }) => ({ ...comment, receivedAtMs })),
+        });
       }
       try {
         let failedComments = 0;
-        for (const comment of comments) {
+        for (const { comment, receivedAtMs } of comments) {
           try {
-            this.ingestInternal(comment, true);
+            this.ingestInternal(comment, true, receivedAtMs);
           } catch {
             failedComments += 1;
             this.reject('INVALID_EVENT', this.scheduler.now());
