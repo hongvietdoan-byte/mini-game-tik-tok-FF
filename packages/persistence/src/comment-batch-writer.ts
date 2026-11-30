@@ -6,13 +6,15 @@ const WORKER_RETRY_MS = 100;
 
 export type CommentWriteTable = 'players' | 'processed_events' | 'answers' | 'round_players' | 'character_assignments' | 'score_events' | 'round_player_streak_resets' | 'round_player_scores' | 'touches' | 'heartbeats' | 'audience_states' | 'database_ops';
 export type CommentWritePayload = Partial<Record<CommentWriteTable, (string | number | null)[][]>>;
+export type CommentWriteSegment = { table: CommentWriteTable; rows: (string | number | null)[][] };
+export type CommentWriteBatch = CommentWritePayload | CommentWriteSegment[];
 
 type WorkItem = { seq: number; table: CommentWriteTable; rows: (string | number | null)[][]; atomic?: boolean };
 type WorkerItem = { table: CommentWriteTable; rows: (string | number | null)[][] };
 export type CommentCheckpointResult = { durationMs: number; result: unknown };
 
 type WorkerMessage = { type: 'ready' }
-  | { type: 'ack' | 'error'; seq: number; message?: string }
+  | { type: 'ack' | 'error'; seq: number; message?: string; tables?: string[] }
   | { type: 'checkpoint'; requestId: number; durationMs: number; result: unknown }
   | { type: 'checkpoint-error'; requestId: number; message: string };
 
@@ -77,20 +79,21 @@ export class CommentBatchWriter {
   }
 
   /** Returns the last write sequence in this logical comment batch. */
-  enqueue(payload: CommentWritePayload, onAck?: () => void, options: { atomic?: boolean } = {}): number {
+  enqueue(payload: CommentWriteBatch, onAck?: () => void, options: { atomic?: boolean } = {}): number {
     if (this.closing) throw new Error('SQLite comment writer is closing.');
-    if (options.atomic) {
-      const tables = (Object.entries(payload) as [CommentWriteTable, (string | number | null)[][] | undefined][])
+    const segments: CommentWriteSegment[] = Array.isArray(payload)
+      ? payload.filter((segment) => segment.rows.length)
+      : (Object.entries(payload) as [CommentWriteTable, (string | number | null)[][] | undefined][])
         .filter(([, rows]) => rows?.length)
-        .map(([table]) => table);
-      if (!tables.length) {
+        .map(([table, rows]) => ({ table, rows: rows! }));
+    if (options.atomic) {
+      if (!segments.length) {
         onAck?.();
         return this.acknowledgedSeq;
       }
       if (this.queue.length === 0) this.pendingSinceMs = Date.now();
       const seq = ++this.nextSeq;
-      for (const table of tables) {
-        const rows = payload[table]!;
+      for (const { table, rows } of segments) {
         this.queue.push({ seq, table, rows, atomic: true });
         this.queuedRows += rows.length;
       }
@@ -104,8 +107,7 @@ export class CommentBatchWriter {
     }
 
     let logicalBatchLastSeq = this.acknowledgedSeq;
-    for (const [table, maybeRows] of Object.entries(payload) as [CommentWriteTable, (string | number | null)[][] | undefined][]) {
-      const rows = maybeRows ?? [];
+    for (const { table, rows } of segments) {
       for (let offset = 0; offset < rows.length; offset += WRITE_BATCH_ROWS) {
         const chunk = rows.slice(offset, offset + WRITE_BATCH_ROWS);
         if (this.queue.length === 0) this.pendingSinceMs = Date.now();
@@ -301,7 +303,7 @@ export class CommentBatchWriter {
           return;
         }
         if (message.type === 'error') {
-          this.warn(`[quiz] SQLite worker lỗi ở seq=${message.seq}: ${message.message ?? 'unknown error'}; sẽ thử lại.`);
+          this.warn(`[quiz] SQLite worker lỗi ở seq=${message.seq} tables=${message.tables?.join(',') ?? 'unknown'}: ${message.message ?? 'unknown error'}; sẽ thử lại.`);
           this.noteWorkerDeath(worker);
           void worker.terminate();
           return;
