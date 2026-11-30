@@ -31,7 +31,7 @@
   - Sau đó chạy 1 lượt 20k rồi tự làm bước 3 của C-0452: giảm WAL xuống ≤ 16 MiB mỗi câu (không UPDATE tổng điểm `round_players` của 20k người mỗi câu, BXH lưu Top N, bỏ index thừa), checkpoint ngưỡng 16 MiB ở cửa sổ an toàn.
   - Rồi tới bước 5 (`stage-persist-ranking`: bỏ ngưỡng 15 ms, chỉ cần REVEAL đạt).
 - **Nghiệm thu:** mọi pha p99 < 100 / max < 250 ms, accepted = sent, 10k × 2 + 20k × 2. Lần gộp đầu mặc định `QUIZ_PERSIST_MODE=sync`.
-- Log cũ ở `E:	emp\quiz-c0447-final-20261130\`.
+- Log cũ ở `E:/temp/quiz-c0447-final-20261130/`.
 
 ### Codex 2: Cinema P1 (nhánh `codex2/c-cinema-p1`, đã push `70f82bab`)
 - Server P1 đạt (đổi mode, Range, khóa khi Quiz chạy). Test xanh (718 vitest, 177 E2E).
