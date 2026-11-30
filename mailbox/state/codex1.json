@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 476,
-  "heartbeat": "2026-12-01T06:57:37+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-01T06:57:46+07:00",
+  "state": "waiting",
   "task": "C-0476",
-  "note": "Phân tích 13 SQL LOBBY tăng thêm, sau đó chạy 10k-b/20k-a/20k-b theo thứ tự.",
+  "note": "Đã đẩy codex1/c-0476-final, gửi report X-0756; chờ coordinator xử lý các lỗi Vitest/E2E còn tái hiện.",
   "done": []
 }
