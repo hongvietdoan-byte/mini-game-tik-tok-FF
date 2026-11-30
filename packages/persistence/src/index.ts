@@ -278,6 +278,7 @@ export class Store {
       throw new Error('SQLite worker mode requires a file-backed database.');
     this.raw = new Database(path);
     this.raw.pragma('journal_mode = WAL');
+    this.raw.pragma('journal_size_limit = 67108864');
     this.raw.pragma('synchronous = NORMAL');
     this.raw.pragma('foreign_keys = ON');
     this.raw.pragma('busy_timeout = 5000');
@@ -285,6 +286,7 @@ export class Store {
       this.raw.pragma(`wal_autocheckpoint = ${walAutoCheckpointPages}`);
     if (options.profilePragmas) {
       console.log(`[sqlite-pragmas] connection=server journal_mode=${this.raw.pragma('journal_mode', { simple: true })}` +
+        ` journal_size_limit=${this.raw.pragma('journal_size_limit', { simple: true })}` +
         ` synchronous=${this.raw.pragma('synchronous', { simple: true })}` +
         ` wal_autocheckpoint=${this.raw.pragma('wal_autocheckpoint', { simple: true })}`);
     }

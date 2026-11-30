@@ -13,6 +13,7 @@ const WAL_PASSIVE_IDLE_MS = 5_000;
 let lastPassiveCheckpointAtMs = 0;
 let passiveCheckpointTimer = null;
 db.pragma('journal_mode = WAL');
+db.pragma('journal_size_limit = 67108864');
 db.pragma('synchronous = NORMAL');
 db.pragma('foreign_keys = ON');
 db.pragma('busy_timeout = 5000');
@@ -20,6 +21,7 @@ if (Number.isInteger(workerData.walAutoCheckpointPages) && workerData.walAutoChe
   db.pragma(`wal_autocheckpoint = ${workerData.walAutoCheckpointPages}`);
 if (workerData.profilePragmas) {
   console.log(`[sqlite-pragmas] connection=comment-worker journal_mode=${db.pragma('journal_mode', { simple: true })}` +
+    ` journal_size_limit=${db.pragma('journal_size_limit', { simple: true })}` +
     ` synchronous=${db.pragma('synchronous', { simple: true })}` +
     ` wal_autocheckpoint=${db.pragma('wal_autocheckpoint', { simple: true })}`);
 }
