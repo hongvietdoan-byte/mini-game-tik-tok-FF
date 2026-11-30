@@ -1,6 +1,52 @@
-# HANDOFF — phiên coordinator (cập nhật 28/11/2026 ~06:15)
+# HANDOFF — phiên coordinator (cập nhật 30/11/2026 ~16:15)
 
-**Đọc khối "Mới nhất 28/11 ~06:15" trước, rồi khối 27/11 22:50 và 15:00.**
+**ĐỌC ĐẦU TIÊN: khối "Mới nhất 30/11 ~16:15", rồi tới các khối cũ hơn.**
+
+## Mới nhất 30/11 ~16:15 — đọc trước
+- **Cách làm (người dùng 30/11):** Codex bị kẹt thì coordinator tự soi code và log, rồi gửi **plan cố định nhiều bước, mỗi bước có tiêu chí xong** (mẫu C-0447/C-0452/C-0456). Không gợi ý lẻ, không để Codex mò.
+- **Hòm thư:**
+  - phải gọi từ checkout chính: `cd "E:/Ai/2026/Trend mini game tiktok" && py -X utf8 tools/mb.py read --for coordinator`;
+  - script theo dõi: `scratchpad/watch.sh` chạy vòng `mb.py wait --for coordinator --timeout 3600 --interval 120`. Phiên mới tự viết lại script này rồi chạy nền, nhận thông báo xong thì bật lại ngay;
+  - lúc bàn giao không còn thư chưa xử lý.
+- **Đã gộp main hôm nay:** C-0422 fast-start (`codex2/c-fast-start`).
+- **Tag an toàn:** `stable-pre-cinema` = `31bb7ab8`, backup `backups/20261130-122142`. Chỉ gộp khi người dùng không live.
+
+### Codex 1: C-0420 Quiz 20k trọn vòng (nhánh `codex1/c-quiz-20k`, worktree `.claude/worktrees/c-quiz-20k`)
+- **Đã xong:**
+  - worker ghi SQLite (FIFO, `defer_foreign_keys`, `assignCharacter`/heartbeat đi qua staging, commit `e3d9a8eb`);
+  - audience flush gọn (1,9 KB);
+  - WAL < 128 MiB; 0 cảnh báo thiếu nhân vật; harness thử lại khi gặp lỗi 409.
+- **Còn vượt ngưỡng** (lượt 20k):
+  - ANSWER p99 khoảng 1,0–1,2 s, max khoảng 2 s;
+  - READING max 1,9–3,4 s;
+  - LOBBY max khoảng 0,5–0,85 s;
+  - accepted 282–285k/300k.
+- **Chẩn đoán của coordinator:**
+  1. Đỉnh READING trùng với checkpoint WAL PASSIVE của worker, kéo dài 2–14 s trên HDD (WAL đầy 64 MiB mỗi câu). Lúc đó luồng chính đang đọc đĩa đồng bộ, nghi là `SELECT processed_events`.
+  2. `processPendingCommentIngest` gọi đệ quy sau `deferredTimerFire`, một lần gọi chạy tới 808 ms.
+- **Đang làm C-0456** (ACK 16:01):
+  - A: ingest theo lát 8 ms, bỏ đệ quy;
+  - B: kiểm trùng `processed_events` bằng Set trong RAM, 0 lệnh SQL trên luồng chính lúc chơi;
+  - C: ghi đủ log server và `stalls.log`, CPU profile đúng tiến trình server con.
+  - Sau đó chạy 1 lượt 20k rồi tự làm bước 3 của C-0452: giảm WAL xuống ≤ 16 MiB mỗi câu (không UPDATE tổng điểm `round_players` của 20k người mỗi câu, BXH lưu Top N, bỏ index thừa), checkpoint ngưỡng 16 MiB ở cửa sổ an toàn.
+  - Rồi tới bước 5 (`stage-persist-ranking`: bỏ ngưỡng 15 ms, chỉ cần REVEAL đạt).
+- **Nghiệm thu:** mọi pha p99 < 100 / max < 250 ms, accepted = sent, 10k × 2 + 20k × 2. Lần gộp đầu mặc định `QUIZ_PERSIST_MODE=sync`.
+- Log cũ ở `E:	emp\quiz-c0447-final-20261130\`.
+
+### Codex 2: Cinema P1 (nhánh `codex2/c-cinema-p1`, đã push `70f82bab`)
+- Server P1 đạt (đổi mode, Range, khóa khi Quiz chạy). Test xanh (718 vitest, 177 E2E).
+- **Hình chưa đạt.** Đang làm:
+  - **C-0453:** nền đen; bỏ khối hình thang sau đám đông; silhouette dáng chibi; bảng RESULT to bằng concept; lụa lấy từ ảnh nguồn.
+  - **C-0455** (người dùng chê "không đều, nhiều lớp quá xa"): **5 hàng đều 5/12/16/18/19 = 70 người**, cao 560/360/270/205/160 px, hàng sau lệch nửa bước, bỏ lớp đầu li ti. Lệnh này đè mục 3 của C-0453 và bố cục của C-0450.
+  - **C-0454:**
+    - A: dùng chibi quay lưng thật;
+    - B: luật đứng sảnh theo TOP THẢ TIM — tổng tim trong buổi chiếu, top 70 vào slot, top 1–5 hàng trước, top 12 có nameplate kèm số tim, cập nhật 5 s, giữ chỗ ≥ 30 s, phải vượt ≥ 10 % mới thay chỗ, thêm `onLike` vào `live-adapters/tiktok.ts`, không sửa `runtime.ts`, số tim là gần đúng.
+  - Codex 2 ACK C-0454/C-0455 lúc 16:09. Thứ tự: bố cục và chibi thật → **gửi người dùng duyệt ảnh** (`E:\Temp\C-0455-cinema`) → rồi mới làm phần tim.
+- **Asset A6 người dùng đã gen:**
+  - `assets-local/chibi-clean-back/`: 63 chibi 360 px + Kelly 640 px, có `manifest.json`;
+  - ảnh thô `2026-11-11_chibi_kho_back/` 1152×2048, dùng cắt hàng trước ≥ 600 px.
+  - Concept đối chiếu ở `assets-local/cinema-ffa/concept/`.
+- **Khi có ảnh:** soi phóng to cạnh concept, gửi người dùng duyệt. Chưa gộp P1 khi người dùng chưa duyệt. Cinema P2 (ModeRouter) làm sau khi C-0420 đã gộp.
 
 ## Mới nhất 28/11 ~06:15 — đọc trước
 - **Chế độ tiết kiệm token tới hết 29/11:**
