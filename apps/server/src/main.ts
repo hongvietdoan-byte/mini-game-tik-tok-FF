@@ -5,6 +5,7 @@ import { PerformanceObserver } from 'node:perf_hooks';
 import { questionLengthWarnings } from '@quiz/contracts';
 import { RealScheduler } from '@quiz/live-adapters';
 import { Store } from '@quiz/persistence';
+import { reportMainConnectionSqlCounts } from '@quiz/persistence';
 import { DEMO_PACK, DEMO_QUESTIONS } from '../../../fixtures/index';
 import { buildApp, loadOrCreateAdminToken } from './app';
 import { configuredMcVoiceRuntime } from './voice/configured-runtime';
@@ -32,6 +33,8 @@ const store = new Store(process.env.QUIZ_DB ?? join(DATA, 'quiz.db'), {
   profilePragmas: process.env.QUIZ_BENCH_PROFILE_STEPS === '1',
   benchSpanRecorder: process.env.QUIZ_BENCH_PROFILE_STEPS === '1' ? recordBenchSpan : undefined,
 });
+// Prune and prime the live-ingest caches before Fastify opens its port.
+store.primeCommentIngestCache(scheduler.now(), { pruneStale: true });
 if (process.env.QUIZ_BENCH_PROFILE_STEPS === '1') {
   const gcObserver = new PerformanceObserver((list) => {
     for (const entry of list.getEntries()) {
@@ -91,15 +94,18 @@ if (health.web.overlay) console.log(`[quiz] Overlay (OBS Browser Source 1080x192
 if (!health.web.dashboard || !health.web.overlay) console.log('[quiz] chưa có bản build web — chạy: corepack pnpm build:web');
 
 let closing = false;
-for (const sig of ['SIGINT', 'SIGTERM'] as const)
-  process.on(sig, () => {
-    if (closing) return;
-    closing = true;
-    void (async () => {
-      try { await quiz.close(); }
-      finally {
-        await store.closeAsync();
-        process.exit(0);
-      }
-    })();
-  });
+const shutdown = () => {
+  if (closing) return;
+  closing = true;
+  void (async () => {
+    try { await quiz.close(); }
+    finally {
+      await store.closeAsync();
+      reportMainConnectionSqlCounts();
+      process.exit(0);
+    }
+  })();
+};
+for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, shutdown);
+if (process.env.QUIZ_BENCH_PROFILE_STEPS === '1')
+  process.on('message', (message) => { if (message === 'QUIZ_BENCH_SHUTDOWN') shutdown(); });
