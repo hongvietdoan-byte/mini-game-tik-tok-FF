@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 449,
-  "heartbeat": "2026-11-30T15:08:55+07:00",
-  "state": "working",
+  "heartbeat": "2026-11-30T15:09:21+07:00",
+  "state": "waiting",
   "task": "C-0447",
-  "note": "Đang thực hiện C-0447 ref C-0438 theo A-G trong worktree codex1/c-quiz-20k.",
+  "note": "Đã gửi report và câu hỏi X-0731; chờ coordinator chốt phạm vi tiếp do tiêu chí LOBBY/ANSWER/E còn vượt.",
   "done": []
 }
