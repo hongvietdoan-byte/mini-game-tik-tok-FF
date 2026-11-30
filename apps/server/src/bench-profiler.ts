@@ -1,9 +1,13 @@
 import type { Scheduler } from '@quiz/live-adapters';
 
+import { appendFileSync } from 'node:fs';
+
 export type BenchTraceSpan = { label: string; startMs: number; endMs: number };
 export type BenchSpanRecorder = (label: string, startMs: number, endMs: number) => void;
 
 const BENCH_PROFILE_ENABLED = process.env.QUIZ_BENCH_PROFILE_STEPS === '1';
+const BENCH_STALL_LOG_PATH = process.env.QUIZ_BENCH_STALL_LOG?.trim();
+const BENCH_RUN_ID = process.env.QUIZ_BENCH_RUN_ID?.trim() || 'unknown';
 const TRACE_CAPACITY = 2_000;
 const traceRing: (BenchTraceSpan | undefined)[] = new Array(TRACE_CAPACITY);
 let traceNext = 0;
@@ -84,7 +88,14 @@ export function reportBenchStall(expectedAtMs: number, observedAtMs: number, pha
     .map(([label, overlapMs]) => ({ label, overlapMs: Number(overlapMs.toFixed(2)) }));
   const windowMs = observedAtMs - expectedAtMs;
   const coveragePct = windowMs > 0 ? Math.min(100, coveredMs / windowMs * 100) : 0;
-  console.log(`[bench-stall] phase=${phase} windowMs=${windowMs.toFixed(2)}` +
+  const line = `[bench-stall] run=${BENCH_RUN_ID} phase=${phase} windowMs=${windowMs.toFixed(2)}` +
     ` coveredMs=${coveredMs.toFixed(2)} coveragePct=${coveragePct.toFixed(1)} top=${JSON.stringify(top)}` +
-    ` workerCheckpoints=${JSON.stringify(checkpoints.map(({ label, overlapMs }) => ({ label, overlapMs: Number(overlapMs.toFixed(2)) })))}`);
+    ` workerCheckpoints=${JSON.stringify(checkpoints.map(({ label, overlapMs }) => ({ label, overlapMs: Number(overlapMs.toFixed(2)) })))}`;
+  console.log(line);
+  if (BENCH_STALL_LOG_PATH) {
+    try { appendFileSync(BENCH_STALL_LOG_PATH, `${line}\n`, 'utf8'); }
+    catch (error) {
+      console.error(`[bench-stall] append failed path=${BENCH_STALL_LOG_PATH}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 }
