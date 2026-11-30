@@ -97,6 +97,7 @@ import { MockAdapter, MockSimulator, type LiveAdapter, type Scheduler, type SimP
 import type { FilteredPlayerName } from '@quiz/name-filter';
 import type { QuestionScoringRow, RoundQuestionRow, SessionRow, Store } from '@quiz/persistence';
 import { AudienceManager, DEFAULT_CHARACTER_POOL } from './audience';
+import { benchNowMs, reportBenchStall, traceBenchOperation } from './bench-profiler';
 import { chooseThroneHolder, replayThrone, type ThroneCandidate, type ThroneQuestion, type ThroneReplay } from './throne';
 import type { NameFilterStore } from './name-filter-store';
 import { McVoiceService, type McVoiceReadingBundle, type McVoiceReadingLine } from './voice/service';
@@ -2181,6 +2182,10 @@ export class SessionRuntime {
   }
 
   private beat() {
+    return traceBenchOperation('runtime.beat', () => this.beatImpl());
+  }
+
+  private beatImpl() {
     if (this.disposed || this.engine.sessionStatus === 'CLOSED') return;
     const now = this.scheduler.now();
     const phaseProfile = process.env.QUIZ_BENCH_PROFILE_STEPS === '1'
@@ -2686,6 +2691,10 @@ export class SessionRuntime {
   }
 
   private processPendingCommentIngest() {
+    return traceBenchOperation('runtime.processPendingCommentIngest', () => this.processPendingCommentIngestImpl());
+  }
+
+  private processPendingCommentIngestImpl() {
     if (this.pendingCommentIngestScheduled || this.pendingCommentIngestOffset >= this.pendingCommentIngest.length) return;
     const end = Math.min(this.pendingCommentIngest.length, this.pendingCommentIngestOffset + 500);
     let chunkEnd = end;
@@ -3143,17 +3152,19 @@ export class SessionRuntime {
   }
 
   private scheduleSimulatorPhaseDelaySample() {
-    this.simulatorPhaseDelayExpectedAtMs = performance.now() + 20;
+    this.simulatorPhaseDelayExpectedAtMs = benchNowMs() + 20;
     this.simulatorPhaseDelayTimer = setTimeout(() => {
       this.simulatorPhaseDelayTimer = null;
       const state = this.simulatorPhaseDelayState;
       if (!this.simulatorPhaseMetricsEnabled || !state) return;
-      const observedAtMs = performance.now();
+      const observedAtMs = benchNowMs();
       const latenessMs = Math.max(0, observedAtMs - this.simulatorPhaseDelayExpectedAtMs);
       const samples = this.simulatorEventLoopDelayByPhase.get(state);
       if (samples) samples.push(latenessMs);
       if (latenessMs > 50 && process.env.QUIZ_BENCH_PROFILE_STEPS === '1')
         console.log(`[bench-loop] atMs=${observedAtMs.toFixed(2)} phase=${state} latenessMs=${latenessMs.toFixed(2)}`);
+      if (latenessMs > 100 && process.env.QUIZ_BENCH_PROFILE_STEPS === '1')
+        reportBenchStall(this.simulatorPhaseDelayExpectedAtMs, observedAtMs, state);
       this.scheduleSimulatorPhaseDelaySample();
     }, 20);
   }
@@ -3957,6 +3968,10 @@ export class SessionRuntime {
   }
 
   private publish(phaseProfile?: string) {
+    return traceBenchOperation('runtime.publish', () => this.publishImpl(phaseProfile));
+  }
+
+  private publishImpl(phaseProfile?: string) {
     const rows = this.benchPhaseStep(phaseProfile, 'publish-read-outbox', () => this.store.takeUnpublished(this.id));
     if (rows.length === 0) return;
     const now = this.scheduler.now();

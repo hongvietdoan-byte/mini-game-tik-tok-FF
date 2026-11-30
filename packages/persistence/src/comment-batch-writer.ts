@@ -15,6 +15,7 @@ export type CommentCheckpointResult = { durationMs: number; result: unknown };
 
 type WorkerMessage = { type: 'ready' }
   | { type: 'ack' | 'error'; seq: number; message?: string; tables?: string[] }
+  | { type: 'checkpoint-span'; label: string; startMs: number; endMs: number }
   | { type: 'checkpoint'; requestId: number; durationMs: number; result: unknown }
   | { type: 'checkpoint-error'; requestId: number; message: string };
 
@@ -55,16 +56,19 @@ export class CommentBatchWriter {
     onSecondWorkerDeathInRound?: (roundId: string) => void;
     walAutoCheckpointPages?: number;
     profilePragmas?: boolean;
+    onBenchSpan?: (label: string, startMs: number, endMs: number) => void;
   } = {}) {
     this.warn = options.warn ?? console.warn;
     this.onSecondWorkerDeathInRound = options.onSecondWorkerDeathInRound;
     this.walAutoCheckpointPages = options.walAutoCheckpointPages;
     this.profilePragmas = options.profilePragmas ?? false;
+    this.onBenchSpan = options.onBenchSpan;
     this.startWorker();
   }
 
   private readonly walAutoCheckpointPages?: number;
   private readonly profilePragmas: boolean;
+  private readonly onBenchSpan?: (label: string, startMs: number, endMs: number) => void;
 
   setRoundId(roundId: string | null) {
     this.currentRoundId = roundId;
@@ -280,10 +284,15 @@ export class CommentBatchWriter {
           path: this.databasePath,
           walAutoCheckpointPages: this.walAutoCheckpointPages,
           profilePragmas: this.profilePragmas,
+          traceCheckpoints: !!this.onBenchSpan,
         },
       });
       this.worker = worker;
       worker.on('message', (message: WorkerMessage) => {
+        if (message.type === 'checkpoint-span') {
+          this.onBenchSpan?.(message.label, message.startMs, message.endMs);
+          return;
+        }
         if (message.type === 'ready') {
           this.readyWorker = worker;
           for (const resolve of this.readyWaiters.splice(0)) resolve();
