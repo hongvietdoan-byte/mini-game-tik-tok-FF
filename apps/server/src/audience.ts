@@ -216,6 +216,11 @@ export class AudienceManager {
     return this.chars.get(playerId) ?? this.repairCharacter(playerId, now);
   }
 
+  /** Shared with Store's active comment batch so it can answer assignment lookups from RAM. */
+  commentBatchCharacterCache(): Map<string, string> {
+    return this.chars;
+  }
+
   /** Persist the first accepted answer's assignment inside the answer transaction. */
   persistRoundCharacter(playerId: string, now: number): string | undefined {
     if (!this.roundId || !this.state || !Object.values(this.state.seats).some((occupant) => occupant === null)) return undefined;

@@ -96,8 +96,10 @@ import {
 import { MockAdapter, MockSimulator, type LiveAdapter, type Scheduler, type SimPlayer } from '@quiz/live-adapters';
 import type { FilteredPlayerName } from '@quiz/name-filter';
 import type { QuestionScoringRow, RoundQuestionRow, SessionRow, Store } from '@quiz/persistence';
+import { withSqlProfilePhase } from '@quiz/persistence';
 import { AudienceManager, DEFAULT_CHARACTER_POOL } from './audience';
 import { benchNowMs, reportBenchStall, traceBenchOperation } from './bench-profiler';
+import { serverCpuProfiler } from './bench-cpu-profiler';
 import { chooseThroneHolder, replayThrone, type ThroneCandidate, type ThroneQuestion, type ThroneReplay } from './throne';
 import type { NameFilterStore } from './name-filter-store';
 import { McVoiceService, type McVoiceReadingBundle, type McVoiceReadingLine } from './voice/service';
@@ -533,6 +535,11 @@ export class SessionRuntime {
     // Trạng thái kết nối là sự thật của tiến trình cũ — tiến trình mới chưa kết nối gì.
     const engine: EngineState = { ...stored, autoStartWhenAudienceFull: stored.autoStartWhenAudienceFull ?? false, connectionOk: false };
     const rt = new SessionRuntime(deps, row, engine);
+    deps.store.primeCommentIngestCache(deps.scheduler.now());
+    deps.store.primeRoundCommentIngestCache(
+      engine.round?.roundId ?? null,
+      currentQuestionInstanceId(engine),
+    );
     // Outbox chưa phát của tiến trình cũ: client sẽ tự lấy snapshot mới qua HELLO, không phát lại hiệu ứng cũ.
     const stale = deps.store.takeUnpublished(row.id);
     deps.store.markPublished(
@@ -548,7 +555,7 @@ export class SessionRuntime {
   }
 
   private async attach() {
-    this.store.pruneProcessedEvents(this.scheduler.now() - 7 * 24 * 3_600_000);
+    this.store.primeCommentIngestCache(this.scheduler.now());
     if (this.adapter.onCommentBatch)
       this.unsubs.push(this.adapter.onCommentBatch((comments) => this.safe(() => this.ingestBatch(comments))));
     else if (this.store.usesCommentPersistenceWorker)
@@ -811,6 +818,10 @@ export class SessionRuntime {
       throw err;
     }
 
+    // Profile the actual server main thread only during the selected ACCEPTING
+    // question. The profiler is disabled unless its artifact path is supplied.
+    serverCpuProfiler.transition(prev, res.state);
+
     this.benchPhaseStep(phaseProfile, 'publish-outbox', () => this.publish(phaseProfile));
     this.benchPhaseStep(phaseProfile, 'arm-next-timer', () => this.arm());
     this.benchPhaseStep(phaseProfile, 'after-commit-effects', () => this.afterCommit(res.events, input));
@@ -822,7 +833,7 @@ export class SessionRuntime {
     if (!phase) return run();
     const startedAt = performance.now();
     try {
-      return run();
+      return withSqlProfilePhase(phase, run);
     } finally {
       const durationMs = performance.now() - startedAt;
       const profileMinDurationMs = Number(process.env.QUIZ_BENCH_PROFILE_MIN_MS ?? 50);
@@ -2714,15 +2725,23 @@ export class SessionRuntime {
       this.pendingCommentIngestScheduled = false;
       const startedAt = performance.now();
       let processed = 0;
+      let errorMessage: string | null = null;
       try {
         this.safe(() => traceBenchOperation(
           'runtime.processPendingCommentIngest',
-          () => { processed = this.processPendingCommentIngestImpl(startedAt); },
+          () => {
+            try {
+              processed = this.processPendingCommentIngestImpl(startedAt);
+            } catch (error) {
+              errorMessage = error instanceof Error ? error.message : String(error);
+              throw error;
+            }
+          },
         ));
       } finally {
         if (process.env.QUIZ_BENCH_PROFILE_STEPS === '1' || process.env.QUIZ_BENCH_LOAD_ENDPOINT === '1') {
           const durationMs = performance.now() - startedAt;
-          console.log(`[bench-ingest-tick] ms=${durationMs.toFixed(2)} comments=${processed}`);
+          console.log(`[bench-ingest-tick] ms=${durationMs.toFixed(2)} comments=${processed}${errorMessage ? ` error=${JSON.stringify(errorMessage)}` : ''}`);
         }
       }
     });
@@ -2740,13 +2759,9 @@ export class SessionRuntime {
           this.pendingCommentIngest[chunkEnd - 1]!.receivedAtMs > this.deferredTimerDeadlineMs)
           chunkEnd -= 1;
         if (chunkEnd === this.pendingCommentIngestOffset) {
-          const deferredTimerFire = this.deferredTimerFire;
-          this.deferredTimerFire = null;
-          this.deferredTimerDeadlineMs = null;
-          deferredTimerFire?.();
+          this.scheduleDeferredCommentTimerFire();
           // A timer transition can enqueue additional work. Always yield before
           // considering the comments received after its deadline.
-          this.processPendingCommentIngest();
           return processedThisTick;
         }
       }
@@ -2759,10 +2774,7 @@ export class SessionRuntime {
       } catch (error) {
         this.pendingCommentIngest = [];
         this.pendingCommentIngestOffset = 0;
-        const deferredTimerFire = this.deferredTimerFire;
-        this.deferredTimerFire = null;
-        this.deferredTimerDeadlineMs = null;
-        deferredTimerFire?.();
+        this.scheduleDeferredCommentTimerFire();
         throw error;
       }
       if (processed < chunk.length) break;
@@ -2770,14 +2782,24 @@ export class SessionRuntime {
     if (this.pendingCommentIngestOffset >= this.pendingCommentIngest.length) {
       this.pendingCommentIngest = [];
       this.pendingCommentIngestOffset = 0;
-      const deferredTimerFire = this.deferredTimerFire;
-      this.deferredTimerFire = null;
-      this.deferredTimerDeadlineMs = null;
-      deferredTimerFire?.();
+      this.scheduleDeferredCommentTimerFire();
       return processedThisTick;
     }
     this.processPendingCommentIngest();
     return processedThisTick;
+  }
+
+  private scheduleDeferredCommentTimerFire() {
+    const fire = this.deferredTimerFire;
+    this.deferredTimerFire = null;
+    this.deferredTimerDeadlineMs = null;
+    if (!fire) return;
+    // Keep timer/reducer work out of the ingest tick's 8 ms budget and make
+    // the phase transition happen before any post-deadline comments are read.
+    setImmediate(() => {
+      this.safe(fire);
+      this.processPendingCommentIngest();
+    });
   }
 
   private ingestBatchChunk(comments: {
@@ -2795,10 +2817,19 @@ export class SessionRuntime {
           ? this.engine.round?.roundId ?? null
           : state === 'ACCEPTING' ? this.engine.round?.roundId ?? null : null;
         const questionInstanceId = acceptWindow(this.engine) ? currentQuestionInstanceId(this.engine) : null;
+        let answeredPlayerIds = questionInstanceId
+          ? this.answerPlayerIdsByQuestion.get(questionInstanceId)
+          : undefined;
+        if (questionInstanceId && !answeredPlayerIds) {
+          answeredPlayerIds = new Set<string>();
+          this.answerPlayerIdsByQuestion.set(questionInstanceId, answeredPlayerIds);
+        }
         this.store.beginCommentBatch({
           roundId,
           questionInstanceId,
-          comments: comments.map(({ comment, receivedAtMs }) => ({ ...comment, receivedAtMs })),
+          answeredPlayerIds: answeredPlayerIds ?? new Set<string>(),
+          roundPlayerIds: roundId ? this.roundPlayerIds : new Set<string>(),
+          characters: this.audience.commentBatchCharacterCache(),
         });
       }
       try {
