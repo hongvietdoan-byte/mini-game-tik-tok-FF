@@ -200,6 +200,9 @@ parentPort.on('message', (message) => {
   const { items, ackSeq } = message ?? {};
   try {
     insertRows(items);
+    // Sustained TikTok traffic may never leave a 5-second idle gap. Check the
+    // size threshold after each worker transaction so WAL stays bounded.
+    maybePassiveCheckpoint();
     schedulePassiveCheckpoint();
     parentPort.postMessage({ type: 'ack', seq: ackSeq });
   } catch (error) {
