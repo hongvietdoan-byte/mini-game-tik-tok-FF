@@ -3424,6 +3424,18 @@ export class SessionRuntime {
   }
 
   private achievementEvaluationInput(roundId: string, questionIds?: ReadonlySet<string>): AchievementEvaluationInput {
+    let answers = this.roundAnswers;
+    let scoreEvents = this.roundLedgerRows;
+    if (questionIds) {
+      const stageAnswers: RuntimeRoundAnswer[] = [];
+      const stageLedgerRows: RuntimeRoundLedgerRow[] = [];
+      for (const questionId of questionIds) {
+        for (const answer of this.roundAnswersByQuestion.get(questionId) ?? []) stageAnswers.push(answer);
+        for (const row of this.roundLedgerRowsByQuestion.get(questionId) ?? []) stageLedgerRows.push(row);
+      }
+      answers = stageAnswers;
+      scoreEvents = stageLedgerRows;
+    }
     return {
       roundId,
       questions: this.questionsFor(roundId).map((question) => ({
@@ -3433,12 +3445,8 @@ export class SessionRuntime {
       })),
       // Round cache stores filtered-at-ingest names; the evaluator resolves current
       // moderation policy once per player without allocating a second 300k-row array.
-      answers: questionIds
-        ? [...questionIds].flatMap((questionId) => this.roundAnswersByQuestion.get(questionId) ?? [])
-        : this.roundAnswers,
-      scoreEvents: questionIds
-        ? [...questionIds].flatMap((questionId) => this.roundLedgerRowsByQuestion.get(questionId) ?? [])
-        : this.roundLedgerRows,
+      answers,
+      scoreEvents,
       leaderboardSnapshots: this.roundLeaderboardHistory.map((snapshot) => ({
         questionInstanceId: snapshot.questionInstanceId,
         entries: snapshot.entries.map((entry) => ({ playerId: entry.playerId, rank: entry.rank })),
