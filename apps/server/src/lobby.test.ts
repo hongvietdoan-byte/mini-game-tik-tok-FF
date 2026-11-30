@@ -248,13 +248,15 @@ describe('ghế giành được ở LOBBY', () => {
     expect(recoveredStore.rankedStandings(roundId).find((entry) => entry.playerId === playerId)?.score).toBe(0);
   });
 
-  it('hoàn tất đủ vòng theo timer khi worker bị treo và DB đang khóa; chỉ drain sau Victory', async () => {
+  it('không chặn chuyển trạng thái cuối vòng khi worker bị treo và DB đang khóa', async () => {
     const harness = await makeRuntime({ worker: true, fastTimers: true, singleComments: true });
     const { runtime, scheduler, store, adapter } = harness;
     const writer = (store as unknown as { commentBatchWriter: {
       waitUntilReady(): Promise<void>;
       pauseDispatchForTest(): void;
+      resumeDispatchForTest(): void;
     } }).commentBatchWriter;
+    const fallback = vi.spyOn(store, 'fallbackCommentPersistenceToSync');
     await writer.waitUntilReady();
     await openLobby(harness);
     expect(await store.flushCommentPersistence(4_000)).toBe(true);
@@ -279,11 +281,17 @@ describe('ghế giành được ở LOBBY', () => {
       expect(runtime.engine.round?.questionIndex).toBe(9);
       expect(performance.now() - startedAt).toBeLessThan(500);
       scheduler.advance(1_000);
+      expect(runtime.engine.state).not.toBe('VICTORY');
+      expect(store.hasPendingCommentPersistence).toBe(true);
+      expect(fallback).not.toHaveBeenCalled();
       lockStore.raw.exec('ROLLBACK');
 
-      // Victory is the first point where the runtime waits for disk and falls back to a sync drain.
+      // Round-end persistence stays asynchronous; only the explicit shutdown path may fall back.
       await new Promise((resolve) => setTimeout(resolve, 5_300));
-      expect(await store.fallbackCommentPersistenceToSync()).toBe(true);
+      expect(store.hasPendingCommentPersistence).toBe(true);
+      expect(fallback).not.toHaveBeenCalled();
+      writer.resumeDispatchForTest();
+      expect(await store.flushCommentPersistence(5_000)).toBe(true);
       expect(store.answersForRound(roundId)).toHaveLength(1);
       expect(store.roundQuestions(roundId)).toHaveLength(10);
       expect(store.roundQuestions(roundId).every((question) => question.status === 'CLOSED')).toBe(true);
@@ -293,6 +301,28 @@ describe('ghế giành được ở LOBBY', () => {
       lockStore.close();
     }
   }, 20_000);
+
+  it('fallback đồng bộ được bật rõ ràng cho nhánh tắt server', async () => {
+    const harness = await makeRuntime({ worker: true });
+    const { runtime, scheduler, store } = harness;
+    const writer = (store as unknown as { commentBatchWriter: {
+      waitUntilReady(): Promise<void>;
+      pauseDispatchForTest(): void;
+    } }).commentBatchWriter;
+    const fallback = vi.spyOn(store, 'fallbackCommentPersistenceToSync');
+    await writer.waitUntilReady();
+    await openLobby(harness);
+    reserve(runtime, 1);
+    expect(command(runtime, scheduler, { type: 'START_ROUND' }).result.ok).toBe(true);
+    const roundId = runtime.engine.round!.roundId;
+    writer.pauseDispatchForTest();
+    store.saveAudienceState(roundId, 1, { queue: ['pending'] }, scheduler.now());
+
+    expect(await runtime.flushCommentPersistence(0, 'server-shutdown', true)).toBe(true);
+    expect(fallback).toHaveBeenCalledTimes(1);
+    expect(store.hasPendingCommentPersistence).toBe(false);
+    expect(store.loadAudienceState(roundId)).toEqual({ queue: ['pending'] });
+  });
 
   it('chỉ nhận cụm từ cấu hình, một ghế mỗi người, hàng chờ tràn và giữ ghế khi bắt đầu vòng', async () => {
     const harness = await makeRuntime();
