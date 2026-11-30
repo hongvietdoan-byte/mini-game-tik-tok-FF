@@ -199,16 +199,29 @@ describe('ghế giành được ở LOBBY', () => {
     expect(runtime.metrics.received).toBe(500);
     expect(runtime.engine.state).toBe('ACCEPTING');
 
-    // The source deadline can elapse while the remaining chunks yield; it is applied only after that batch drains.
+    // The source deadline can elapse while pre-deadline chunks yield; their original receipt time still counts.
     scheduler.advance(acceptDeadline - scheduler.now() + 1);
     expect(runtime.engine.state).toBe('ACCEPTING');
-    for (let turn = 0; turn < 4 && runtime.metrics.received < comments.length; turn += 1)
+    const lateComments = Array.from({ length: 1_201 }, (_, index) => ({
+      userId: `late-${index}`,
+      displayName: `Late ${index}`,
+      text: correctOption,
+      eventId: `late-event-${index}`,
+    }));
+    expect(adapter.emitBatch(lateComments)).toBe(true);
+    const totalReceived = comments.length + lateComments.length;
+    let timerFiredBeforeLateQueueDrained = false;
+    for (let turn = 0; turn < 8 && runtime.metrics.received < totalReceived; turn += 1) {
       await new Promise<void>((resolve) => setImmediate(resolve));
+      if ((runtime.engine.state as string) === 'REVEAL' && runtime.metrics.received < totalReceived)
+        timerFiredBeforeLateQueueDrained = true;
+    }
 
-    expect(runtime.metrics.received).toBe(comments.length);
+    expect(runtime.metrics.received).toBe(totalReceived);
     expect(runtime.metrics.accepted).toBe(comments.length);
     expect(runtime.engine.state).toBe('REVEAL');
     expect(store.answersForRound(roundId)).toHaveLength(comments.length);
+    expect(timerFiredBeforeLateQueueDrained).toBe(true);
     const characterRepairWarnings = warn.mock.calls.filter(([message]) =>
       String(message).includes('Missing character assignment repaired before public snapshot'));
     expect(characterRepairWarnings).toHaveLength(0);
