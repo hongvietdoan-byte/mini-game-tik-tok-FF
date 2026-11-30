@@ -143,6 +143,7 @@ const applyRows = ({ table, rows }) => {
   db.prepare(`INSERT INTO ${table} (${spec.columns}) VALUES ${placeholders} ${spec.conflict}`).run(...rows.flat());
 };
 const insertRows = db.transaction((items) => {
+  db.pragma('defer_foreign_keys = ON');
   for (const item of items) applyRows(item);
 });
 
@@ -200,7 +201,12 @@ parentPort.on('message', (message) => {
     schedulePassiveCheckpoint();
     parentPort.postMessage({ type: 'ack', seq: ackSeq });
   } catch (error) {
-    parentPort.postMessage({ type: 'error', seq: ackSeq, message: error instanceof Error ? error.message : String(error) });
+    parentPort.postMessage({
+      type: 'error',
+      seq: ackSeq,
+      tables: [...new Set(items.map((item) => item.table))],
+      message: error instanceof Error ? error.message : String(error),
+    });
     process.exitCode = 1;
     setImmediate(() => process.exit(1));
   }
