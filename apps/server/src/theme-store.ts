@@ -138,6 +138,16 @@ export class ThemeStore {
       if (DIRECTORY_SLOTS.has(slot)) validatePath(rawPath, `assets.${slot}`, true);
       else validatePath(rawPath, `assets.${slot}`, false, expectedExtensions(slot));
     }
+    for (const [slot, rawPath] of Object.entries(manifest.cinemaAssets ?? {})) {
+      const directoryPath = slot === 'cinema.chibiBank';
+      if (directoryPath) validatePath(rawPath, `cinemaAssets.${slot}`, true);
+      else validatePath(rawPath, `cinemaAssets.${slot}`, false, IMAGE_EXTENSIONS);
+    }
+    const chibiBank = manifest.cinemaAssets?.['cinema.chibiBank'];
+    if ((manifest.cinemaSprites?.length ?? 0) > 0 && !chibiBank)
+      throw new Error('cinemaSprites: cần khai báo cinemaAssets.cinema.chibiBank.');
+    for (const spriteId of manifest.cinemaSprites ?? [])
+      validatePath(`${chibiBank}/${spriteId}.png`, `cinemaSprites.${spriteId}`, false, new Set(['.png']));
     const skinAssets = manifest.skinAssets ?? {};
     for (const [slotId, directoryPath] of Object.entries(skinAssets)) {
       validatePath(directoryPath, `skinAssets.${slotId}`, true);
@@ -405,8 +415,12 @@ export class ThemeStore {
     const assets: Partial<Record<ThemeAssetSlot, string>> = {};
     for (const [slot, path] of Object.entries(theme.manifest.assets)) if (path) assets[slot as ThemeAssetSlot] = url(path);
     const skinAssets = Object.fromEntries(Object.entries(theme.manifest.skinAssets ?? {}).map(([slot, path]) => [slot, url(path)]));
+    const cinemaAssets = Object.fromEntries(Object.entries(theme.manifest.cinemaAssets ?? {}).map(([slot, path]) => [slot, url(path)]));
     return {
       id: theme.id, name: theme.name, version: this.state.version, tokens: theme.manifest.tokens,
+      cinemaTokens: theme.manifest.cinemaTokens,
+      cinemaAssets,
+      cinemaSprites: theme.manifest.cinemaSprites,
       fonts: theme.manifest.fonts.map((font) => ({ family: font.family, url: url(font.file), weight: font.weight, style: font.style })), assets,
       skinAssets, ...(theme.skinSlots ? { skinSlots: theme.skinSlots } : {}),
       texts: { ...THEME_DEFAULT_TEXTS, ...(theme.manifest.texts ?? {}) },

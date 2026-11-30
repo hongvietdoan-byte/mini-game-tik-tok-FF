@@ -92,7 +92,9 @@ describe('Store: khởi tạo và câu hỏi', () => {
 
     const legacy = new Database(path);
     legacy.exec('ALTER TABLE players DROP COLUMN unique_id');
-    legacy.prepare('DELETE FROM __drizzle_migrations WHERE created_at = (SELECT MAX(created_at) FROM __drizzle_migrations)').run();
+    legacy.exec('DROP TABLE cinema_media');
+    legacy.prepare("DELETE FROM settings WHERE key IN ('app_mode', 'mode_epoch')").run();
+    legacy.prepare('DELETE FROM __drizzle_migrations WHERE created_at IN (SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 2)').run();
     legacy.close();
 
     const migrated = openStore(path);

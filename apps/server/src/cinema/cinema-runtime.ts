@@ -157,11 +157,16 @@ export class CinemaRuntime {
   }
 
   snapshot(): CinemaSnapshot {
-    const slots = Array.from({ length: this.audienceCount }, (_, index) => ({
-      slotId: `audience-${index + 1}`,
-      spriteId: `front-placeholder-${String((index % 12) + 1).padStart(2, '0')}`,
-      name: index < Math.min(12, this.audienceCount) ? `Khán giả ${String(index + 1).padStart(2, '0')}` : null,
-    }));
+    let nameplateCount = 0;
+    const slots = Array.from({ length: this.audienceCount }, (_, index) => {
+      const isNearRow = index % 6 === 5;
+      const name = isNearRow && nameplateCount < 12 ? `Khán giả ${String(++nameplateCount).padStart(2, '0')}` : null;
+      return {
+        slotId: `audience-${index + 1}`,
+        spriteId: `front-placeholder-${String((index % 12) + 1).padStart(2, '0')}`,
+        name,
+      };
+    });
     const lighting: CinemaLighting = this.media.status === 'ENDED' ? 'RESULT'
       : this.media.status === 'PLAYING' && (this.media.startsAtServerMs ?? 0) <= this.now() ? 'PLAYING' : 'WAITING';
     return {

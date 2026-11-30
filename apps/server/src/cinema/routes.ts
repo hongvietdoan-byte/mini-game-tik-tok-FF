@@ -42,7 +42,10 @@ export async function registerCinemaRoutes(options: {
     const fileName = request.headers['x-file-name'];
     if (typeof fileName !== 'string') return reply.code(422).send({ ok: false, code: 'CINEMA_MEDIA_FILENAME_REQUIRED', message: 'Thiếu tên video.' });
     try {
-      const media = await library.addFromStream(fileName, request.body as unknown as Readable, request.headers['x-media-label']);
+      const decodedName = decodeURIComponent(fileName);
+      const labelHeader = request.headers['x-media-label'];
+      const label = typeof labelHeader === 'string' ? decodeURIComponent(labelHeader) : undefined;
+      const media = await library.addFromStream(decodedName, request.body as unknown as Readable, label);
       return reply.code(201).send({ ok: true, media });
     } catch (error) {
       return cinemaError(reply, error);
@@ -99,5 +102,7 @@ export async function registerCinemaRoutes(options: {
 function cinemaError(reply: FastifyReply, error: unknown) {
   if (error instanceof CinemaMediaError)
     return reply.code(error.statusCode).send({ ok: false, code: error.code, message: error.message });
+  if (error instanceof URIError)
+    return reply.code(422).send({ ok: false, code: 'CINEMA_MEDIA_FILENAME_INVALID', message: 'Tên video không hợp lệ.' });
   return reply.code(500).send({ ok: false, code: 'CINEMA_MEDIA_FAILED', message: 'Không thể xử lý video.' });
 }

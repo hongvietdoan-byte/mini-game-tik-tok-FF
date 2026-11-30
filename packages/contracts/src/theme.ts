@@ -15,6 +15,23 @@ export const THEME_ASSET_SLOTS = [
 
 export const THEME_ASSET_DIRECTORY_SLOTS = ['chibi.bankDir', 'chibi.podiumDir', 'mc.sequenceDir', 'throne.bankDir'] as const;
 
+/** Asset và token được kiểm soát riêng cho Cinema; theme không thể thay bố cục. */
+export const CINEMA_THEME_TOKEN_KEYS = [
+  'cinema.background', 'cinema.screen', 'cinema.frame', 'cinema.floor',
+  'cinema.lighting', 'cinema.crowd', 'cinema.text', 'cinema.gold',
+] as const;
+export const CinemaThemeTokenKeySchema = z.enum(CINEMA_THEME_TOKEN_KEYS);
+export type CinemaThemeTokenKey = z.infer<typeof CinemaThemeTokenKeySchema>;
+export const CINEMA_THEME_ASSET_KEYS = [
+  'cinema.logo', 'cinema.waitingBackground', 'cinema.curtain', 'cinema.chibiBank',
+] as const;
+export const CinemaThemeAssetKeySchema = z.enum(CINEMA_THEME_ASSET_KEYS);
+export type CinemaThemeAssetKey = z.infer<typeof CinemaThemeAssetKeySchema>;
+export const CinemaThemeSpriteIdSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/u);
+export const CinemaThemeSpritesSchema = z.array(CinemaThemeSpriteIdSchema).max(256).superRefine((sprites, ctx) => {
+  if (new Set(sprites).size !== sprites.length) ctx.addIssue({ code: 'custom', message: 'Danh sách sprite Cinema không được có ID trùng.' });
+});
+
 export const ThemeAssetSlotSchema = z.enum(THEME_ASSET_SLOTS);
 export const ThemeAssetSlot = ThemeAssetSlotSchema;
 export type ThemeAssetSlot = z.infer<typeof ThemeAssetSlotSchema>;
@@ -243,6 +260,9 @@ const ThemeAssetsSchema = z.object({
   'audio.bgm-game': ThemeRelativePathSchema.optional(), 'audio.bgm': ThemeRelativePathSchema.optional(),
 }).strict();
 
+const CinemaThemeTokensSchema = z.record(CinemaThemeTokenKeySchema, ThemeTokenValueSchema).default({});
+const CinemaThemeAssetsSchema = z.record(CinemaThemeAssetKeySchema, ThemeRelativePathSchema).default({});
+
 const ThemeTextValueSchema = z.string().trim().max(200).superRefine((value, ctx) => {
   if (/[<>]/u.test(value))
     ctx.addIssue({ code: 'custom', message: 'Chữ theme không được chứa ký tự HTML.' });
@@ -297,6 +317,9 @@ export const ThemeManifestSchema = z.object({
   tokenDescriptions: z.record(z.string(), z.string().trim().max(200)).optional(),
   fonts: z.array(ThemeFontSchema).max(32).default([]),
   assets: ThemeAssetsSchema.default({}),
+  cinemaTokens: CinemaThemeTokensSchema,
+  cinemaAssets: CinemaThemeAssetsSchema,
+  cinemaSprites: CinemaThemeSpritesSchema.optional(),
   /** Optional for C-0396 themes; adding skins never changes legacy slot semantics. */
   skinAssets: ThemeSkinAssetsSchema.optional(),
   texts: ThemeTextsSchema.optional(),
@@ -312,6 +335,9 @@ export type ResolvedTheme = {
   tokens: Record<string, string>;
   fonts: ThemeFont[];
   assets: Partial<Record<ThemeAssetSlot, string>>;
+  cinemaTokens?: Partial<Record<CinemaThemeTokenKey, string>>;
+  cinemaAssets?: Partial<Record<CinemaThemeAssetKey, string>>;
+  cinemaSprites?: string[];
   /** Slot-directory URLs; absent in legacy themes and omitted default skins. */
   skinAssets?: Record<string, string>;
   /** Validated slot artwork/slice metadata, delivered from the theme's slots.json. */
