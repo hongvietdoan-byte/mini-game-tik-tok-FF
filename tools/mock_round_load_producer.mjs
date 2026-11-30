@@ -1,6 +1,6 @@
 import { performance } from 'node:perf_hooks';
 
-const BATCH_SIZE = 1_000;
+const BATCH_SIZE = 200;
 const BURST_LIMIT_MS = 1_000;
 const POLL_MS = 20;
 const API_TIMEOUT_MS = 15_000;

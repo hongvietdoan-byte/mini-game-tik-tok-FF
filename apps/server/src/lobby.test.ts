@@ -173,6 +173,42 @@ describe('ghế giành được ở LOBBY', () => {
     expect(store.answersForRound(roundId)).toEqual([]);
   });
 
+  it('chia batch >500 theo lô 500, nhường event loop và vẫn chấm theo thời điểm nhận ban đầu', async () => {
+    const harness = await makeRuntime();
+    await openLobby(harness);
+    const { runtime, scheduler, adapter, store } = harness;
+    expect(command(runtime, scheduler, { type: 'START_ROUND' }).result.ok).toBe(true);
+    while (runtime.engine.state !== 'ACCEPTING') {
+      const deadline = runtime.engine.timer?.deadlineMs;
+      expect(deadline).not.toBeNull();
+      scheduler.advance(Math.max(0, deadline! - scheduler.now()));
+    }
+
+    const roundId = runtime.engine.round!.roundId;
+    const correctOption = store.roundQuestions(roundId)[0]!.snapshot.correctOptionId;
+    const acceptDeadline = runtime.engine.timer!.deadlineMs!;
+    const comments = Array.from({ length: 1_201 }, (_, index) => ({
+      userId: `chunk-${index}`,
+      displayName: `Chunk ${index}`,
+      text: correctOption,
+      eventId: `chunk-event-${index}`,
+    }));
+    expect(adapter.emitBatch(comments)).toBe(true);
+    expect(runtime.metrics.received).toBe(500);
+    expect(runtime.engine.state).toBe('ACCEPTING');
+
+    // The source deadline can elapse while the remaining chunks yield; it is applied only after that batch drains.
+    scheduler.advance(acceptDeadline - scheduler.now() + 1);
+    expect(runtime.engine.state).toBe('ACCEPTING');
+    for (let turn = 0; turn < 4 && runtime.metrics.received < comments.length; turn += 1)
+      await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(runtime.metrics.received).toBe(comments.length);
+    expect(runtime.metrics.accepted).toBe(comments.length);
+    expect(runtime.engine.state).toBe('REVEAL');
+    expect(store.answersForRound(roundId)).toHaveLength(comments.length);
+  });
+
   it('chỉ qua cổng auto-start khi đủ ghế, sảnh đủ 30 giây, voice câu 1 sẵn sàng và preflight không FAIL', async () => {
     const harness = await makeRuntime();
     await openLobby(harness);
