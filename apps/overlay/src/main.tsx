@@ -13,6 +13,7 @@ import { publicPlayerName } from './publicPlayerName';
 import { HudConfigProvider, useHudConfig, useLiveHudConfig } from './hudConfig';
 import { fitHudTextStyle } from './v3/hudText';
 import { ThemeProvider } from './theme';
+import { CinemaStage, useCinemaState } from './cinema/CinemaStage';
 import type { AudioEngineState } from './audio/audio-engine';
 import './style.css';
 
@@ -239,6 +240,7 @@ function App() {
   const [cycleScene, setCycleScene] = useState('lobby');
   const mockScene = requestedMock === 'cycle' ? cycleScene : requestedMock;
   const { snapshot: networkSnapshot, connection, serverTimeMs, clockOffsetMs } = useSnapshot(mockScene, overlayRole, audioState, requestedMcState);
+  const cinemaRuntime = useCinemaState();
   const hudConfig = useLiveHudConfig(networkSnapshot?.hudVersion, mockScene !== null);
   useEffect(() => {
     if (requestedMock !== 'cycle') return;
@@ -275,7 +277,10 @@ function App() {
   } : undefined;
 
   return <ThemeProvider themeVersion={networkSnapshot?.themeVersion} mock={mockScene !== null}><HudConfigProvider config={hudConfig}><main className={`viewport viewport-${overlayRole}`} data-fit={fit} data-role={overlayRole}>
-    {snapshot ? <div id="stage" className={fxLow ? 'fx-low' : undefined} data-testid="stage" data-scene={snapshot.scene} data-state={snapshot.state} data-fx-level={fxLow ? 'low' : 'full'} style={{
+    {cinemaRuntime.state?.appMode === 'CINEMA' ? <div id="stage" className="cinema-mode-stage" data-testid="stage" data-scene="CINEMA" data-state={cinemaRuntime.state.cinema.media.state} data-fx-level="cinema" style={{
+      transform: `translate(-50%, -50%) scale(${scale})`,
+    } as React.CSSProperties}><CinemaStage state={cinemaRuntime.state} clockOffsetMs={cinemaRuntime.clockOffsetMs} /></div>
+      : snapshot ? <div id="stage" className={fxLow ? 'fx-low' : undefined} data-testid="stage" data-scene={snapshot.scene} data-state={snapshot.state} data-fx-level={fxLow ? 'low' : 'full'} style={{
       transform: `translate(-50%, -50%) scale(${scale})`,
       '--safe-top': `${safeZone!.top}px`,
       '--safe-bottom': `${safeZone!.bottom}px`,

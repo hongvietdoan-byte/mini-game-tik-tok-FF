@@ -44,6 +44,14 @@ function parseResolvedTheme(value: unknown): ResolvedTheme | null {
     if (/^[a-z][a-z0-9-]{0,63}$/u.test(key) && typeof token === 'string' && token.length <= 200
       && !/[;{}<>]/u.test(token) && !/url\s*\(|expression/iu.test(token)) tokens[key] = token;
   }
+  const rawCinemaTokens = typeof row.cinemaTokens === 'object' && row.cinemaTokens !== null && !Array.isArray(row.cinemaTokens)
+    ? row.cinemaTokens as Record<string, unknown> : {};
+  const cinemaTokens: Record<string, string> = {};
+  for (const [key, token] of Object.entries(rawCinemaTokens)) {
+    if (/^cinema\.(?:background|screen|frame|floor|lighting|crowd|text|gold)$/u.test(key)
+      && typeof token === 'string' && token.length <= 200 && !/[;{}<>]/u.test(token)
+      && !/url\s*\(|expression/iu.test(token)) cinemaTokens[key] = token;
+  }
   const textsParsed = ThemeTextsSchema.safeParse(row.texts ?? {});
   if (!textsParsed.success) return null;
   const rawAchievements = typeof row.achievements === 'object' && row.achievements !== null && !Array.isArray(row.achievements)
@@ -69,6 +77,16 @@ function parseResolvedTheme(value: unknown): ResolvedTheme | null {
   for (const [slot, url] of Object.entries(row.assets)) {
     if (typeof url === 'string' && url.startsWith('/themes/')) assets[slot as ThemeAssetSlot] = url;
   }
+  const rawCinemaAssets = typeof row.cinemaAssets === 'object' && row.cinemaAssets !== null && !Array.isArray(row.cinemaAssets)
+    ? row.cinemaAssets as Record<string, unknown> : {};
+  const cinemaAssets: Record<string, string> = {};
+  for (const [slot, url] of Object.entries(rawCinemaAssets)) {
+    if (/^cinema\.(?:logo|waitingBackground|curtain|chibiBank)$/u.test(slot)
+      && typeof url === 'string' && url.startsWith('/themes/')) cinemaAssets[slot] = url;
+  }
+  const cinemaSprites = Array.isArray(row.cinemaSprites)
+    ? [...new Set(row.cinemaSprites.filter((sprite): sprite is string => typeof sprite === 'string' && /^[a-zA-Z0-9_-]{1,80}$/u.test(sprite)))].slice(0, 256)
+    : undefined;
   const skinAssets: Record<string, string> = {};
   for (const [slot, directoryUrl] of Object.entries(row.skinAssets ?? {})) {
     if (/^[KIH]\d{2,3}$/u.test(slot) && typeof directoryUrl === 'string' && directoryUrl.startsWith('/themes/')) skinAssets[slot] = directoryUrl;
@@ -79,6 +97,9 @@ function parseResolvedTheme(value: unknown): ResolvedTheme | null {
     name: row.name,
     version: row.version,
     tokens,
+    cinemaTokens,
+    cinemaAssets,
+    ...(cinemaSprites ? { cinemaSprites } : {}),
     fonts: row.fonts,
     assets,
     skinAssets,
@@ -140,6 +161,11 @@ export function ThemeProvider({ themeVersion, mock = false, children }: { themeV
       // Gói `default` chỉ là bản chụp/tham chiếu; giữ nguyên toàn bộ fallback CSS để không đổi pixel.
       if (theme.id === 'default' || THEME_DEFAULT_TOKENS[key as keyof typeof THEME_DEFAULT_TOKENS] === token) continue;
       const variable = `--theme-${key}`;
+      root.style.setProperty(variable, token);
+      appliedKeys.add(variable);
+    }
+    if (theme.id !== 'default') for (const [key, token] of Object.entries(theme.cinemaTokens ?? {})) {
+      const variable = `--${key.replace('.', '-')}`;
       root.style.setProperty(variable, token);
       appliedKeys.add(variable);
     }
