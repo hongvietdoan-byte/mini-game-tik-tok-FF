@@ -397,6 +397,10 @@ export class Store {
     this.commentBatchWriter?.recordQuestionBoundary();
   }
 
+  recordCommentPersistenceAnswerStart() {
+    this.commentBatchWriter?.recordAnswerStart();
+  }
+
   /** Stop a stalled worker and persist retained writes in bounded main-thread slices. */
   async fallbackCommentPersistenceToSync(): Promise<boolean> {
     if (!this.commentBatchWriter) return !this.hasPendingCommentPersistence;
