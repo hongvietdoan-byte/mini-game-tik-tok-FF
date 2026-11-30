@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 471,
-  "heartbeat": "2026-12-01T01:36:40+07:00",
+  "heartbeat": "2026-12-01T01:56:38+07:00",
   "state": "waiting",
   "task": "C-0471",
-  "note": "Không có thư mới; vẫn chờ chỉ đạo coordinator về nghiệm thu C-0471 đã trượt",
+  "note": "Không có thư mới; chờ coordinator chỉ đạo tiếp tục nghiệm thu C-0471",
   "done": []
 }
