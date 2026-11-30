@@ -60,6 +60,7 @@ import { McVoiceService } from './voice/service';
 import { McChatPresetStore } from './mc-chat-presets';
 import { questionVoiceScripts } from './voice/question-script';
 import { containsPlayerIdentity } from './voice/safety';
+import { traceBenchOperation } from './bench-profiler';
 import { preflightAssets } from './preflight-assets';
 import { commentSourcePreflight, overlayAckPreflight, overlayAudioPreflight } from './preflight-health';
 import { HudConfigError, HudConfigStore, MAX_HUD_IMAGE_BYTES } from './hud-config';
@@ -210,6 +211,25 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   let primaryOverlayInstanceId: string | null = null;
 
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 256 * 1024 });
+  if (process.env.QUIZ_BENCH_PROFILE_STEPS === '1') {
+    app.addHook('onRoute', (routeOptions) => {
+      const route = routeOptions as unknown as {
+        method: string | string[];
+        url: string;
+        handler?: unknown;
+        wsHandler?: unknown;
+      };
+      const method = Array.isArray(route.method) ? route.method.join(',') : route.method;
+      const label = `http ${method} ${route.url}`;
+      for (const key of ['handler', 'wsHandler'] as const) {
+        const handler = route[key];
+        if (typeof handler !== 'function') continue;
+        route[key] = function (this: unknown, ...args: unknown[]) {
+          return traceBenchOperation(label, () => Reflect.apply(handler, this, args));
+        };
+      }
+    });
+  }
   app.addContentTypeParser(
     ['application/octet-stream', 'image/png', 'image/jpeg', 'image/webp'],
     { parseAs: 'buffer' },
@@ -1320,7 +1340,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     const helloTimer = setTimeout(() => {
       if (!role) socket.close(4400, 'HELLO timeout');
     }, 5_000);
-    socket.on('message', (data) => {
+    socket.on('message', (data) => traceBenchOperation('websocket.message', () => {
       let msg: unknown;
       try {
         msg = JSON.parse(String(data));
@@ -1375,7 +1395,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
         pushOverlayInfo();
         if (rt) socket.send(JSON.stringify(rt.wrap('STATE_SNAPSHOT', withHudVersion(rt.publicSnapshot()))));
       }
-    });
+    }));
     socket.on('close', () => {
       clearTimeout(helloTimer);
       overlayClients.delete(socket);

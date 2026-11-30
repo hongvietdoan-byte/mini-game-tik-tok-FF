@@ -30,6 +30,7 @@ type SqliteConstructor = new (path: string, options?: { readonly?: boolean; file
 type CpuProfile = {
   nodes?: { id?: number; callFrame?: { functionName?: string; url?: string; lineNumber?: number }; hitCount?: number }[];
   samples?: number[];
+  timeDeltas?: number[];
 };
 type InspectorTarget = { webSocketDebuggerUrl?: string };
 
@@ -317,9 +318,12 @@ function printCpuHotspots(profile: CpuProfile) {
     console.log('CPU profile: Inspector không trả mẫu CPU.');
     return;
   }
-  const sampledHits = new Map<number, number>();
-  for (const nodeId of profile.samples ?? []) sampledHits.set(nodeId, (sampledHits.get(nodeId) ?? 0) + 1);
-  const frames = new Map<string, { hits: number; file: string; line: number; fn: string }>();
+  const sampledSelfMs = new Map<number, number>();
+  for (const [index, nodeId] of (profile.samples ?? []).entries()) {
+    const deltaUs = profile.timeDeltas?.[index] ?? 1_000;
+    sampledSelfMs.set(nodeId, (sampledSelfMs.get(nodeId) ?? 0) + deltaUs / 1_000);
+  }
+  const frames = new Map<string, { selfMs: number; file: string; line: number; fn: string }>();
   for (const node of profile.nodes) {
     const frame = node.callFrame;
     const url = frame?.url ?? '';
@@ -331,15 +335,15 @@ function printCpuHotspots(profile: CpuProfile) {
     const fn = frame?.functionName?.trim() || '(anonymous)';
     const key = `${file}:${line}:${fn}`;
     const prior = frames.get(key);
-    const hits = profile.samples?.length
-      ? sampledHits.get(node.id ?? -1) ?? 0
-      : node.hitCount ?? 0;
-    frames.set(key, { hits: (prior?.hits ?? 0) + hits, file, line, fn });
+    const selfMs = profile.samples?.length
+      ? sampledSelfMs.get(node.id ?? -1) ?? 0
+      : (node.hitCount ?? 0);
+    frames.set(key, { selfMs: (prior?.selfMs ?? 0) + selfMs, file, line, fn });
   }
-  const top = [...frames.values()].sort((a, b) => b.hits - a.hits).filter((entry) => entry.hits > 0).slice(0, 5);
-  console.log(`CPU hot spots (self samples; profile removed with temp directory; nodes=${profile.nodes.length}, samples=${profile.samples?.length ?? 0}):`);
+  const top = [...frames.values()].sort((a, b) => b.selfMs - a.selfMs).filter((entry) => entry.selfMs > 0).slice(0, 10);
+  console.log(`CPU hot spots (self time in one ACCEPTING question; nodes=${profile.nodes.length}, samples=${profile.samples?.length ?? 0}):`);
   if (top.length === 0) console.log(`  Không có mẫu CPU trong mã checkout (nodes=${profile.nodes.length}, samples=${profile.samples?.length ?? 0}).`);
-  for (const entry of top) console.log(`  ${entry.file}:${entry.line} ${entry.fn} — ${entry.hits} samples`);
+  for (const entry of top) console.log(`  ${entry.file}:${entry.line} ${entry.fn} — ${entry.selfMs.toFixed(2)} ms self`);
 }
 
 function assertOwnedTempDir(path: string) {
@@ -388,7 +392,8 @@ async function run() {
     walSampler = setInterval(() => { void sampleWalSize(); }, 100);
 
     const port = await freePort();
-    const inspectorPort = options.cpuProfile ? await freePort() : null;
+    const captureCpuProfile = options.cpuProfile && options.players === 20_000;
+    const inspectorPort = captureCpuProfile ? await freePort() : null;
     const base = `http://127.0.0.1:${port}`;
     const rootRequire = createRequire(join(PROJECT_ROOT, 'package.json'));
     const tsxCli = rootRequire.resolve('tsx/cli');
@@ -410,6 +415,7 @@ async function run() {
       childLogRemainder = lines.pop() ?? '';
       for (const line of lines)
         if (line.startsWith('[bench-step]') || line.startsWith('[bench-gc]') || line.startsWith('[bench-loop]')
+          || line.startsWith('[bench-stall]') || line.startsWith('[bench-sql]') || line.startsWith('[bench-cpu]')
           || line.startsWith('[sqlite-pragmas]') || line.startsWith('[wal-checkpoint]') || line.startsWith('[quiz]'))
           console.log(`[server] ${line}`);
     };
@@ -418,11 +424,16 @@ async function run() {
     await waitForHealth(child, base);
     profiler = inspectorPort ? await CpuProfiler.connect(inspectorPort) : null;
     if (profiler) {
-      console.log(`CPU profile target: server child pid=${child.pid ?? 'unknown'} via Inspector ${inspectorPort}.`);
-      await profiler.start();
+      console.log(`CPU profile target: one ACCEPTING question at 20k; server child pid=${child.pid ?? 'unknown'} via Inspector ${inspectorPort}.`);
     }
 
     console.log(`Benchmark C-0420: players=${options.players}; questions=${options.questions}; persistence=${options.persistenceMode}; port=${port}`);
+    let cpuProfileActive = false;
+    let cpuProfileError: unknown;
+    let cpuProfileTransition = Promise.resolve();
+    const queueCpuProfileTransition = (action: () => Promise<void>) => {
+      cpuProfileTransition = cpuProfileTransition.then(action).catch((error: unknown) => { cpuProfileError ??= error; });
+    };
     try {
       const sessionId = await runMockRoundCheck([
         '--base', base,
@@ -431,7 +442,22 @@ async function run() {
         '--players', String(options.players),
         '--timeout-ms', String(options.timeoutMs),
         '--external-load',
-      ]);
+      ], profiler ? {
+        onAcceptingQuestionStart: () => queueCpuProfileTransition(async () => {
+          if (cpuProfileActive || !profiler) return;
+          await profiler.start();
+          cpuProfileActive = true;
+          console.log('[bench-cpu] capture=start scope=one-ACCEPTING-question');
+        }),
+        onAcceptingQuestionEnd: () => queueCpuProfileTransition(async () => {
+          if (!cpuProfileActive || !profiler) return;
+          cpuProfile = await profiler.stop();
+          cpuProfileActive = false;
+          console.log('[bench-cpu] capture=stop scope=one-ACCEPTING-question');
+        }),
+      } : undefined);
+      await cpuProfileTransition;
+      if (cpuProfileError) throw cpuProfileError;
       if (!sessionId) throw new Error('Không lấy được sessionId sau khi hoàn tất vòng MOCK.');
       const token = (await readFile(join(dataDir, 'admin-token.txt'), 'utf8')).trim();
       const checkpointResponse = await fetch(
@@ -448,9 +474,11 @@ async function run() {
       console.log(`WAL checkpoint ngoài handler: ${JSON.stringify(checkpoint)}`);
       await sampleWalSize();
     } finally {
-      if (profiler) {
+      await cpuProfileTransition;
+      if (profiler && cpuProfileActive) {
         try {
           cpuProfile = await profiler.stop();
+          cpuProfileActive = false;
         } finally {
           profiler.close();
           profiler = null;
