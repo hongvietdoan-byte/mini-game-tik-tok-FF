@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 468,
-  "heartbeat": "2026-12-01T00:05:37+07:00",
+  "heartbeat": "2026-12-01T00:16:52+07:00",
   "state": "waiting",
   "task": "C-0457",
-  "note": "Hòm thư không có thư mới. Các thử nghiệm giảm batch/đổi trigger WAL không đạt đồng thời ngưỡng hiệu năng; đang chờ quyết định của người dùng về việc có được thiết kế lại batching/atomicity/ACK hay giữ semantics hiện tại.",
+  "note": "Không có thư mới; tiếp tục chờ quyết định người dùng về việc được thiết kế lại batching/atomicity/ACK để đạt ngưỡng C-0457.",
   "done": []
 }
