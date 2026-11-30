@@ -466,9 +466,15 @@ export class AudienceManager {
   }
 
   /** Ghi trạng thái nếu có thay đổi (gọi trong transaction của mỗi lần chuyển trạng thái hoặc theo nhịp). */
-  flush(now: number) {
+  flush(now: number, phaseProfile?: string) {
     if (!this.dirty || !this.state || !this.roundId) return;
-    this.store.saveAudienceState(this.roundId, this.state.rotationId, this.state, now);
+    const profile = process.env.QUIZ_BENCH_PROFILE_STEPS === '1';
+    const startedAt = profile ? performance.now() : 0;
+    const jsonBytes = this.store.saveAudienceState(this.roundId, this.state.rotationId, this.state, now);
+    if (profile) {
+      const durationMs = performance.now() - startedAt;
+      console.log(`[bench-audience-flush] phase=${phaseProfile ?? 'unknown'} jsonBytes=${jsonBytes} durationMs=${durationMs.toFixed(2)}`);
+    }
     this.dirty = false;
   }
 

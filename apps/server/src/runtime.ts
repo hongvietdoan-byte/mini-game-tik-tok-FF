@@ -738,7 +738,7 @@ export class SessionRuntime {
     if (!res.changed) return { ok: true, state: prev, events: [] };
 
     const phaseProfile = process.env.QUIZ_BENCH_PROFILE_STEPS === '1'
-      ? res.state.state === 'REVEAL' ? 'REVEAL' : res.state.state === 'LEADERBOARD' ? 'LEADERBOARD' : undefined
+      ? res.state.state === 'ACCEPTING' ? 'ANSWER' : res.state.state
       : undefined;
 
     let integrityError: string | null = null;
@@ -759,7 +759,7 @@ export class SessionRuntime {
         this.engine = res.state;
         integrityError = this.benchPhaseStep(phaseProfile, 'apply-effects', () =>
           this.applyEffects(res.events, now, opts.prepared?.snapshots, phaseProfile));
-        this.benchPhaseStep(phaseProfile, 'audience-flush', () => this.audience.flush(now));
+        this.benchPhaseStep(phaseProfile, 'audience-flush', () => this.audience.flush(now, phaseProfile));
         this.benchPhaseStep(phaseProfile, 'save-game-snapshot', () => this.store.saveGameSnapshot(
             res.state,
             sceneFor(res.state),
@@ -2164,13 +2164,18 @@ export class SessionRuntime {
   private beat() {
     if (this.disposed || this.engine.sessionStatus === 'CLOSED') return;
     const now = this.scheduler.now();
-    this.store.heartbeat(this.id, now);
-    this.audience.flush(now);
-    this.checkLobbyAutomation(now);
-    this.speakLobbyReminder(now);
-    // Admin-only telemetry must advance even when no comments or game commands arrive.
-    this.emitAdmin();
-    this.heartbeatHandle = this.scheduler.setTimeout(() => this.beat(), HEARTBEAT_MS);
+    const phaseProfile = process.env.QUIZ_BENCH_PROFILE_STEPS === '1'
+      ? this.engine.state === 'ACCEPTING' ? 'ANSWER' : this.engine.state
+      : undefined;
+    this.benchPhaseStep(phaseProfile, 'beat', () => {
+      this.store.heartbeat(this.id, now);
+      this.audience.flush(now, phaseProfile);
+      this.checkLobbyAutomation(now);
+      this.speakLobbyReminder(now);
+      // Admin-only telemetry must advance even when no comments or game commands arrive.
+      this.emitAdmin();
+      this.heartbeatHandle = this.scheduler.setTimeout(() => this.beat(), HEARTBEAT_MS);
+    });
   }
 
   private cancelLobbyCountdown() {
@@ -2653,6 +2658,9 @@ export class SessionRuntime {
   }
 
   private ingestBatch(comments: RawComment[]) {
+    const phaseProfile = process.env.QUIZ_BENCH_PROFILE_STEPS === '1'
+      ? this.engine.state === 'ACCEPTING' ? 'ANSWER' : this.engine.state
+      : undefined;
     const ingest = () => {
       const state = this.engine.state;
       const batchingState = state === 'LOBBY' || state === 'ACCEPTING';
@@ -2682,16 +2690,22 @@ export class SessionRuntime {
         if (batchingState || workerMode) this.store.endCommentBatch();
       }
     };
+    const profileIngest = (run: () => void) => {
+      if (!phaseProfile) return run();
+      const startedAt = performance.now();
+      this.benchPhaseStep(phaseProfile, `ingest-batch-${comments.length}`, run);
+      console.log(`[bench-ingest] phase=${phaseProfile} batchSize=${comments.length} durationMs=${(performance.now() - startedAt).toFixed(2)}`);
+    };
 
     if (this.store.usesCommentPersistenceWorker) {
       // Hot-path rows are captured in RAM and handed to the worker after the
       // domain decisions have been made. The worker owns the SQLite writes.
-      ingest();
+      profileIngest(ingest);
       return;
     }
 
     // Keep the synchronous path unchanged for tests and legacy fixtures.
-    this.store.transaction(ingest);
+    profileIngest(() => this.store.transaction(ingest));
   }
 
   async flushCommentPersistence(timeoutMs = 5_000) {
