@@ -396,27 +396,34 @@ export class Store {
   }
 
   transaction<T>(fn: () => T, options: { atomicWorkerPayload?: boolean } = {}): T {
-    if (this.stagedWorkerPayload) return fn();
+    if (this.stagedWorkerPayload) {
+      this.stagedWorkerAtomicPayload ||= options.atomicWorkerPayload === true;
+      return fn();
+    }
     if (this.usesCommentPersistenceWorker) {
       const payload: CommentWriteSegment[] = [];
       const ackCallbacks: (() => void)[] = [];
       const rollbackCallbacks: (() => void)[] = [];
       this.stagedWorkerPayload = payload;
+      this.stagedWorkerAtomicPayload = options.atomicWorkerPayload === true;
       this.stagedWorkerAckCallbacks = ackCallbacks;
       this.stagedWorkerRollbackCallbacks = rollbackCallbacks;
       try {
         const result = fn();
+        const atomicWorkerPayload = this.stagedWorkerAtomicPayload;
         this.stagedWorkerPayload = null;
+        this.stagedWorkerAtomicPayload = false;
         this.stagedWorkerAckCallbacks = [];
         this.stagedWorkerRollbackCallbacks = [];
         this.enqueueWorkerPayload(
           payload,
           () => ackCallbacks.forEach((callback) => callback()),
-          options.atomicWorkerPayload ? { atomic: true } : undefined,
+          atomicWorkerPayload ? { atomic: true } : undefined,
         );
         return result;
       } catch (error) {
         this.stagedWorkerPayload = null;
+        this.stagedWorkerAtomicPayload = false;
         this.stagedWorkerAckCallbacks = [];
         this.stagedWorkerRollbackCallbacks = [];
         for (let i = rollbackCallbacks.length - 1; i >= 0; i -= 1) rollbackCallbacks[i]!();
