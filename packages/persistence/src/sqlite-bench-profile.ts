@@ -3,6 +3,36 @@ import type Database from 'better-sqlite3';
 export type BenchSpanRecorder = (label: string, startMs: number, endMs: number) => void;
 
 const PROFILE_ENABLED = process.env.QUIZ_BENCH_PROFILE_STEPS === '1';
+let currentSqlPhase = 'OUTSIDE';
+const sqlCountsByPhase = new Map<string, { statements: number; exec: number; pragma: number; transactions: number; iterates: number }>();
+
+function countSqlOperation(kind: 'statements' | 'exec' | 'pragma' | 'transactions' | 'iterates') {
+  if (!PROFILE_ENABLED) return;
+  const counts = sqlCountsByPhase.get(currentSqlPhase) ?? { statements: 0, exec: 0, pragma: 0, transactions: 0, iterates: 0 };
+  counts[kind] += 1;
+  sqlCountsByPhase.set(currentSqlPhase, counts);
+}
+
+export function withSqlProfilePhase<T>(phase: string | undefined, run: () => T): T {
+  if (!PROFILE_ENABLED || !phase) return run();
+  const previous = currentSqlPhase;
+  currentSqlPhase = phase;
+  try { return run(); }
+  finally { currentSqlPhase = previous; }
+}
+
+export function reportMainConnectionSqlCounts() {
+  if (!PROFILE_ENABLED) return;
+  const phases = Object.fromEntries([...sqlCountsByPhase].map(([phase, counts]) => [phase, { ...counts }]));
+  const totals = Object.values(phases).reduce((sum, counts) => ({
+    statements: sum.statements + counts.statements,
+    exec: sum.exec + counts.exec,
+    pragma: sum.pragma + counts.pragma,
+    transactions: sum.transactions + counts.transactions,
+    iterates: sum.iterates + counts.iterates,
+  }), { statements: 0, exec: 0, pragma: 0, transactions: 0, iterates: 0 });
+  console.log(`[bench-sql-counts] connection=server totals=${JSON.stringify(totals)} phases=${JSON.stringify(phases)}`);
+}
 
 function measure<T>(
   label: string,
@@ -11,6 +41,10 @@ function measure<T>(
   run: () => T,
 ): T {
   if (!PROFILE_ENABLED) return run();
+  if (label.startsWith('sqlite.Statement.') && !label.startsWith('sqlite.Statement.iterate.')) countSqlOperation('statements');
+  else if (label === 'sqlite.Database.exec') countSqlOperation('exec');
+  else if (label === 'sqlite.Database.pragma') countSqlOperation('pragma');
+  else if (label.startsWith('sqlite.Database.transaction')) countSqlOperation('transactions');
   const startedAtMs = Number(process.hrtime.bigint()) / 1_000_000;
   try {
     return run();
@@ -41,6 +75,7 @@ function instrumentStatement(statement: any, sql: string, record: BenchSpanRecor
     writable: true,
     value: (...args: unknown[]) => {
       const iterator = originalIterate(...args);
+      countSqlOperation('iterates');
       return new Proxy(iterator, {
         get(target, property) {
           if (property === Symbol.iterator) return () => iterator;

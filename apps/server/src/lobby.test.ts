@@ -123,6 +123,7 @@ describe('ghế giành được ở LOBBY', () => {
         scheduler.advance(1_000);
         if (runtime.engine.state === 'ACCEPTING' && runtime.metrics.accepted === 0)
           adapter.emit({ userId: 'stall-answer', displayName: 'Viewer', text: correctOption });
+        await new Promise<void>((resolve) => setImmediate(resolve));
       }
       expect(runtime.engine.state).toBe('VICTORY');
       expect(runtime.engine.round?.questionIndex).toBe(9);
@@ -174,7 +175,7 @@ describe('ghế giành được ở LOBBY', () => {
     expect(store.answersForRound(roundId)).toEqual([]);
   });
 
-  it('chia batch >500 theo lô 500, nhường event loop và vẫn chấm theo thời điểm nhận ban đầu', async () => {
+  it('xếp batch lớn vào hàng đợi, cắt theo budget thời gian, vẫn chấm theo thời điểm nhận ban đầu', async () => {
     const harness = await makeRuntime();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await openLobby(harness);
@@ -196,7 +197,7 @@ describe('ghế giành được ở LOBBY', () => {
       eventId: `chunk-event-${index}`,
     }));
     expect(adapter.emitBatch(comments)).toBe(true);
-    expect(runtime.metrics.received).toBe(500);
+    expect(runtime.metrics.received).toBe(0);
     expect(runtime.engine.state).toBe('ACCEPTING');
 
     // The source deadline can elapse while pre-deadline chunks yield; their original receipt time still counts.
@@ -211,7 +212,7 @@ describe('ghế giành được ở LOBBY', () => {
     expect(adapter.emitBatch(lateComments)).toBe(true);
     const totalReceived = comments.length + lateComments.length;
     let timerFiredBeforeLateQueueDrained = false;
-    for (let turn = 0; turn < 8 && runtime.metrics.received < totalReceived; turn += 1) {
+    for (let turn = 0; turn < 100 && runtime.metrics.received < totalReceived; turn += 1) {
       await new Promise<void>((resolve) => setImmediate(resolve));
       if ((runtime.engine.state as string) === 'REVEAL' && runtime.metrics.received < totalReceived)
         timerFiredBeforeLateQueueDrained = true;

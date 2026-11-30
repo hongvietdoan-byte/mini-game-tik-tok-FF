@@ -27,19 +27,20 @@ import {
 import type { EngineState, LedgerEntry, PlayerTotals } from '@quiz/quiz-core';
 import * as schema from './schema';
 import { instrumentSqliteConnection } from './sqlite-bench-profile';
+export { reportMainConnectionSqlCounts, withSqlProfilePhase } from './sqlite-bench-profile';
 
 // better-sqlite3 v12 ships SQLite with a 32,766-variable default limit;
 // 5,000 rows × 6 values stays below it and reduces scoring statement overhead.
 const SCORE_WRITE_BATCH_SIZE = 5_000;
 const INGEST_WRITE_BATCH_SIZE = 1_000;
-const INGEST_LOOKUP_BATCH_SIZE = 5_000;
 const KNOWN_PLAYER_CACHE_MAX = 50_000;
+const PROCESSED_EVENT_CACHE_MAX = 600_000;
+const PROCESSED_EVENT_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000;
 const PLAYER_TOUCH_INTERVAL_MS = 30_000;
 const SYNC_FALLBACK_TRANSACTION_ROWS = 5_000;
 const BATCH_VALUES = (width: number, count: number) =>
   Array.from({ length: count }, () => `(${Array.from({ length: width }, () => '?').join(', ')})`).join(', ');
 
-type CommentBatchInput = { source: string; userId: string; eventId?: string };
 type PendingCommentBatch = {
   roundId: string | null;
   questionInstanceId: string | null;
@@ -54,6 +55,7 @@ type PendingCommentBatch = {
   characters: Map<string, string>;
   newCharacters: (string | number | null)[][];
   touches: Map<string, { displayName: string; now: number; uniqueId: string | null }>;
+  databaseOps: { row: (string | number | null)[]; onAck?: () => void }[];
 };
 
 function commentWriteEntries(payload: CommentWriteBatch): [CommentWriteTable, (string | number | null)[][]][] {
@@ -246,6 +248,8 @@ export class Store {
   private readonly knownPlayerIds = new Map<string, string>();
   private readonly recentCommentTouches = new Map<string, { displayName: string; now: number; uniqueId: string | null }>();
   private readonly pendingAsyncEventIds = new Set<string>();
+  private readonly processedEventIds = new Map<string, number>();
+  private commentIngestCacheReady = false;
   private stagedWorkerPayload: CommentWriteBatch | null = null;
   private stagedWorkerAtomicPayload = false;
   private stagedWorkerAckCallbacks: (() => void)[] = [];
@@ -317,6 +321,50 @@ export class Store {
     if (this.raw.open) this.raw.close();
   }
 
+  /** Prime all lookup state before a session accepts comments; live batches then need no SQLite reads. */
+  primeCommentIngestCache(nowMs = Date.now(), options: { pruneStale?: boolean } = {}) {
+    if (!this.commentIngestCacheReady) {
+      const players = this.raw.prepare(
+        'SELECT id, source, source_user_id AS userId FROM players',
+      ).all() as { id: string; source: string; userId: string }[];
+      for (const row of players) this.rememberKnownPlayerId(`${row.source}\u0000${row.userId}`, row.id);
+
+      const cutoff = Math.floor(nowMs - PROCESSED_EVENT_RETENTION_MS);
+      const events = this.raw.prepare(
+        `SELECT source, event_id AS eventId, received_at_ms AS receivedAtMs
+         FROM processed_events WHERE received_at_ms >= ?
+         ORDER BY received_at_ms DESC LIMIT ?`,
+      ).all(cutoff, PROCESSED_EVENT_CACHE_MAX) as { source: string; eventId: string; receivedAtMs: number }[];
+      for (const row of events.reverse())
+        this.rememberProcessedEvent(`${row.source}\u0000${row.eventId}`, row.receivedAtMs);
+      this.commentIngestCacheReady = true;
+    }
+    if (options.pruneStale) this.pruneProcessedEvents(nowMs - PROCESSED_EVENT_RETENTION_MS);
+  }
+
+  /** Restore a recovered round's small live lookup sets before listeners are attached. */
+  primeRoundCommentIngestCache(roundId: string | null, questionInstanceId: string | null) {
+    this.primeCommentIngestCache();
+    if (this.cachedWorkerRoundId !== roundId) {
+      this.cachedWorkerRoundId = roundId;
+      this.cachedWorkerRoundPlayerIds = new Set(roundId
+        ? (this.raw.prepare('SELECT player_id AS playerId FROM round_players WHERE round_id = ?')
+          .all(roundId) as { playerId: string }[]).map((row) => row.playerId)
+        : []);
+      this.cachedWorkerCharacters = new Map(roundId
+        ? (this.raw.prepare('SELECT player_id AS playerId, character_id AS characterId FROM character_assignments WHERE round_id = ?')
+          .all(roundId) as { playerId: string; characterId: string }[]).map((row) => [row.playerId, row.characterId])
+        : []);
+    }
+    if (this.cachedWorkerQuestionId !== questionInstanceId) {
+      this.cachedWorkerQuestionId = questionInstanceId;
+      this.cachedWorkerAnsweredPlayerIds = new Set(questionInstanceId
+        ? (this.raw.prepare('SELECT player_id AS playerId FROM answers WHERE question_instance_id = ?')
+          .all(questionInstanceId) as { playerId: string }[]).map((row) => row.playerId)
+        : []);
+    }
+  }
+
   async closeAsync() {
     if (this.commentBatchWriter) {
       const acknowledged = await this.flushCommentPersistence(5_000);
@@ -334,6 +382,9 @@ export class Store {
   /** Bắt đầu budget watchdog mới cho worker khi sang vòng tiếp theo. */
   beginCommentPersistenceRound(roundId: string) {
     if (!this.commentBatchWriter) return;
+    this.cachedWorkerRoundId = roundId;
+    this.cachedWorkerRoundPlayerIds = new Set<string>();
+    this.cachedWorkerCharacters = new Map<string, string>();
     if (this.commentPersistenceFellBackToSync) {
       this.commentPersistenceFellBackToSync = false;
       this.commentBatchWriter.resumeForRound(roundId);
@@ -526,6 +577,10 @@ export class Store {
       if (onAck) this.stagedWorkerAckCallbacks.push(onAck);
       return;
     }
+    if (this.pendingCommentBatch) {
+      this.pendingCommentBatch.databaseOps.push({ row, onAck });
+      return;
+    }
     if (!this.usesCommentPersistenceWorker) {
       this.raw.prepare(sql).run(...params);
       return;
@@ -537,126 +592,21 @@ export class Store {
   beginCommentBatch(input: {
     roundId: string | null;
     questionInstanceId: string | null;
-    comments: readonly CommentBatchInput[];
+    answeredPlayerIds: Set<string>;
+    roundPlayerIds: Set<string>;
+    characters: Map<string, string>;
   }) {
     if (this.pendingCommentBatch) throw new Error('Only one comment batch can be active per Store.');
+    this.primeCommentIngestCache();
     this.commentBatchWriter?.setRoundId(input.roundId);
     const players = new Map<string, string>();
-    const sources = new Map<string, Set<string>>();
-    const eventsBySource = new Map<string, Set<string>>();
-    for (const comment of input.comments) {
-      if (typeof comment.source !== 'string' || typeof comment.userId !== 'string') continue;
-      const sourceUsers = sources.get(comment.source) ?? new Set<string>();
-      sourceUsers.add(comment.userId);
-      sources.set(comment.source, sourceUsers);
-      if (typeof comment.eventId === 'string' && comment.eventId) {
-        const eventIds = eventsBySource.get(comment.source) ?? new Set<string>();
-        eventIds.add(comment.eventId);
-        eventsBySource.set(comment.source, eventIds);
-      }
-    }
-
-    for (const [source, userIds] of sources) {
-      const values = [...userIds].filter((userId) => {
-        const key = `${source}\u0000${userId}`;
-        return !this.knownPlayerIds.has(key) && !this.pendingAsyncPlayerIds.has(key);
-      });
-      for (let offset = 0; offset < values.length; offset += INGEST_LOOKUP_BATCH_SIZE) {
-        const chunk = values.slice(offset, offset + INGEST_LOOKUP_BATCH_SIZE);
-        const rows = this.raw.prepare(
-          `SELECT id, source_user_id AS userId FROM players WHERE source = ? AND source_user_id IN (${chunk.map(() => '?').join(',')})`,
-        ).all(source, ...chunk) as { id: string; userId: string }[];
-        for (const row of rows) {
-          const key = `${source}\u0000${row.userId}`;
-          players.set(key, row.id);
-          this.rememberKnownPlayerId(key, row.id);
-        }
-      }
-    }
-    for (const comment of input.comments) {
-      if (typeof comment.source !== 'string' || typeof comment.userId !== 'string') continue;
-      const key = `${comment.source}\u0000${comment.userId}`;
-      const known = this.knownPlayerIds.get(key);
-      if (known) players.set(key, known);
-      const pending = this.pendingAsyncPlayerIds.get(key);
-      if (pending) {
-        players.set(key, pending.id);
-        this.rememberKnownPlayerId(key, pending.id);
-      }
-    }
     const events = new Set<string>();
-    for (const [source, eventIds] of eventsBySource) {
-      const values = [...eventIds];
-      for (let offset = 0; offset < values.length; offset += INGEST_LOOKUP_BATCH_SIZE) {
-        const chunk = values.slice(offset, offset + INGEST_LOOKUP_BATCH_SIZE);
-        const rows = this.raw.prepare(
-          `SELECT event_id AS eventId FROM processed_events WHERE source = ? AND event_id IN (${chunk.map(() => '?').join(',')})`,
-        ).all(source, ...chunk) as { eventId: string }[];
-        for (const row of rows) events.add(`${source}\u0000${row.eventId}`);
-      }
-    }
-    for (const comment of input.comments) {
-      if (typeof comment.source === 'string' && typeof comment.eventId === 'string' && comment.eventId &&
-        this.pendingAsyncEventIds.has(`${comment.source}\u0000${comment.eventId}`))
-        events.add(`${comment.source}\u0000${comment.eventId}`);
-    }
 
-    const candidateIds = new Set<string>();
-    for (const comment of input.comments) {
-      if (typeof comment.source === 'string' && typeof comment.userId === 'string')
-        candidateIds.add(players.get(`${comment.source}\u0000${comment.userId}`) ?? `${comment.source}:${comment.userId}`);
-    }
-    const ids = [...candidateIds];
-    let answeredPlayerIds: Set<string>;
-    let roundPlayerIds: Set<string>;
-    let characters: Map<string, string>;
-    if (this.usesCommentPersistenceWorker) {
-      if (this.cachedWorkerQuestionId !== input.questionInstanceId) {
-        this.cachedWorkerQuestionId = input.questionInstanceId;
-        this.cachedWorkerAnsweredPlayerIds = new Set(input.questionInstanceId
-          ? (this.raw.prepare('SELECT player_id AS playerId FROM answers WHERE question_instance_id = ?')
-            .all(input.questionInstanceId) as { playerId: string }[]).map((row) => row.playerId)
-          : []);
-      }
-      if (this.cachedWorkerRoundId !== input.roundId) {
-        this.cachedWorkerRoundId = input.roundId;
-        this.cachedWorkerRoundPlayerIds = new Set(input.roundId
-          ? (this.raw.prepare('SELECT player_id AS playerId FROM round_players WHERE round_id = ?')
-            .all(input.roundId) as { playerId: string }[]).map((row) => row.playerId)
-          : []);
-        this.cachedWorkerCharacters = new Map(input.roundId
-          ? (this.raw.prepare('SELECT player_id AS playerId, character_id AS characterId FROM character_assignments WHERE round_id = ?')
-            .all(input.roundId) as { playerId: string; characterId: string }[]).map((row) => [row.playerId, row.characterId])
-          : []);
-      }
-      answeredPlayerIds = this.cachedWorkerAnsweredPlayerIds;
-      roundPlayerIds = this.cachedWorkerRoundPlayerIds;
-      characters = this.cachedWorkerCharacters;
-    } else {
-      answeredPlayerIds = new Set<string>();
-      roundPlayerIds = new Set<string>();
-      characters = new Map<string, string>();
-      for (let offset = 0; offset < ids.length; offset += INGEST_LOOKUP_BATCH_SIZE) {
-        const chunk = ids.slice(offset, offset + INGEST_LOOKUP_BATCH_SIZE);
-        const placeholders = chunk.map(() => '?').join(',');
-        if (input.questionInstanceId) {
-          const rows = this.raw.prepare(
-            `SELECT player_id AS playerId FROM answers WHERE question_instance_id = ? AND player_id IN (${placeholders})`,
-          ).all(input.questionInstanceId, ...chunk) as { playerId: string }[];
-          for (const row of rows) answeredPlayerIds.add(row.playerId);
-        }
-        if (input.roundId) {
-          const rows = this.raw.prepare(
-            `SELECT player_id AS playerId FROM round_players WHERE round_id = ? AND player_id IN (${placeholders})`,
-          ).all(input.roundId, ...chunk) as { playerId: string }[];
-          for (const row of rows) roundPlayerIds.add(row.playerId);
-          const assigned = this.raw.prepare(
-            `SELECT player_id AS playerId, character_id AS characterId FROM character_assignments WHERE round_id = ? AND player_id IN (${placeholders})`,
-          ).all(input.roundId, ...chunk) as { playerId: string; characterId: string }[];
-          for (const row of assigned) characters.set(row.playerId, row.characterId);
-        }
-      }
-    }
+    this.cachedWorkerQuestionId = input.questionInstanceId;
+    this.cachedWorkerAnsweredPlayerIds = input.answeredPlayerIds;
+    this.cachedWorkerRoundId = input.roundId;
+    this.cachedWorkerRoundPlayerIds = input.roundPlayerIds;
+    this.cachedWorkerCharacters = input.characters;
 
     this.pendingCommentBatch = {
       roundId: input.roundId,
@@ -665,22 +615,29 @@ export class Store {
       newPlayers: [],
       events,
       newEvents: [],
-      answeredPlayerIds,
+      answeredPlayerIds: input.answeredPlayerIds,
       newAnswers: [],
-      roundPlayerIds,
+      roundPlayerIds: input.roundPlayerIds,
       newRoundPlayers: [],
-      characters,
+      characters: input.characters,
       newCharacters: [],
       touches: new Map(),
+      databaseOps: [],
     };
   }
 
   private rememberKnownPlayerId(key: string, playerId: string) {
     this.knownPlayerIds.delete(key);
     this.knownPlayerIds.set(key, playerId);
-    if (this.knownPlayerIds.size > KNOWN_PLAYER_CACHE_MAX) {
-      const oldestKey = this.knownPlayerIds.keys().next().value;
-      if (oldestKey !== undefined) this.knownPlayerIds.delete(oldestKey);
+  }
+
+  private rememberProcessedEvent(key: string, receivedAtMs: number) {
+    this.processedEventIds.delete(key);
+    this.processedEventIds.set(key, receivedAtMs);
+    while (this.processedEventIds.size > PROCESSED_EVENT_CACHE_MAX) {
+      const oldestKey = this.processedEventIds.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.processedEventIds.delete(oldestKey);
     }
   }
 
@@ -698,6 +655,14 @@ export class Store {
     this.insertCommentRows('character_assignments', 'round_id, player_id, character_id, assigned_at_ms', 4, batch.newCharacters,
       'ON CONFLICT (round_id, player_id) DO NOTHING');
     this.updateCommentTouches(batch.touches);
+    for (const { row, onAck } of batch.databaseOps) {
+      this.raw.prepare(String(row[0])).run(...JSON.parse(String(row[1])) as (string | number | null)[]);
+      onAck?.();
+    }
+    for (const row of batch.newPlayers)
+      this.rememberKnownPlayerId(`${row[1]}\u0000${row[2]}`, String(row[0]));
+    for (const row of batch.newEvents)
+      this.rememberProcessedEvent(`${row[0]}\u0000${row[1]}`, Number(row[3]));
   }
 
   /** Commit the active hot-path batch synchronously for fixtures or through the worker in real runs. */
@@ -717,9 +682,13 @@ export class Store {
       round_players: batch.newRoundPlayers,
       character_assignments: batch.newCharacters,
       touches: [...batch.touches].map(([id, touch]) => [id, touch.displayName, touch.now, touch.uniqueId]),
+      database_ops: batch.databaseOps.map(({ row }) => row),
     };
     this.pendingCommentBatch = null;
-    return this.enqueueWorkerPayload(payload);
+    const acknowledgements = batch.databaseOps.flatMap(({ onAck }) => onAck ? [onAck] : []);
+    return this.enqueueWorkerPayload(payload, acknowledgements.length ? () => {
+      for (const acknowledge of acknowledgements) acknowledge();
+    } : undefined);
   }
 
   private enqueueWorkerPayload(
@@ -754,7 +723,11 @@ export class Store {
         this.pendingAsyncPlayerIds.set(key, { id: playerId, seq });
         this.rememberKnownPlayerId(key, playerId);
       }
-      for (const row of commentWriteRows(payload, 'processed_events')) this.pendingAsyncEventIds.add(`${row[0]}\u0000${row[1]}`);
+      for (const row of commentWriteRows(payload, 'processed_events')) {
+        const key = `${row[0]}\u0000${row[1]}`;
+        this.pendingAsyncEventIds.add(key);
+        this.rememberProcessedEvent(key, Number(row[3]));
+      }
     }
     return seq;
   }
@@ -1037,14 +1010,8 @@ export class Store {
     if (this.usesCommentPersistenceWorker || this.stagedWorkerPayload) {
       if (this.cachedWorkerRoundId !== roundId) {
         this.cachedWorkerRoundId = roundId;
-        this.cachedWorkerRoundPlayerIds = new Set(
-          (this.raw.prepare('SELECT player_id AS playerId FROM round_players WHERE round_id = ?')
-            .all(roundId) as { playerId: string }[]).map((row) => row.playerId),
-        );
-        this.cachedWorkerCharacters = new Map(
-          (this.raw.prepare('SELECT player_id AS playerId, character_id AS characterId FROM character_assignments WHERE round_id = ?')
-            .all(roundId) as { playerId: string; characterId: string }[]).map((row) => [row.playerId, row.characterId]),
-        );
+        this.cachedWorkerRoundPlayerIds = new Set<string>();
+        this.cachedWorkerCharacters = new Map<string, string>();
       }
       const existing = this.cachedWorkerCharacters.get(playerId);
       if (existing) return existing;
@@ -1278,6 +1245,7 @@ export class Store {
   resolvePlayer(source: string, sourceUserId: string, displayName: string, now: number, uniqueId?: string | null): string {
     const found = this.stmt.playerGet.get(source, sourceUserId) as { id: string } | undefined;
     if (found) {
+      this.rememberKnownPlayerId(`${source}\u0000${sourceUserId}`, found.id);
       if (uniqueId) this.touchPlayer(found.id, displayName, now, uniqueId);
       return found.id;
     }
@@ -1291,6 +1259,7 @@ export class Store {
   createPlayer(source: string, sourceUserId: string, displayName: string, now: number, uniqueId?: string | null): string {
     const id = `${source}:${sourceUserId}`;
     this.stmt.playerInsert.run(id, source, sourceUserId, displayName, uniqueId?.trim() || null, now, now);
+    this.rememberKnownPlayerId(`${source}\u0000${sourceUserId}`, id);
     return id;
   }
 
@@ -1307,7 +1276,11 @@ export class Store {
     if (batch) {
       const key = `${source}\u0000${sourceUserId}`;
       const existing = batch.players.get(key);
-      if (existing) return { id: existing, created: false };
+      const cached = existing ?? this.knownPlayerIds.get(key) ?? this.pendingAsyncPlayerIds.get(key)?.id;
+      if (cached) {
+        batch.players.set(key, cached);
+        return { id: cached, created: false };
+      }
       batch.players.set(key, id);
       batch.newPlayers.push([id, source, sourceUserId, displayName, uniqueId?.trim() || null, now, now]);
       return { id, created: true };
@@ -1315,9 +1288,13 @@ export class Store {
     const inserted = this.stmt.playerInsertIfAbsent.run(
       id, source, sourceUserId, displayName, uniqueId?.trim() || null, now, now,
     ).changes === 1;
-    if (inserted) return { id, created: true };
+    if (inserted) {
+      this.rememberKnownPlayerId(`${source}\u0000${sourceUserId}`, id);
+      return { id, created: true };
+    }
     const existing = this.stmt.playerGet.get(source, sourceUserId) as { id: string } | undefined;
     if (!existing) throw new Error(`Không thể tạo hoặc tìm người chơi ${source}:${sourceUserId}.`);
+    this.rememberKnownPlayerId(`${source}\u0000${sourceUserId}`, existing.id);
     return { id: existing.id, created: false };
   }
 
@@ -1523,20 +1500,29 @@ export class Store {
 
   /** Ghi nhận eventId của nguồn. @returns false nếu sự kiện này đã từng được xử lý (kể cả trước khi khởi động lại). */
   markEventProcessed(source: string, eventId: string, questionInstanceId: string, now: number): boolean {
+    if (!this.commentIngestCacheReady) this.primeCommentIngestCache(now);
+    const key = `${source}\u0000${eventId}`;
     const batch = this.pendingCommentBatch;
     if (batch) {
-      const key = `${source}\u0000${eventId}`;
-      if (batch.events.has(key)) return false;
+      if (batch.events.has(key) || this.processedEventIds.has(key) || this.pendingAsyncEventIds.has(key)) return false;
       batch.events.add(key);
       batch.newEvents.push([source, eventId, questionInstanceId, Math.floor(now)]);
       return true;
     }
-    return this.stmt.eventMark.run(source, eventId, questionInstanceId, Math.floor(now)).changes === 1;
+    if (this.processedEventIds.has(key) || this.pendingAsyncEventIds.has(key)) return false;
+    const inserted = this.stmt.eventMark.run(source, eventId, questionInstanceId, Math.floor(now)).changes === 1;
+    if (inserted) this.rememberProcessedEvent(key, Math.floor(now));
+    return inserted;
   }
 
   /** Dọn sự kiện cũ (mặc định giữ 7 ngày). */
   pruneProcessedEvents(beforeMs: number): number {
-    return this.raw.prepare('DELETE FROM processed_events WHERE received_at_ms < ?').run(Math.floor(beforeMs)).changes;
+    const before = Math.floor(beforeMs);
+    const deleted = this.raw.prepare('DELETE FROM processed_events WHERE received_at_ms < ?').run(before).changes;
+    for (const [key, receivedAtMs] of this.processedEventIds) {
+      if (receivedAtMs < before) this.processedEventIds.delete(key);
+    }
+    return deleted;
   }
 
   /** Ghi rồi đọc lại một dòng settings để chứng minh DB ghi được (Connection Test bước 2). */
