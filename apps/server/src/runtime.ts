@@ -371,9 +371,14 @@ export class SessionRuntime {
   private readonly sourceLatencySamples: number[] = Array.from({ length: SOURCE_LATENCY_SAMPLE_LIMIT }, () => 0);
   private sourceLatencySampleCount = 0;
   private sourceLatencySampleNext = 0;
-  private pendingCommentIngest: { comment: RawComment; receivedAtMs: number }[] = [];
+  private pendingCommentIngest: { comment: RawComment; receivedAtMs: number; benchBatchId: string | null }[] = [];
   private pendingCommentIngestOffset = 0;
   private pendingCommentIngestScheduled = false;
+  private activeBenchIngestBatchId: string | null = null;
+  private nextBenchIngestBatchId = 0;
+  private readonly benchIngestBatches = new Map<string, {
+    remaining: number; received: number; accepted: number; audienceAdded: number; done: boolean; error: string | null;
+  }>();
   private deferredTimerFire: (() => void) | null = null;
   private deferredTimerDeadlineMs: number | null = null;
   private telemetryRoundId: string | null = null;
@@ -687,6 +692,13 @@ export class SessionRuntime {
 
   dispose() {
     this.disposed = true;
+    for (const batch of this.benchIngestBatches.values()) {
+      if (batch.remaining > 0) {
+        batch.error = 'Session disposed before benchmark ingest completed.';
+        batch.remaining = 0;
+        batch.done = true;
+      }
+    }
     this.pendingCommentIngest = [];
     this.pendingCommentIngestOffset = 0;
     this.deferredTimerFire = null;
@@ -2686,43 +2698,74 @@ export class SessionRuntime {
     if (comments.length === 0) return;
     // Capture receipt time before yielding so chunks keep the original deadline semantics.
     const receivedAtMs = this.scheduler.now();
-    for (const comment of comments) this.pendingCommentIngest.push({ comment, receivedAtMs });
+    for (const comment of comments) this.pendingCommentIngest.push({
+      comment,
+      receivedAtMs,
+      benchBatchId: this.activeBenchIngestBatchId,
+    });
     this.processPendingCommentIngest();
   }
 
   private processPendingCommentIngest() {
-    return traceBenchOperation('runtime.processPendingCommentIngest', () => this.processPendingCommentIngestImpl());
+    if (this.disposed || this.pendingCommentIngestScheduled ||
+      this.pendingCommentIngestOffset >= this.pendingCommentIngest.length) return;
+    this.pendingCommentIngestScheduled = true;
+    setImmediate(() => {
+      this.pendingCommentIngestScheduled = false;
+      const startedAt = performance.now();
+      let processed = 0;
+      try {
+        this.safe(() => traceBenchOperation(
+          'runtime.processPendingCommentIngest',
+          () => { processed = this.processPendingCommentIngestImpl(startedAt); },
+        ));
+      } finally {
+        if (process.env.QUIZ_BENCH_PROFILE_STEPS === '1' || process.env.QUIZ_BENCH_LOAD_ENDPOINT === '1') {
+          const durationMs = performance.now() - startedAt;
+          console.log(`[bench-ingest-tick] ms=${durationMs.toFixed(2)} comments=${processed}`);
+        }
+      }
+    });
   }
 
-  private processPendingCommentIngestImpl() {
-    if (this.pendingCommentIngestScheduled || this.pendingCommentIngestOffset >= this.pendingCommentIngest.length) return;
-    const end = Math.min(this.pendingCommentIngest.length, this.pendingCommentIngestOffset + 500);
-    let chunkEnd = end;
-    if (this.deferredTimerDeadlineMs !== null) {
-      while (chunkEnd > this.pendingCommentIngestOffset &&
-        this.pendingCommentIngest[chunkEnd - 1]!.receivedAtMs > this.deferredTimerDeadlineMs)
-        chunkEnd -= 1;
-      if (chunkEnd === this.pendingCommentIngestOffset) {
+  private processPendingCommentIngestImpl(tickStartedAt: number): number {
+    let processedThisTick = 0;
+    while (this.pendingCommentIngestOffset < this.pendingCommentIngest.length) {
+      if (processedThisTick > 0 && performance.now() - tickStartedAt >= 8) break;
+      // Bound the cache/preparation work per Store batch. The number processed
+      // per event-loop tick is still driven by the 8 ms budget below.
+      let chunkEnd = Math.min(this.pendingCommentIngest.length, this.pendingCommentIngestOffset + 200);
+      if (this.deferredTimerDeadlineMs !== null) {
+        while (chunkEnd > this.pendingCommentIngestOffset &&
+          this.pendingCommentIngest[chunkEnd - 1]!.receivedAtMs > this.deferredTimerDeadlineMs)
+          chunkEnd -= 1;
+        if (chunkEnd === this.pendingCommentIngestOffset) {
+          const deferredTimerFire = this.deferredTimerFire;
+          this.deferredTimerFire = null;
+          this.deferredTimerDeadlineMs = null;
+          deferredTimerFire?.();
+          // A timer transition can enqueue additional work. Always yield before
+          // considering the comments received after its deadline.
+          this.processPendingCommentIngest();
+          return processedThisTick;
+        }
+      }
+      const chunk = this.pendingCommentIngest.slice(this.pendingCommentIngestOffset, chunkEnd);
+      let processed = 0;
+      try {
+        processed = this.ingestBatchChunk(chunk, tickStartedAt);
+        this.pendingCommentIngestOffset += processed;
+        processedThisTick += processed;
+      } catch (error) {
+        this.pendingCommentIngest = [];
+        this.pendingCommentIngestOffset = 0;
         const deferredTimerFire = this.deferredTimerFire;
         this.deferredTimerFire = null;
         this.deferredTimerDeadlineMs = null;
         deferredTimerFire?.();
-        this.processPendingCommentIngest();
-        return;
+        throw error;
       }
-    }
-    const chunk = this.pendingCommentIngest.slice(this.pendingCommentIngestOffset, chunkEnd);
-    this.pendingCommentIngestOffset = chunkEnd;
-    try {
-      this.ingestBatchChunk(chunk);
-    } catch (error) {
-      this.pendingCommentIngest = [];
-      this.pendingCommentIngestOffset = 0;
-      const deferredTimerFire = this.deferredTimerFire;
-      this.deferredTimerFire = null;
-      this.deferredTimerDeadlineMs = null;
-      deferredTimerFire?.();
-      throw error;
+      if (processed < chunk.length) break;
     }
     if (this.pendingCommentIngestOffset >= this.pendingCommentIngest.length) {
       this.pendingCommentIngest = [];
@@ -2731,16 +2774,15 @@ export class SessionRuntime {
       this.deferredTimerFire = null;
       this.deferredTimerDeadlineMs = null;
       deferredTimerFire?.();
-      return;
+      return processedThisTick;
     }
-    this.pendingCommentIngestScheduled = true;
-    setImmediate(() => this.safe(() => {
-      this.pendingCommentIngestScheduled = false;
-      this.processPendingCommentIngest();
-    }));
+    this.processPendingCommentIngest();
+    return processedThisTick;
   }
 
-  private ingestBatchChunk(comments: { comment: RawComment; receivedAtMs: number }[]) {
+  private ingestBatchChunk(comments: {
+    comment: RawComment; receivedAtMs: number; benchBatchId: string | null;
+  }[], tickStartedAt: number) {
     const phaseProfile = process.env.QUIZ_BENCH_PROFILE_STEPS === '1'
       ? this.engine.state === 'ACCEPTING' ? 'ANSWER' : this.engine.state
       : undefined;
@@ -2761,38 +2803,56 @@ export class SessionRuntime {
       }
       try {
         let failedComments = 0;
-        for (const { comment, receivedAtMs } of comments) {
+        let processed = 0;
+        for (const { comment, receivedAtMs, benchBatchId } of comments) {
+          const acceptedBefore = this.metrics.accepted;
+          const receivedBefore = this.metrics.received;
+          const audienceBefore = this.audience.totalPlayers;
           try {
             this.ingestInternal(comment, true, receivedAtMs);
           } catch {
             failedComments += 1;
             this.reject('INVALID_EVENT', this.scheduler.now());
+          } finally {
+            if (benchBatchId) {
+              const batch = this.benchIngestBatches.get(benchBatchId);
+              if (batch) {
+                batch.received += this.metrics.received - receivedBefore;
+                batch.accepted += this.metrics.accepted - acceptedBefore;
+                batch.audienceAdded += this.audience.totalPlayers - audienceBefore;
+                batch.remaining = Math.max(0, batch.remaining - 1);
+                if (batch.remaining === 0) batch.done = true;
+              }
+            }
           }
+          processed += 1;
+          if (processed % 25 === 0 && performance.now() - tickStartedAt >= 8) break;
         }
         if (failedComments > 0)
           this.deps.warn?.(`[quiz] Bỏ qua ${failedComments} comment lỗi trong lô ingest; các comment còn lại vẫn được xử lý.`);
         if (batchingState || workerMode) this.store.commitCommentBatch();
         else this.store.flushCommentBatch();
+        return processed;
       } finally {
         if (batchingState || workerMode) this.store.endCommentBatch();
       }
     };
-    const profileIngest = (run: () => void) => {
+    const profileIngest = (run: () => number) => {
       if (!phaseProfile) return run();
       const startedAt = performance.now();
-      this.benchPhaseStep(phaseProfile, `ingest-batch-${comments.length}`, run);
-      console.log(`[bench-ingest] phase=${phaseProfile} batchSize=${comments.length} durationMs=${(performance.now() - startedAt).toFixed(2)}`);
+      const processed = this.benchPhaseStep(phaseProfile, `ingest-batch-${comments.length}`, run);
+      console.log(`[bench-ingest] phase=${phaseProfile} batchSize=${processed} durationMs=${(performance.now() - startedAt).toFixed(2)}`);
+      return processed;
     };
 
     if (this.store.usesCommentPersistenceWorker) {
       // Hot-path rows are captured in RAM and handed to the worker after the
       // domain decisions have been made. The worker owns the SQLite writes.
-      profileIngest(ingest);
-      return;
+      return profileIngest(ingest);
     }
 
     // Keep the synchronous path unchanged for tests and legacy fixtures.
-    profileIngest(() => this.store.transaction(ingest));
+    return profileIngest(() => this.store.transaction(ingest));
   }
 
   async flushCommentPersistence(timeoutMs = 5_000) {
@@ -3249,16 +3309,37 @@ export class SessionRuntime {
   /** Benchmark-only batch route reports the server-side ingest counters after synchronous delivery. */
   mockCommentBatch(comments: readonly Omit<RawComment, 'source'>[]) {
     const adapter = this.mockAdapter();
-    const beforeReceived = this.metrics.received;
-    const beforeAccepted = this.metrics.accepted;
-    const beforeAudienceTotal = this.audience.totalPlayers;
-    const ok = adapter.emitBatch(comments);
-    return {
-      ok,
-      received: this.metrics.received - beforeReceived,
-      accepted: this.metrics.accepted - beforeAccepted,
-      audienceAdded: this.audience.totalPlayers - beforeAudienceTotal,
-    };
+    const batchId = `${this.id}:${++this.nextBenchIngestBatchId}`;
+    this.benchIngestBatches.set(batchId, {
+      remaining: comments.length,
+      received: 0,
+      accepted: 0,
+      audienceAdded: 0,
+      done: comments.length === 0,
+      error: null,
+    });
+    this.activeBenchIngestBatchId = batchId;
+    let ok = false;
+    try {
+      ok = adapter.emitBatch(comments);
+    } finally {
+      this.activeBenchIngestBatchId = null;
+    }
+    const batch = this.benchIngestBatches.get(batchId)!;
+    if (!ok) {
+      batch.error = 'Mock adapter did not accept the benchmark batch.';
+      batch.remaining = 0;
+      batch.done = true;
+    }
+    return { ok, received: ok ? comments.length : 0, batchId };
+  }
+
+  mockCommentBatchStatus(batchId: string) {
+    const batch = this.benchIngestBatches.get(batchId);
+    if (!batch) return null;
+    const result = { ...batch };
+    if (batch.done) this.benchIngestBatches.delete(batchId);
+    return result;
   }
 
   // -------------------------------------------------------------------------

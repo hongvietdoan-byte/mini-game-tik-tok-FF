@@ -44,6 +44,20 @@ async function request(base, token, path, init = {}) {
   return payload;
 }
 
+async function waitForIngestBatch({ base, token, sessionId, batchId }) {
+  const deadline = Date.now() + 600_000;
+  const path = `/api/sessions/${encodeURIComponent(sessionId)}/bench/ingest/${encodeURIComponent(batchId)}`;
+  while (Date.now() < deadline) {
+    const status = await request(base, token, path);
+    if (status?.done === true) {
+      if (status.error) throw new Error(`Ingest batch ${batchId} thất bại: ${status.error}`);
+      return status;
+    }
+    await wait(20);
+  }
+  throw new Error(`Ingest batch ${batchId} chưa xong sau 600000 ms.`);
+}
+
 function prepareBatches({ players, playerOffset, textForPlayer, eventPrefix }) {
   const batches = [];
   for (let firstPlayer = 0; firstPlayer < players; firstPlayer += BATCH_SIZE) {
@@ -71,9 +85,14 @@ async function sendPreparedBatches({ base, token, sessionId, batches, onSent, on
       method: 'POST',
       body: JSON.stringify(comments),
     }).then((result) => {
-      if (!result || result.ok !== true) throw new Error(`Server không nhận được batch ${batch + 1}.`);
+      if (!result || result.ok !== true || typeof result.batchId !== 'string')
+        throw new Error(`Server không nhận được batch ${batch + 1}.`);
       if (result.received !== comments.length)
-        throw new Error(`Batch ${batch + 1}: server nhận ${result.received}/${comments.length}.`);
+        throw new Error(`Batch ${batch + 1}: server xếp hàng ${result.received}/${comments.length}.`);
+      return waitForIngestBatch({ base, token, sessionId, batchId: result.batchId });
+    }).then((result) => {
+      if (!result || result.received !== comments.length)
+        throw new Error(`Batch ${batch + 1}: ingest xong ${result?.received ?? 0}/${comments.length}.`);
       onResult(result, comments.length);
     });
   });
