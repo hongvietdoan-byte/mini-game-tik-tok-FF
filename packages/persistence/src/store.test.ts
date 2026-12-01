@@ -101,8 +101,8 @@ describe('Store: khởi tạo và câu hỏi', () => {
     legacy.exec('ALTER TABLE players DROP COLUMN unique_id');
     legacy.exec('DROP TABLE cinema_media');
     legacy.prepare("DELETE FROM settings WHERE key IN ('app_mode', 'mode_epoch')").run();
-    // Rewind the two newest migrations so unique_id compatibility and Cinema setup replay together.
-    legacy.prepare('DELETE FROM __drizzle_migrations WHERE created_at IN (SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 2)').run();
+    // Rewind unique_id compatibility (0007) plus the following index/Cinema migrations.
+    legacy.prepare('DELETE FROM __drizzle_migrations WHERE created_at IN (SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 3)').run();
     legacy.close();
 
     const migrated = openStore(path);
