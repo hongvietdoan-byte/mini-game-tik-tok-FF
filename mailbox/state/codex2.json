@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 519,
-  "heartbeat": "2026-12-02T02:39:10+07:00",
+  "heartbeat": "2026-12-02T03:06:30+07:00",
   "state": "working",
   "task": "C-0520",
-  "note": "Đã nhận C-0520; xác định trước tình trạng bench rồi so sánh hai test trên origin/main và nhánh cinema.",
+  "note": "Đã cài pnpm offline ở worktree main; inbox có C-0521, sẽ xử lý sau so sánh C-0520 theo thứ tự coordinator.",
   "done": []
 }
