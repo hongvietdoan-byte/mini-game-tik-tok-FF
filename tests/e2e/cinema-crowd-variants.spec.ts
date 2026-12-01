@@ -42,10 +42,10 @@ function stateFor(count: number, phase: PreviewState = 'PLAYING') {
   };
 }
 
-async function intercept(page: Page, count: number, phase: PreviewState = 'PLAYING', cinemaAssets: Record<string, string> = {}) {
+async function intercept(page: Page, count: number, phase: PreviewState = 'PLAYING', cinemaAssets: Record<string, string> = {}, assets: Record<string, string> = {}) {
   await page.route('**/api/cinema/state*', (route) => route.fulfill({ json: stateFor(count, phase) }));
   await page.route('**/api/theme*', (route) => route.fulfill({ json: {
-    id: 'seated50-test', name: 'Cinema Seated 50 test', version: 1, tokens: {}, fonts: [], assets: {},
+    id: 'seated50-test', name: 'Cinema Seated 50 test', version: 1, tokens: {}, fonts: [], assets,
     texts: {}, cinemaTokens: {}, cinemaAssets, cinemaSprites: [],
   } }));
   await page.route('**/cinema/media/seated50-test', async (route) => {
@@ -322,9 +322,18 @@ test('keeps the overlay responsive at the 50-seat render load', async ({ page })
   expect(p95FrameMs, `p95 ${p95FrameMs.toFixed(2)} ms`).toBeLessThan(16);
 });
 
-test('hides temporary wall sconces when A01 supplies the curtain background', async ({ page }) => {
+test('hides fallback frame and wall sconces when A01 supplies the curtain background', async ({ page }) => {
   await page.setViewportSize({ width: 1080, height: 1920 });
   await intercept(page, 0, 'IDLE', { 'cinema.curtain': '/themes/ffa/assets/a01-background.png' });
   await page.goto('/?phase=IDLE&effects=0');
+  await expect(page.getByTestId('cinema-screen-frame')).toHaveCount(0);
+  await expect(page.getByTestId('cinema-wall-sconces')).toHaveCount(0);
+});
+
+test('hides fallback frame and wall sconces when the A01 master-hall background is installed', async ({ page }) => {
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  await intercept(page, 0, 'IDLE', {}, { 'arena.background': '/themes/ffa/assets/master-hall.png' });
+  await page.goto('/?phase=IDLE&effects=0');
+  await expect(page.getByTestId('cinema-screen-frame')).toHaveCount(0);
   await expect(page.getByTestId('cinema-wall-sconces')).toHaveCount(0);
 });

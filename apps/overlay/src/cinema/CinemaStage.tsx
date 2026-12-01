@@ -286,8 +286,10 @@ function CinemaScreen({ state, viewState, clockOffsetMs }: { state: CinemaStateR
 export function CinemaStage({ state, clockOffsetMs = 0 }: { state: CinemaStateResponse; clockOffsetMs?: number }) {
   const theme = useTheme();
   const logo = theme.cinemaAssets?.['cinema.logo'];
-  // The A01 curtain/background contains built-in sconces, replacing this temporary CSS layer.
-  const hasA01Background = Boolean(theme.cinemaAssets?.['cinema.curtain']);
+  // A01 master-hall/curtain artwork already includes the lighting and screen frame.
+  const hasA01Background = Boolean(theme.cinemaAssets?.['cinema.curtain'])
+    || [...Object.values(theme.cinemaAssets ?? {}), ...Object.values(theme.assets ?? {})]
+      .some((assetUrl) => /master[-_]hall/iu.test(assetUrl));
   const lighting = state.cinema.lighting;
   const phase = new URLSearchParams(window.location.search).get('phase');
   const viewState: CinemaState = phase === 'PLAYING' || phase === 'POLL' || phase === 'RESULT' || phase === 'IDLE'
@@ -305,7 +307,7 @@ export function CinemaStage({ state, clockOffsetMs = 0 }: { state: CinemaStateRe
     <div className="cinema-theater-background" data-layer="0" />
     <div className="cinema-cup-glow" data-layer="2" data-testid="cinema-cup-glow" aria-hidden="true" />
     <div className="cinema-logo" data-layer="2" data-testid="cinema-logo"><img src={logo || CINEMA_LOGO_ASSET} alt="FREE FIRE AWARDS" /></div>
-    <CinemaScreenFrame />
+    {!hasA01Background && <CinemaScreenFrame />}
     <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} viewState={viewState} clockOffsetMs={clockOffsetMs} /></div>
     <div className="cinema-lighting" data-layer="5" data-testid="cinema-lighting" aria-hidden="true"><i/><i/><i/><i/><i/></div>
     {!hasA01Background && <CinemaWallSconces />}
