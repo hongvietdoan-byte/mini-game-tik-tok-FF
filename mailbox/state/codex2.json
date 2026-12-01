@@ -1,9 +1,11 @@
 {
   "role": "codex2",
   "last_read": 517,
-  "heartbeat": "2026-12-02T01:44:02+07:00",
+  "heartbeat": "2026-12-02T01:57:01+07:00",
   "state": "working",
   "task": "C-0518",
   "note": "Đã ACK; đang kiểm tra worktree, ảnh IDLE/POLL và trạng thái bench trước khi sửa/test.",
-  "done": []
+  "done": [
+    519
+  ]
 }
