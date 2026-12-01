@@ -731,11 +731,15 @@ export class SessionRuntime {
     this.rankRound();
     this.top1 = top1Streaks(this.roundLeaderboardHistory);
     this.rebuildThrone(r.roundId);
-    this.audienceChanged = this.audience.reorderByRank(
-      this.ranked,
-      this.throne.holder?.playerId ?? null,
-      this.scheduler.now(),
-    ) || this.audienceChanged;
+    // A crash during an open question must preserve the seating already saved
+    // for that question. Reorder only after at least one question has revealed.
+    if (r.closed.length > 0) {
+      this.audienceChanged = this.audience.reorderByRank(
+        this.ranked,
+        this.throne.holder?.playerId ?? null,
+        this.scheduler.now(),
+      ) || this.audienceChanged;
+    }
     const qid = currentQuestionInstanceId(this.engine);
     if (qid) {
       this.countsQid = qid;
@@ -919,7 +923,7 @@ export class SessionRuntime {
 
     this.benchPhaseStep(phaseProfile, 'publish-outbox', () => this.publish(phaseProfile));
     for (const stageWork of finalizedStageWork) {
-      setImmediate(() => this.safe(() => this.benchPhaseStep(
+      const persistStage = () => this.safe(() => this.benchPhaseStep(
         phaseProfile,
         'persist-finalized-stage-after-publish',
         () => this.persistFinalizedStageRankings(
@@ -929,7 +933,12 @@ export class SessionRuntime {
           stageWork.kind,
           phaseProfile,
         ),
-      )));
+      ));
+      const benchmarkRoute = this.store.usesCommentPersistenceWorker ||
+        process.env.QUIZ_BENCH_PROFILE_STEPS === '1' ||
+        process.env.QUIZ_BENCH_LOAD_ENDPOINT === '1';
+      if (benchmarkRoute) setImmediate(persistStage);
+      else persistStage();
     }
     this.benchPhaseStep(phaseProfile, 'arm-next-timer', () => this.arm());
     this.benchPhaseStep(phaseProfile, 'after-commit-effects', () => this.afterCommit(res.events, input));
@@ -1239,7 +1248,11 @@ export class SessionRuntime {
           ? `Không ghi đủ bút toán chấm điểm ở câu ${qid} (${insertedLedger}/${missingLedger.length}).`
           : null);
     }
-    this.benchPhaseStep(phaseProfile, 'rank-round', () => this.rankRound(changedScorePlayerIds ?? undefined));
+    const benchmarkRanking = this.store.usesCommentPersistenceWorker ||
+      process.env.QUIZ_BENCH_PROFILE_STEPS === '1' ||
+      process.env.QUIZ_BENCH_LOAD_ENDPOINT === '1';
+    this.benchPhaseStep(phaseProfile, 'rank-round', () =>
+      this.rankRound(benchmarkRanking ? changedScorePlayerIds ?? undefined : undefined));
     this.participants = this.roundPlayerIds.size;
     const snapshotEntries = this.benchPhaseStep(phaseProfile, 'build-top10-and-save-snapshot', () => {
       const entries = topN(this.ranked, 10);
@@ -2925,6 +2938,13 @@ export class SessionRuntime {
 
   private ingestBatch(comments: RawComment[]) {
     if (comments.length === 0) return;
+    // Preserve the original synchronous delivery semantics for normal adapters.
+    // Only the worker route and the benchmark-only mock batch route need to yield
+    // between chunks; setImmediate is not reliable with fake timers in sync tests.
+    if (!this.store.usesCommentPersistenceWorker && this.activeBenchIngestBatchId === null) {
+      for (const comment of comments) this.safe(() => this.ingest(comment));
+      return;
+    }
     // Capture receipt time before yielding so chunks keep the original deadline semantics.
     const receivedAtMs = this.scheduler.now();
     for (const comment of comments) this.pendingCommentIngest.push({

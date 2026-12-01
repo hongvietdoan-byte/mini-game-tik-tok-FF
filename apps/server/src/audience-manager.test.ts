@@ -188,7 +188,7 @@ describe('AudienceManager rank-based seating', () => {
     for (let index = 0; index < 20_000; index += 1)
       roundPlayers.push({ playerId: `player-${index}`, joinedAtMs: index });
 
-    expect(Object.keys(persisted as object).sort()).toEqual(['rotationId', 'seats']);
+    expect(Object.keys(persisted as object).sort()).toEqual(['rotationId', 'seatOrder', 'seats']);
     expect(new TextEncoder().encode(JSON.stringify(persisted)).byteLength).toBeLessThan(16_384);
 
     // A process restart drops in-memory state; recovery rebuilds the FIFO and activity times from SQLite rows.
@@ -212,7 +212,7 @@ describe('AudienceManager rank-based seating', () => {
     expect(recovered.shouldFlushAtBeat(20_004)).toBe(false);
     expect(recovered.shouldFlushAtBeat(30_001)).toBe(true);
     recovered.flush(30_001, undefined, true);
-    expect(Object.keys(persisted as object).sort()).toEqual(['rotationId', 'seats']);
+    expect(Object.keys(persisted as object).sort()).toEqual(['rotationId', 'seatOrder', 'seats']);
   });
 
   it('persists lobby characters only for the 30 visible seats, not the waiting list', () => {

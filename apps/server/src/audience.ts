@@ -33,6 +33,8 @@ export class AudienceManager {
   private known = new Set<string>();
   /** Stable first-join positions, maintained as players register. */
   private joinOrderIndices = new Map<string, number>();
+  /** Compact recovery order for visible seats; the full audience order stays out of snapshots. */
+  private seatOrderIndices = new Map<string, number>();
   /** Latest throne holder; when they lose it, they rejoin the FIFO queue. */
   private throneHolderId: string | null = null;
   private warnedUnacceptedRankedPlayer = false;
@@ -68,6 +70,7 @@ export class AudienceManager {
     this.names.clear();
     this.known.clear();
     this.joinOrderIndices.clear();
+    this.seatOrderIndices.clear();
     this.joined = 0;
     this.answersCache = null;
     this.dirty = false;
@@ -109,6 +112,7 @@ export class AudienceManager {
     this.names.clear();
     this.known.clear();
     this.joinOrderIndices.clear();
+    this.seatOrderIndices.clear();
     this.joined = 0;
     this.answersCache = null;
     this.store.saveAudienceState(roundId, this.state.rotationId, this.compactState(), now);
@@ -122,7 +126,7 @@ export class AudienceManager {
     this.lobbyReservation = false;
     this.throneHolderId = null;
     this.roundId = roundId;
-    const savedState = this.store.loadAudienceState<Partial<AudienceState>>(roundId);
+    const savedState = this.store.loadAudienceState<Partial<AudienceState> & { seatOrder?: string[] }>(roundId);
     let repairedState = false;
     if (savedState?.seats && typeof savedState.seats === 'object') {
       const hydrated = hydrateAudienceState({
@@ -199,6 +203,9 @@ export class AudienceManager {
     const orderedKnown = [...new Set([...joinOrder, ...ids, ...this.state.queue])];
     this.known = new Set(orderedKnown);
     this.joinOrderIndices = new Map(orderedKnown.map((playerId, index) => [playerId, index]));
+    this.seatOrderIndices = new Map((Array.isArray(savedState?.seatOrder) ? savedState.seatOrder : [])
+      .filter((playerId, index, all) => seatedIds.has(playerId) && all.indexOf(playerId) === index)
+      .map((playerId, index) => [playerId, index]));
     this.names = this.store.displayNames(orderedKnown);
     // Queue entries are not rendered individually. Repair only visible seats;
     // Top 10 and throne characters are repaired on demand by characterOf().
@@ -386,7 +393,7 @@ export class AudienceManager {
         }
         groupIds.sort((a, b) =>
           Number(currentlySeated.has(b)) - Number(currentlySeated.has(a)) ||
-          this.joinOrderIndex(a) - this.joinOrderIndex(b) ||
+          this.seatOrderIndex(a) - this.seatOrderIndex(b) ||
           (a < b ? -1 : a > b ? 1 : 0),
         );
         selectedIds.push(...groupIds);
@@ -402,7 +409,7 @@ export class AudienceManager {
       };
       const seatedInBoundary = this.visiblePlayerIds()
         .filter(isBoundaryMember)
-        .sort((a, b) => this.joinOrderIndex(a) - this.joinOrderIndex(b));
+        .sort((a, b) => this.seatOrderIndex(a) - this.seatOrderIndex(b));
       for (const playerId of seatedInBoundary) takeBoundaryMember(playerId);
       for (const playerId of previous.queue) {
         if (selectedIds.length >= orderedSlots.length) break;
@@ -510,6 +517,7 @@ export class AudienceManager {
     const changed = seatsChanged || nextQueue !== previous.queue;
     this.throneHolderId = throneHolderId;
     if (changed) this.state = { ...previous, seats: nextSeats, queue: nextQueue };
+    this.seatOrderIndices = new Map(selectedIds.map((playerId, index) => [playerId, index]));
     if (seatsChanged) this.dirty = true;
     return changed;
   }
@@ -534,7 +542,15 @@ export class AudienceManager {
 
   private compactState() {
     if (!this.state) throw new Error('Audience state is not initialized.');
-    return { rotationId: this.state.rotationId, seats: this.state.seats };
+    const seatOrder = this.orderedSlots().flatMap((slot) => {
+      const playerId = this.state!.seats[slot.slotId]?.playerId;
+      return playerId ? [playerId] : [];
+    });
+    return { rotationId: this.state.rotationId, seats: this.state.seats, seatOrder };
+  }
+
+  private seatOrderIndex(playerId: string) {
+    return this.seatOrderIndices.get(playerId) ?? this.joinOrderIndex(playerId);
   }
 
   private orderedSlots(): Slot[] {
