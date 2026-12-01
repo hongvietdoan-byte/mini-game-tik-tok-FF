@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { join } from 'node:path';
+import type { Worker } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CommentBatchWriter, type CommentWritePayload } from './comment-batch-writer';
 import { Store } from './index';
@@ -55,6 +56,15 @@ function characterAndScorePayload(): CommentWritePayload {
   return {
     character_assignments: [['round-next', 'MOCK:u-next', 'chibi-2', 20]],
     score_events: [['round-next', 'qid-next', 'MOCK:u-next', 'CORRECT', 1_000, 20]],
+  };
+}
+
+function playersBatch(prefix: string, count = 4_000, displayName = 'Player'): CommentWritePayload {
+  return {
+    players: Array.from({ length: count }, (_, index) => {
+      const id = `${prefix}-${index}`;
+      return [`MOCK:${id}`, 'MOCK', id, displayName, null, 10, 10];
+    }),
   };
 }
 
@@ -308,6 +318,125 @@ describe('CommentBatchWriter', () => {
       await workerStore.closeAsync();
     }
   }, 10_000);
+
+  it('does not checkpoint during ten 4,000-row batches outside a safe window', async () => {
+    const { store: syncStore } = fixture();
+    const checkpointSpans: string[] = [];
+    const workerStore = new Store(syncStore.path, {
+      commentPersistenceMode: 'worker',
+      walAutoCheckpointPages: 0,
+      benchSpanRecorder: (label) => {
+        if (label.startsWith('worker.wal-checkpoint.')) checkpointSpans.push(label);
+      },
+    });
+    syncStore.close();
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    let acknowledgedBatches = 0;
+    try {
+      await writer.waitUntilReady();
+      for (let batch = 0; batch < 10; batch += 1) {
+        writer.enqueue(playersBatch(`unsafe-${batch}`), () => { acknowledgedBatches += 1; });
+        expect(await writer.flush(20_000)).toBe(true);
+      }
+
+      expect(acknowledgedBatches).toBe(10);
+      expect(checkpointSpans).toEqual([]);
+    } finally {
+      await workerStore.closeAsync();
+    }
+  }, 60_000);
+
+  it('runs one TRUNCATE at the safe-window boundary and reduces the WAL to 256 KiB or less', async () => {
+    const { store: syncStore } = fixture();
+    const checkpointSpans: string[] = [];
+    let resolveCheckpoint: (() => void) | undefined;
+    let firstCheckpoint = new Promise<void>((resolve) => { resolveCheckpoint = resolve; });
+    const workerStore = new Store(syncStore.path, {
+      commentPersistenceMode: 'worker',
+      walAutoCheckpointPages: 0,
+      benchSpanRecorder: (label) => {
+        if (!label.startsWith('worker.wal-checkpoint.')) return;
+        checkpointSpans.push(label);
+        resolveCheckpoint?.();
+        resolveCheckpoint = undefined;
+      },
+    });
+    syncStore.close();
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    try {
+      await writer.waitUntilReady();
+      writer.enqueue(playersBatch('safe-boundary'));
+      expect(await writer.flush(20_000)).toBe(true);
+      expect(checkpointSpans).toEqual([]);
+
+      firstCheckpoint = new Promise<void>((resolve) => { resolveCheckpoint = resolve; });
+      workerStore.setCommentPersistenceCheckpointWindow(true);
+      await Promise.race([
+        firstCheckpoint,
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('safe-window checkpoint timed out')), 10_000)),
+      ]);
+
+      expect(checkpointSpans).toEqual(['worker.wal-checkpoint.TRUNCATE']);
+      let walBytes = 0;
+      try { walBytes = statSync(`${syncStore.path}-wal`).size; } catch { /* TRUNCATE may remove an empty WAL. */ }
+      expect(walBytes).toBeLessThanOrEqual(256 * 1024);
+    } finally {
+      await workerStore.closeAsync();
+    }
+  }, 30_000);
+
+  it('runs emergency PASSIVE only after the batch ACK is sent', async () => {
+    const { store: syncStore } = fixture();
+    vi.stubEnv('QUIZ_BENCH_LOG_MODE', 'minimal');
+    const checkpointSpans: { label: string; startMs: number; endMs: number }[] = [];
+    let resolveCheckpoint: (() => void) | undefined;
+    let firstCheckpoint = new Promise<void>((resolve) => { resolveCheckpoint = resolve; });
+    const workerStore = new Store(syncStore.path, {
+      commentPersistenceMode: 'worker',
+      walAutoCheckpointPages: 0,
+      benchSpanRecorder: (label, startMs, endMs) => {
+        if (!label.startsWith('worker.wal-checkpoint.')) return;
+        checkpointSpans.push({ label, startMs, endMs });
+        resolveCheckpoint?.();
+        resolveCheckpoint = undefined;
+      },
+    });
+    syncStore.close();
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    let resolveAckTimestamp: ((atMs: number) => void) | undefined;
+    const ackTimestamp = new Promise<number>((resolve) => { resolveAckTimestamp = resolve; });
+    const workerMessageOrder: string[] = [];
+    try {
+      await writer.waitUntilReady();
+      const worker = (writer as unknown as { worker: Worker | null }).worker;
+      if (!worker) throw new Error('Comment persistence worker was not started.');
+      worker.on('message', (message: unknown) => {
+        const typedMessage = message as { type?: string; ackSentAtMs?: number };
+        if (typedMessage.type === 'ack') {
+          workerMessageOrder.push('ack');
+        } else if (typedMessage.type === 'checkpoint-span') {
+          workerMessageOrder.push('checkpoint-span');
+        }
+        if (typedMessage.type === 'ack' && Number.isFinite(typedMessage.ackSentAtMs))
+          resolveAckTimestamp?.(typedMessage.ackSentAtMs!);
+      });
+
+      writer.enqueue(playersBatch('emergency', 1, 'x'.repeat(9 * 1024 * 1024)));
+      expect(await writer.flush(30_000)).toBe(true);
+      await Promise.race([
+        firstCheckpoint,
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('emergency checkpoint timed out')), 10_000)),
+      ]);
+
+      expect(checkpointSpans).toHaveLength(1);
+      expect(checkpointSpans[0]?.label).toBe('worker.wal-checkpoint.PASSIVE');
+      expect(workerMessageOrder).toEqual(['ack', 'checkpoint-span']);
+      expect(await ackTimestamp).toBeLessThanOrEqual(checkpointSpans[0]!.startMs);
+    } finally {
+      await workerStore.closeAsync();
+      vi.unstubAllEnvs();
+    }
+  }, 40_000);
 
   it('persists a large score transition as one atomic worker payload matching sync rows', async () => {
     const syncFixture = fixture();

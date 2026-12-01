@@ -10,6 +10,7 @@ const db = new Database(workerData.path);
 const SQLITE_WRITE_CHUNK_ROWS = 2_000;
 const WAL_PASSIVE_THRESHOLD_BYTES = 128 * 1024;
 const WAL_TRUNCATE_PHYSICAL_THRESHOLD_BYTES = 256 * 1024;
+const WAL_EMERGENCY_PASSIVE_BYTES = 8 * 1024 * 1024;
 const WAL_PASSIVE_IDLE_MS = 5_000;
 const minimalBenchLogs = process.env.QUIZ_BENCH_LOG_MODE === 'minimal';
 let passiveCheckpointTimer = null;
@@ -308,11 +309,13 @@ function physicalWalBytes() {
 
 function maybePassiveCheckpoint() {
   const pendingBytes = uncheckpointedWalBytes();
-  if (pendingBytes < WAL_PASSIVE_THRESHOLD_BYTES) return;
-  // Reset the worker-owned WAL in bounded row chunks so its high-water mark
-  // stays low. With busy_timeout=0, TRUNCATE falls back immediately to PASSIVE
-  // when another connection has a reader open.
-  checkpointWal('TRUNCATE');
+  if (checkpointSafeWindow) {
+    if (pendingBytes >= WAL_PASSIVE_THRESHOLD_BYTES) checkpointWal('TRUNCATE');
+    return;
+  }
+  // Keep checkpoint I/O out of live-answer phases. PASSIVE is the emergency
+  // guardrail when an unsafe window would otherwise let the WAL grow too far.
+  if (pendingBytes >= WAL_EMERGENCY_PASSIVE_BYTES) checkpointWal('PASSIVE');
 }
 
 function schedulePassiveCheckpoint() {
@@ -405,13 +408,18 @@ parentPort.on('message', (message) => {
         ` walBeforeBytes=${walBytesBefore} walAfterBytes=${walBytesAfter}` +
         ` walDeltaBytes=${Math.max(0, walBytesAfter - walBytesBefore)} tables=${JSON.stringify(tables)}`);
     }
-    maybePassiveCheckpoint();
-    schedulePassiveCheckpoint();
     const batchTiming = timing ? {
       receiveToTransactionStartMs: Number((timing.receiveToTransactionStartMs ?? 0).toFixed(2)),
       transactions: timing.transactions,
     } : undefined;
-    parentPort.postMessage({ type: 'ack', seq: ackSeq, ...(batchTiming ? { timing: batchTiming } : {}) });
+    parentPort.postMessage({
+      type: 'ack',
+      seq: ackSeq,
+      ...(batchTiming ? { timing: batchTiming } : {}),
+      ...(traceCheckpoints ? { ackSentAtMs: monotonicMs() } : {}),
+    });
+    maybePassiveCheckpoint();
+    schedulePassiveCheckpoint();
   } catch (error) {
     parentPort.postMessage({
       type: 'error',
