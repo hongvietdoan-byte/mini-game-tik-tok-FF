@@ -946,7 +946,7 @@ export class SessionRuntime {
       const benchmarkRoute = this.store.usesCommentPersistenceWorker ||
         process.env.QUIZ_BENCH_PROFILE_STEPS === '1' ||
         process.env.QUIZ_BENCH_LOAD_ENDPOINT === '1';
-      if (benchmarkRoute) setImmediate(persistStage);
+      if (benchmarkRoute) setTimeout(persistStage, 0);
       else persistStage();
     }
     this.benchPhaseStep(phaseProfile, 'arm-next-timer', () => this.arm());
