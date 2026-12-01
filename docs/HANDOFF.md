@@ -1,6 +1,6 @@
 # HANDOFF — phiên coordinator (cập nhật 30/11/2026 ~21:15)
 
-**ĐỌC ĐẦU TIÊN: khối "Mới nhất 01/12 ~14:40", rồi tới các khối cũ hơn.**
+**ĐÃ NHẬN 01/12 14:50: khối "Mới nhất 01/12 ~14:40", rồi tới các khối cũ hơn.**
 
 ## Mới nhất 01/12 ~14:40 — đọc trước (đổi tài khoản)
 - Watcher: tự viết lại `scratchpad/watch.sh` (`cd checkout chính; mb.py wait --for coordinator --timeout 3600 --interval 120 || true; mb.py read --for coordinator`) rồi chạy nền; nhận thông báo xong bật lại ngay. Lúc bàn giao không còn thư chưa xử lý; thư cuối gửi là C-0489.
