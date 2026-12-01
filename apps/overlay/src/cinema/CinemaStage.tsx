@@ -68,6 +68,13 @@ function CinemaFloor({ effectsEnabled }: { effectsEnabled: boolean }) {
   </div>;
 }
 
+function CinemaWallSconces() {
+  return <div className="cinema-wall-sconces" data-testid="cinema-wall-sconces" aria-hidden="true">
+    <i className="cinema-wall-sconce left" data-testid="cinema-wall-sconce" data-side="left"><b /></i>
+    <i className="cinema-wall-sconce right" data-testid="cinema-wall-sconce" data-side="right"><b /></i>
+  </div>;
+}
+
 function CinemaTierInlay() {
   const rayEnds = [0, 135, 270, 405, 540, 675, 810, 945, 1080];
   return <svg className="cinema-floor-inlay cinema-tier-inlay" viewBox="0 0 1080 1920" preserveAspectRatio="none" aria-hidden="true">
@@ -241,6 +248,8 @@ function CinemaScreen({ state, viewState, clockOffsetMs }: { state: CinemaStateR
 export function CinemaStage({ state, clockOffsetMs = 0 }: { state: CinemaStateResponse; clockOffsetMs?: number }) {
   const theme = useTheme();
   const logo = theme.cinemaAssets?.['cinema.logo'];
+  // The A01 curtain/background contains built-in sconces, replacing this temporary CSS layer.
+  const hasA01Background = Boolean(theme.cinemaAssets?.['cinema.curtain']);
   const lighting = state.cinema.lighting;
   const phase = new URLSearchParams(window.location.search).get('phase');
   const viewState: CinemaState = phase === 'PLAYING' || phase === 'POLL' || phase === 'RESULT' || phase === 'IDLE'
@@ -258,9 +267,10 @@ export function CinemaStage({ state, clockOffsetMs = 0 }: { state: CinemaStateRe
     <div className="cinema-theater-background" data-layer="0" />
     <div className="cinema-cup-glow" data-layer="2" data-testid="cinema-cup-glow" aria-hidden="true" />
     <div className="cinema-logo" data-layer="2" data-testid="cinema-logo"><img src={logo || CINEMA_LOGO_ASSET} alt="FREE FIRE AWARDS" /></div>
-    <div className="cinema-screen-frame" data-layer="3" data-testid="cinema-screen-frame" aria-hidden="true"><i/><b/><i/></div>
+    <div className="cinema-screen-frame" data-layer="3" data-testid="cinema-screen-frame" aria-hidden="true"><b/></div>
     <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} viewState={viewState} clockOffsetMs={clockOffsetMs} /></div>
     <div className="cinema-lighting" data-layer="5" data-testid="cinema-lighting" aria-hidden="true"><i/><i/><i/><i/><i/></div>
+    {!hasA01Background && <CinemaWallSconces />}
     <CinemaFloor effectsEnabled={effectsEnabled} />
     <Audience snapshot={state.cinema} />
     <div className="cinema-cue-layer" data-layer="10" aria-hidden="true" />

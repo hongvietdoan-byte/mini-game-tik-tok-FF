@@ -42,11 +42,11 @@ function stateFor(count: number, phase: PreviewState = 'PLAYING') {
   };
 }
 
-async function intercept(page: Page, count: number, phase: PreviewState = 'PLAYING') {
+async function intercept(page: Page, count: number, phase: PreviewState = 'PLAYING', cinemaAssets: Record<string, string> = {}) {
   await page.route('**/api/cinema/state*', (route) => route.fulfill({ json: stateFor(count, phase) }));
   await page.route('**/api/theme*', (route) => route.fulfill({ json: {
     id: 'seated50-test', name: 'Cinema Seated 50 test', version: 1, tokens: {}, fonts: [], assets: {},
-    texts: {}, cinemaTokens: {}, cinemaAssets: {}, cinemaSprites: [],
+    texts: {}, cinemaTokens: {}, cinemaAssets, cinemaSprites: [],
   } }));
   await page.route('**/cinema/media/seated50-test', async (route) => {
     const range = route.request().headers().range;
@@ -77,11 +77,29 @@ async function captureGeometry(page: Page) {
       return { id: node.getAttribute('data-seat-id'), x: box.x, y: box.y, width: box.width, height: box.height };
     };
     const surface = rect(document.querySelector('[data-testid="cinema-screen-surface"]')!);
+    const frameElement = document.querySelector('[data-testid="cinema-screen-frame"]')!;
+    const frame = rect(frameElement);
+    const frameLine = rect(frameElement.querySelector('b')!);
+    const frameStyle = {
+      mainRail: getComputedStyle(frameElement, '::after').borderTopWidth,
+      outerRail: getComputedStyle(frameElement, '::before').borderTopWidth,
+      cornerCut: getComputedStyle(frameElement, '::after').clipPath,
+      glow: getComputedStyle(frameElement, '::after').filter,
+      logoAreaMask: getComputedStyle(document.querySelector('.cinema-theater-background')!, '::before').maskImage,
+      logoAreaSeam: getComputedStyle(document.querySelector('.cinema-theater-background')!, '::before').borderRightWidth,
+    };
     const logo = rect(document.querySelector('[data-testid="cinema-logo"] img')!);
     const seats = [...document.querySelectorAll('[data-testid="cinema-seat"]')].map(rect);
     const labels = [...document.querySelectorAll('[data-testid="cinema-nameplate"]')].map(rect);
     const heads = [...document.querySelectorAll('[data-testid="cinema-audience-slot"]')].map((node) => ({ ...rect(node), row: Number(node.getAttribute('data-row')) }));
-    return { surface, logo, seats, labels, heads };
+    const wallSconces = [...document.querySelectorAll('[data-testid="cinema-wall-sconce"]')].map((node) => {
+      const box = node.getBoundingClientRect();
+      return {
+        side: node.getAttribute('data-side'), x: box.x, y: box.y, width: box.width, height: box.height,
+        opacity: getComputedStyle(node.parentElement!).opacity,
+      };
+    });
+    return { surface, frame, frameLine, frameStyle, logo, seats, labels, heads, wallSconces };
   });
 }
 
@@ -128,11 +146,25 @@ test('keeps 50 seat and nameplate boxes fixed through PLAYING, POLL, and RESULT'
       }
       await expect(page.getByTestId('cinema-result-footer')).toHaveText('1.000 phiếu hợp lệ • Khác: 100 (10%)');
     }
+    await expect.poll(async () => page.getByTestId('cinema-wall-sconces').evaluate((node) => getComputedStyle(node).opacity))
+      .toBe(phase === 'POLL' ? '0.55' : '1');
     snapshots.push(await captureGeometry(page));
   }
   const baseline = snapshots[0]!;
   expect(baseline.surface).toMatchObject({ id: null, x: 28, y: 352, width: 1024, height: 576 });
+  expect(baseline.frame).toMatchObject({ id: null, x: 18, y: 342, width: 1044, height: 596 });
+  expect(baseline.frameLine).toMatchObject({ id: null, x: 28, y: 930, width: 1024, height: 6 });
+  expect(baseline.frameStyle.mainRail).toBe('6px');
+  expect(baseline.frameStyle.outerRail).toBe('1px');
+  expect(baseline.frameStyle.cornerCut).toContain('polygon');
+  expect(baseline.frameStyle.logoAreaMask).toContain('340px');
+  expect(baseline.frameStyle.logoAreaSeam).toBe('0px');
+  expect(snapshots[0]!.frameStyle.glow).not.toBe(snapshots[1]!.frameStyle.glow);
   expect(baseline.logo).toMatchObject({ x: 320, y: 90, width: 440, height: 210 });
+  expect(baseline.wallSconces.map(({ side, x, y, width, height }) => ({ side, x, y, width, height }))).toEqual([
+    { side: 'left', x: 12, y: 555, width: 20, height: 110 },
+    { side: 'right', x: 1048, y: 555, width: 20, height: 110 },
+  ]);
   await expect(page.getByTestId('cinema-logo').locator('img')).toHaveAttribute('src', '/assets/cinema-ffa/logo-ffa-tach-nen.png');
   await expect(page.getByTestId('cinema-award-poster')).toHaveCount(0);
   expect(baseline.seats).toHaveLength(50);
@@ -140,8 +172,12 @@ test('keeps 50 seat and nameplate boxes fixed through PLAYING, POLL, and RESULT'
   expect(baseline.labels.map((item) => item.id)).toEqual(CINEMA_LAYOUT.seats.map((seat) => seat.seatId).filter((seatId) => baseline.labels.some((label) => label.id === seatId)));
   for (const snapshot of snapshots.slice(1)) {
     expect(snapshot.surface).toEqual(baseline.surface);
+    expect(snapshot.frame).toEqual(baseline.frame);
+    expect(snapshot.frameLine).toEqual(baseline.frameLine);
     expect(snapshot.seats).toEqual(baseline.seats);
     expect(snapshot.labels).toEqual(baseline.labels);
+    expect(snapshot.wallSconces.map(({ side, x, y, width, height }) => ({ side, x, y, width, height })))
+      .toEqual(baseline.wallSconces.map(({ side, x, y, width, height }) => ({ side, x, y, width, height })));
   }
 
   for (const seat of baseline.seats) {
@@ -183,6 +219,7 @@ test('captures requested Phase 1 screenshots for 50, 0, 20, and tall TikTok HUD'
   await page.setViewportSize({ width: 1080, height: 1920 });
   for (const phase of phases) {
     await openPhase(page, phase);
+    await page.waitForTimeout(500);
     await page.screenshot({ path: `${evidenceDirectory}\\state-${phase.toLowerCase()}-50.png` });
     if (phase === 'PLAYING') {
       await page.screenshot({ path: `${evidenceDirectory}\\row-r1.png`, clip: { x: 0, y: 900, width: 1080, height: 255 } });
@@ -193,6 +230,7 @@ test('captures requested Phase 1 screenshots for 50, 0, 20, and tall TikTok HUD'
 
   await intercept(page, 0, 'IDLE');
   await page.goto('/?phase=IDLE&effects=0');
+  await page.waitForTimeout(500);
   await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
   await expect(page.getByTestId('cinema-nameplate')).toHaveCount(0);
   const blankScreen = await page.getByTestId('cinema-screen-waiting').evaluate((node) => {
@@ -211,12 +249,14 @@ test('captures requested Phase 1 screenshots for 50, 0, 20, and tall TikTok HUD'
 
   await intercept(page, 20, 'PLAYING');
   await page.goto('/?phase=PLAYING&effects=0');
+  await page.waitForTimeout(500);
   await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
   await expect(page.getByTestId('cinema-nameplate')).toHaveCount(20);
   await page.screenshot({ path: `${evidenceDirectory}\\state-playing-20.png` });
 
   await openPhase(page, 'PLAYING');
   await page.goto('/?phase=PLAYING&effects=0&hud=1');
+  await page.waitForTimeout(500);
   await page.evaluate(() => {
     const hud = document.createElement('div');
     hud.dataset.testid = 'mock-tiktok-hud';
@@ -258,4 +298,11 @@ test('keeps the overlay responsive at the 50-seat render load', async ({ page })
   console.log(`Seated50 render: ${averageFps.toFixed(2)} FPS avg; p95 ${p95FrameMs.toFixed(2)} ms; ${deltas.length} RAF intervals.`);
   expect(averageFps, `average ${averageFps.toFixed(2)} FPS`).toBeGreaterThanOrEqual(58);
   expect(p95FrameMs, `p95 ${p95FrameMs.toFixed(2)} ms`).toBeLessThanOrEqual(20);
+});
+
+test('hides temporary wall sconces when A01 supplies the curtain background', async ({ page }) => {
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  await intercept(page, 0, 'IDLE', { 'cinema.curtain': '/themes/ffa/assets/a01-background.png' });
+  await page.goto('/?phase=IDLE&effects=0');
+  await expect(page.getByTestId('cinema-wall-sconces')).toHaveCount(0);
 });

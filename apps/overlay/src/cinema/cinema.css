@@ -20,7 +20,7 @@
   z-index: 0;
   inset: 0;
   background:
-    radial-gradient(ellipse at 50% 4%, rgba(233, 184, 82, .13), transparent 29%),
+    radial-gradient(ellipse 38% 13% at 50% 10%, rgba(233, 184, 82, .12), transparent 100%),
     radial-gradient(ellipse at 50% 58%, rgba(119, 65, 19, .38), transparent 53%),
     linear-gradient(180deg, #070605 0%, #100c08 43%, #261408 77%, #090706 100%);
 }
@@ -33,11 +33,11 @@
   height: 1050px;
   opacity: .7;
   background: repeating-linear-gradient(90deg, #140608 0 21px, #270d0c 24px 30px, #110607 40px 55px);
-  mask-image: linear-gradient(180deg, #000 0%, #000 78%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0 340px, #000 380px, #000 78%, transparent 100%);
   box-shadow: inset 0 0 35px #000;
 }
-.cinema-theater-background::before { left: 0; border-right: 2px solid #9c641d; }
-.cinema-theater-background::after { right: 0; border-left: 2px solid #9c641d; }
+.cinema-theater-background::before { left: 0; }
+.cinema-theater-background::after { right: 0; }
 
 .cinema-cup-glow {
   position: absolute;
@@ -79,51 +79,60 @@
   top: 342px;
   width: 1044px;
   height: 596px;
-  box-sizing: border-box;
-  border: 5px solid transparent;
-  border-radius: 17px;
-  background: linear-gradient(#080706, #080706) padding-box,
-    linear-gradient(110deg, #704514, #ffe8a1 20%, #aa741e 48%, #ffe29a 72%, #78460e) border-box;
-  box-shadow: 0 0 12px #f2bc5d99, 0 16px 50px #000e, inset 0 0 13px #f5cf7955;
   pointer-events: none;
 }
 .cinema-screen-frame::before,
+.cinema-screen-frame::after { content: ""; position: absolute; pointer-events: none; }
+.cinema-screen-frame::before {
+  inset: -4px;
+  border: 1px solid #d9ae65;
+  clip-path: polygon(21px 0, calc(100% - 21px) 0, 100% 21px, 100% calc(100% - 21px), calc(100% - 21px) 100%, 21px 100%, 0 calc(100% - 21px), 0 21px);
+  box-shadow: 0 0 4px #ffca765c;
+}
 .cinema-screen-frame::after {
-  content: "";
-  position: absolute;
-  top: 39%;
-  width: 34px;
-  height: 160px;
-  border-color: #e4b85d;
-  border-style: solid;
-  filter: drop-shadow(0 0 7px #d89c39);
+  inset: 0;
+  box-sizing: border-box;
+  border: 6px solid transparent;
+  background: linear-gradient(transparent, transparent) padding-box,
+    linear-gradient(110deg, #b17b37, #ffe8a1 20%, #f4d38d 48%, #fff0b8 72%, #b17b37) border-box;
+  clip-path: polygon(18px 0, calc(100% - 18px) 0, 100% 18px, 100% calc(100% - 18px), calc(100% - 18px) 100%, 18px 100%, 0 calc(100% - 18px), 0 18px);
+  filter: drop-shadow(0 0 12px #ff843c99) drop-shadow(0 0 28px #ff6a354d);
+  transition: filter 450ms ease;
 }
-.cinema-screen-frame::before { left: -18px; border-width: 0 0 0 4px; border-radius: 55% 0 0 55%; transform: rotate(-8deg); }
-.cinema-screen-frame::after { right: -18px; border-width: 0 4px 0 0; border-radius: 0 55% 55% 0; transform: rotate(8deg); }
-.cinema-screen-frame i {
+.cinema-stage[data-state="PLAYING"] .cinema-screen-frame::after,
+.cinema-stage[data-state="RESULT"] .cinema-screen-frame::after { filter: drop-shadow(0 0 15px #ff843ce6) drop-shadow(0 0 34px #ff6a3580); }
+.cinema-stage[data-state="POLL"] .cinema-screen-frame::after { filter: drop-shadow(0 0 8px #ff843c70) drop-shadow(0 0 22px #ff6a3538); }
+.cinema-stage[data-state="IDLE"] .cinema-screen-frame::after { filter: drop-shadow(0 0 10px #ff843c85) drop-shadow(0 0 24px #ff6a3540); }
+.cinema-screen-frame > b {
   position: absolute;
-  top: 50%;
-  width: 24px;
-  height: 24px;
-  border: 2px solid #fff0ba;
-  border-radius: 50%;
-  background: radial-gradient(circle, #fff7d5 0 1px, #b9822a 4px, #2a1909 9px);
-  box-shadow: 0 0 12px #efbc58;
+  z-index: 1;
+  left: 10px;
+  right: 10px;
+  bottom: 2px;
+  height: 6px;
+  background: linear-gradient(90deg, transparent, #198de8 18%, #8feaff 50%, #198de8 82%, transparent);
+  box-shadow: 0 3px 6px #168ee8c7, 0 8px 16px #168ee866;
 }
-.cinema-screen-frame i:first-child { left: -18px; }
-.cinema-screen-frame i:last-child { right: -18px; }
-.cinema-screen-frame b {
+.cinema-wall-sconces { position: absolute; z-index: 7; inset: 0; pointer-events: none; opacity: .72; transition: opacity 450ms ease, filter 450ms ease; }
+.cinema-wall-sconce {
   position: absolute;
-  left: 50%;
-  bottom: -12px;
-  width: 160px;
-  height: 12px;
-  transform: translateX(-50%);
-  border: 2px solid #c79643;
-  border-top: 0;
-  border-radius: 0 0 60% 60%;
-  background: linear-gradient(90deg, transparent, #bc8735, #fff0b3, #a87020, transparent);
+  top: 555px;
+  width: 20px;
+  height: 110px;
+  box-sizing: border-box;
+  border: 2px solid #39200f;
+  border-radius: 5px;
+  background: linear-gradient(90deg, #26160d 0 10%, #8b4519 18%, #ff9728 30%, #fff1a2 48%, #ffd05e 62%, #ed741e 83%, #2a170d 100%);
+  box-shadow: 0 0 7px 2px #ff9a2dcc, 0 0 20px 8px #f47b267a, 0 0 43px 20px #ec601f55;
 }
+.cinema-wall-sconce.left { left: 12px; }
+.cinema-wall-sconce.right { right: 12px; transform: scaleX(-1); }
+.cinema-wall-sconce::before { content: ""; position: absolute; z-index: -1; inset: -34px -31px; border-radius: 50%; background: radial-gradient(ellipse, #f47b267a 0%, #ed661e4f 36%, transparent 76%); filter: blur(7px); }
+.cinema-wall-sconce > b { position: absolute; inset: 8px 4px; display: block; border-radius: 3px; background: linear-gradient(90deg, #ffb837, #fff6c2 44%, #ffe276 68%, #ff982c); box-shadow: 0 0 9px 3px #ffd45f, 0 0 18px 9px #ff891f99; }
+.cinema-stage[data-state="PLAYING"] .cinema-wall-sconces,
+.cinema-stage[data-state="RESULT"] .cinema-wall-sconces { opacity: 1; }
+.cinema-stage[data-state="POLL"] .cinema-wall-sconces { opacity: .55; }
+.cinema-stage[data-state="IDLE"] .cinema-wall-sconces { opacity: .72; }
 .cinema-screen-surface {
   position: absolute;
   z-index: 6;
@@ -283,6 +292,7 @@
 .cinema-stage[data-effects="off"] .cinema-floor-stars path { filter: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .cinema-lighting, .cinema-floor, .cinema-logo, .cinema-cup-glow { transition-duration: 0ms; }
+  .cinema-lighting, .cinema-floor, .cinema-logo, .cinema-cup-glow,
+  .cinema-screen-frame::after, .cinema-wall-sconces { transition-duration: 0ms; }
   .cinema-award-dust i { animation: none; }
 }
