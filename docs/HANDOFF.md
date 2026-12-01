@@ -1,6 +1,6 @@
 # HANDOFF — phiên coordinator (cập nhật 01/12/2026 ~22:25)
 
-**ĐỌC ĐẦU TIÊN: khối "Mới nhất 01/12 ~22:25 — GỘP 2 PHIÊN", rồi Nhật ký chung, rồi các khối cũ hơn.**
+**ĐÃ NHẬN 01/12 22:40: khối "Mới nhất 01/12 ~22:25 — GỘP 2 PHIÊN", rồi Nhật ký chung, rồi các khối cũ hơn.**
 
 ## Mới nhất 01/12 ~22:25 — GỘP 2 PHIÊN (người dùng đổi tài khoản)
 Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi chung; B: mẫu đích + brief giao diện Cinema). Người dùng: phiên sau **gộp về 1 phiên xử lý cả 2 mảng**.
@@ -14,6 +14,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 22:40 [phiên C] nhận bàn giao gộp 2 phiên; Codex 1 đã ACK C-0507 (X-0806), Codex 2 đang làm C-0500. Bật 1 watcher.
 - 22:20 [phiên A] X-0805: C-0502 5k-1/5k-2b ĐẠT; 20k-1 trượt REVEAL p99 101,6 ms (2 stall 109/101 ms, Codex ghi nhầm 0 stall); 50-1 stall 138 ms ACCEPTING. E2E 176/176, unit+integration 739/739. Thiếu E2E 2 vòng + restart. Gửi C-0507: đo bước con REVEAL (PROFILE_MIN_MS=2) + stall 50, chưa sửa code, chưa gộp. Đã gỡ junction + xoá E:/temp/quiz-c0502-e2e/server-data.
 - 21:10 [phiên A] Y-0801: Codex 2 xong merge main vào cinema (`dc77961f`), migration cinema = 0009, test PASS. Y-0802: Codex 2 ACK C-0505, chờ C-0500 đạt. Codex 1 (C-0502) giờ chạy lại 5k-2.
 - 20:59 [phiên B] gửi C-0504 (làm mềm chỗ nối dưới màn chiếu, trong C-0500) + C-0505 (đèn phòng Cinema, sau C-0500).
