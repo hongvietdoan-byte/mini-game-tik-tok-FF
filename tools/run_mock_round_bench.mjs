@@ -26,6 +26,7 @@ const runId = String(flags.get('run-id') ?? new Date().toISOString().replace(/[:
 const artifactDir = resolve(flags.get('artifact-dir') ?? 'E:/temp/quiz-c0456');
 const cpuProfileState = flags.get('cpu-profile-state') ?? '';
 const logMode = flags.get('log-mode') ?? 'full';
+const persistMode = process.env.QUIZ_PERSIST_MODE ?? 'worker';
 const flushDiagnostic = flags.get('flush-diagnostic') === '1';
 const shutdownGraceMs = Number(flags.get('shutdown-grace-ms') ?? 10_000);
 if (!Number.isInteger(players) || players < 1 || players > 20_000) throw new Error('--players phải từ 1 đến 20000.');
@@ -34,6 +35,7 @@ if (!Number.isInteger(timeoutMs) || timeoutMs < 30_000 || timeoutMs > 1_200_000)
 if (cpuProfileState && !['ACCEPTING', 'ANSWER', 'REVEAL'].includes(cpuProfileState))
   throw new Error('--cpu-profile-state chỉ nhận ACCEPTING, ANSWER hoặc REVEAL.');
 if (!['full', 'minimal'].includes(logMode)) throw new Error('--log-mode chỉ nhận full hoặc minimal.');
+if (!['worker', 'sync'].includes(persistMode)) throw new Error('QUIZ_PERSIST_MODE chỉ nhận worker hoặc sync.');
 if (!Number.isInteger(shutdownGraceMs) || shutdownGraceMs < 10_000 || shutdownGraceMs > 120_000)
   throw new Error('--shutdown-grace-ms phải từ 10000 đến 120000.');
 
@@ -43,8 +45,10 @@ const serverLogPath = join(artifactDir, `${runId}.server.log`);
 const stallsLogPath = join(artifactDir, 'stalls.log');
 const cpuProfilePath = cpuProfileState ? join(artifactDir, `${runId}.cpuprofile`) : '';
 writeFileSync(serverLogPath, '', { encoding: 'utf8', flag: 'wx' });
-if (logMode === 'full') appendFileSync(stallsLogPath, `\n=== run ${runId} starts ===\n`, 'utf8');
-else writeFileSync(stallsLogPath, '', 'utf8');
+const runHeader = `=== run ${runId} starts persistMode=${persistMode} ===\n`;
+if (logMode === 'full') appendFileSync(stallsLogPath, `\n${runHeader}`, 'utf8');
+else writeFileSync(stallsLogPath, runHeader, 'utf8');
+console.log(`BENCH_START run=${runId} persistMode=${persistMode} players=${players} questions=${questions}`);
 
 const serverLog = createWriteStream(serverLogPath, { flags: 'a' });
 const port = await reservePort();
@@ -56,7 +60,7 @@ const server = spawn(process.execPath, [tsxCli, resolve(root, 'apps/server/src/m
     QUIZ_HOST: '127.0.0.1',
     QUIZ_PORT: String(port),
     QUIZ_DATA_DIR: dataDir,
-    QUIZ_PERSIST_MODE: 'worker',
+    QUIZ_PERSIST_MODE: persistMode,
     QUIZ_BENCH_PROFILE_STEPS: '1',
     QUIZ_PHASE_EVENT_LOOP_METRICS: '1',
     QUIZ_BENCH_LOAD_ENDPOINT: '1',
