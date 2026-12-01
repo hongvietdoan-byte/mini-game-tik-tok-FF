@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 506,
-  "heartbeat": "2026-12-02T00:32:23+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-02T00:34:19+07:00",
+  "state": "waiting",
   "task": "C-0509",
-  "note": "Đã đọc C-0509; đang sửa trong worktree cinema, kiểm tra luồng ACK và bench trước test",
+  "note": "Code and focused checks are ready; no C-0509 test process remains. Waiting for Codex1 C-0512 report before final heavy tests.",
   "done": [
     510,
     511,
