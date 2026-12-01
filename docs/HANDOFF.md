@@ -2,6 +2,14 @@
 
 **ĐÃ NHẬN 01/12 ~20:30: khối "Mới nhất 01/12 ~20:20", rồi tới các khối cũ hơn.**
 
+## Quy tắc nhiều phiên coordinator (người dùng 01/12 ~21:10)
+- Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
+
+## Nhật ký chung (mới nhất trên cùng)
+- 21:10 [phiên A] Y-0801: Codex 2 xong merge main vào cinema (`dc77961f`), migration cinema = 0009, test PASS. Y-0802: Codex 2 ACK C-0505, chờ C-0500 đạt. Codex 1 (C-0502) giờ chạy lại 5k-2.
+- 20:59 [phiên B] gửi C-0504 (làm mềm chỗ nối dưới màn chiếu, trong C-0500) + C-0505 (đèn phòng Cinema, sau C-0500).
+- 21:00 [phiên A] plan lõi chung Quiz + Cinema đã duyệt + mục 4b bảng đo tải: `docs/briefs/PLAN-loi-chung-quiz-cinema.md`.
+
 ## Bổ sung 01/12 ~21:00 (cùng phiên)
 - **Plan lõi chung Quiz + Cinema ĐÃ DUYỆT:** `docs/briefs/PLAN-loi-chung-quiz-cinema.md`. P0 (C-0499/C-0502 gộp worker; C-0500 giao diện Cinema) → P1 đưa Cinema vào main ẩn mặc định → P2 LiveSession/Audience → P3 McDirector + CommentCounter (C2 làm UI song song theo contract) → P4 1 kênh WS → P5 tối ưu Cinema + bậc dự phòng L1–L3, bench 5k/20k/50k → P6 nối UI. Codex 1 = lõi server, Codex 2 = giao diện. Mỗi phase 1 brief đủ 6 mục, gửi khi phase trước xong.
 - **C-0502 (codex1):** chạy lại 5k-2 cách ly I/O (lượt trước 1 checkpoint 2,2 s trùng lúc Codex 2 rebase). Giữ cổng < 2 s.
