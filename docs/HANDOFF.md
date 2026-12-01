@@ -1,8 +1,16 @@
-# HANDOFF — phiên coordinator (cập nhật 01/12/2026 ~17:55)
+# HANDOFF — phiên coordinator (cập nhật 01/12/2026 ~20:20)
 
-**ĐÃ NHẬN 18:18 01/12: khối "Mới nhất 01/12 ~17:55", rồi tới các khối cũ hơn.**
+**ĐỌC ĐẦU TIÊN: khối "Mới nhất 01/12 ~20:20", rồi tới các khối cũ hơn.**
 
-## Mới nhất 01/12 ~17:55 — đọc trước (đổi tài khoản)
+## Mới nhất 01/12 ~20:20 — đọc trước (người dùng clear context)
+- **Watcher:** tự viết lại `scratchpad/watch.sh` (giống khối 17:55), chạy nền, nhận thông báo xong bật lại ngay. Chỉ 1 watcher. Lúc bàn giao không còn thư chưa xử lý; thư cuối gửi: C-0499 (codex1), C-0500 (codex2).
+- **Codex 1 — C-0499 (đang chạy):** C-0498 xong (`c896d833`), 5k-1: commitLag p99 159 ms / max 179 ms, event-loop max 97 ms, 0 stall. Coordinator rút cổng checkpoint p95 < 250 ms của C-0496 (checkpoint đã chạy sau ACK, chỉ trong safe window). Cổng checkpoint mới: max < 2 s (ngưỡng người dùng duyệt C-0476/C-0478) + không trùng stall > 100 ms + không chạy trong ANSWER trừ PASSIVE khẩn cấp khi WAL ≥ 8 MiB. Việc của Codex 1: 5k-2 → 20k → 50 → E2E (junction assets-local + build:web) → full test → 1 bảng report. Có report → soát log `E:/temp/quiz-c0489/` → xin người dùng duyệt gộp `codex1/c-worker-default` (chỉ lúc không live; sau gộp chạy build:web + kiểm liên kết @quiz).
+- **Codex 2 — C-0500 (vừa giao 20:19, chờ ACK):** người dùng DUYỆT 5 mẫu đích Cinema 50 ghế. Codex 2 dựng code trên `codex2/c-cinema-seated50` theo `assets-local/cinema-ffa/v2-seated50/SPEC-layout-v2.md` + `layout/` (5 ảnh `phase2-*-v2.png`, `layout-*.json` có bbox + sprite + tên từng ghế, `compose2.py`/`state_ui.py` là chuẩn). Nghiệm thu: Playwright bbox ≤ 2 px so JSON, đủ ca dữ liệu SPEC mục 11, ảnh so cạnh mẫu ở `E:/Temp/C-cinema-p2/`. Không chạy test nặng khi Codex 1 đang bench. Có report → tự soi ảnh phóng to so mẫu đích trước khi gửi người dùng. KHÔNG gộp nhánh cinema.
+- **Bài học 01/12 (đã lưu memory `golden-render-not-ai-ref`):** giao UI theo mẫu thì mẫu đích = ảnh ghép từ asset thật + số đo JSON + test bbox; không giao ref AI. Chibi: dùng bộ quay lưng có sẵn `chibi-clean-back` (người dùng chốt), không đề xuất gen A04.
+- **Codex 1 lặng lâu:** 19:19 Codex 1 không đọc thư 2 tiếng (phiên dừng) → nhờ người dùng nhắc. Theo memory `check-codex-ack`: quá ~30 phút chưa ACK thì báo người dùng.
+
+
+## 01/12 ~17:55 (cũ hơn)
 - **Watcher:** tự viết lại `scratchpad/watch.sh` (`cd checkout chính; mb.py wait --for coordinator --timeout 3600 --interval 120 || true; mb.py read --for coordinator`), chạy nền, nhận thông báo xong bật lại ngay. **Chỉ chạy 1 watcher.** Lúc bàn giao không còn thư chưa xử lý; thư cuối gửi là C-0498.
 - **Quy tắc mới của người dùng (01/12):**
   - (1) Thư sửa lỗi cho Codex phải có lỗi cụ thể ở file:dòng, code thay thế, test bắt buộc và số kỳ vọng. Không gửi thư chỉ báo lỗi hay chỉ nêu hướng. Mẫu: C-0498.
