@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 487,
-  "heartbeat": "2026-12-01T15:08:26+07:00",
-  "state": "working",
-  "task": "C-0489",
-  "note": "Đang hoàn thiện fallback worker sang sync và chờ cài dependency trong worktree để chạy test.",
+  "heartbeat": "2026-12-01T15:49:40+07:00",
+  "state": "blocked",
+  "task": "C-0491",
+  "note": "Đã commit/push WIP 9213e2c6; chờ coordinator chốt cách chạy A/B sync vì harness ép worker ở dòng 59; đã gửi X-0787",
   "done": [
     490
   ]
