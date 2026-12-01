@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from 'node:fs';
-import { performance } from 'node:perf_hooks';
+import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CommentBatchWriter, type CommentWritePayload } from './comment-batch-writer';
@@ -203,12 +203,8 @@ describe('CommentBatchWriter', () => {
   it('keeps foreign keys enforced across separate worker messages', async () => {
     const { store: syncStore } = fixture();
     const warnings: string[] = [];
-    const childStore = new Store(syncStore.path, {
-      commentPersistenceMode: 'worker',
-      warn: (message) => warnings.push(message),
-    });
     syncStore.close();
-    const childWriter = (childStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    const childWriter = new CommentBatchWriter(syncStore.path, { warn: (message) => warnings.push(message) });
     try {
       await childWriter.waitUntilReady();
       childWriter.enqueue(characterAndScorePayload());
@@ -221,7 +217,7 @@ describe('CommentBatchWriter', () => {
       await childWriter.stopForSynchronousFallback();
       childWriter.acknowledgeSynchronousFallback();
     } finally {
-      await childStore.closeAsync();
+      await childWriter.close();
     }
 
     const parentStore = new Store(syncStore.path, { commentPersistenceMode: 'worker' });
@@ -581,7 +577,7 @@ describe('CommentBatchWriter', () => {
     store.close();
   }, 15_000);
 
-  it('switches to sync after the second worker death in a round and restarts at the next round', async () => {
+  it('replays every accepted ANSWER after the worker dies and stays in sync through round completion', async () => {
     const { store } = fixture();
     const warnings: string[] = [];
     const workerStore = new Store(store.path, {
@@ -593,17 +589,80 @@ describe('CommentBatchWriter', () => {
     try {
       workerStore.beginCommentPersistenceRound('round-1');
       await writer.waitUntilReady();
+      const worker = (writer as unknown as { worker: import('node:worker_threads').Worker | null }).worker;
+      if (!worker) throw new Error('SQLite worker did not start.');
+      vi.spyOn(worker, 'postMessage').mockImplementation(() => {});
+      const answeredPlayerIds = new Set<string>();
+      const roundPlayerIds = new Set<string>();
+      const characters = new Map<string, string>();
+      const accepted = 20;
+      workerStore.beginCommentBatch({
+        roundId: 'round', questionInstanceId: 'qid', answeredPlayerIds, roundPlayerIds, characters,
+      });
+      for (let index = 0; index < accepted; index += 1) {
+        const sourceUserId = `fallback-${index}`;
+        const playerId = workerStore.createPlayer('MOCK', sourceUserId, `Player ${index}`, 100 + index);
+        expect(workerStore.markEventProcessed('MOCK', `answer-${index}`, 'qid', 100 + index)).toBe(true);
+        expect(workerStore.insertAnswer({
+          questionInstanceId: 'qid', roundId: 'round', playerId, option: 'A',
+          receivedAtMs: 100 + index, sourceEventId: `answer-${index}`,
+        })).toBe(true);
+      }
+      workerStore.commitCommentBatch();
+      workerStore.endCommentBatch();
+      expect(writer.diagnostics().queuedRows).toBeGreaterThan(0);
+      await vi.waitFor(() => expect(writer.diagnostics().inFlight).toBe(true), { timeout: 2_000 });
       await writer.terminateWorkerForTest();
-      await writer.waitUntilReady();
-      await writer.terminateWorkerForTest();
-      await vi.waitFor(() => expect(workerStore.usesCommentPersistenceWorker).toBe(false));
-      expect(warnings.some((message) => message.includes('lần thứ hai trong vòng round-1'))).toBe(true);
+      await workerStore.awaitCommentPersistenceReady();
+      expect(workerStore.usesCommentPersistenceWorker).toBe(false);
+      expect((workerStore.raw.prepare('SELECT COUNT(*) AS n FROM answers WHERE round_id = ?').get('round') as { n: number }).n).toBe(accepted);
+      expect((workerStore.raw.prepare('SELECT COUNT(*) AS n FROM processed_events WHERE question_instance_id = ?').get('qid') as { n: number }).n).toBe(accepted);
+      expect(writer.diagnostics().queuedRows).toBe(0);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('worker thoát');
 
       workerStore.beginCommentPersistenceRound('round-2');
-      expect(workerStore.usesCommentPersistenceWorker).toBe(true);
-      await writer.waitUntilReady();
+      expect(workerStore.usesCommentPersistenceWorker).toBe(false);
+      workerStore.transaction(() => workerStore.setRoundStatus('round', 'COMPLETED', 200));
+      expect((workerStore.raw.prepare('SELECT status FROM rounds WHERE id = ?').get('round') as { status: string }).status).toBe('COMPLETED');
     } finally {
       await workerStore.closeAsync();
     }
   }, 15_000);
+
+  it('falls back after a 10-second missing ACK without a long event-loop stall', async () => {
+    const { store } = fixture();
+    const warnings: string[] = [];
+    const workerStore = new Store(store.path, {
+      commentPersistenceMode: 'worker',
+      warn: (message) => warnings.push(message),
+    });
+    store.close();
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    const loopDelay = monitorEventLoopDelay({ resolution: 10 });
+    loopDelay.enable();
+    let eventLoopMaxMs = 0;
+    try {
+      await writer.waitUntilReady();
+      const worker = (writer as unknown as { worker: import('node:worker_threads').Worker | null }).worker;
+      if (!worker) throw new Error('SQLite worker did not start.');
+      vi.spyOn(worker, 'postMessage').mockImplementation(() => {});
+      workerStore.saveAudienceState('round', 1, { queue: ['u1'] }, 10);
+      await vi.waitFor(() => expect(writer.diagnostics().inFlight).toBe(true), { timeout: 2_000 });
+      await vi.waitFor(() => expect(workerStore.usesCommentPersistenceWorker).toBe(false), {
+        timeout: 12_000,
+        interval: 25,
+      });
+      await workerStore.awaitCommentPersistenceReady();
+      expect(workerStore.loadAudienceState('round')).toEqual({ queue: ['u1'] });
+      expect(writer.diagnostics().queuedRows).toBe(0);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('không có ACK sau 10000 ms');
+    } finally {
+      loopDelay.disable();
+      eventLoopMaxMs = Number((loopDelay.max / 1_000_000).toFixed(2));
+      await workerStore.closeAsync();
+    }
+    expect(eventLoopMaxMs).toBeLessThan(250);
+  }, 20_000);
 });

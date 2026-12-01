@@ -519,6 +519,18 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     const check = (id: string, label: string, status: PreflightStatus, reason: string, audioState?: OverlayAudioState | null) =>
       checks.push({ id, label, status, reason, ...(audioState === undefined ? {} : { audioState }) });
 
+    const persistenceFallbackReason = store.commentPersistenceFallbackReason;
+    check(
+      'commentPersistence',
+      'Ghi bình luận xuống SQLite',
+      persistenceFallbackReason ? 'WARN' : 'PASS',
+      persistenceFallbackReason
+        ? `Worker SQLite đã lỗi; phiên này đang tiếp tục bằng ghi đồng bộ: ${persistenceFallbackReason}.`
+        : store.commentPersistenceMode === 'worker'
+          ? 'Worker SQLite đang hoạt động.'
+          : 'Đang dùng ghi đồng bộ theo cấu hình QUIZ_PERSIST_MODE=sync.',
+    );
+
     if (!session) {
       check('questions', 'Ngân hàng câu hỏi', 'WARN', 'Chưa có phiên để xác định bộ câu hỏi và số câu mỗi vòng.');
       check('difficultyDistribution', 'Phân bố độ khó và số vòng dự kiến', 'WARN', 'Chưa có phiên để dự báo phân bố độ khó và số vòng còn đủ.');

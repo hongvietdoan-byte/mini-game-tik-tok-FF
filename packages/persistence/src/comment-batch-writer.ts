@@ -4,6 +4,7 @@ import { statSync } from 'node:fs';
 const WRITE_BATCH_ROWS = 4_000;
 const WRITE_BATCH_INTERVAL_MS = 100;
 const WORKER_RETRY_MS = 100;
+export const COMMENT_WORKER_RESPONSE_TIMEOUT_MS = 10_000;
 
 export type CommentWriteTable = 'players' | 'processed_events' | 'answers' | 'round_players' | 'character_assignments' | 'score_events' | 'round_player_scores' | 'touches' | 'heartbeats' | 'audience_states' | 'database_ops';
 export type CommentWritePayload = Partial<Record<CommentWriteTable, (string | number | null)[][]>>;
@@ -79,27 +80,33 @@ export class CommentBatchWriter {
   private nextCheckpointRequestId = 0;
   private acknowledgedSeq = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private startupTimer: ReturnType<typeof setTimeout> | null = null;
+  private responseTimer: ReturnType<typeof setTimeout> | null = null;
   private timerElapsed = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private retryDelayMs = WORKER_RETRY_MS;
   private closing = false;
   private stopping = false;
   private readonly warn: (message: string) => void;
+  private readonly onWorkerFailure?: (reason: string) => void;
   private readonly onSecondWorkerDeathInRound?: (roundId: string) => void;
   private readonly failedWorkers = new WeakSet<Worker>();
   private readonly workerDeathsByRound = new Map<string, number>();
   private currentRoundId: string | null = null;
   private pendingSinceMs: number | null = null;
   private dispatchPausedForTest = false;
+  private failureNotified = false;
 
   constructor(private readonly databasePath: string, options: {
     warn?: (message: string) => void;
+    onWorkerFailure?: (reason: string) => void;
     onSecondWorkerDeathInRound?: (roundId: string) => void;
     walAutoCheckpointPages?: number;
     profilePragmas?: boolean;
     onBenchSpan?: (label: string, startMs: number, endMs: number) => void;
   } = {}) {
     this.warn = options.warn ?? console.warn;
+    this.onWorkerFailure = options.onWorkerFailure;
     this.onSecondWorkerDeathInRound = options.onSecondWorkerDeathInRound;
     this.walAutoCheckpointPages = options.walAutoCheckpointPages;
     this.profilePragmas = options.profilePragmas ?? false;
@@ -125,6 +132,7 @@ export class CommentBatchWriter {
   }
 
   resumeForRound(roundId: string) {
+    if (this.failureNotified) return;
     this.stopping = false;
     this.closing = false;
     this.currentRoundId = roundId;
@@ -285,8 +293,12 @@ export class CommentBatchWriter {
   async stopForSynchronousFallback(): Promise<void> {
     if (this.stopping) return;
     this.stopping = true;
+    if (this.startupTimer) clearTimeout(this.startupTimer);
+    if (this.responseTimer) clearTimeout(this.responseTimer);
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    this.startupTimer = null;
+    this.responseTimer = null;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
     const worker = this.worker;
@@ -316,6 +328,7 @@ export class CommentBatchWriter {
   }
 
   waitUntilReady(): Promise<void> {
+    if (this.failureNotified) return Promise.resolve();
     if (this.worker && this.worker === this.readyWorker) return Promise.resolve();
     return new Promise((resolve) => this.readyWaiters.push(resolve));
   }
@@ -324,6 +337,10 @@ export class CommentBatchWriter {
     this.closing = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    if (this.failureNotified) {
+      await this.stopForSynchronousFallback();
+      return;
+    }
     if (this.stopping) {
       const worker = this.worker;
       this.worker = null;
@@ -395,7 +412,7 @@ export class CommentBatchWriter {
   }
 
   private startWorker() {
-    if (this.stopping || this.worker) return;
+    if (this.stopping || this.failureNotified || this.worker) return;
     try {
       const worker = new Worker(new URL('./comment-persistence-worker.mjs', import.meta.url), {
         workerData: {
@@ -410,6 +427,7 @@ export class CommentBatchWriter {
       });
       this.worker = worker;
       worker.on('message', (message: WorkerMessage) => {
+        if (this.failureNotified) return;
         if (message.type === 'checkpoint-span') {
           this.onBenchSpan?.(message.label, message.startMs, message.endMs);
           return;
@@ -432,6 +450,8 @@ export class CommentBatchWriter {
           return;
         }
         if (message.type === 'ready') {
+          if (this.startupTimer) clearTimeout(this.startupTimer);
+          this.startupTimer = null;
           this.readyWorker = worker;
           worker.postMessage({ type: 'checkpoint-window', safe: this.checkpointSafeWindow });
           for (const resolve of this.readyWaiters.splice(0)) resolve();
@@ -451,12 +471,15 @@ export class CommentBatchWriter {
           return;
         }
         if (message.type === 'error') {
+          const reason = `lỗi khi ghi seq=${message.seq} tables=${message.tables?.join(',') ?? 'unknown'}: ${message.message ?? 'không rõ lỗi'}`;
+          if (this.handleWorkerFailure(worker, reason)) return;
           this.warn(`[quiz] SQLite worker lỗi ở seq=${message.seq} tables=${message.tables?.join(',') ?? 'unknown'}: ${message.message ?? 'unknown error'}; sẽ thử lại.`);
           this.noteWorkerDeath(worker);
           void worker.terminate();
           return;
         }
         if (!this.queue.some((item) => item.seq === message.seq)) {
+          if (this.handleWorkerFailure(worker, `ACK không khớp seq=${message.seq}`)) return;
           this.warn(`[quiz] SQLite worker ACK không khớp seq=${message.seq}.`);
           this.noteWorkerDeath(worker);
           void worker.terminate();
@@ -478,6 +501,8 @@ export class CommentBatchWriter {
         while (this.queue.length && this.queue[0]!.seq <= message.seq) {
           this.queuedRows -= this.queue.shift()!.rows.length;
         }
+        if (this.responseTimer) clearTimeout(this.responseTimer);
+        this.responseTimer = null;
         this.inFlight = false;
         this.inFlightSeq = null;
         this.inFlightRows = 0;
@@ -499,6 +524,7 @@ export class CommentBatchWriter {
         else this.scheduleDispatch(false);
       });
       worker.on('error', (error) => {
+        if (this.handleWorkerFailure(worker, `worker phát lỗi: ${error.message}`)) return;
         this.warn(`[quiz] Không chạy được SQLite worker: ${error.message}; sẽ thử lại.`);
         this.noteWorkerDeath(worker);
         this.resolveCheckpointWaiters(worker, null);
@@ -514,6 +540,7 @@ export class CommentBatchWriter {
       worker.on('exit', (code) => {
         this.resolveCheckpointWaiters(worker, null);
         if (this.worker !== worker) return;
+        if (this.handleWorkerFailure(worker, `worker thoát với mã ${code}`)) return;
         this.worker = null;
         if (this.readyWorker === worker) this.readyWorker = null;
         this.inFlight = false;
@@ -526,14 +553,20 @@ export class CommentBatchWriter {
         if (code !== 0) this.warn(`[quiz] SQLite worker thoát mã ${code}; giữ và phát lại lô chưa ACK.`);
         this.scheduleRetry();
       });
+      this.startupTimer = setTimeout(() => {
+        if (this.worker === worker && this.readyWorker !== worker)
+          this.handleWorkerFailure(worker, `không sẵn sàng sau ${COMMENT_WORKER_RESPONSE_TIMEOUT_MS} ms`);
+      }, COMMENT_WORKER_RESPONSE_TIMEOUT_MS);
       this.dispatch();
     } catch (error) {
+      if (this.handleWorkerFailure(null, `không khởi động được: ${error instanceof Error ? error.message : String(error)}`)) return;
       this.warn(`[quiz] Không khởi động được SQLite worker: ${error instanceof Error ? error.message : String(error)}; sẽ thử lại.`);
       this.scheduleRetry();
     }
   }
 
   private dispatch() {
+    if (this.failureNotified) return;
     if (this.dispatchPausedForTest) return;
     const worker = this.worker;
     const head = this.queue[0];
@@ -565,20 +598,59 @@ export class CommentBatchWriter {
       if (previous?.table === item.table) previous.rows.push(...item.rows);
       else workerItems.push({ table: item.table, rows: [...item.rows] });
     }
-    try { worker.postMessage({ items: workerItems, ackSeq: items.at(-1)!.seq }); }
+    try {
+      worker.postMessage({ items: workerItems, ackSeq: items.at(-1)!.seq });
+      if (this.responseTimer) clearTimeout(this.responseTimer);
+      this.responseTimer = setTimeout(() => {
+        this.handleWorkerFailure(worker, `không có ACK sau ${COMMENT_WORKER_RESPONSE_TIMEOUT_MS} ms`);
+      }, COMMENT_WORKER_RESPONSE_TIMEOUT_MS);
+    }
     catch (error) {
       this.inFlight = false;
       this.inFlightSeq = null;
       this.inFlightRows = 0;
       this.inFlightStartedAtMs = 0;
+      const reason = `không gửi được lô seq=${head.seq}: ${error instanceof Error ? error.message : String(error)}`;
+      if (this.handleWorkerFailure(worker, reason)) return;
       this.warn(`[quiz] Không gửi được lô SQLite seq=${head.seq}: ${error instanceof Error ? error.message : String(error)}.`);
       this.noteWorkerDeath(worker);
       void worker.terminate();
     }
   }
 
+  private handleWorkerFailure(worker: Worker | null, reason: string) {
+    if (!this.onWorkerFailure) return false;
+    if (this.failureNotified) return true;
+    this.failureNotified = true;
+    if (this.startupTimer) clearTimeout(this.startupTimer);
+    if (this.responseTimer) clearTimeout(this.responseTimer);
+    if (this.timer) clearTimeout(this.timer);
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.startupTimer = null;
+    this.responseTimer = null;
+    this.timer = null;
+    this.retryTimer = null;
+    if (worker && this.worker === worker) this.readyWorker = null;
+    this.inFlight = false;
+    this.inFlightSeq = null;
+    this.inFlightRows = 0;
+    this.inFlightStartedAtMs = 0;
+    this.workerActivity = null;
+    if (worker) this.resolveCheckpointWaiters(worker, null);
+    queueMicrotask(() => {
+      try {
+        this.onWorkerFailure?.(reason);
+      } finally {
+        for (const resolve of this.readyWaiters.splice(0)) resolve();
+        const pending = this.waiters.splice(0);
+        for (const waiter of pending) waiter.resolve(false);
+      }
+    });
+    return true;
+  }
+
   private scheduleRetry() {
-    if (this.stopping || this.retryTimer) return;
+    if (this.stopping || this.failureNotified || this.retryTimer) return;
     const delay = this.retryDelayMs;
     this.retryDelayMs = Math.min(this.retryDelayMs * 2, 2_000);
     this.retryTimer = setTimeout(() => {
