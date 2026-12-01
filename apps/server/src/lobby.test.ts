@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CreateSessionRequestSchema, type CommandBody, type QuestionSnapshot } from '@quiz/contracts';
+import { CreateSessionRequestSchema, type CommandBody, type QuestionSnapshot, type RawComment } from '@quiz/contracts';
 import { rankPlayers } from '@quiz/quiz-core';
 import { ManualScheduler, MockAdapter } from '@quiz/live-adapters';
 import { DEMO_PACK, DEMO_QUESTIONS } from '../../../fixtures/questions';
@@ -19,6 +19,7 @@ type Harness = {
   adapter: MockAdapter;
   preflightFails: (fail: boolean) => void;
 };
+type PendingComment = { comment: RawComment; receivedAtMs: number; benchBatchId: string | null };
 type RuntimeInternals = {
   preparedLobbyRound: { selection: { snapshots: QuestionSnapshot[] } } | null;
   readyQuestionVoiceKeys: Set<string>;
@@ -33,6 +34,10 @@ type RuntimeInternals = {
   roundPlayerNames: Map<string, string>;
   ranked: Array<{ playerId: string; score: number; correctCount: number; displayName: string; rank: number; tied: boolean }>;
   rankRound(changedPlayerIds?: ReadonlySet<string>): void;
+  pendingCommentIngest: PendingComment[];
+  pendingCommentIngestOffset: number;
+  processPendingCommentIngest(): void;
+  ingestBatchChunk(comments: PendingComment[], tickStartedAt: number): number;
 };
 
 const opened: Harness[] = [];
@@ -43,6 +48,7 @@ afterEach(async () => {
     await item.store.closeAsync();
     await rm(item.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -107,6 +113,57 @@ async function openLobby(harness: Harness) {
 }
 
 describe('ghế giành được ở LOBBY', () => {
+  it('chia 200 comment theo lát 8 ms, giữ nguyên thứ tự và xử lý đủ số', async () => {
+    const harness = await makeRuntime();
+    await openLobby(harness);
+    const state = internals(harness.runtime);
+    const comments: RawComment[] = Array.from({ length: 200 }, (_, index) => ({
+      source: 'MOCK',
+      userId: `slice-${index}`,
+      displayName: `Slice ${index}`,
+      text: 'FF FREE FIRE!!!',
+      eventId: `slice-event-${index}`,
+    }));
+    state.pendingCommentIngest = comments.map((comment) => ({
+      comment,
+      receivedAtMs: harness.scheduler.now(),
+      benchBatchId: null,
+    }));
+    state.pendingCommentIngestOffset = 0;
+
+    const scheduled: Array<() => void> = [];
+    vi.stubGlobal('setImmediate', ((callback: () => void) => {
+      scheduled.push(callback);
+      return undefined as unknown as ReturnType<typeof setImmediate>;
+    }) as typeof setImmediate);
+    let elapsedMs = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => elapsedMs);
+    const processedIds: string[] = [];
+    const chunkSizes: number[] = [];
+    vi.spyOn(state, 'ingestBatchChunk').mockImplementation((chunk) => {
+      chunkSizes.push(chunk.length);
+      processedIds.push(...chunk.map(({ comment }) => comment.userId));
+      elapsedMs += 4;
+      return chunk.length;
+    });
+
+    state.processPendingCommentIngest();
+    const sliceDurations: number[] = [];
+    while (scheduled.length > 0) {
+      const callback = scheduled.shift()!;
+      const startedAt = elapsedMs;
+      callback();
+      sliceDurations.push(elapsedMs - startedAt);
+      expect(sliceDurations.length).toBeLessThanOrEqual(10);
+    }
+
+    expect(processedIds).toEqual(comments.map((comment) => comment.userId));
+    expect(chunkSizes).toEqual(Array(8).fill(25));
+    expect(sliceDurations).toEqual([8, 8, 8, 8]);
+    expect(state.pendingCommentIngest).toEqual([]);
+    expect(state.pendingCommentIngestOffset).toBe(0);
+  });
+
   it('duy trì cùng thứ tự và hạng khi merge phần người chơi vừa đổi điểm', async () => {
     const harness = await makeRuntime();
     await openLobby(harness);

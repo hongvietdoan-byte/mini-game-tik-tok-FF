@@ -2989,9 +2989,10 @@ export class SessionRuntime {
     let processedThisTick = 0;
     while (this.pendingCommentIngestOffset < this.pendingCommentIngest.length) {
       if (processedThisTick > 0 && performance.now() - tickStartedAt >= 8) break;
-      // Bound the cache/preparation work per Store batch. The number processed
-      // per event-loop tick is still driven by the 8 ms budget below.
-      let chunkEnd = Math.min(this.pendingCommentIngest.length, this.pendingCommentIngestOffset + 200);
+      // A Store batch itself cannot yield midway through serialization/commit,
+      // so cap it at 25 comments. The outer 8 ms budget then yields between
+      // batches with setImmediate instead of letting one 200-row batch stall.
+      let chunkEnd = Math.min(this.pendingCommentIngest.length, this.pendingCommentIngestOffset + 25);
       if (this.deferredTimerDeadlineMs !== null) {
         while (chunkEnd > this.pendingCommentIngestOffset &&
           this.pendingCommentIngest[chunkEnd - 1]!.receivedAtMs > this.deferredTimerDeadlineMs)
