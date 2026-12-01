@@ -56,7 +56,7 @@ describe('Cinema Seated 50 audience geometry', () => {
       expect(rowItems.every((item) => item.headWidth === 110 * item.seat.scale)).toBe(true);
       expect(rowItems.every((item) => item.headHeight === 110 * item.seat.scale)).toBe(true);
       expect(rowItems.every((item) => item.headTop !== null && item.headHeight !== null
-        && item.headTop === item.chairTop - 0.62 * item.headHeight)).toBe(true);
+        && item.headTop === item.chairTop - 0.85 * item.headHeight)).toBe(true);
     }
   });
 

@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { CINEMA_LAYOUT, CINEMA_SLOT_PRIORITY } from '@quiz/cinema-core';
 
-const evidenceDirectory = 'E:\\Temp\\C-0480-seated50\\v2';
+const evidenceDirectory = 'E:\\Temp\\C-0480-seated50\\v3';
 const mediaPath = `${evidenceDirectory}\\seated50-test.mp4`;
 const longName = 'Nguyễn Thị Minh Anh vô địch giải đấu Free Fire';
 const phases = ['PLAYING', 'POLL', 'RESULT'] as const;
@@ -88,8 +88,7 @@ async function captureGeometry(page: Page) {
 test.beforeAll(() => {
   mkdirSync(evidenceDirectory, { recursive: true });
   execFileSync('ffmpeg', [
-    '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0x0b1019:s=640x360:r=30:d=8',
-    '-vf', 'drawbox=x=8:y=8:w=624:h=344:color=0xc99b44:t=2,drawbox=x=28:y=28:w=584:h=304:color=0x26364b:t=fill,drawbox=x=48:y=48:w=544:h=264:color=0x101a27:t=fill,drawbox=x=48:y=248:w=544:h=2:color=0xc99b44:t=fill',
+    '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=black:s=640x360:r=30:d=8',
     '-an', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', mediaPath,
   ], { stdio: 'pipe' });
   media = readFileSync(mediaPath);
@@ -152,7 +151,7 @@ test('keeps 50 seat and nameplate boxes fixed through PLAYING, POLL, and RESULT'
     expect(Math.abs(seat.height - 120 * spec.scale), `${spec.seatId} chair height`).toBeLessThanOrEqual(2);
     expect(Math.abs(head.width - 110 * spec.scale), `${spec.seatId} head width`).toBeLessThanOrEqual(2);
     expect(Math.abs(head.height - 110 * spec.scale), `${spec.seatId} head height`).toBeLessThanOrEqual(2);
-    expect(Math.abs(head.y - (seat.y - 0.62 * head.height)), `${spec.seatId} head protrusion`).toBeLessThanOrEqual(2);
+    expect(Math.abs(head.y - (seat.y - 0.85 * head.height)), `${spec.seatId} head protrusion`).toBeLessThanOrEqual(2);
   }
   const sampledRows = ['R1-01', 'R4-01', 'R6-01'].map((seatId) => {
     const seat = baseline.seats.find((item) => item.id === seatId)!;
@@ -196,6 +195,18 @@ test('captures requested Phase 1 screenshots for 50, 0, 20, and tall TikTok HUD'
   await page.goto('/?phase=IDLE&effects=0');
   await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
   await expect(page.getByTestId('cinema-nameplate')).toHaveCount(0);
+  const blankScreen = await page.getByTestId('cinema-screen-waiting').evaluate((node) => {
+    const surface = node.closest('[data-testid="cinema-screen-surface"]')!;
+    const style = getComputedStyle(node);
+    return {
+      background: style.backgroundColor,
+      image: style.backgroundImage,
+      before: getComputedStyle(node, '::before').content,
+      after: getComputedStyle(node, '::after').content,
+      surface: getComputedStyle(surface).backgroundColor,
+    };
+  });
+  expect(blankScreen).toEqual({ background: 'rgb(0, 0, 0)', image: 'none', before: 'none', after: 'none', surface: 'rgb(0, 0, 0)' });
   await page.screenshot({ path: `${evidenceDirectory}\\state-idle-0.png` });
 
   await intercept(page, 20, 'PLAYING');

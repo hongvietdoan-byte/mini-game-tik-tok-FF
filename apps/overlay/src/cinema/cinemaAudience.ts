@@ -120,7 +120,7 @@ export function cinemaAudienceLayout(inputSlots: readonly CinemaAudienceSlot[]):
       chairWidth,
       chairHeight,
       headLeft: occupant ? seat.x - headWidth / 2 : null,
-      headTop: occupant ? chairTop - headHeight * 0.62 : null,
+      headTop: occupant ? chairTop - headHeight * 0.85 : null,
       headWidth: occupant ? headWidth : null,
       headHeight: occupant ? headHeight : null,
       depth: [0.6, 0.68, 0.76, 0.84, 0.92, 1][rowIndex]!,

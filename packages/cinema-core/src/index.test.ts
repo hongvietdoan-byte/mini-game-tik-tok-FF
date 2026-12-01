@@ -78,11 +78,11 @@ describe('Cinema 50-seat layout and like ranking', () => {
       && seat.labelBox[2] > CINEMA_COMMENT_REGION.left && seat.labelBox[1] < CINEMA_COMMENT_REGION.bottom
       && seat.labelBox[3] > CINEMA_COMMENT_REGION.top;
     const firstCommentSeat = seats.findIndex(overlaps);
-    expect(firstCommentSeat).toBe(41);
+    expect(firstCommentSeat).toBe(46);
     expect(seats.slice(0, firstCommentSeat).every((seat) => !overlaps(seat))).toBe(true);
     expect(seats.slice(firstCommentSeat).every(overlaps)).toBe(true);
     expect(seats.slice(firstCommentSeat).map((seat) => seat.seatId)).toEqual([
-      'R6-04', 'R6-03', 'R6-02', 'R6-01', 'R5-05', 'R5-04', 'R5-03', 'R5-02', 'R5-01',
+      'R6-04', 'R6-03', 'R6-02', 'R6-01',
     ]);
   });
 

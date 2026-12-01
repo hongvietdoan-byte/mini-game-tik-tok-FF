@@ -233,8 +233,8 @@ function CinemaScreen({ state, viewState, clockOffsetMs }: { state: CinemaStateR
     }}>{normalizeCinemaText(CINEMA_COPY.audioUnlock)}</button>}
   </>;
   return <div className={`cinema-screen-waiting ${hasWaitingImage ? 'has-waiting-image' : ''}`} data-layer="9" data-testid="cinema-screen-waiting">
-    {hasWaitingImage ? <img src={hasWaitingImage} alt="" aria-hidden="true" /> : <div className="cinema-screen-waiting-art" aria-hidden="true" />}
-    <span>{normalizeCinemaText(videoError || media.state === 'ERROR' ? CINEMA_COPY.waitingRetry : isScheduled ? CINEMA_COPY.scheduled : CINEMA_COPY.waiting)}</span>
+    {hasWaitingImage && <img src={hasWaitingImage} alt="" aria-hidden="true" />}
+    <span className="cinema-screen-waiting-status">{normalizeCinemaText(videoError || media.state === 'ERROR' ? CINEMA_COPY.waitingRetry : isScheduled ? CINEMA_COPY.scheduled : CINEMA_COPY.waiting)}</span>
   </div>;
 }
 
