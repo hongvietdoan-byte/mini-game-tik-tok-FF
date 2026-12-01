@@ -212,7 +212,7 @@
 }
 .cinema-seat-fallback { position: absolute; inset: 20% 10% 0; display: block; border: 1px solid #9b6337; border-radius: 10px 10px 4px 4px; background: linear-gradient(90deg, #26100e, #712b22 48%, #34120f); box-shadow: inset 0 4px 0 #a44a32, inset 0 -6px 8px #080605; }
 .cinema-head-fallback { position: absolute; inset: 0 7% 4%; display: block; border: 1px solid #f4c76c; border-radius: 46% 46% 42% 42%; background: radial-gradient(ellipse at 34% 25%, #87c4ed, #255d87 54%, #131b2a); box-shadow: inset 0 -5px 8px #0b1019; }
-.cinema-nameplate > b { display: block; min-width: 0; overflow: hidden; color: #faf0dc; font-size: 1em; font-weight: 700; font-family: "Segoe UI", sans-serif; }
+.cinema-nameplate > b { display: block; min-width: 0; overflow: hidden; color: #faf0dc; font-size: 1em; font-weight: 700; font-family: "Segoe UI", sans-serif; text-overflow: clip; }
 
 .cinema-lighting { position: absolute; z-index: 6; inset: 0; opacity: 0; pointer-events: none; transition: opacity 600ms ease; }
 .cinema-lighting i { position: absolute; display: block; background: rgba(255, 150, 60, .0863); transition: background-color 600ms ease; }
@@ -283,9 +283,7 @@
 .cinema-result-kicker { color: #e4c376; font-size: 20px; font-weight: 700; }
 
 .cinema-silk { position: absolute; z-index: 7; inset: 0; pointer-events: none; }
-.cinema-silk img { position: absolute; top: 1530px; display: block; width: 600px; height: 350px; object-fit: fill; }
-.cinema-silk img[data-side="left"] { left: 0; }
-.cinema-silk img[data-side="right"] { left: 480px; }
+.cinema-silk img { position: absolute; left: 0; top: 1672px; display: block; width: 1080px; height: 248px; object-fit: fill; }
 .cinema-cue-layer { position: absolute; z-index: 10; inset: 0; pointer-events: none; }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,11 +1,15 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { THEME_DEFAULT_TEXTS } from '@quiz/contracts';
 import { CINEMA_SLOT_PRIORITY } from '@quiz/cinema-core';
 import { getE2eTempDirectory } from './assets';
 
 const mediaPath = `${getE2eTempDirectory()}\\cinema-overlay-p1.mp4`;
+const cinemaGoldenLayout = JSON.parse(readFileSync(new URL('./fixtures/cinema-layout-v2.json', import.meta.url), 'utf8')) as {
+  seats: Array<{ seatId: string; row: number; name: string; plate: [number, number, number, number] }>;
+};
 type Mode = 'PLAYING' | 'WAITING' | 'RESULT' | 'ENDED' | 'ERROR' | 'MISSING';
 let currentMode: Mode = 'WAITING';
 let audienceCount = 50;
@@ -27,13 +31,13 @@ function stateFor(mode: Mode) {
         startsAtServerMs: isPlaying ? now - 500 : null, error: mode === 'ERROR' ? 'Video bị thiếu.' : null,
       },
       poll: { state: 'IDLE' },
-      audience: { variant: 'A', slots: Array.from({ length: audienceCount }, (_, index) => {
+      audience: { variant: 'A', slots: cinemaGoldenLayout.seats.slice(0, audienceCount).map((goldenSeat, index) => {
         const seatIndex = CINEMA_SLOT_PRIORITY.A[index % 50]!;
         return {
-          slotId: `cinema-seat-${seatIndex + 1}`, playerId: `opaque-${seatIndex + 1}`,
-          spriteId: '', name: `Khán giả ${String(index + 1).padStart(2, '0')}`, likeCount: 500 - index, rank: index + 1,
+          slotId: goldenSeat.seatId, playerId: `opaque-${seatIndex + 1}`,
+          spriteId: '', safeDisplayName: goldenSeat.name, likeCount: 500 - index, rank: index + 1,
         };
-      }).slice(0, 50) },
+      }) },
       mc: { visible: false, text: null },
       lighting: mode === 'PLAYING' || mode === 'MISSING' ? 'PLAYING' : mode === 'RESULT' ? 'RESULT' : 'WAITING',
     },
@@ -69,6 +73,13 @@ async function openMode(page: Page, mode: Mode) {
   else await expect(page.getByTestId('cinema-screen-waiting')).toBeVisible();
 }
 
+async function captureCinemaComparison(page: Page, name: string) {
+  const outputDirectory = process.env.CINEMA_COMPARE_OUTPUT_DIR?.trim();
+  if (!outputDirectory) return;
+  mkdirSync(outputDirectory, { recursive: true });
+  await page.screenshot({ path: join(outputDirectory, `cmp-${name}.png`) });
+}
+
 test.beforeAll(() => {
   mkdirSync(getE2eTempDirectory(), { recursive: true });
   execFileSync('ffmpeg', [
@@ -95,12 +106,58 @@ test('keeps P1 local video behavior and renders the seated audience without geom
     if (node.readyState < 2) await new Promise<void>((resolve) => node.addEventListener('loadeddata', () => resolve(), { once: true }));
   });
   await expect.poll(() => video.evaluate((node: HTMLVideoElement) => !node.paused && node.currentTime > 0), { timeout: 5_000 }).toBe(true);
+  await captureCinemaComparison(page, 'video');
   await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
   await expect(page.getByTestId('cinema-nameplate')).toHaveCount(50);
   const geometry = await page.getByTestId('cinema-seat').evaluateAll((nodes) => nodes.map((node) => {
     const box = node.getBoundingClientRect();
     return [node.getAttribute('data-seat-id'), box.x, box.y, box.width, box.height];
   }));
+  const plates = await page.getByTestId('cinema-nameplate').evaluateAll((nodes) => nodes.map((node) => {
+    const box = node.getBoundingClientRect();
+    const text = node.querySelector('b')!;
+    return {
+      seatId: node.getAttribute('data-seat-id')!,
+      row: Number(node.getAttribute('data-row')),
+      text: text.textContent,
+      x: box.x,
+      y: box.y,
+      width: box.width,
+      height: box.height,
+      scrollWidth: text.scrollWidth,
+      clientWidth: text.clientWidth,
+    };
+  }));
+  expect(plates.map(({ seatId, text }) => ({ seatId, text }))).toEqual(cinemaGoldenLayout.seats.map(({ seatId, name }) => ({ seatId, text: name })));
+  for (const plate of plates) {
+    const golden = cinemaGoldenLayout.seats.find((seat) => seat.seatId === plate.seatId)!;
+    const [x, y, width, height] = golden.plate;
+    expect(plate.scrollWidth, `${plate.seatId} text should fit`).toBeLessThanOrEqual(plate.clientWidth);
+    expect(Math.abs(plate.x - x), `${plate.seatId} left`).toBeLessThanOrEqual(2);
+    expect(Math.abs(plate.x + plate.width - (x + width)), `${plate.seatId} right`).toBeLessThanOrEqual(2);
+    expect(Math.abs(plate.y - y), `${plate.seatId} top`).toBeLessThanOrEqual(2);
+    expect(Math.abs(plate.y + plate.height - (y + height)), `${plate.seatId} bottom`).toBeLessThanOrEqual(2);
+  }
+  for (let first = 0; first < plates.length; first += 1) {
+    const a = plates[first]!;
+    for (let second = first + 1; second < plates.length; second += 1) {
+      const b = plates[second]!;
+      const intersects = a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+      expect(intersects, `${a.seatId} and ${b.seatId} must not overlap`).toBe(false);
+      if (a.row === b.row && a.x < b.x) expect(b.x - (a.x + a.width), `${a.seatId} to ${b.seatId} gap`).toBeGreaterThanOrEqual(6);
+      if (a.row === b.row && b.x < a.x) expect(a.x - (b.x + b.width), `${b.seatId} to ${a.seatId} gap`).toBeGreaterThanOrEqual(6);
+    }
+  }
+  expect(plates.some((plate) => plate.x < videoBox!.x + videoBox!.width && plate.x + plate.width > videoBox!.x
+    && plate.y < videoBox!.y + videoBox!.height && plate.y + plate.height > videoBox!.y)).toBe(false);
+  const silk = page.getByTestId('cinema-silk-image');
+  await expect(silk).toHaveAttribute('src', '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-a01.png');
+  const silkBox = await silk.boundingBox();
+  expect(silkBox).not.toBeNull();
+  expect(Math.abs(silkBox!.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(silkBox!.y - 1672)).toBeLessThanOrEqual(1);
+  expect(Math.abs(silkBox!.width - 1080)).toBeLessThanOrEqual(1);
+  expect(Math.abs(silkBox!.height - 248)).toBeLessThanOrEqual(1);
 
   for (const mode of ['WAITING', 'RESULT', 'ENDED'] as const) {
     await openMode(page, mode);
@@ -108,7 +165,19 @@ test('keeps P1 local video behavior and renders the seated audience without geom
       const box = node.getBoundingClientRect();
       return [node.getAttribute('data-seat-id'), box.x, box.y, box.width, box.height];
     }))).toEqual(geometry);
+    if (mode === 'WAITING') await captureCinemaComparison(page, 'idle');
+    if (mode === 'RESULT') await captureCinemaComparison(page, 'result');
   }
+
+  currentMode = 'WAITING';
+  await page.goto('/?phase=POLL');
+  await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+  await captureCinemaComparison(page, 'poll');
+  currentMode = 'PLAYING';
+  await page.goto('/?phase=POLLC');
+  await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+  await expect(page.getByTestId('cinema-screen-video')).toBeVisible();
+  await captureCinemaComparison(page, 'pollc');
 
   await openMode(page, 'ERROR');
   await expect(page.getByTestId('cinema-screen-waiting')).toContainText('ĐANG CHUẨN BỊ LẠI MÀN CHIẾU');
@@ -139,6 +208,7 @@ test('uses CSS fallbacks when Cinema chair and character assets are missing', as
   audienceCount = 2;
   await intercept(page);
   await page.route('**/assets/cinema-ffa/v2-seated50/**', (route) => route.fulfill({ status: 404, body: 'asset pending' }));
+  await page.route('**/assets/cinema-ffa/v2-seated50/fx/silk-bottom-a01.png', (route) => route.fulfill({ status: 404, body: 'silk asset pending' }));
   await page.route('**/assets/cinema-ffa/front-row/**', (route) => route.fulfill({ status: 404, body: 'asset pending' }));
   await page.route('**/assets/chibi-clean-back/**', (route) => route.fulfill({ status: 404, body: 'asset pending' }));
   await page.route('**/cinema-static/seated50-dev-placeholder/**', (route) => route.fulfill({ status: 404, body: 'temporary crop not committed' }));
@@ -146,5 +216,6 @@ test('uses CSS fallbacks when Cinema chair and character assets are missing', as
   await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
   await expect(page.getByTestId('cinema-seat-fallback')).toHaveCount(50);
   await expect(page.getByTestId('cinema-head-fallback')).toHaveCount(2);
+  await expect(page.getByTestId('cinema-silk-image')).toHaveAttribute('src', '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-a01.png');
   await expect(page.locator('.cinema-seat img, .cinema-occupant img')).toHaveCount(0);
 });

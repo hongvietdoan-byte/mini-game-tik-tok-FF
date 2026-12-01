@@ -96,23 +96,25 @@ function normalizePublicName(value: string | null | undefined) {
 }
 
 function nameplateFor(seat: SeatSlot, name: string) {
-  const [left, top, right, bottom] = seat.labelBox;
-  const width = right - left;
+  const [, top, , bottom] = seat.labelBox;
   const height = bottom - top;
   const fontSize = seat.labelFontSize;
+  const border = seat.row >= 5 ? 2 : 1;
   const padding = height * 0.35;
   const crownWidth = fontSize + 3;
-  const availableTextWidth = Math.max(0, width - padding * 2 - crownWidth);
-  const output = truncateCinemaName(name, availableTextWidth, (value) => measureName(value, fontSize)) || '…';
+  const maxWidth = seat.horizontalStep - 8;
+  const measure = (value: string) => measureName(value, fontSize);
+  const text = truncateCinemaName(name, maxWidth - padding * 2 - crownWidth, measure) || '…';
+  const width = Math.min(maxWidth, Math.ceil(padding * 2 + crownWidth + measure(text)) + 1);
   return {
-    text: output,
+    text,
     width,
-    left,
+    left: seat.x - width / 2,
     top,
     bottom,
     height,
     fontSize,
-    padding,
+    padding: padding - border,
     crownWidth,
   };
 }

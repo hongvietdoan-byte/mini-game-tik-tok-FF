@@ -166,15 +166,16 @@ async function geometry(page: Page) {
 
 function expectGoldenBox(actual: { x: number; y: number; width: number; height: number } | null, expected: number[], label: string) {
   expect(actual, label + ' phải có bbox').not.toBeNull();
-  const values = [actual!.x, actual!.y, actual!.width, actual!.height];
+  const values = [actual!.x, actual!.y, actual!.x + actual!.width, actual!.y + actual!.height];
+  const expectedEdges = [expected[0]!, expected[1]!, expected[0]! + expected[2]!, expected[1]! + expected[3]!];
   const category = label.endsWith(' ghế') ? 'chair'
     : label.endsWith(' chibi') ? 'chibi'
       : label.endsWith(' bảng tên') ? 'nameplate'
         : label === 'logo' ? 'logo'
           : label.endsWith(' video') ? 'video' : 'ui';
   for (let index = 0; index < 4; index += 1) {
-    maxBboxDeviation[category] = Math.max(maxBboxDeviation[category], Math.abs(values[index]! - expected[index]!));
-    expect(Math.abs(values[index]! - expected[index]!), label + ' thành phần ' + index + ' actual=' + values.join(',') + ' expected=' + expected.join(',')).toBeLessThanOrEqual(2);
+    maxBboxDeviation[category] = Math.max(maxBboxDeviation[category], Math.abs(values[index]! - expectedEdges[index]!));
+    expect(Math.abs(values[index]! - expectedEdges[index]!), label + ' cạnh ' + index + ' actual=' + values.join(',') + ' expected=' + expectedEdges.join(',')).toBeLessThanOrEqual(2);
   }
 }
 

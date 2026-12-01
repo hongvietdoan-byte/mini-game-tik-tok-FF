@@ -47,8 +47,7 @@ export function useCinemaState() {
 
 const CINEMA_LOGO_ASSET = '/assets/cinema-ffa/logo-ffa-tach-nen.png';
 const CINEMA_A01_ASSET = '/assets/cinema-ffa/v2-seated50/background/master-hall-fit-2160.png';
-const CINEMA_SILK_LEFT_ASSET = '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-left.png';
-const CINEMA_SILK_RIGHT_ASSET = '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-right.png';
+const CINEMA_SILK_ASSET = '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-a01.png';
 
 type CinemaViewState = CinemaState | 'POLLC';
 
@@ -58,8 +57,7 @@ function CinemaFloor() {
 
 function CinemaSilk() {
   return <div className="cinema-silk" data-layer="8" aria-hidden="true">
-    <img src={CINEMA_SILK_LEFT_ASSET} alt="" data-side="left" />
-    <img src={CINEMA_SILK_RIGHT_ASSET} alt="" data-side="right" />
+    <img src={CINEMA_SILK_ASSET} alt="" data-testid="cinema-silk-image" />
   </div>;
 }
 

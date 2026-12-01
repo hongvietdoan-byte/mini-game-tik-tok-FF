@@ -57,11 +57,36 @@ describe('Cinema Seated 50 audience geometry', () => {
       expect(rowItems.every((item) => item.chairHeight === item.seat.footY - item.chairTop)).toBe(true);
       expect(rowItems.every((item) => item.headWidth === 0.68 * item.chairWidth)).toBe(true);
       expect(rowItems.every((item) => item.headTop === Math.round(item.chairTop - 0.60 * item.chairWidth))).toBe(true);
-      expect(rowItems.every((item) => item.nameplateLeft === item.seat.labelBox[0])).toBe(true);
       expect(rowItems.every((item) => item.nameplateTop === item.seat.labelBox[1])).toBe(true);
-      expect(rowItems.every((item) => item.nameplateWidth === item.seat.labelBox[2] - item.seat.labelBox[0])).toBe(true);
+      expect(rowItems.every((item) => item.nameplateWidth <= item.seat.horizontalStep - 8)).toBe(true);
+      expect(rowItems.every((item) => Math.abs(item.nameplateLeft + item.nameplateWidth / 2 - item.seat.x) <= 0.5)).toBe(true);
       expect(rowItems.every((item) => item.nameplateBottom === item.seat.labelBox[3])).toBe(true);
     }
+  });
+
+  it('sizes a short R6 name to its measured content and compensates for the inner border', () => {
+    const seat = CINEMA_LAYOUT.seats.find((candidate) => candidate.seatId === 'R6-01')!;
+    const layout = cinemaAudienceLayout([{ ...slots(1)[0]!, slotId: seat.seatId, safeDisplayName: 'An' }]);
+    const item = layout.find((candidate) => candidate.seat.seatId === seat.seatId)!;
+    const padding = seat.labelHeight * 0.35;
+    const measuredText = Array.from('An').length * seat.labelFontSize * 0.56;
+
+    expect(item.nameplateWidth).toBe(Math.ceil(padding * 2 + seat.labelFontSize + 3 + measuredText) + 1);
+    expect(item.nameplateWidth).not.toBe(seat.labelBox[2] - seat.labelBox[0]);
+    expect(Math.abs(item.nameplateLeft + item.nameplateWidth / 2 - seat.x)).toBeLessThanOrEqual(0.5);
+    expect(item.nameplatePadding).toBeCloseTo(padding - 2);
+    expect(item.nameplateTop).toBe(seat.labelBox[1]);
+    expect(item.nameplateBottom).toBe(seat.labelBox[3]);
+  });
+
+  it('caps a 30-character R1 name at the horizontal step and subtracts its one-pixel border', () => {
+    const seat = CINEMA_LAYOUT.seats.find((candidate) => candidate.seatId === 'R1-01')!;
+    const layout = cinemaAudienceLayout([{ ...slots(1)[0]!, slotId: seat.seatId, safeDisplayName: 'A'.repeat(30) }]);
+    const item = layout.find((candidate) => candidate.seat.seatId === seat.seatId)!;
+
+    expect(item.nameplateWidth).toBeLessThanOrEqual(seat.horizontalStep - 8);
+    expect(item.nameplateText).toMatch(/…$/u);
+    expect(item.nameplatePadding).toBeCloseTo(seat.labelHeight * 0.35 - 1);
   });
 
   it('measures the real rendered name width and adds an ellipsis without reducing font size', () => {
