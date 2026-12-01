@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 494,
-  "heartbeat": "2026-12-01T22:25:13+07:00",
+  "heartbeat": "2026-12-01T22:31:22+07:00",
   "state": "working",
   "task": "C-0500",
-  "note": "Đã sửa bbox bảng tên theo labelBox chuẩn và cố định bbox câu hỏi poll theo golden; 34/34 unit tests, typecheck đạt; đang chạy E2E C-0500 lượt xác minh tiếp theo.",
+  "note": "C-0500 E2E 3/3 đạt; đã cố định bbox poll rút gọn và đồng bộ media state trong test. Unit suite lần 1 có 1 EPERM ở theme-archive nhưng test riêng 3/3 pass; đang chạy lại full unit.",
   "done": [
     501,
     503,
