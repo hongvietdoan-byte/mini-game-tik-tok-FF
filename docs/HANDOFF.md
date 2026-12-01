@@ -1,6 +1,12 @@
 # HANDOFF — phiên coordinator (cập nhật 30/11/2026 ~21:15)
 
-**ĐÃ NHẬN 12:30 01/12: khối "Mới nhất 01/12 ~13:20", rồi tới các khối cũ hơn.**
+**ĐỌC ĐẦU TIÊN: khối "Mới nhất 01/12 ~14:40", rồi tới các khối cũ hơn.**
+
+## Mới nhất 01/12 ~14:40 — đọc trước (đổi tài khoản)
+- Watcher: tự viết lại `scratchpad/watch.sh` (`cd checkout chính; mb.py wait --for coordinator --timeout 3600 --interval 120 || true; mb.py read --for coordinator`) rồi chạy nền; nhận thông báo xong bật lại ngay. Lúc bàn giao không còn thư chưa xử lý; thư cuối gửi là C-0489.
+- **Codex 1 — C-0489 (đang làm, nhánh `codex1/c-worker-default` từ origin/main):** người dùng duyệt đặt worker làm MẶC ĐỊNH (không biết trước lượng người xem). Gồm: (1) worker chết/lỗi/treo >10 s → tự lui về sync, ghi lại hàng đợi không mất/không trùng, warn 1 lần, game không dừng, 3 test; (2) `main.ts:46` → `=== 'sync' ? 'sync' : 'worker'`; (3) bench 50/500/2k/5k/20k, ngưỡng cũ + commitLag <2 s khi ≤5k; (4) E2E 2 lượt + khôi phục sau tắt server; (5) full test. Có report → soát bảng số + log ở `E:/temp/quiz-c0489/`, rồi xin người dùng duyệt gộp (chỉ gộp lúc không live; sau gộp chạy build:web + kiểm liên kết @quiz).
+- **Quiz 20k đã ở main** (sync mặc định, cờ worker). Lưu ý: `mb.py` pull --rebase làm phẳng merge commit — kiểm nội dung bằng `git diff` nhánh vs main, không bằng hash merge.
+- **Codex 2 — rảnh, chờ asset.** Nhánh `codex2/c-cinema-seated50` mới nhất `f202ec70`: đèn tường v3 đạt (người dùng đã xem); khung màn CSS v4 chưa giống ref → DỪNG chỉnh, khung thật lấy từ A01; khung + đèn CSS tự ẩn khi có A01 (C-0488). Chờ người dùng bỏ A01/A02/4×A04/A12 vào `assets-local/cinema-ffa/v2-seated50/` → coordinator ghép thử Phase 2, nắn khung A01 khớp video 1024×576@(28,352), so ref, gửi duyệt. KHÔNG gộp nhánh cinema.
 
 ## Mới nhất 01/12 ~13:20 — đọc trước
 - **Quiz 20k ĐÃ GỘP main** (người dùng duyệt 01/12). Mặc định `QUIZ_PERSIST_MODE=sync`; worker bật bằng cờ cho khán giả >10k (lag ghi đĩa 5–14 s trên HDD). Sau gộp: build:web OK, tsc OK, vitest 731/731. Codex 1 nhận C-0487: tắt server worktree c-quiz-20k, dọn tạm, rebase về main, rồi rảnh.
