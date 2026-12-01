@@ -99,10 +99,10 @@ export function cinemaAudienceLayout(inputSlots: readonly CinemaAudienceSlot[]):
     const occupant = occupantBySeat.get(seatIndex);
     const rowIndex = seat.row - 1;
     const [labelLeft, labelTop, labelRight, labelBottom] = seat.labelBox;
-    const chairWidth = 104 * seat.scale;
-    const chairHeight = 90 * seat.scale;
-    const headWidth = chairWidth * 0.73;
-    const headHeight = chairHeight * 0.68;
+    const chairWidth = 150 * seat.scale;
+    const chairHeight = 120 * seat.scale;
+    const headWidth = 110 * seat.scale;
+    const headHeight = 110 * seat.scale;
     const chairTop = seat.footY - chairHeight;
     const rank = occupant?.rank ?? null;
     return {

@@ -58,7 +58,7 @@ const CINEMA_FLOOR_STARS = [
   [303, 444], [777, 444], [244, 528], [836, 528], [185, 612], [895, 612], [126, 696],
   [954, 696], [67, 780], [1013, 780], [8, 864], [1072, 864], [540, 870],
 ] as const;
-const CINEMA_AWARD_POSTER_TOPS = [42, 230, 418, 606, 794] as const;
+const CINEMA_LOGO_ASSET = '/assets/cinema-ffa/logo-ffa-tach-nen.png';
 
 function CinemaFloor({ effectsEnabled }: { effectsEnabled: boolean }) {
   return <div className="cinema-floor" data-layer="6" data-testid="cinema-floor" aria-hidden="true">
@@ -189,45 +189,23 @@ function CinemaScreen({ state, viewState, clockOffsetMs }: { state: CinemaStateR
   }, [source, media.mediaId, media.positionMs, media.durationMs, media.startsAtServerMs, media.state, isPlaying, clockOffsetMs]);
 
   if (viewState === 'RESULT') return <div className="cinema-screen-result" data-layer="9" data-testid="cinema-screen-result">
-    <div className="cinema-result-heading">
-      <svg className="cinema-result-ticket" viewBox="0 0 48 48" aria-hidden="true">
-        <path d="M9 18h30v24H9zM15 18V7l9 7 9-7v11M17 27l5 5 10-10" />
-      </svg>
-      <svg className="cinema-result-laurel left" viewBox="0 0 48 48" aria-hidden="true">
-        <path d="M40 43C23 38 12 25 8 6" />
-        <ellipse cx="13" cy="12" rx="5" ry="2.6" transform="rotate(45 13 12)" />
-        <ellipse cx="17" cy="21" rx="5" ry="2.6" transform="rotate(32 17 21)" />
-        <ellipse cx="23" cy="29" rx="5" ry="2.6" transform="rotate(22 23 29)" />
-        <ellipse cx="31" cy="36" rx="5" ry="2.6" transform="rotate(12 31 36)" />
-      </svg>
-      <b>{normalizeCinemaText(CINEMA_COPY.resultHeading)}</b>
-      <svg className="cinema-result-laurel right" viewBox="0 0 48 48" aria-hidden="true">
-        <path d="M40 43C23 38 12 25 8 6" />
-        <ellipse cx="13" cy="12" rx="5" ry="2.6" transform="rotate(45 13 12)" />
-        <ellipse cx="17" cy="21" rx="5" ry="2.6" transform="rotate(32 17 21)" />
-        <ellipse cx="23" cy="29" rx="5" ry="2.6" transform="rotate(22 23 29)" />
-        <ellipse cx="31" cy="36" rx="5" ry="2.6" transform="rotate(12 31 36)" />
-      </svg>
-    </div>
-    <div className="cinema-result-question">{normalizeCinemaText(CINEMA_COPY.resultQuestion)}</div>
+    <div className="cinema-result-heading" data-testid="cinema-result-heading"><b>{normalizeCinemaText(CINEMA_COPY.resultHeading)}</b></div>
+    <div className="cinema-result-question" data-testid="cinema-result-question">{normalizeCinemaText(CINEMA_COPY.resultQuestion)}</div>
     <div className="cinema-result-rows" data-testid="cinema-result-cards">{CINEMA_COPY.resultRows.map((result, index) => <article className="cinema-result-row" key={result.name} data-testid="cinema-result-card">
-      <b className={`cinema-result-crown crown-${index + 1}`} aria-label={`Hạng ${index + 1}`}>{['♛', '♛', '♛', '♛'][index]}</b>
+      <b className="cinema-result-rank" aria-label={`Hạng ${index + 1}`}>{index + 1}</b>
       <span className="cinema-result-name">{normalizeCinemaText(result.name)}</span>
       <div className="cinema-result-bar"><i style={{ width: `${result.percent}%` }} /></div>
       <small>{result.votes.toLocaleString('vi-VN')} <b>({result.percent}%)</b></small>
     </article>)}</div>
-    <footer className="cinema-result-footer">{normalizeCinemaText(CINEMA_COPY.resultFooter)}</footer>
+    <footer className="cinema-result-footer" data-testid="cinema-result-footer">{normalizeCinemaText(CINEMA_COPY.resultFooter)}</footer>
   </div>;
   if (viewState === 'POLL') return <div className="cinema-screen-poll" data-layer="9" data-testid="cinema-screen-poll">
-    <span className="cinema-poll-kicker">BÌNH CHỌN TRỰC TIẾP</span>
-    <b>Bạn yêu thích phần trình diễn nào?</b>
-    <span className="cinema-poll-timer">00:42</span>
-    <div className="cinema-poll-options" data-testid="cinema-poll-options">
-      {['Sao Băng', 'Mây Lạc', 'Gió Neon', 'Lửa Tím'].map((option, index) => <div className="cinema-poll-option" key={option}>
-        <span>{option}</span><b>{[42, 25, 18, 10][index]}%</b><i style={{ width: `${[42, 25, 18, 10][index]}%` }} />
-      </div>)}
+    <div className="cinema-poll-card">
+      <b className="cinema-poll-heading" data-testid="cinema-poll-heading">{normalizeCinemaText(CINEMA_COPY.pollHeading)}</b>
+      <span className="cinema-poll-question" data-testid="cinema-poll-question">{normalizeCinemaText(CINEMA_COPY.pollQuestion)}</span>
+      <small className="cinema-poll-subheading">{normalizeCinemaText(CINEMA_COPY.pollSubheading)}</small>
+      <span className="cinema-poll-timer" data-testid="cinema-poll-timer">{normalizeCinemaText(CINEMA_COPY.pollTimer)}</span>
     </div>
-    <small>1.000 phiếu hợp lệ · Khác 5%</small>
   </div>;
   if (isEnded && viewState === 'IDLE') return <div className="cinema-screen-ended" data-layer="9" data-testid="cinema-screen-ended">
     <span className="cinema-result-kicker">{normalizeCinemaText(CINEMA_COPY.endedKicker)}</span>
@@ -278,13 +256,8 @@ export function CinemaStage({ state, clockOffsetMs = 0 }: { state: CinemaStateRe
     data-effects={effectsEnabled ? 'on' : 'off'}
   >
     <div className="cinema-theater-background" data-layer="0" />
-    <div className="cinema-award-walls" data-layer="1" data-testid="cinema-award-walls" aria-hidden="true">
-      {(['left', 'right'] as const).map((side) => <i key={side} className={`cinema-award-wall-${side}`}>
-        {CINEMA_AWARD_POSTER_TOPS.map((top, index) => <b key={top} className="cinema-award-poster" data-testid="cinema-award-poster" data-side={side} data-poster-index={index} style={{ top: `${top}px` }} />)}
-      </i>)}
-    </div>
     <div className="cinema-cup-glow" data-layer="2" data-testid="cinema-cup-glow" aria-hidden="true" />
-    <div className="cinema-logo" data-layer="2" data-testid="cinema-logo">{logo ? <img src={logo} alt="FREE FIRE AWARDS" /> : <span>FREE FIRE<br/><b>AWARDS</b></span>}</div>
+    <div className="cinema-logo" data-layer="2" data-testid="cinema-logo"><img src={logo || CINEMA_LOGO_ASSET} alt="FREE FIRE AWARDS" /></div>
     <div className="cinema-screen-frame" data-layer="3" data-testid="cinema-screen-frame" aria-hidden="true"><i/><b/><i/></div>
     <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} viewState={viewState} clockOffsetMs={clockOffsetMs} /></div>
     <div className="cinema-lighting" data-layer="5" data-testid="cinema-lighting" aria-hidden="true"><i/><i/><i/><i/><i/></div>

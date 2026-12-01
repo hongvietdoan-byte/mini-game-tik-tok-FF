@@ -51,7 +51,12 @@ describe('Cinema Seated 50 audience geometry', () => {
       expect(rowItems.every((item) => item.nameplateHeight === CINEMA_NAMEPLATE_HEIGHTS[row - 1])).toBe(true);
       expect(rowItems.every((item) => Math.abs(item.chairLeft + item.chairWidth / 2 - item.seat.x) < 1e-8)).toBe(true);
       expect(rowItems.every((item) => item.chairTop + item.chairHeight === item.seat.footY)).toBe(true);
-      expect(rowItems.every((item) => item.headWidth === item.chairWidth * 0.73)).toBe(true);
+      expect(rowItems.every((item) => item.chairWidth === 150 * item.seat.scale)).toBe(true);
+      expect(rowItems.every((item) => item.chairHeight === 120 * item.seat.scale)).toBe(true);
+      expect(rowItems.every((item) => item.headWidth === 110 * item.seat.scale)).toBe(true);
+      expect(rowItems.every((item) => item.headHeight === 110 * item.seat.scale)).toBe(true);
+      expect(rowItems.every((item) => item.headTop !== null && item.headHeight !== null
+        && item.headTop === item.chairTop - 0.62 * item.headHeight)).toBe(true);
     }
   });
 

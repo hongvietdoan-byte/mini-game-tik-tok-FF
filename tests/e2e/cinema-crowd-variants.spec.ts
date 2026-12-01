@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { CINEMA_LAYOUT, CINEMA_SLOT_PRIORITY } from '@quiz/cinema-core';
 
-const evidenceDirectory = 'E:\\Temp\\C-0480-seated50';
+const evidenceDirectory = 'E:\\Temp\\C-0480-seated50\\v2';
 const mediaPath = `${evidenceDirectory}\\seated50-test.mp4`;
 const longName = 'Nguyễn Thị Minh Anh vô địch giải đấu Free Fire';
 const phases = ['PLAYING', 'POLL', 'RESULT'] as const;
@@ -77,10 +77,11 @@ async function captureGeometry(page: Page) {
       return { id: node.getAttribute('data-seat-id'), x: box.x, y: box.y, width: box.width, height: box.height };
     };
     const surface = rect(document.querySelector('[data-testid="cinema-screen-surface"]')!);
+    const logo = rect(document.querySelector('[data-testid="cinema-logo"] img')!);
     const seats = [...document.querySelectorAll('[data-testid="cinema-seat"]')].map(rect);
     const labels = [...document.querySelectorAll('[data-testid="cinema-nameplate"]')].map(rect);
     const heads = [...document.querySelectorAll('[data-testid="cinema-audience-slot"]')].map((node) => ({ ...rect(node), row: Number(node.getAttribute('data-row')) }));
-    return { surface, seats, labels, heads };
+    return { surface, logo, seats, labels, heads };
   });
 }
 
@@ -102,12 +103,39 @@ test('keeps 50 seat and nameplate boxes fixed through PLAYING, POLL, and RESULT'
   for (const phase of phases) {
     await openPhase(page, phase);
     if (phase === 'PLAYING') await expect(page.getByTestId('cinema-screen-video')).toBeVisible();
-    if (phase === 'POLL') await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
-    if (phase === 'RESULT') await expect(page.getByTestId('cinema-screen-result')).toBeVisible();
+    if (phase === 'POLL') {
+      await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+      await expect(page.getByTestId('cinema-poll-heading')).toHaveText('CÂU HỎI BÌNH CHỌN');
+      await expect(page.getByTestId('cinema-poll-question')).toHaveText('Bạn là fan của KOL nào?');
+      await expect(page.locator('.cinema-poll-subheading')).toHaveText('Bình luận tên KOL bạn yêu thích');
+      await expect(page.getByTestId('cinema-poll-timer')).toHaveText('01:00');
+      await expect(page.locator('.cinema-poll-option, .cinema-poll-percent')).toHaveCount(0);
+    }
+    if (phase === 'RESULT') {
+      await expect(page.getByTestId('cinema-screen-result')).toBeVisible();
+      await expect(page.getByTestId('cinema-result-heading')).toHaveText('KẾT QUẢ BÌNH CHỌN');
+      await expect(page.getByTestId('cinema-result-question')).toHaveText('Bạn là fan của KOL nào?');
+      await expect(page.getByTestId('cinema-result-card')).toHaveCount(4);
+      const expectedResults = [
+        ['AS Mobile', '400', '40%'], ['Bác Gấu', '250', '25%'],
+        ['Cô Ngân', '150', '15%'], ['Gao Bạc', '100', '10%'],
+      ];
+      for (const [index, [name, votes, percent]] of expectedResults.entries()) {
+        const row = page.getByTestId('cinema-result-card').nth(index);
+        await expect(row.locator('.cinema-result-rank')).toHaveText(String(index + 1));
+        await expect(row.locator('.cinema-result-name')).toHaveText(name!);
+        await expect(row.locator('.cinema-result-bar i')).toHaveAttribute('style', `width: ${percent};`);
+        await expect(row.locator('small')).toHaveText(`${votes} (${percent})`);
+      }
+      await expect(page.getByTestId('cinema-result-footer')).toHaveText('1.000 phiếu hợp lệ • Khác: 100 (10%)');
+    }
     snapshots.push(await captureGeometry(page));
   }
   const baseline = snapshots[0]!;
   expect(baseline.surface).toMatchObject({ id: null, x: 28, y: 352, width: 1024, height: 576 });
+  expect(baseline.logo).toMatchObject({ x: 320, y: 90, width: 440, height: 210 });
+  await expect(page.getByTestId('cinema-logo').locator('img')).toHaveAttribute('src', '/assets/cinema-ffa/logo-ffa-tach-nen.png');
+  await expect(page.getByTestId('cinema-award-poster')).toHaveCount(0);
   expect(baseline.seats).toHaveLength(50);
   expect(baseline.labels).toHaveLength(50);
   expect(baseline.labels.map((item) => item.id)).toEqual(CINEMA_LAYOUT.seats.map((seat) => seat.seatId).filter((seatId) => baseline.labels.some((label) => label.id === seatId)));
@@ -116,6 +144,22 @@ test('keeps 50 seat and nameplate boxes fixed through PLAYING, POLL, and RESULT'
     expect(snapshot.seats).toEqual(baseline.seats);
     expect(snapshot.labels).toEqual(baseline.labels);
   }
+
+  for (const seat of baseline.seats) {
+    const spec = CINEMA_LAYOUT.seats.find((candidate) => candidate.seatId === seat.id)!;
+    const head = baseline.heads.find((candidate) => candidate.id === seat.id)!;
+    expect(Math.abs(seat.width - 150 * spec.scale), `${spec.seatId} chair width`).toBeLessThanOrEqual(2);
+    expect(Math.abs(seat.height - 120 * spec.scale), `${spec.seatId} chair height`).toBeLessThanOrEqual(2);
+    expect(Math.abs(head.width - 110 * spec.scale), `${spec.seatId} head width`).toBeLessThanOrEqual(2);
+    expect(Math.abs(head.height - 110 * spec.scale), `${spec.seatId} head height`).toBeLessThanOrEqual(2);
+    expect(Math.abs(head.y - (seat.y - 0.62 * head.height)), `${spec.seatId} head protrusion`).toBeLessThanOrEqual(2);
+  }
+  const sampledRows = ['R1-01', 'R4-01', 'R6-01'].map((seatId) => {
+    const seat = baseline.seats.find((item) => item.id === seatId)!;
+    const head = baseline.heads.find((item) => item.id === seatId)!;
+    return { seatId, seat: { x: seat.x, y: seat.y, width: seat.width, height: seat.height }, head: { x: head.x, y: head.y, width: head.width, height: head.height } };
+  });
+  console.log(`Seated50 DOM rects R1/R4/R6: ${JSON.stringify(sampledRows)}`);
 
   const labelGaps = baseline.labels.flatMap((left, index) => baseline.labels.slice(index + 1).map((right) => {
     const gapX = Math.max(0, left.x - (right.x + right.width), right.x - (left.x + left.width));
