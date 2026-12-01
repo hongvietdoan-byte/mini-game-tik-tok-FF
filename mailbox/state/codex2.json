@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 517,
-  "heartbeat": "2026-12-02T01:57:50+07:00",
+  "heartbeat": "2026-12-02T02:06:01+07:00",
   "state": "working",
   "task": "C-0518",
-  "note": "Fixture C-0519 đã áp dụng; chưa thấy tiến trình bench/test dự án, đang chuẩn bị xác minh 6 test theo yêu cầu.",
+  "note": "XLSX, MC Chat và MC Voice retest PASS; worker-backed load tests còn 3 lỗi. Đang chuyển sang hai E2E ngoài Cinema và cinema-only suite.",
   "done": [
     519
   ]
