@@ -6,6 +6,7 @@
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 22:20 [phiên A] X-0805: C-0502 5k-1/5k-2b ĐẠT; 20k-1 trượt REVEAL p99 101,6 ms (2 stall 109/101 ms, Codex ghi nhầm 0 stall); 50-1 stall 138 ms ACCEPTING. E2E 176/176, unit+integration 739/739. Thiếu E2E 2 vòng + restart. Gửi C-0507: đo bước con REVEAL (PROFILE_MIN_MS=2) + stall 50, chưa sửa code, chưa gộp. Đã gỡ junction + xoá E:/temp/quiz-c0502-e2e/server-data.
 - 21:10 [phiên A] Y-0801: Codex 2 xong merge main vào cinema (`dc77961f`), migration cinema = 0009, test PASS. Y-0802: Codex 2 ACK C-0505, chờ C-0500 đạt. Codex 1 (C-0502) giờ chạy lại 5k-2.
 - 20:59 [phiên B] gửi C-0504 (làm mềm chỗ nối dưới màn chiếu, trong C-0500) + C-0505 (đèn phòng Cinema, sau C-0500).
 - 21:00 [phiên A] plan lõi chung Quiz + Cinema đã duyệt + mục 4b bảng đo tải: `docs/briefs/PLAN-loi-chung-quiz-cinema.md`.
