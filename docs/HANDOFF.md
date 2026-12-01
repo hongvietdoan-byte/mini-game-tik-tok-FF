@@ -1,6 +1,6 @@
 # HANDOFF — phiên coordinator (cập nhật 30/11/2026 ~21:15)
 
-**ĐỌC ĐẦU TIÊN: khối "Mới nhất 01/12 ~09:40", rồi tới các khối cũ hơn.**
+**ĐÃ NHẬN 12:30 01/12: khối "Mới nhất 01/12 ~09:40", rồi tới các khối cũ hơn.**
 
 ## Mới nhất 01/12 ~09:40 — đọc trước
 - **Codex 1 / Quiz 20k (nhánh `codex1/c-0476-final`, commit `cb57531f`):**
