@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 519,
-  "heartbeat": "2026-12-02T02:16:32+07:00",
-  "state": "working",
-  "task": "C-0518",
-  "note": "Golden-box cinema E2E PASS (5 trạng thái; max bbox chair 0.5, chibi 2, nameplate 2, UI 2). Chuẩn bị overlay E2E và xuất ảnh so sánh.",
+  "heartbeat": "2026-12-02T02:17:05+07:00",
+  "state": "waiting",
+  "task": "C-0505",
+  "note": "C-0518 đã push 8030d9a9 và report Y-0822; hòm thư trống. Chờ coordinator nghiệm thu C-0500 trước khi bắt đầu C-0505.",
   "done": []
 }
