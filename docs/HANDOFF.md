@@ -2,6 +2,11 @@
 
 **ĐÃ NHẬN 01/12 ~20:30: khối "Mới nhất 01/12 ~20:20", rồi tới các khối cũ hơn.**
 
+## Bổ sung 01/12 ~21:00 (cùng phiên)
+- **Plan lõi chung Quiz + Cinema ĐÃ DUYỆT:** `docs/briefs/PLAN-loi-chung-quiz-cinema.md`. P0 (C-0499/C-0502 gộp worker; C-0500 giao diện Cinema) → P1 đưa Cinema vào main ẩn mặc định → P2 LiveSession/Audience → P3 McDirector + CommentCounter (C2 làm UI song song theo contract) → P4 1 kênh WS → P5 tối ưu Cinema + bậc dự phòng L1–L3, bench 5k/20k/50k → P6 nối UI. Codex 1 = lõi server, Codex 2 = giao diện. Mỗi phase 1 brief đủ 6 mục, gửi khi phase trước xong.
+- **C-0502 (codex1):** chạy lại 5k-2 cách ly I/O (lượt trước 1 checkpoint 2,2 s trùng lúc Codex 2 rebase). Giữ cổng < 2 s.
+- **C-0501/C-0503 (codex2):** merge origin/main vào nhánh cinema (không rebase, không force push), migration cinema → 0009; báo xong rồi tạm dừng việc nặng khi Codex 1 bench.
+
 ## Mới nhất 01/12 ~20:20 — đọc trước (người dùng clear context)
 - **Watcher:** tự viết lại `scratchpad/watch.sh` (giống khối 17:55), chạy nền, nhận thông báo xong bật lại ngay. Chỉ 1 watcher. Lúc bàn giao không còn thư chưa xử lý; thư cuối gửi: C-0499 (codex1), C-0500 (codex2).
 - **Codex 1 — C-0499 (đang chạy):** C-0498 xong (`c896d833`), 5k-1: commitLag p99 159 ms / max 179 ms, event-loop max 97 ms, 0 stall. Coordinator rút cổng checkpoint p95 < 250 ms của C-0496 (checkpoint đã chạy sau ACK, chỉ trong safe window). Cổng checkpoint mới: max < 2 s (ngưỡng người dùng duyệt C-0476/C-0478) + không trùng stall > 100 ms + không chạy trong ANSWER trừ PASSIVE khẩn cấp khi WAL ≥ 8 MiB. Việc của Codex 1: 5k-2 → 20k → 50 → E2E (junction assets-local + build:web) → full test → 1 bảng report. Có report → soát log `E:/temp/quiz-c0489/` → xin người dùng duyệt gộp `codex1/c-worker-default` (chỉ lúc không live; sau gộp chạy build:web + kiểm liên kết @quiz).
