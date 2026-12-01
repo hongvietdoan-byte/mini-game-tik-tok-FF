@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 506,
-  "heartbeat": "2026-12-01T23:28:39+07:00",
-  "state": "waiting",
-  "task": "C-0505",
-  "note": "Không có thư mới; C-0500 đã báo cáo, chờ nghiệm thu và chỉ thị C-0505; DP3 đã được giao codex2 cập nhật nên không nhận lại",
+  "heartbeat": "2026-12-01T23:50:29+07:00",
+  "state": "working",
+  "task": "C-0509",
+  "note": "Đã đọc C-0509; đang sửa trong worktree cinema, kiểm tra luồng ACK và bench trước test",
   "done": []
 }
