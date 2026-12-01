@@ -14,6 +14,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 23:05 [phiên C] X-0807: 20k-2 REVEAL p99 85,3 ms (đạt) nhưng 1 stall ACCEPTING 100,11 ms (POST batch producer 62,8 ms + GC 22,8); 50-2/50-3 sạch. Gốc REVEAL: `setImmediate(persistStage)` runtime.ts:950 dính khối với transaction. Gửi C-0508: đổi sang setTimeout 0 + producer giới hạn 4 POST song song; chạy lại 20k-3 (p99<80, 0 stall) → 50-4 → 5k-3 → E2E 2 vòng+restart → full test.
 - 22:40 [phiên C] nhận bàn giao gộp 2 phiên; Codex 1 đã ACK C-0507 (X-0806), Codex 2 đang làm C-0500. Bật 1 watcher.
 - 22:20 [phiên A] X-0805: C-0502 5k-1/5k-2b ĐẠT; 20k-1 trượt REVEAL p99 101,6 ms (2 stall 109/101 ms, Codex ghi nhầm 0 stall); 50-1 stall 138 ms ACCEPTING. E2E 176/176, unit+integration 739/739. Thiếu E2E 2 vòng + restart. Gửi C-0507: đo bước con REVEAL (PROFILE_MIN_MS=2) + stall 50, chưa sửa code, chưa gộp. Đã gỡ junction + xoá E:/temp/quiz-c0502-e2e/server-data.
 - 21:10 [phiên A] Y-0801: Codex 2 xong merge main vào cinema (`dc77961f`), migration cinema = 0009, test PASS. Y-0802: Codex 2 ACK C-0505, chờ C-0500 đạt. Codex 1 (C-0502) giờ chạy lại 5k-2.
