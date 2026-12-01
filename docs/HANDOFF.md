@@ -1,6 +1,28 @@
-# HANDOFF — phiên coordinator (cập nhật 01/12/2026 ~20:20)
+# HANDOFF — phiên coordinator (cập nhật 01/12/2026 ~22:25)
 
-**ĐÃ NHẬN 01/12 ~20:30: khối "Mới nhất 01/12 ~20:20", rồi tới các khối cũ hơn.**
+**ĐỌC ĐẦU TIÊN: khối "Mới nhất 01/12 ~22:25 — GỘP 2 PHIÊN", rồi Nhật ký chung, rồi các khối cũ hơn.**
+
+## Mới nhất 01/12 ~22:25 — GỘP 2 PHIÊN (người dùng đổi tài khoản)
+Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi chung; B: mẫu đích + brief giao diện Cinema). Người dùng: phiên sau **gộp về 1 phiên xử lý cả 2 mảng**.
+- **Watcher:** viết lại `scratchpad/watch.sh` (`cd checkout chính; py tools/mb.py wait --for coordinator --timeout 3600 --interval 120 || true; py tools/mb.py read --for coordinator`), chạy nền, nhận xong bật lại ngay. Chỉ 1 watcher. Lúc bàn giao: 0 thư chưa xử lý.
+- **Codex 1 — C-0507 (vừa giao 22:14, chờ ACK/report):** chỉ đo, không sửa code: 20k-2 với `QUIZ_BENCH_PROFILE_MIN_MS=2` (bảng bước con của transition REVEAL cho câu lateness > 80 ms) + 50-2/50-3 (nguyên nhân stall 138 ms ở ACCEPTING). **Người dùng duyệt: có report → coordinator gửi bản sửa cụ thể file:dòng + code + test + số kỳ vọng (mẫu C-0498).** Gốc đã biết: stall REVEAL 109/101 ms nằm trong timer `SessionRuntime.arm` (`runtime.ts:1715`) → transition REVEAL đồng bộ: `apply-effects` 50,7 ms (`scoreRound`, `runtime.ts:1052`) + phần còn lại của `transition-transaction` ~20 ms (`runtime.ts:884`), + GC ~10 ms. Cổng giữ nguyên (pha p99 < 100 ms, 0 stall > 100 ms). Sau sửa: chạy lại 20k → 50 → E2E (thêm harness tạm NGOÀI tests/e2e cho "2 vòng liên tiếp + tắt/mở server", không commit) → full test → xin người dùng duyệt gộp `codex1/c-worker-default` (chỉ lúc không live; sau gộp build:web + kiểm liên kết @quiz). Kết quả C-0502 đã có: 5k-1/5k-2b ĐẠT, E2E 176/176, unit+integration 739/739.
+- **Codex 2 — C-0500 (đang làm)** + C-0504 (làm mềm chỗ nối dưới màn chiếu, làm trong C-0500, không đổi bbox; phiên B đã dựng lại 5 mẫu đích) + **C-0505 (đèn phòng Tự động/Thủ công + lấp lánh nhẹ + ánh video — CHỈ bắt đầu khi C-0500 nghiệm thu đạt và coordinator báo)**. Nhánh `codex2/c-cinema-seated50` đã merge main (`dc77961f`), migration cinema = `0009_cinema`. Có report C-0500 → tự soi ảnh phóng to so mẫu đích (`assets-local/cinema-ffa/v2-seated50/layout/`) trước khi gửi người dùng. KHÔNG gộp nhánh cinema (việc đưa vào main là P1 của plan).
+- **Plan lõi chung Quiz + Cinema ĐÃ DUYỆT:** `docs/briefs/PLAN-loi-chung-quiz-cinema.md` (P0 → P6, Codex 1 = lõi server, Codex 2 = giao diện; mục 4 bậc giảm tải L1–L3 ưu tiên trải nghiệm mượt, người đến trước giữ ghế; mục 4b bảng đo tải dashboard; bench tối đa 50k). Brief P1 gửi Codex 1 khi worker đã gộp main VÀ C-0500 xong.
+- **Không làm hai lần:** trước khi giao, `git pull` + đọc Nhật ký chung + `git log -15 -- mailbox`.
+
+## Quy tắc nhiều phiên coordinator (người dùng 01/12 ~21:10)
+- Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
+
+## Nhật ký chung (mới nhất trên cùng)
+- 22:20 [phiên A] X-0805: C-0502 5k-1/5k-2b ĐẠT; 20k-1 trượt REVEAL p99 101,6 ms (2 stall 109/101 ms, Codex ghi nhầm 0 stall); 50-1 stall 138 ms ACCEPTING. E2E 176/176, unit+integration 739/739. Thiếu E2E 2 vòng + restart. Gửi C-0507: đo bước con REVEAL (PROFILE_MIN_MS=2) + stall 50, chưa sửa code, chưa gộp. Đã gỡ junction + xoá E:/temp/quiz-c0502-e2e/server-data.
+- 21:10 [phiên A] Y-0801: Codex 2 xong merge main vào cinema (`dc77961f`), migration cinema = 0009, test PASS. Y-0802: Codex 2 ACK C-0505, chờ C-0500 đạt. Codex 1 (C-0502) giờ chạy lại 5k-2.
+- 20:59 [phiên B] gửi C-0504 (làm mềm chỗ nối dưới màn chiếu, trong C-0500) + C-0505 (đèn phòng Cinema, sau C-0500).
+- 21:00 [phiên A] plan lõi chung Quiz + Cinema đã duyệt + mục 4b bảng đo tải: `docs/briefs/PLAN-loi-chung-quiz-cinema.md`.
+
+## Bổ sung 01/12 ~21:00 (cùng phiên)
+- **Plan lõi chung Quiz + Cinema ĐÃ DUYỆT:** `docs/briefs/PLAN-loi-chung-quiz-cinema.md`. P0 (C-0499/C-0502 gộp worker; C-0500 giao diện Cinema) → P1 đưa Cinema vào main ẩn mặc định → P2 LiveSession/Audience → P3 McDirector + CommentCounter (C2 làm UI song song theo contract) → P4 1 kênh WS → P5 tối ưu Cinema + bậc dự phòng L1–L3, bench 5k/20k/50k → P6 nối UI. Codex 1 = lõi server, Codex 2 = giao diện. Mỗi phase 1 brief đủ 6 mục, gửi khi phase trước xong.
+- **C-0502 (codex1):** chạy lại 5k-2 cách ly I/O (lượt trước 1 checkpoint 2,2 s trùng lúc Codex 2 rebase). Giữ cổng < 2 s.
+- **C-0501/C-0503 (codex2):** merge origin/main vào nhánh cinema (không rebase, không force push), migration cinema → 0009; báo xong rồi tạm dừng việc nặng khi Codex 1 bench.
 
 ## Mới nhất 01/12 ~20:20 — đọc trước (người dùng clear context)
 - **Watcher:** tự viết lại `scratchpad/watch.sh` (giống khối 17:55), chạy nền, nhận thông báo xong bật lại ngay. Chỉ 1 watcher. Lúc bàn giao không còn thư chưa xử lý; thư cuối gửi: C-0499 (codex1), C-0500 (codex2).
