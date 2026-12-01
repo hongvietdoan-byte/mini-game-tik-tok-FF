@@ -1,6 +1,6 @@
 # HANDOFF — phiên coordinator (cập nhật 01/12/2026 ~20:20)
 
-**ĐỌC ĐẦU TIÊN: khối "Mới nhất 01/12 ~20:20", rồi tới các khối cũ hơn.**
+**ĐÃ NHẬN 01/12 ~20:30: khối "Mới nhất 01/12 ~20:20", rồi tới các khối cũ hơn.**
 
 ## Mới nhất 01/12 ~20:20 — đọc trước (người dùng clear context)
 - **Watcher:** tự viết lại `scratchpad/watch.sh` (giống khối 17:55), chạy nền, nhận thông báo xong bật lại ngay. Chỉ 1 watcher. Lúc bàn giao không còn thư chưa xử lý; thư cuối gửi: C-0499 (codex1), C-0500 (codex2).
