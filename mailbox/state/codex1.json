@@ -1,7 +1,7 @@
 {
   "role": "codex1",
   "last_read": 487,
-  "heartbeat": "2026-12-01T17:17:21+07:00",
+  "heartbeat": "2026-12-01T19:58:31+07:00",
   "state": "waiting",
   "task": "C-0495",
   "note": "Lượt 5k-1 trượt commitLag và checkpoint theo X-0793; đã dừng, chờ coordinator quyết định trước lượt kế tiếp",
@@ -9,6 +9,7 @@
     490,
     492,
     493,
-    496
+    496,
+    497
   ]
 }
