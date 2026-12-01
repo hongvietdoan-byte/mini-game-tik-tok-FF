@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 517,
-  "heartbeat": "2026-12-02T01:25:50+07:00",
-  "state": "waiting",
-  "task": "C-0509",
-  "note": "C-0509 đã push/report/done; hòm thư trống. Đã báo rảnh theo BOARD, chờ điều phối; DP3 đang được cập nhật nên không nhận lại.",
+  "heartbeat": "2026-12-02T01:44:02+07:00",
+  "state": "working",
+  "task": "C-0518",
+  "note": "Đã ACK; đang kiểm tra worktree, ảnh IDLE/POLL và trạng thái bench trước khi sửa/test.",
   "done": []
 }
