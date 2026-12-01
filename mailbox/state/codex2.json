@@ -1,7 +1,7 @@
 {
   "role": "codex2",
   "last_read": 521,
-  "heartbeat": "2026-12-02T03:46:58+07:00",
+  "heartbeat": "2026-12-02T05:45:58+07:00",
   "state": "working",
   "task": "C-0505",
   "note": "Tiếp tục C-0505: hoàn thiện controls FX và kiểm thử unit/E2E theo gate.",
