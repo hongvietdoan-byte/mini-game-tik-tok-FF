@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 506,
-  "heartbeat": "2026-12-01T23:26:31+07:00",
+  "heartbeat": "2026-12-01T23:28:39+07:00",
   "state": "waiting",
   "task": "C-0505",
-  "note": "C-0500 đã nghiệm thu nội bộ, push 2a137a60 và gửi report; chờ coordinator xác nhận nghiệm thu C-0500 và chỉ thị bắt đầu C-0505",
+  "note": "Không có thư mới; C-0500 đã báo cáo, chờ nghiệm thu và chỉ thị C-0505; DP3 đã được giao codex2 cập nhật nên không nhận lại",
   "done": []
 }
