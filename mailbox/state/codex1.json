@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 502,
-  "heartbeat": "2026-12-01T21:06:43+07:00",
+  "heartbeat": "2026-12-01T21:37:04+07:00",
   "state": "working",
   "task": "C-0502",
-  "note": "5k-2b đạt; đang chạy 20k-1 theo C-0502, dừng nếu gate trượt",
+  "note": "5k-2b, 20k và 50k đã qua; đang hoàn tất kiểm tra E2E/recovery",
   "done": []
 }
