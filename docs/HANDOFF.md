@@ -22,7 +22,7 @@
   - Nền đã nắn khớp **đúng plan**: video 1024×576@(28,352) → `background/master-hall-fit-2160.png` (lòng màn đo được 28–1051 × 352–928).
   - Script ghép `E:/Temp/C-0493-phase2/compose.py` (`py compose.py video` hoặc `py compose.py video a04`), dùng seat-map gốc `E:/Temp/C-0479-seated50/seat-map.json`. Có bậc tối + mép vàng, bóng chân ghế, bóng đầu lên ghế, hàng xa tối/xanh hơn, lụa nằm trên cùng.
   - **Chibi (người dùng chốt 01/12 18:2x):** dùng bộ quay lưng có sẵn `assets-local/chibi-clean-back/` (63 mẫu), KHÔNG chờ A04 đợt 2. Bản ghép: `E:/Temp/C-0493-phase2/phase2-video.png` (`py compose.py video`).
-  - Bản v2 + SPEC đầy đủ (số đo, luật từng lớp, dữ liệu thật, 3 trạng thái, nghiệm thu bbox ≤ 2 px): `assets-local/cinema-ffa/v2-seated50/SPEC-layout-v2.md` + `layout/` (layout-v2.json, seat-map, compose2.py, ảnh golden). Bảng tên theo LOD plan 18/22/24/30/34 px. Chờ người dùng duyệt v2 → giao Codex 2. KHÔNG gộp nhánh cinema.
+  - Bản v2 + SPEC đầy đủ (số đo, luật từng lớp, dữ liệu thật, 3 trạng thái, nghiệm thu bbox ≤ 2 px): `assets-local/cinema-ffa/v2-seated50/SPEC-layout-v2.md` + `layout/` (layout-v2.json, seat-map, compose2.py, ảnh golden). Bảng tên theo LOD plan 18/22/24/30/34 px. Đủ 5 mẫu đích IDLE/PLAYING/POLL lớn/POLL gọn/RESULT (`layout/5-trang-thai.png`, state_ui.py). Chờ người dùng duyệt → giao Codex 2. KHÔNG gộp nhánh cinema.
   - PDF prompt gửi người dùng: `E:/Temp/C-0479-seated50/Cinema-FFA-50ghe-prompt-asset.pdf`. Bản này đã bỏ A04, cần thêm lại A04 nếu gửi tiếp.
 
 ## Mới nhất 01/12 ~14:40 — đọc trước (đổi tài khoản)
