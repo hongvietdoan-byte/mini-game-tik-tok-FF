@@ -1576,11 +1576,14 @@ export class SessionRuntime {
       if ((e.type === 'STATE_CHANGED' && e.from === 'ACCEPTING' && e.to !== 'ACCEPTING') ||
         e.type === 'QUESTION_CLOSED' || e.type === 'QUESTION_VOIDED' || e.type === 'SESSION_STOPPED')
         this.cancelCountdownSchedule();
+      if (e.type === 'STATE_CHANGED' && e.from === 'ACCEPTING' && e.to !== 'ACCEPTING')
+        this.store.setCommentPersistenceAnswerPhaseActive(false);
       if (e.type === 'STATE_CHANGED' && e.from === 'PAUSED' && e.to === 'ACCEPTING') {
         this.cancelCountdownSchedule();
       }
       if (e.type === 'STATE_CHANGED') this.advanceSimulatorPhaseEventLoopDelay(e.to);
       if (e.type === 'STATE_CHANGED' && e.to === 'ACCEPTING') {
+        this.store.setCommentPersistenceAnswerPhaseActive(true);
         if (e.from === 'READING') this.store.recordCommentPersistenceAnswerStart();
         const questionId = currentQuestionInstanceId(this.engine);
         if (questionId) {

@@ -2,6 +2,7 @@ import { Worker } from 'node:worker_threads';
 import { statSync } from 'node:fs';
 
 const WRITE_BATCH_ROWS = 4_000;
+const ANSWER_DISPATCH_ROWS = 1_000;
 const WRITE_BATCH_INTERVAL_MS = 100;
 const WORKER_RETRY_MS = 100;
 export const COMMENT_WORKER_RESPONSE_TIMEOUT_MS = 10_000;
@@ -19,6 +20,15 @@ type WorkerCheckpointSummary = {
   byMode: Record<string, { count: number; p99Ms: number; maxMs: number }>;
 };
 type NumericSummary = { count: number; p50: number; p99: number; max: number };
+type WorkerTransactionTiming = {
+  durationMs: number;
+  rowsSubmitted: number;
+  rowsPerSecond: number;
+};
+type WorkerBatchTiming = {
+  receiveToTransactionStartMs: number;
+  transactions: WorkerTransactionTiming[];
+};
 export type CommentBatchWriterDiagnostics = {
   queuedRows: number;
   queuedItems: number;
@@ -45,7 +55,8 @@ function summarizeSamples(samples: number[]): NumericSummary {
 export type CommentCheckpointResult = { durationMs: number; result: unknown };
 
 type WorkerMessage = { type: 'ready' }
-  | { type: 'ack' | 'error'; seq: number; message?: string; tables?: string[] }
+  | { type: 'ack'; seq: number; timing?: WorkerBatchTiming }
+  | { type: 'error'; seq: number; message?: string; tables?: string[] }
   | { type: 'worker-activity'; phase: 'start' | 'end'; operation: string; seq: number | null; atMs: number }
   | { type: 'checkpoint-span'; label: string; startMs: number; endMs: number }
   | { type: 'benchmark-summary'; summary: WorkerCheckpointSummary }
@@ -66,6 +77,12 @@ export class CommentBatchWriter {
   private queuedRows = 0;
   private maxQueuedRows = 0;
   private readonly commitLagSamplesMs: number[] = [];
+  private readonly answerToPostMessageSamplesMs: number[] = [];
+  private readonly workerReceiveToTransactionSamplesMs: number[] = [];
+  private readonly workerTransactionCommitSamplesMs: number[] = [];
+  private readonly workerRowsPerSecondSamples: number[] = [];
+  private workerRowsSubmitted = 0;
+  private workerTransactionElapsedMs = 0;
   private readonly questionBoundaryQueueRows: number[] = [];
   private readonly answerStartQueueRows: number[] = [];
   private readonly ackCallbacks = new Map<number, (() => void)[]>();
@@ -96,6 +113,7 @@ export class CommentBatchWriter {
   private pendingSinceMs: number | null = null;
   private dispatchPausedForTest = false;
   private failureNotified = false;
+  private answerPhaseActive = false;
 
   constructor(private readonly databasePath: string, options: {
     warn?: (message: string) => void;
@@ -165,7 +183,7 @@ export class CommentBatchWriter {
         callbacks.push(onAck);
         this.ackCallbacks.set(seq, callbacks);
       }
-      this.scheduleDispatch(this.pendingRows >= WRITE_BATCH_ROWS);
+      this.scheduleDispatch(this.pendingRows >= this.dispatchThresholdRows);
       return seq;
     }
 
@@ -190,7 +208,7 @@ export class CommentBatchWriter {
       callbacks.push(onAck);
       this.ackCallbacks.set(logicalBatchLastSeq, callbacks);
     }
-    this.scheduleDispatch(this.pendingRows >= WRITE_BATCH_ROWS);
+    this.scheduleDispatch(this.pendingRows >= this.dispatchThresholdRows);
     return logicalBatchLastSeq;
   }
 
@@ -204,10 +222,21 @@ export class CommentBatchWriter {
 
   recordQuestionBoundary() {
     if (this.profilePragmas) this.questionBoundaryQueueRows.push(this.queuedRows);
+    this.answerPhaseActive = false;
   }
 
   recordAnswerStart() {
     if (this.profilePragmas) this.answerStartQueueRows.push(this.queuedRows);
+  }
+
+  setAnswerPhaseActive(active: boolean) {
+    this.answerPhaseActive = active;
+    if (active && this.queuedRows > 0)
+      this.scheduleDispatch(this.queuedRows >= this.dispatchThresholdRows);
+  }
+
+  private get dispatchThresholdRows() {
+    return this.answerPhaseActive ? ANSWER_DISPATCH_ROWS : WRITE_BATCH_ROWS;
   }
 
   diagnostics(): CommentBatchWriterDiagnostics {
@@ -236,6 +265,18 @@ export class CommentBatchWriter {
     if (!this.profilePragmas) return;
     console.log(`[bench-persistence-summary] ${JSON.stringify({
       commitLagMs: summarizeSamples(this.commitLagSamplesMs),
+      commitLagStages: {
+        answerReceivedToPostMessageMs: summarizeSamples(this.answerToPostMessageSamplesMs),
+        workerReceiveToTransactionStartMs: summarizeSamples(this.workerReceiveToTransactionSamplesMs),
+        workerTransactionCommitMs: summarizeSamples(this.workerTransactionCommitSamplesMs),
+        workerRowsPerSecond: summarizeSamples(this.workerRowsPerSecondSamples),
+        workerThroughput: {
+          rowsSubmitted: this.workerRowsSubmitted,
+          transactionMs: Number(this.workerTransactionElapsedMs.toFixed(2)),
+          rowsPerSecond: Number((this.workerTransactionElapsedMs > 0
+            ? this.workerRowsSubmitted * 1_000 / this.workerTransactionElapsedMs : 0).toFixed(2)),
+        },
+      },
       workerQueueDepthMaxRows: this.maxQueuedRows,
       questionBoundaryQueueDepthRows: summarizeSamples(this.questionBoundaryQueueRows),
       answerStartQueueDepthRows: summarizeSamples(this.answerStartQueueRows),
@@ -478,6 +519,15 @@ export class CommentBatchWriter {
           void worker.terminate();
           return;
         }
+        if (this.profilePragmas && message.timing) {
+          this.workerReceiveToTransactionSamplesMs.push(message.timing.receiveToTransactionStartMs);
+          for (const transaction of message.timing.transactions) {
+            this.workerTransactionCommitSamplesMs.push(transaction.durationMs);
+            this.workerRowsPerSecondSamples.push(transaction.rowsPerSecond);
+            this.workerRowsSubmitted += transaction.rowsSubmitted;
+            this.workerTransactionElapsedMs += transaction.durationMs;
+          }
+        }
         if (!this.queue.some((item) => item.seq === message.seq)) {
           if (this.handleWorkerFailure(worker, `ACK không khớp seq=${message.seq}`)) return;
           this.warn(`[quiz] SQLite worker ACK không khớp seq=${message.seq}.`);
@@ -520,7 +570,7 @@ export class CommentBatchWriter {
           this.timerElapsed = false;
           if (this.timer) clearTimeout(this.timer);
           this.timer = null;
-        } else if (this.timerElapsed || this.pendingRows >= WRITE_BATCH_ROWS || this.stopping) this.dispatch();
+        } else if (this.timerElapsed || this.pendingRows >= this.dispatchThresholdRows || this.stopping) this.dispatch();
         else this.scheduleDispatch(false);
       });
       worker.on('error', (error) => {
@@ -571,7 +621,7 @@ export class CommentBatchWriter {
     const worker = this.worker;
     const head = this.queue[0];
     if (!worker || this.readyWorker !== worker || !head || this.inFlight || this.stopping && this.acknowledgedSeq === this.nextSeq) return;
-    if (!this.timerElapsed && this.pendingRows < WRITE_BATCH_ROWS && !this.stopping) return;
+    if (!this.timerElapsed && this.pendingRows < this.dispatchThresholdRows && !this.stopping) return;
     const items: WorkItem[] = [];
     let rows = 0;
     if (head.atomic) {
@@ -599,6 +649,18 @@ export class CommentBatchWriter {
       else workerItems.push({ table: item.table, rows: [...item.rows] });
     }
     try {
+      const postedAtMs = Date.now();
+      if (this.profilePragmas) {
+        for (const item of workerItems) {
+          if (item.table !== 'answers') continue;
+          for (const row of item.rows) {
+            const receivedAtMs = Number(row[4]);
+            const elapsedMs = postedAtMs - receivedAtMs;
+            if (Number.isFinite(receivedAtMs) && Number.isFinite(elapsedMs) && elapsedMs >= 0)
+              this.answerToPostMessageSamplesMs.push(elapsedMs);
+          }
+        }
+      }
       worker.postMessage({ items: workerItems, ackSeq: items.at(-1)!.seq });
       if (this.responseTimer) clearTimeout(this.responseTimer);
       this.responseTimer = setTimeout(() => {
