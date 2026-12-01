@@ -1,15 +1,9 @@
 {
   "role": "codex1",
-  "last_read": 487,
-  "heartbeat": "2026-12-01T20:00:06+07:00",
+  "last_read": 498,
+  "heartbeat": "2026-12-01T20:01:56+07:00",
   "state": "waiting",
   "task": "C-0498",
   "note": "5k-1 checkpoint p95 355ms, 14/32 >250ms; đã dừng theo gate, chờ coordinator",
-  "done": [
-    490,
-    492,
-    493,
-    496,
-    497
-  ]
+  "done": []
 }
