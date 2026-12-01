@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 494,
-  "heartbeat": "2026-12-01T21:54:31+07:00",
+  "heartbeat": "2026-12-01T22:25:13+07:00",
   "state": "working",
   "task": "C-0500",
-  "note": "Đã đọc và ACK C-0500/C-0504; đã đánh dấu C-0504 xử lý, tiếp tục C-0500; C1 còn chạy E2E/recovery nên chưa chạy kiểm tra nặng.",
+  "note": "Đã sửa bbox bảng tên theo labelBox chuẩn và cố định bbox câu hỏi poll theo golden; 34/34 unit tests, typecheck đạt; đang chạy E2E C-0500 lượt xác minh tiếp theo.",
   "done": [
     501,
     503,
