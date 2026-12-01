@@ -16,7 +16,7 @@ function snapshot(playerIds: string[]): CinemaSnapshot {
       variant: 'A',
       slots: playerIds.map((playerId, index) => ({
         slotId: `seat-${index + 1}`, playerId, spriteId: `front-placeholder-${index + 1}`,
-        name: `Player ${index + 1}`, likeCount: 10, rank: index + 1,
+        safeDisplayName: `Player ${index + 1}`, likeCount: 10, rank: index + 1,
       })),
     },
     mc: { visible: false, text: null }, lighting: 'WAITING',

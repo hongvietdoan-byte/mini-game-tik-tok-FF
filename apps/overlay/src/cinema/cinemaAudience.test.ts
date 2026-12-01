@@ -6,8 +6,8 @@ function slots(count: number, name = 'Nguyễn Thị Minh Anh vô địch giải
   return Array.from({ length: count }, (_, index) => ({
     slotId: `cinema-seat-${index + 1}`,
     playerId: `opaque-player-${index + 1}`,
-    spriteId: `chibi-${String((index % 12) + 1).padStart(3, '0')}`,
-    name,
+    spriteId: CINEMA_LAYOUT.seats[index]?.referenceSprite ?? `chibi-${String((index % 12) + 1).padStart(3, '0')}`,
+    safeDisplayName: name,
     likeCount: (count - index) * 17,
     rank: index + 1,
   }));
@@ -21,6 +21,8 @@ describe('Cinema Seated 50 audience geometry', () => {
     expect(layout.map((item) => item.seatIndex)).toEqual(Array.from({ length: 50 }, (_, index) => index));
     expect(layout.every((item) => item.occupant && item.safeName)).toBe(true);
     expect(CINEMA_SLOT_PRIORITY.A).toHaveLength(50);
+    expect(layout.find((item) => item.seat.seatId === 'R6-01')?.spriteSrc).toBe('/assets/cinema-ffa/front-row/front-10.png');
+    expect(layout.find((item) => item.seat.seatId === 'R5-01')?.spriteSrc).toBe('/assets/chibi-clean-back/chibi-056-suzy.png');
   });
 
   it('renders all seat positions for empty and partial crowds but only occupied seats get heads and labels', () => {
@@ -51,12 +53,14 @@ describe('Cinema Seated 50 audience geometry', () => {
       expect(rowItems.every((item) => item.nameplateHeight === CINEMA_NAMEPLATE_HEIGHTS[row - 1])).toBe(true);
       expect(rowItems.every((item) => Math.abs(item.chairLeft + item.chairWidth / 2 - item.seat.x) < 1e-8)).toBe(true);
       expect(rowItems.every((item) => item.chairTop + item.chairHeight === item.seat.footY)).toBe(true);
-      expect(rowItems.every((item) => item.chairWidth === 150 * item.seat.scale)).toBe(true);
-      expect(rowItems.every((item) => item.chairHeight === 120 * item.seat.scale)).toBe(true);
-      expect(rowItems.every((item) => item.headWidth === 110 * item.seat.scale)).toBe(true);
-      expect(rowItems.every((item) => item.headHeight === 110 * item.seat.scale)).toBe(true);
-      expect(rowItems.every((item) => item.headTop !== null && item.headHeight !== null
-        && item.headTop === item.chairTop - 0.85 * item.headHeight)).toBe(true);
+      expect(rowItems.every((item) => item.chairWidth === Math.round(Math.min(0.97 * item.seat.horizontalStep, 140 * item.seat.scale)))).toBe(true);
+      expect(rowItems.every((item) => item.chairHeight === item.seat.footY - item.chairTop)).toBe(true);
+      expect(rowItems.every((item) => item.headWidth === 0.68 * item.chairWidth)).toBe(true);
+      expect(rowItems.every((item) => item.headTop === Math.round(item.chairTop - 0.60 * item.chairWidth))).toBe(true);
+      expect(rowItems.every((item) => item.nameplateLeft === item.seat.labelBox[0])).toBe(true);
+      expect(rowItems.every((item) => item.nameplateTop === item.seat.labelBox[1])).toBe(true);
+      expect(rowItems.every((item) => item.nameplateWidth === item.seat.labelBox[2] - item.seat.labelBox[0])).toBe(true);
+      expect(rowItems.every((item) => item.nameplateBottom === item.seat.labelBox[3])).toBe(true);
     }
   });
 
@@ -68,8 +72,23 @@ describe('Cinema Seated 50 audience geometry', () => {
     expect(measuredCinemaNameplateText('Nguyễn Thị Minh Anh vô địch', 54, 12)).toContain('…');
   });
 
+  it('truncates a 30-character Vietnamese name, 120-character question, and 40-character KOL name by grapheme', () => {
+    const measure = (value: string) => Array.from(value).length * 16;
+    const name30 = Array.from('Nguyễn'.repeat(5)).slice(0, 30).join('');
+    const question120 = Array.from('Bạn là fan của KOL nào? Nguyễn? '.repeat(8)).slice(0, 120).join('');
+    const kol40 = Array.from('NguyễnVănMinhAnhKOL'.repeat(3)).slice(0, 40).join('');
+
+    expect(Array.from(name30)).toHaveLength(30);
+    expect(Array.from(question120)).toHaveLength(120);
+    expect(Array.from(kol40)).toHaveLength(40);
+    expect(truncateCinemaName(name30, 120, measure).endsWith('…')).toBe(true);
+    expect(truncateCinemaName(question120, 700, measure).endsWith('…')).toBe(true);
+    expect(truncateCinemaName(kol40, 290, measure).endsWith('…')).toBe(true);
+  });
+
   it('replaces a name filtered to empty with the public player fallback', () => {
-    const layout = cinemaAudienceLayout([{ ...slots(1)[0]!, name: '\u0000\u0001 ' }]);
-    expect(layout.find((item) => item.occupant)?.safeName).toBe('Người chơi 1');
+    const layout = cinemaAudienceLayout([{ ...slots(1)[0]!, safeDisplayName: '\u0000\u0001 ' }]);
+    expect(layout.find((item) => item.occupant)?.safeName).toBe('Khán giả');
+    expect(cinemaAudienceLayout([{ ...slots(1)[0]!, safeDisplayName: '👑🔥' }]).find((item) => item.occupant)?.safeName).toBe('Khán giả');
   });
 });

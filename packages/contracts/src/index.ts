@@ -1187,7 +1187,7 @@ export const CinemaSnapshotSchema = z.object({
   audience: z.object({
     variant: CinemaCrowdVariantSchema.default('A'),
     slots: z.array(z.object({
-      slotId: z.string(), spriteId: z.string(), name: z.string().nullable(),
+      slotId: z.string(), spriteId: z.string(), safeDisplayName: z.string().nullable(),
       /** Stable opaque key only; provider user IDs must never cross the public API. */
       playerId: z.string().min(1).max(128).optional(),
       likeCount: z.number().int().nonnegative().optional(),

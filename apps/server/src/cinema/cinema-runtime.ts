@@ -229,7 +229,7 @@ export class CinemaRuntime {
         slotId: `cinema-seat-${seat.seatIndex + 1}`,
         playerId: player.playerId,
         spriteId: `front-placeholder-${String((rank - 1) % 12 + 1).padStart(2, '0')}`,
-        name: player.safeDisplayName,
+        safeDisplayName: player.safeDisplayName,
         likeCount: player.likeCount,
         rank,
       }];

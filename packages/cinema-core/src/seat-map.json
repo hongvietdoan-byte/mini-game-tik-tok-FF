@@ -1,814 +1,1064 @@
 {
- "canvas": {
-  "width": 1080,
-  "height": 1920
- },
- "video": {
-  "x": 28,
-  "y": 352,
-  "width": 1024,
-  "height": 576
- },
- "seats": [
-  {
-   "seatId": "R1-01",
-   "row": 1,
-   "column": 1,
-   "x": 117.0,
-   "footY": 1090,
-   "scale": 0.52,
-   "nameAnchorY": 975.0,
-   "labelTier": "far",
-   "labelBox": [
-    74.0,
-    955.0,
-    160.0,
-    975.0
-   ]
+  "canvas": {
+    "width": 1080,
+    "height": 1920
   },
-  {
-   "seatId": "R1-02",
-   "row": 1,
-   "column": 2,
-   "x": 211.0,
-   "footY": 1090,
-   "scale": 0.52,
-   "nameAnchorY": 975.0,
-   "labelTier": "far",
-   "labelBox": [
-    168.0,
-    955.0,
-    254.0,
-    975.0
-   ]
+  "video": {
+    "x": 28,
+    "y": 352,
+    "width": 1024,
+    "height": 576
   },
-  {
-   "seatId": "R1-03",
-   "row": 1,
-   "column": 3,
-   "x": 305.0,
-   "footY": 1090,
-   "scale": 0.52,
-   "nameAnchorY": 975.0,
-   "labelTier": "far",
-   "labelBox": [
-    262.0,
-    955.0,
-    348.0,
-    975.0
-   ]
-  },
-  {
-   "seatId": "R1-04",
-   "row": 1,
-   "column": 4,
-   "x": 399.0,
-   "footY": 1090,
-   "scale": 0.52,
-   "nameAnchorY": 975.0,
-   "labelTier": "far",
-   "labelBox": [
-    356.0,
-    955.0,
-    442.0,
-    975.0
-   ]
-  },
-  {
-   "seatId": "R1-05",
-   "row": 1,
-   "column": 5,
-   "x": 493.0,
-   "footY": 1090,
-   "scale": 0.52,
-   "nameAnchorY": 975.0,
-   "labelTier": "far",
-   "labelBox": [
-    450.0,
-    955.0,
-    536.0,
-    975.0
-   ]
-  },
-  {
-   "seatId": "R1-06",
-   "row": 1,
-   "column": 6,
-   "x": 587.0,
-   "footY": 1090,
-   "scale": 0.52,
-   "nameAnchorY": 975.0,
-   "labelTier": "far",
-   "labelBox": [
-    544.0,
-    955.0,
-    630.0,
-    975.0
-   ]
-  },
-  {
-   "seatId": "R1-07",
-   "row": 1,
-   "column": 7,
-   "x": 681.0,
-   "footY": 1090,
-   "scale": 0.52,
-   "nameAnchorY": 975.0,
-   "labelTier": "far",
-   "labelBox": [
-    638.0,
-    955.0,
-    724.0,
-    975.0
-   ]
-  },
-  {
-   "seatId": "R1-08",
-   "row": 1,
-   "column": 8,
-   "x": 775.0,
-   "footY": 1090,
-   "scale": 0.52,
-   "nameAnchorY": 975.0,
-   "labelTier": "far",
-   "labelBox": [
-    732.0,
-    955.0,
-    818.0,
-    975.0
-   ]
-  },
-  {
-   "seatId": "R1-09",
-   "row": 1,
-   "column": 9,
-   "x": 869.0,
-   "footY": 1090,
-   "scale": 0.52,
-   "nameAnchorY": 975.0,
-   "labelTier": "far",
-   "labelBox": [
-    826.0,
-    955.0,
-    912.0,
-    975.0
-   ]
-  },
-  {
-   "seatId": "R1-10",
-   "row": 1,
-   "column": 10,
-   "x": 963.0,
-   "footY": 1090,
-   "scale": 0.52,
-   "nameAnchorY": 975.0,
-   "labelTier": "far",
-   "labelBox": [
-    920.0,
-    955.0,
-    1006.0,
-    975.0
-   ]
-  },
-  {
-   "seatId": "R2-01",
-   "row": 2,
-   "column": 1,
-   "x": 103.5,
-   "footY": 1200,
-   "scale": 0.6,
-   "nameAnchorY": 1067.9,
-   "labelTier": "far",
-   "labelBox": [
-    59.0,
-    1045.9,
-    148.0,
-    1067.9
-   ]
-  },
-  {
-   "seatId": "R2-02",
-   "row": 2,
-   "column": 2,
-   "x": 200.5,
-   "footY": 1200,
-   "scale": 0.6,
-   "nameAnchorY": 1067.9,
-   "labelTier": "far",
-   "labelBox": [
-    156.0,
-    1045.9,
-    245.0,
-    1067.9
-   ]
-  },
-  {
-   "seatId": "R2-03",
-   "row": 2,
-   "column": 3,
-   "x": 297.5,
-   "footY": 1200,
-   "scale": 0.6,
-   "nameAnchorY": 1067.9,
-   "labelTier": "far",
-   "labelBox": [
-    253.0,
-    1045.9,
-    342.0,
-    1067.9
-   ]
-  },
-  {
-   "seatId": "R2-04",
-   "row": 2,
-   "column": 4,
-   "x": 394.5,
-   "footY": 1200,
-   "scale": 0.6,
-   "nameAnchorY": 1067.9,
-   "labelTier": "far",
-   "labelBox": [
-    350.0,
-    1045.9,
-    439.0,
-    1067.9
-   ]
-  },
-  {
-   "seatId": "R2-05",
-   "row": 2,
-   "column": 5,
-   "x": 491.5,
-   "footY": 1200,
-   "scale": 0.6,
-   "nameAnchorY": 1067.9,
-   "labelTier": "far",
-   "labelBox": [
-    447.0,
-    1045.9,
-    536.0,
-    1067.9
-   ]
-  },
-  {
-   "seatId": "R2-06",
-   "row": 2,
-   "column": 6,
-   "x": 588.5,
-   "footY": 1200,
-   "scale": 0.6,
-   "nameAnchorY": 1067.9,
-   "labelTier": "far",
-   "labelBox": [
-    544.0,
-    1045.9,
-    633.0,
-    1067.9
-   ]
-  },
-  {
-   "seatId": "R2-07",
-   "row": 2,
-   "column": 7,
-   "x": 685.5,
-   "footY": 1200,
-   "scale": 0.6,
-   "nameAnchorY": 1067.9,
-   "labelTier": "far",
-   "labelBox": [
-    641.0,
-    1045.9,
-    730.0,
-    1067.9
-   ]
-  },
-  {
-   "seatId": "R2-08",
-   "row": 2,
-   "column": 8,
-   "x": 782.5,
-   "footY": 1200,
-   "scale": 0.6,
-   "nameAnchorY": 1067.9,
-   "labelTier": "far",
-   "labelBox": [
-    738.0,
-    1045.9,
-    827.0,
-    1067.9
-   ]
-  },
-  {
-   "seatId": "R2-09",
-   "row": 2,
-   "column": 9,
-   "x": 879.5,
-   "footY": 1200,
-   "scale": 0.6,
-   "nameAnchorY": 1067.9,
-   "labelTier": "far",
-   "labelBox": [
-    835.0,
-    1045.9,
-    924.0,
-    1067.9
-   ]
-  },
-  {
-   "seatId": "R2-10",
-   "row": 2,
-   "column": 10,
-   "x": 976.5,
-   "footY": 1200,
-   "scale": 0.6,
-   "nameAnchorY": 1067.9,
-   "labelTier": "far",
-   "labelBox": [
-    932.0,
-    1045.9,
-    1021.0,
-    1067.9
-   ]
-  },
-  {
-   "seatId": "R3-01",
-   "row": 3,
-   "column": 1,
-   "x": 122.2,
-   "footY": 1328,
-   "scale": 0.7,
-   "nameAnchorY": 1174.5,
-   "labelTier": "mid",
-   "labelBox": [
-    74.0,
-    1150.5,
-    170.4,
-    1174.5
-   ]
-  },
-  {
-   "seatId": "R3-02",
-   "row": 3,
-   "column": 2,
-   "x": 226.7,
-   "footY": 1328,
-   "scale": 0.7,
-   "nameAnchorY": 1174.5,
-   "labelTier": "mid",
-   "labelBox": [
-    178.4,
-    1150.5,
-    274.9,
-    1174.5
-   ]
-  },
-  {
-   "seatId": "R3-03",
-   "row": 3,
-   "column": 3,
-   "x": 331.1,
-   "footY": 1328,
-   "scale": 0.7,
-   "nameAnchorY": 1174.5,
-   "labelTier": "mid",
-   "labelBox": [
-    282.9,
-    1150.5,
-    379.3,
-    1174.5
-   ]
-  },
-  {
-   "seatId": "R3-04",
-   "row": 3,
-   "column": 4,
-   "x": 435.6,
-   "footY": 1328,
-   "scale": 0.7,
-   "nameAnchorY": 1174.5,
-   "labelTier": "mid",
-   "labelBox": [
-    387.3,
-    1150.5,
-    483.8,
-    1174.5
-   ]
-  },
-  {
-   "seatId": "R3-05",
-   "row": 3,
-   "column": 5,
-   "x": 540.0,
-   "footY": 1328,
-   "scale": 0.7,
-   "nameAnchorY": 1174.5,
-   "labelTier": "mid",
-   "labelBox": [
-    491.8,
-    1150.5,
-    588.2,
-    1174.5
-   ]
-  },
-  {
-   "seatId": "R3-06",
-   "row": 3,
-   "column": 6,
-   "x": 644.4,
-   "footY": 1328,
-   "scale": 0.7,
-   "nameAnchorY": 1174.5,
-   "labelTier": "mid",
-   "labelBox": [
-    596.2,
-    1150.5,
-    692.7,
-    1174.5
-   ]
-  },
-  {
-   "seatId": "R3-07",
-   "row": 3,
-   "column": 7,
-   "x": 748.9,
-   "footY": 1328,
-   "scale": 0.7,
-   "nameAnchorY": 1174.5,
-   "labelTier": "mid",
-   "labelBox": [
-    700.7,
-    1150.5,
-    797.1,
-    1174.5
-   ]
-  },
-  {
-   "seatId": "R3-08",
-   "row": 3,
-   "column": 8,
-   "x": 853.3,
-   "footY": 1328,
-   "scale": 0.7,
-   "nameAnchorY": 1174.5,
-   "labelTier": "mid",
-   "labelBox": [
-    805.1,
-    1150.5,
-    901.6,
-    1174.5
-   ]
-  },
-  {
-   "seatId": "R3-09",
-   "row": 3,
-   "column": 9,
-   "x": 957.8,
-   "footY": 1328,
-   "scale": 0.7,
-   "nameAnchorY": 1174.5,
-   "labelTier": "mid",
-   "labelBox": [
-    909.6,
-    1150.5,
-    1006.0,
-    1174.5
-   ]
-  },
-  {
-   "seatId": "R4-01",
-   "row": 4,
-   "column": 1,
-   "x": 120.0,
-   "footY": 1466,
-   "scale": 0.83,
-   "nameAnchorY": 1284.8,
-   "labelTier": "mid",
-   "labelBox": [
-    64.0,
-    1256.8,
-    176.0,
-    1284.8
-   ]
-  },
-  {
-   "seatId": "R4-02",
-   "row": 4,
-   "column": 2,
-   "x": 240.0,
-   "footY": 1466,
-   "scale": 0.83,
-   "nameAnchorY": 1284.8,
-   "labelTier": "mid",
-   "labelBox": [
-    184.0,
-    1256.8,
-    296.0,
-    1284.8
-   ]
-  },
-  {
-   "seatId": "R4-03",
-   "row": 4,
-   "column": 3,
-   "x": 360.0,
-   "footY": 1466,
-   "scale": 0.83,
-   "nameAnchorY": 1284.8,
-   "labelTier": "mid",
-   "labelBox": [
-    304.0,
-    1256.8,
-    416.0,
-    1284.8
-   ]
-  },
-  {
-   "seatId": "R4-04",
-   "row": 4,
-   "column": 4,
-   "x": 480.0,
-   "footY": 1466,
-   "scale": 0.83,
-   "nameAnchorY": 1284.8,
-   "labelTier": "mid",
-   "labelBox": [
-    424.0,
-    1256.8,
-    536.0,
-    1284.8
-   ]
-  },
-  {
-   "seatId": "R4-05",
-   "row": 4,
-   "column": 5,
-   "x": 600.0,
-   "footY": 1466,
-   "scale": 0.83,
-   "nameAnchorY": 1284.8,
-   "labelTier": "mid",
-   "labelBox": [
-    544.0,
-    1256.8,
-    656.0,
-    1284.8
-   ]
-  },
-  {
-   "seatId": "R4-06",
-   "row": 4,
-   "column": 6,
-   "x": 720.0,
-   "footY": 1466,
-   "scale": 0.83,
-   "nameAnchorY": 1284.8,
-   "labelTier": "mid",
-   "labelBox": [
-    664.0,
-    1256.8,
-    776.0,
-    1284.8
-   ]
-  },
-  {
-   "seatId": "R4-07",
-   "row": 4,
-   "column": 7,
-   "x": 840.0,
-   "footY": 1466,
-   "scale": 0.83,
-   "nameAnchorY": 1284.8,
-   "labelTier": "mid",
-   "labelBox": [
-    784.0,
-    1256.8,
-    896.0,
-    1284.8
-   ]
-  },
-  {
-   "seatId": "R4-08",
-   "row": 4,
-   "column": 8,
-   "x": 960.0,
-   "footY": 1466,
-   "scale": 0.83,
-   "nameAnchorY": 1284.8,
-   "labelTier": "mid",
-   "labelBox": [
-    904.0,
-    1256.8,
-    1016.0,
-    1284.8
-   ]
-  },
-  {
-   "seatId": "R5-01",
-   "row": 5,
-   "column": 1,
-   "x": 124.3,
-   "footY": 1622,
-   "scale": 1.0,
-   "nameAnchorY": 1404.5,
-   "labelTier": "near",
-   "labelBox": [
-    59.0,
-    1372.5,
-    189.6,
-    1404.5
-   ]
-  },
-  {
-   "seatId": "R5-02",
-   "row": 5,
-   "column": 2,
-   "x": 262.9,
-   "footY": 1622,
-   "scale": 1.0,
-   "nameAnchorY": 1404.5,
-   "labelTier": "near",
-   "labelBox": [
-    197.6,
-    1372.5,
-    328.1,
-    1404.5
-   ]
-  },
-  {
-   "seatId": "R5-03",
-   "row": 5,
-   "column": 3,
-   "x": 401.4,
-   "footY": 1622,
-   "scale": 1.0,
-   "nameAnchorY": 1404.5,
-   "labelTier": "near",
-   "labelBox": [
-    336.1,
-    1372.5,
-    466.7,
-    1404.5
-   ]
-  },
-  {
-   "seatId": "R5-04",
-   "row": 5,
-   "column": 4,
-   "x": 540.0,
-   "footY": 1622,
-   "scale": 1.0,
-   "nameAnchorY": 1404.5,
-   "labelTier": "near",
-   "labelBox": [
-    474.7,
-    1372.5,
-    605.3,
-    1404.5
-   ]
-  },
-  {
-   "seatId": "R5-05",
-   "row": 5,
-   "column": 5,
-   "x": 678.6,
-   "footY": 1622,
-   "scale": 1.0,
-   "nameAnchorY": 1404.5,
-   "labelTier": "near",
-   "labelBox": [
-    613.3,
-    1372.5,
-    743.9,
-    1404.5
-   ]
-  },
-  {
-   "seatId": "R5-06",
-   "row": 5,
-   "column": 6,
-   "x": 817.1,
-   "footY": 1622,
-   "scale": 1.0,
-   "nameAnchorY": 1404.5,
-   "labelTier": "near",
-   "labelBox": [
-    751.9,
-    1372.5,
-    882.4,
-    1404.5
-   ]
-  },
-  {
-   "seatId": "R5-07",
-   "row": 5,
-   "column": 7,
-   "x": 955.7,
-   "footY": 1622,
-   "scale": 1.0,
-   "nameAnchorY": 1404.5,
-   "labelTier": "near",
-   "labelBox": [
-    890.4,
-    1372.5,
-    1021.0,
-    1404.5
-   ]
-  },
-  {
-   "seatId": "R6-01",
-   "row": 6,
-   "column": 1,
-   "x": 131.7,
-   "footY": 1798,
-   "scale": 1.18,
-   "nameAnchorY": 1542.1,
-   "labelTier": "near",
-   "labelBox": [
-    54.0,
-    1506.1,
-    209.3,
-    1542.1
-   ]
-  },
-  {
-   "seatId": "R6-02",
-   "row": 6,
-   "column": 2,
-   "x": 295.0,
-   "footY": 1798,
-   "scale": 1.18,
-   "nameAnchorY": 1542.1,
-   "labelTier": "near",
-   "labelBox": [
-    217.3,
-    1506.1,
-    372.7,
-    1542.1
-   ]
-  },
-  {
-   "seatId": "R6-03",
-   "row": 6,
-   "column": 3,
-   "x": 458.3,
-   "footY": 1798,
-   "scale": 1.18,
-   "nameAnchorY": 1542.1,
-   "labelTier": "near",
-   "labelBox": [
-    380.7,
-    1506.1,
-    536.0,
-    1542.1
-   ]
-  },
-  {
-   "seatId": "R6-04",
-   "row": 6,
-   "column": 4,
-   "x": 621.7,
-   "footY": 1798,
-   "scale": 1.18,
-   "nameAnchorY": 1542.1,
-   "labelTier": "near",
-   "labelBox": [
-    544.0,
-    1506.1,
-    699.3,
-    1542.1
-   ]
-  },
-  {
-   "seatId": "R6-05",
-   "row": 6,
-   "column": 5,
-   "x": 785.0,
-   "footY": 1798,
-   "scale": 1.18,
-   "nameAnchorY": 1542.1,
-   "labelTier": "near",
-   "labelBox": [
-    707.3,
-    1506.1,
-    862.7,
-    1542.1
-   ]
-  },
-  {
-   "seatId": "R6-06",
-   "row": 6,
-   "column": 6,
-   "x": 948.3,
-   "footY": 1798,
-   "scale": 1.18,
-   "nameAnchorY": 1542.1,
-   "labelTier": "near",
-   "labelBox": [
-    870.7,
-    1506.1,
-    1026.0,
-    1542.1
-   ]
-  }
- ]
+  "seats": [
+    {
+      "seatId": "R1-01",
+      "row": 1,
+      "column": 1,
+      "x": 117.0,
+      "footY": 1100,
+      "scale": 0.48,
+      "horizontalStep": 94,
+      "stepEdgeY": 1110,
+      "labelTier": "far",
+      "labelHeight": 18,
+      "labelFontSize": 11,
+      "nameAnchorY": 1010,
+      "labelBox": [
+        76,
+        992,
+        159,
+        1010
+      ],
+      "referenceSprite": "chibi-036-moco"
+    },
+    {
+      "seatId": "R1-02",
+      "row": 1,
+      "column": 2,
+      "x": 211.0,
+      "footY": 1100,
+      "scale": 0.48,
+      "horizontalStep": 94,
+      "stepEdgeY": 1110,
+      "labelTier": "far",
+      "labelHeight": 18,
+      "labelFontSize": 11,
+      "nameAnchorY": 1010,
+      "labelBox": [
+        169,
+        992,
+        253,
+        1010
+      ],
+      "referenceSprite": "chibi-038-nairi"
+    },
+    {
+      "seatId": "R1-03",
+      "row": 1,
+      "column": 3,
+      "x": 305.0,
+      "footY": 1100,
+      "scale": 0.48,
+      "horizontalStep": 94,
+      "stepEdgeY": 1110,
+      "labelTier": "far",
+      "labelHeight": 18,
+      "labelFontSize": 11,
+      "nameAnchorY": 1010,
+      "labelBox": [
+        269,
+        992,
+        341,
+        1010
+      ],
+      "referenceSprite": "chibi-042-olivia"
+    },
+    {
+      "seatId": "R1-04",
+      "row": 1,
+      "column": 4,
+      "x": 399.0,
+      "footY": 1100,
+      "scale": 0.48,
+      "horizontalStep": 94,
+      "stepEdgeY": 1110,
+      "labelTier": "far",
+      "labelHeight": 18,
+      "labelFontSize": 11,
+      "nameAnchorY": 1010,
+      "labelBox": [
+        357,
+        992,
+        441,
+        1010
+      ],
+      "referenceSprite": "chibi-022-kassie"
+    },
+    {
+      "seatId": "R1-05",
+      "row": 1,
+      "column": 5,
+      "x": 493.0,
+      "footY": 1100,
+      "scale": 0.48,
+      "horizontalStep": 94,
+      "stepEdgeY": 1110,
+      "labelTier": "far",
+      "labelHeight": 18,
+      "labelFontSize": 11,
+      "nameAnchorY": 1010,
+      "labelBox": [
+        458,
+        992,
+        529,
+        1010
+      ],
+      "referenceSprite": "chibi-043-orion"
+    },
+    {
+      "seatId": "R1-06",
+      "row": 1,
+      "column": 6,
+      "x": 587.0,
+      "footY": 1100,
+      "scale": 0.48,
+      "horizontalStep": 94,
+      "stepEdgeY": 1110,
+      "labelTier": "far",
+      "labelHeight": 18,
+      "labelFontSize": 11,
+      "nameAnchorY": 1010,
+      "labelBox": [
+        552,
+        992,
+        623,
+        1010
+      ],
+      "referenceSprite": "chibi-042-olivia"
+    },
+    {
+      "seatId": "R1-07",
+      "row": 1,
+      "column": 7,
+      "x": 681.0,
+      "footY": 1100,
+      "scale": 0.48,
+      "horizontalStep": 94,
+      "stepEdgeY": 1110,
+      "labelTier": "far",
+      "labelHeight": 18,
+      "labelFontSize": 11,
+      "nameAnchorY": 1010,
+      "labelBox": [
+        638,
+        992,
+        724,
+        1010
+      ],
+      "referenceSprite": "chibi-021-kapella"
+    },
+    {
+      "seatId": "R1-08",
+      "row": 1,
+      "column": 8,
+      "x": 775.0,
+      "footY": 1100,
+      "scale": 0.48,
+      "horizontalStep": 94,
+      "stepEdgeY": 1110,
+      "labelTier": "far",
+      "labelHeight": 18,
+      "labelFontSize": 11,
+      "nameAnchorY": 1010,
+      "labelBox": [
+        737,
+        992,
+        813,
+        1010
+      ],
+      "referenceSprite": "chibi-022-kassie"
+    },
+    {
+      "seatId": "R1-09",
+      "row": 1,
+      "column": 9,
+      "x": 869.0,
+      "footY": 1100,
+      "scale": 0.48,
+      "horizontalStep": 94,
+      "stepEdgeY": 1110,
+      "labelTier": "far",
+      "labelHeight": 18,
+      "labelFontSize": 11,
+      "nameAnchorY": 1010,
+      "labelBox": [
+        835,
+        992,
+        904,
+        1010
+      ],
+      "referenceSprite": "chibi-015-ignis"
+    },
+    {
+      "seatId": "R1-10",
+      "row": 1,
+      "column": 10,
+      "x": 963.0,
+      "footY": 1100,
+      "scale": 0.48,
+      "horizontalStep": 94,
+      "stepEdgeY": 1110,
+      "labelTier": "far",
+      "labelHeight": 18,
+      "labelFontSize": 11,
+      "nameAnchorY": 1010,
+      "labelBox": [
+        924,
+        992,
+        1003,
+        1010
+      ],
+      "referenceSprite": "chibi-051-shani"
+    },
+    {
+      "seatId": "R2-01",
+      "row": 2,
+      "column": 1,
+      "x": 103.5,
+      "footY": 1192,
+      "scale": 0.57,
+      "horizontalStep": 97,
+      "stepEdgeY": 1203,
+      "labelTier": "far",
+      "labelHeight": 18,
+      "labelFontSize": 11,
+      "nameAnchorY": 1084,
+      "labelBox": [
+        73,
+        1066,
+        135,
+        1084
+      ],
+      "referenceSprite": "chibi-hac-anh"
+    },
+    {
+      "seatId": "R2-02",
+      "row": 2,
+      "column": 2,
+      "x": 200.5,
+      "footY": 1192,
+      "scale": 0.57,
+      "horizontalStep": 97,
+      "stepEdgeY": 1203,
+      "labelTier": "far",
+      "labelHeight": 18,
+      "labelFontSize": 11,
+      "nameAnchorY": 1084,
+      "labelBox": [
+        162,
+        1066,
+        240,
+        1084
+      ],
+      "referenceSprite": "chibi-054-sonia"
+    },
+    {
+      "seatId": "R2-03",
+      "row": 2,
+      "column": 3,
+      "x": 297.5,
+      "footY": 1192,
+      "scale": 0.57,
+      "horizontalStep": 97,
+      "stepEdgeY": 1203,
+      "labelTier": "far",
+      "labelHeight": 18,
+      "labelFontSize": 11,
+      "nameAnchorY": 1084,
+      "labelBox": [
+        258,
+        1066,
+        337,
+        1084
+      ],
+      "referenceSprite": "chibi-037-morse"
+    },
+    {
+      "seatId": "R2-04",
+      "row": 2,
+      "column": 4,
+      "x": 394.5,
+      "footY": 1192,
+      "scale": 0.57,
+      "horizontalStep": 97,
+      "stepEdgeY": 1203,
+      "labelTier": "far",
+      "labelHeight": 18,
+      "labelFontSize": 11,
+      "nameAnchorY": 1084,
+      "labelBox": [
+        358,
+        1066,
+        432,
+        1084
+      ],
+      "referenceSprite": "chibi-029-lila"
+    },
+    {
+      "seatId": "R2-05",
+      "row": 2,
+      "column": 5,
+      "x": 491.5,
+      "footY": 1192,
+      "scale": 0.57,
+      "horizontalStep": 97,
+      "stepEdgeY": 1203,
+      "labelTier": "far",
+      "labelHeight": 18,
+      "labelFontSize": 11,
+      "nameAnchorY": 1084,
+      "labelBox": [
+        454,
+        1066,
+        530,
+        1084
+      ],
+      "referenceSprite": "chibi-018-jota"
+    },
+    {
+      "seatId": "R2-06",
+      "row": 2,
+      "column": 6,
+      "x": 588.5,
+      "footY": 1192,
+      "scale": 0.57,
+      "horizontalStep": 97,
+      "stepEdgeY": 1203,
+      "labelTier": "far",
+      "labelHeight": 18,
+      "labelFontSize": 11,
+      "nameAnchorY": 1084,
+      "labelBox": [
+        556,
+        1066,
+        622,
+        1084
+      ],
+      "referenceSprite": "chibi-026-koda"
+    },
+    {
+      "seatId": "R2-07",
+      "row": 2,
+      "column": 7,
+      "x": 685.5,
+      "footY": 1192,
+      "scale": 0.57,
+      "horizontalStep": 97,
+      "stepEdgeY": 1203,
+      "labelTier": "far",
+      "labelHeight": 18,
+      "labelFontSize": 11,
+      "nameAnchorY": 1084,
+      "labelBox": [
+        645,
+        1066,
+        726,
+        1084
+      ],
+      "referenceSprite": "chibi-056-suzy"
+    },
+    {
+      "seatId": "R2-08",
+      "row": 2,
+      "column": 8,
+      "x": 782.5,
+      "footY": 1192,
+      "scale": 0.57,
+      "horizontalStep": 97,
+      "stepEdgeY": 1203,
+      "labelTier": "far",
+      "labelHeight": 18,
+      "labelFontSize": 11,
+      "nameAnchorY": 1084,
+      "labelBox": [
+        741,
+        1066,
+        824,
+        1084
+      ],
+      "referenceSprite": "chibi-043-orion"
+    },
+    {
+      "seatId": "R2-09",
+      "row": 2,
+      "column": 9,
+      "x": 879.5,
+      "footY": 1192,
+      "scale": 0.57,
+      "horizontalStep": 97,
+      "stepEdgeY": 1203,
+      "labelTier": "far",
+      "labelHeight": 18,
+      "labelFontSize": 11,
+      "nameAnchorY": 1084,
+      "labelBox": [
+        849,
+        1066,
+        910,
+        1084
+      ],
+      "referenceSprite": "chibi-tinh-van"
+    },
+    {
+      "seatId": "R2-10",
+      "row": 2,
+      "column": 10,
+      "x": 976.5,
+      "footY": 1192,
+      "scale": 0.57,
+      "horizontalStep": 97,
+      "stepEdgeY": 1203,
+      "labelTier": "far",
+      "labelHeight": 18,
+      "labelFontSize": 11,
+      "nameAnchorY": 1084,
+      "labelBox": [
+        939,
+        1066,
+        1015,
+        1084
+      ],
+      "referenceSprite": "chibi-377-kenta-o-ob55"
+    },
+    {
+      "seatId": "R3-01",
+      "row": 3,
+      "column": 1,
+      "x": 122.2,
+      "footY": 1294,
+      "scale": 0.68,
+      "horizontalStep": 104.4,
+      "stepEdgeY": 1308,
+      "labelTier": "mid",
+      "labelHeight": 22,
+      "labelFontSize": 13,
+      "nameAnchorY": 1166,
+      "labelBox": [
+        74,
+        1144,
+        169,
+        1166
+      ],
+      "referenceSprite": "chibi-004-alvaro"
+    },
+    {
+      "seatId": "R3-02",
+      "row": 3,
+      "column": 2,
+      "x": 226.7,
+      "footY": 1294,
+      "scale": 0.68,
+      "horizontalStep": 104.4,
+      "stepEdgeY": 1308,
+      "labelTier": "mid",
+      "labelHeight": 22,
+      "labelFontSize": 13,
+      "nameAnchorY": 1166,
+      "labelBox": [
+        188,
+        1144,
+        265,
+        1166
+      ],
+      "referenceSprite": "chibi-031-luqueta"
+    },
+    {
+      "seatId": "R3-03",
+      "row": 3,
+      "column": 3,
+      "x": 331.1,
+      "footY": 1294,
+      "scale": 0.68,
+      "horizontalStep": 104.4,
+      "stepEdgeY": 1308,
+      "labelTier": "mid",
+      "labelHeight": 22,
+      "labelFontSize": 13,
+      "nameAnchorY": 1166,
+      "labelBox": [
+        292,
+        1144,
+        370,
+        1166
+      ],
+      "referenceSprite": "chibi-035-misha"
+    },
+    {
+      "seatId": "R3-04",
+      "row": 3,
+      "column": 4,
+      "x": 435.6,
+      "footY": 1294,
+      "scale": 0.68,
+      "horizontalStep": 104.4,
+      "stepEdgeY": 1308,
+      "labelTier": "mid",
+      "labelHeight": 22,
+      "labelFontSize": 13,
+      "nameAnchorY": 1166,
+      "labelBox": [
+        389,
+        1144,
+        481,
+        1166
+      ],
+      "referenceSprite": "chibi-054-sonia"
+    },
+    {
+      "seatId": "R3-05",
+      "row": 3,
+      "column": 5,
+      "x": 540.0,
+      "footY": 1294,
+      "scale": 0.68,
+      "horizontalStep": 104.4,
+      "stepEdgeY": 1308,
+      "labelTier": "mid",
+      "labelHeight": 22,
+      "labelFontSize": 13,
+      "nameAnchorY": 1166,
+      "labelBox": [
+        498,
+        1144,
+        581,
+        1166
+      ],
+      "referenceSprite": "chibi-425-linh-dich-ao-choang"
+    },
+    {
+      "seatId": "R3-06",
+      "row": 3,
+      "column": 6,
+      "x": 644.4,
+      "footY": 1294,
+      "scale": 0.68,
+      "horizontalStep": 104.4,
+      "stepEdgeY": 1308,
+      "labelTier": "mid",
+      "labelHeight": 22,
+      "labelFontSize": 13,
+      "nameAnchorY": 1166,
+      "labelBox": [
+        598,
+        1144,
+        691,
+        1166
+      ],
+      "referenceSprite": "chibi-025-kla"
+    },
+    {
+      "seatId": "R3-07",
+      "row": 3,
+      "column": 7,
+      "x": 748.9,
+      "footY": 1294,
+      "scale": 0.68,
+      "horizontalStep": 104.4,
+      "stepEdgeY": 1308,
+      "labelTier": "mid",
+      "labelHeight": 22,
+      "labelFontSize": 13,
+      "nameAnchorY": 1166,
+      "labelBox": [
+        709,
+        1144,
+        789,
+        1166
+      ],
+      "referenceSprite": "chibi-042-olivia"
+    },
+    {
+      "seatId": "R3-08",
+      "row": 3,
+      "column": 8,
+      "x": 853.3,
+      "footY": 1294,
+      "scale": 0.68,
+      "horizontalStep": 104.4,
+      "stepEdgeY": 1308,
+      "labelTier": "mid",
+      "labelHeight": 22,
+      "labelFontSize": 13,
+      "nameAnchorY": 1166,
+      "labelBox": [
+        822,
+        1144,
+        885,
+        1166
+      ],
+      "referenceSprite": "chibi-044-oscar"
+    },
+    {
+      "seatId": "R3-09",
+      "row": 3,
+      "column": 9,
+      "x": 957.8,
+      "footY": 1294,
+      "scale": 0.68,
+      "horizontalStep": 104.4,
+      "stepEdgeY": 1308,
+      "labelTier": "mid",
+      "labelHeight": 22,
+      "labelFontSize": 13,
+      "nameAnchorY": 1166,
+      "labelBox": [
+        915,
+        1144,
+        1001,
+        1166
+      ],
+      "referenceSprite": "chibi-042-olivia"
+    },
+    {
+      "seatId": "R4-01",
+      "row": 4,
+      "column": 1,
+      "x": 120.0,
+      "footY": 1410,
+      "scale": 0.82,
+      "horizontalStep": 120,
+      "stepEdgeY": 1426,
+      "labelTier": "mid",
+      "labelHeight": 24,
+      "labelFontSize": 14,
+      "nameAnchorY": 1254,
+      "labelBox": [
+        72,
+        1230,
+        168,
+        1254
+      ],
+      "referenceSprite": "chibi-299-ray"
+    },
+    {
+      "seatId": "R4-02",
+      "row": 4,
+      "column": 2,
+      "x": 240.0,
+      "footY": 1410,
+      "scale": 0.82,
+      "horizontalStep": 120,
+      "stepEdgeY": 1426,
+      "labelTier": "mid",
+      "labelHeight": 24,
+      "labelFontSize": 14,
+      "nameAnchorY": 1254,
+      "labelBox": [
+        189,
+        1230,
+        291,
+        1254
+      ],
+      "referenceSprite": "chibi-048-rin"
+    },
+    {
+      "seatId": "R4-03",
+      "row": 4,
+      "column": 3,
+      "x": 360.0,
+      "footY": 1410,
+      "scale": 0.82,
+      "horizontalStep": 120,
+      "stepEdgeY": 1426,
+      "labelTier": "mid",
+      "labelHeight": 24,
+      "labelFontSize": 14,
+      "nameAnchorY": 1254,
+      "labelBox": [
+        313,
+        1230,
+        407,
+        1254
+      ],
+      "referenceSprite": "chibi-049-ryden"
+    },
+    {
+      "seatId": "R4-04",
+      "row": 4,
+      "column": 4,
+      "x": 480.0,
+      "footY": 1410,
+      "scale": 0.82,
+      "horizontalStep": 120,
+      "stepEdgeY": 1426,
+      "labelTier": "mid",
+      "labelHeight": 24,
+      "labelFontSize": 14,
+      "nameAnchorY": 1254,
+      "labelBox": [
+        438,
+        1230,
+        522,
+        1254
+      ],
+      "referenceSprite": "chibi-005-andrew"
+    },
+    {
+      "seatId": "R4-05",
+      "row": 4,
+      "column": 5,
+      "x": 600.0,
+      "footY": 1410,
+      "scale": 0.82,
+      "horizontalStep": 120,
+      "stepEdgeY": 1426,
+      "labelTier": "mid",
+      "labelHeight": 24,
+      "labelFontSize": 14,
+      "nameAnchorY": 1254,
+      "labelBox": [
+        557,
+        1230,
+        644,
+        1254
+      ],
+      "referenceSprite": "chibi-006-antonio"
+    },
+    {
+      "seatId": "R4-06",
+      "row": 4,
+      "column": 6,
+      "x": 720.0,
+      "footY": 1410,
+      "scale": 0.82,
+      "horizontalStep": 120,
+      "stepEdgeY": 1426,
+      "labelTier": "mid",
+      "labelHeight": 24,
+      "labelFontSize": 14,
+      "nameAnchorY": 1254,
+      "labelBox": [
+        669,
+        1230,
+        772,
+        1254
+      ],
+      "referenceSprite": "chibi-012-ford"
+    },
+    {
+      "seatId": "R4-07",
+      "row": 4,
+      "column": 7,
+      "x": 840.0,
+      "footY": 1410,
+      "scale": 0.82,
+      "horizontalStep": 120,
+      "stepEdgeY": 1426,
+      "labelTier": "mid",
+      "labelHeight": 24,
+      "labelFontSize": 14,
+      "nameAnchorY": 1254,
+      "labelBox": [
+        802,
+        1230,
+        879,
+        1254
+      ],
+      "referenceSprite": "chibi-043-orion"
+    },
+    {
+      "seatId": "R4-08",
+      "row": 4,
+      "column": 8,
+      "x": 960.0,
+      "footY": 1410,
+      "scale": 0.82,
+      "horizontalStep": 120,
+      "stepEdgeY": 1426,
+      "labelTier": "mid",
+      "labelHeight": 24,
+      "labelFontSize": 14,
+      "nameAnchorY": 1254,
+      "labelBox": [
+        908,
+        1230,
+        1012,
+        1254
+      ],
+      "referenceSprite": "chibi-052-shirou"
+    },
+    {
+      "seatId": "R5-01",
+      "row": 5,
+      "column": 1,
+      "x": 124.3,
+      "footY": 1544,
+      "scale": 1.02,
+      "horizontalStep": 138.6,
+      "stepEdgeY": 1564,
+      "labelTier": "near",
+      "labelHeight": 30,
+      "labelFontSize": 18,
+      "nameAnchorY": 1364,
+      "labelBox": [
+        63,
+        1334,
+        185,
+        1364
+      ],
+      "referenceSprite": "chibi-056-suzy"
+    },
+    {
+      "seatId": "R5-02",
+      "row": 5,
+      "column": 2,
+      "x": 262.9,
+      "footY": 1544,
+      "scale": 1.02,
+      "horizontalStep": 138.6,
+      "stepEdgeY": 1564,
+      "labelTier": "near",
+      "labelHeight": 30,
+      "labelFontSize": 18,
+      "nameAnchorY": 1364,
+      "labelBox": [
+        208,
+        1334,
+        318,
+        1364
+      ],
+      "referenceSprite": "chibi-037-morse"
+    },
+    {
+      "seatId": "R5-03",
+      "row": 5,
+      "column": 3,
+      "x": 401.4,
+      "footY": 1544,
+      "scale": 1.02,
+      "horizontalStep": 138.6,
+      "stepEdgeY": 1564,
+      "labelTier": "near",
+      "labelHeight": 30,
+      "labelFontSize": 18,
+      "nameAnchorY": 1364,
+      "labelBox": [
+        339,
+        1334,
+        463,
+        1364
+      ],
+      "referenceSprite": "chibi-006-antonio"
+    },
+    {
+      "seatId": "R5-04",
+      "row": 5,
+      "column": 4,
+      "x": 540.0,
+      "footY": 1544,
+      "scale": 1.02,
+      "horizontalStep": 138.6,
+      "stepEdgeY": 1564,
+      "labelTier": "near",
+      "labelHeight": 30,
+      "labelFontSize": 18,
+      "nameAnchorY": 1364,
+      "labelBox": [
+        494,
+        1334,
+        585,
+        1364
+      ],
+      "referenceSprite": "chibi-hac-anh"
+    },
+    {
+      "seatId": "R5-05",
+      "row": 5,
+      "column": 5,
+      "x": 678.6,
+      "footY": 1544,
+      "scale": 1.02,
+      "horizontalStep": 138.6,
+      "stepEdgeY": 1564,
+      "labelTier": "near",
+      "labelHeight": 30,
+      "labelFontSize": 18,
+      "nameAnchorY": 1364,
+      "labelBox": [
+        619,
+        1334,
+        738,
+        1364
+      ],
+      "referenceSprite": "chibi-010-dasha"
+    },
+    {
+      "seatId": "R5-06",
+      "row": 5,
+      "column": 6,
+      "x": 817.1,
+      "footY": 1544,
+      "scale": 1.02,
+      "horizontalStep": 138.6,
+      "stepEdgeY": 1564,
+      "labelTier": "near",
+      "labelHeight": 30,
+      "labelFontSize": 18,
+      "nameAnchorY": 1364,
+      "labelBox": [
+        761,
+        1334,
+        874,
+        1364
+      ],
+      "referenceSprite": "chibi-022-kassie"
+    },
+    {
+      "seatId": "R5-07",
+      "row": 5,
+      "column": 7,
+      "x": 955.7,
+      "footY": 1544,
+      "scale": 1.02,
+      "horizontalStep": 138.6,
+      "stepEdgeY": 1564,
+      "labelTier": "near",
+      "labelHeight": 30,
+      "labelFontSize": 18,
+      "nameAnchorY": 1364,
+      "labelBox": [
+        896,
+        1334,
+        1016,
+        1364
+      ],
+      "referenceSprite": "chibi-maxim"
+    },
+    {
+      "seatId": "R6-01",
+      "row": 6,
+      "column": 1,
+      "x": 131.7,
+      "footY": 1712,
+      "scale": 1.3,
+      "horizontalStep": 163.3,
+      "stepEdgeY": 1738,
+      "labelTier": "near",
+      "labelHeight": 34,
+      "labelFontSize": 20,
+      "nameAnchorY": 1498,
+      "labelBox": [
+        75,
+        1464,
+        189,
+        1498
+      ],
+      "referenceSprite": "front-10"
+    },
+    {
+      "seatId": "R6-02",
+      "row": 6,
+      "column": 2,
+      "x": 295.0,
+      "footY": 1712,
+      "scale": 1.3,
+      "horizontalStep": 163.3,
+      "stepEdgeY": 1738,
+      "labelTier": "near",
+      "labelHeight": 34,
+      "labelFontSize": 20,
+      "nameAnchorY": 1498,
+      "labelBox": [
+        230,
+        1464,
+        360,
+        1498
+      ],
+      "referenceSprite": "front-12"
+    },
+    {
+      "seatId": "R6-03",
+      "row": 6,
+      "column": 3,
+      "x": 458.3,
+      "footY": 1712,
+      "scale": 1.3,
+      "horizontalStep": 163.3,
+      "stepEdgeY": 1738,
+      "labelTier": "near",
+      "labelHeight": 34,
+      "labelFontSize": 20,
+      "nameAnchorY": 1498,
+      "labelBox": [
+        398,
+        1464,
+        518,
+        1498
+      ],
+      "referenceSprite": "front-07"
+    },
+    {
+      "seatId": "R6-04",
+      "row": 6,
+      "column": 4,
+      "x": 621.7,
+      "footY": 1712,
+      "scale": 1.3,
+      "horizontalStep": 163.3,
+      "stepEdgeY": 1738,
+      "labelTier": "near",
+      "labelHeight": 34,
+      "labelFontSize": 20,
+      "nameAnchorY": 1498,
+      "labelBox": [
+        555,
+        1464,
+        689,
+        1498
+      ],
+      "referenceSprite": "front-08"
+    },
+    {
+      "seatId": "R6-05",
+      "row": 6,
+      "column": 5,
+      "x": 785.0,
+      "footY": 1712,
+      "scale": 1.3,
+      "horizontalStep": 163.3,
+      "stepEdgeY": 1738,
+      "labelTier": "near",
+      "labelHeight": 34,
+      "labelFontSize": 20,
+      "nameAnchorY": 1498,
+      "labelBox": [
+        727,
+        1464,
+        843,
+        1498
+      ],
+      "referenceSprite": "front-06"
+    },
+    {
+      "seatId": "R6-06",
+      "row": 6,
+      "column": 6,
+      "x": 948.3,
+      "footY": 1712,
+      "scale": 1.3,
+      "horizontalStep": 163.3,
+      "stepEdgeY": 1738,
+      "labelTier": "near",
+      "labelHeight": 34,
+      "labelFontSize": 20,
+      "nameAnchorY": 1498,
+      "labelBox": [
+        881,
+        1464,
+        1016,
+        1498
+      ],
+      "referenceSprite": "front-09"
+    }
+  ]
 }

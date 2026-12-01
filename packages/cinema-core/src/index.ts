@@ -100,6 +100,7 @@ export function isMediaEpochCurrent(messageEpoch: number, currentEpoch: number):
 }
 
 export type CinemaState = 'IDLE' | 'PLAYING' | 'POLL' | 'RESULT';
+export type CinemaNameplateTier = 'far' | 'mid' | 'near';
 export type SeatSlot = {
   seatId: string;
   row: number;
@@ -107,8 +108,13 @@ export type SeatSlot = {
   x: number;
   footY: number;
   scale: number;
+  horizontalStep: number;
+  stepEdgeY: number;
   nameAnchorY: number;
-  labelTier: 'far' | 'mid' | 'near';
+  labelTier: CinemaNameplateTier;
+  labelHeight: number;
+  labelFontSize: number;
+  referenceSprite: string;
   labelBox: [left: number, top: number, right: number, bottom: number];
 };
 export type SeatOccupant = {
@@ -126,7 +132,20 @@ export type CinemaLayout = {
 };
 
 export const CINEMA_VIDEO_RECT = { x: 28, y: 352, width: 1024, height: 576 } as const;
+/** Crop ratio from the alpha bounds of A02 (`chair-back.png`). */
+export const CINEMA_CHAIR_ASPECT = 0.8061403508771929;
 export const CINEMA_ROW_COUNTS = [10, 10, 9, 8, 7, 6] as const;
+export const CINEMA_NAMEPLATE_HEIGHTS = [18, 18, 22, 24, 30, 34] as const;
+export const CINEMA_NAMEPLATE_FONT_SIZES = [11, 11, 13, 14, 18, 20] as const;
+export const CINEMA_ROW_DEPTH = [0.62, 0.70, 0.78, 0.86, 0.94, 1] as const;
+export const CINEMA_ROW_GEOMETRY = [
+  { row: 1, count: 10, footY: 1100, scale: 0.48, horizontalStep: 94, stepEdgeY: 1110, labelTier: 'far', labelHeight: 18, labelFontSize: 11, depth: 0.62 },
+  { row: 2, count: 10, footY: 1192, scale: 0.57, horizontalStep: 97, stepEdgeY: 1203, labelTier: 'far', labelHeight: 18, labelFontSize: 11, depth: 0.70 },
+  { row: 3, count: 9, footY: 1294, scale: 0.68, horizontalStep: 104.4, stepEdgeY: 1308, labelTier: 'mid', labelHeight: 22, labelFontSize: 13, depth: 0.78 },
+  { row: 4, count: 8, footY: 1410, scale: 0.82, horizontalStep: 120, stepEdgeY: 1426, labelTier: 'mid', labelHeight: 24, labelFontSize: 14, depth: 0.86 },
+  { row: 5, count: 7, footY: 1544, scale: 1.02, horizontalStep: 138.6, stepEdgeY: 1564, labelTier: 'near', labelHeight: 30, labelFontSize: 18, depth: 0.94 },
+  { row: 6, count: 6, footY: 1712, scale: 1.30, horizontalStep: 163.3, stepEdgeY: 1738, labelTier: 'near', labelHeight: 34, labelFontSize: 20, depth: 1 },
+] as const;
 export const CINEMA_COMMENT_REGION = { left: 29, top: 1407, right: 657, bottom: 1806 } as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -150,13 +169,23 @@ export function validateCinemaLayout(value: unknown): value is CinemaLayout {
       || typeof candidate.x !== 'number' || !Number.isFinite(candidate.x)
       || typeof candidate.footY !== 'number' || !Number.isFinite(candidate.footY)
       || typeof candidate.scale !== 'number' || !Number.isFinite(candidate.scale)
+      || typeof candidate.horizontalStep !== 'number' || !Number.isFinite(candidate.horizontalStep)
+      || typeof candidate.stepEdgeY !== 'number' || !Number.isFinite(candidate.stepEdgeY)
       || typeof candidate.nameAnchorY !== 'number' || !Number.isFinite(candidate.nameAnchorY)
       || !['far', 'mid', 'near'].includes(String(candidate.labelTier))
+      || typeof candidate.labelHeight !== 'number' || !Number.isFinite(candidate.labelHeight)
+      || typeof candidate.labelFontSize !== 'number' || !Number.isFinite(candidate.labelFontSize)
+      || typeof candidate.referenceSprite !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/u.test(candidate.referenceSprite)
       || !Array.isArray(candidate.labelBox) || candidate.labelBox.length !== 4
       || !candidate.labelBox.every((part) => typeof part === 'number' && Number.isFinite(part))) return false;
     const row = candidate.row as number;
     const column = candidate.column as number;
     if (row < 1 || row > CINEMA_ROW_COUNTS.length || column < 1 || column > CINEMA_ROW_COUNTS[row - 1]!) return false;
+    const geometry = CINEMA_ROW_GEOMETRY[row - 1]!;
+    if (candidate.footY !== geometry.footY || candidate.scale !== geometry.scale
+      || candidate.horizontalStep !== geometry.horizontalStep || candidate.stepEdgeY !== geometry.stepEdgeY
+      || candidate.labelTier !== geometry.labelTier || candidate.labelHeight !== geometry.labelHeight
+      || candidate.labelFontSize !== geometry.labelFontSize) return false;
     if (seatIds.has(candidate.seatId)) return false;
     const rowColumn = `${row}:${column}`;
     if (rowColumns.has(rowColumn)) return false;

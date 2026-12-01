@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CINEMA_COPY, normalizeCinemaText, normalizeCinemaThemeStrings } from './cinemaText';
+import { calculateCinemaResult, CINEMA_COPY, normalizeCinemaText, normalizeCinemaThemeStrings } from './cinemaText';
 
 describe('Cinema Vietnamese text normalization', () => {
   it('keeps every CinemaStage copy string in NFC', () => {
@@ -21,5 +21,33 @@ describe('Cinema Vietnamese text normalization', () => {
     for (const value of [...Object.values(theme.cinemaTokens ?? {}), ...Object.values(theme.cinemaAssets ?? {})])
       expect(value).toBe(value.normalize('NFC'));
     expect(theme.cinemaTokens?.['cinema.text']).toBe('Cảm ơn');
+  });
+
+  it('calculates result percentages and bars using valid votes plus Khác', () => {
+    const result = calculateCinemaResult([
+      { name: 'A', votes: 400 },
+      { name: 'B', votes: 250 },
+    ], 100);
+
+    expect(result.total).toBe(750);
+    expect(result.rows.map(({ votes, percent, barPercent }) => ({ votes, percent, barPercent }))).toEqual([
+      { votes: 400, percent: 53, barPercent: 100 },
+      { votes: 250, percent: 33, barPercent: 62.5 },
+    ]);
+    expect(result.footer).toBe('750 phiếu hợp lệ • Khác: 100 (13%)');
+  });
+
+  it('shows safe zero percentages when there are no valid votes', () => {
+    const result = calculateCinemaResult([
+      { name: 'A', votes: 0 },
+      { name: 'B', votes: Number.NaN },
+    ], Number.NaN);
+
+    expect(result.total).toBe(0);
+    expect(result.rows.map(({ votes, percent, barPercent }) => ({ votes, percent, barPercent }))).toEqual([
+      { votes: 0, percent: 0, barPercent: 0 },
+      { votes: 0, percent: 0, barPercent: 0 },
+    ]);
+    expect(result.footer).toBe('0 phiếu hợp lệ • Khác: 0 (0%)');
   });
 });

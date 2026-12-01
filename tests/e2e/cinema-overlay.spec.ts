@@ -62,7 +62,7 @@ async function intercept(page: Page) {
 
 async function openMode(page: Page, mode: Mode) {
   currentMode = mode;
-  await page.goto('/');
+  await page.goto(`/?phase=${mode === 'RESULT' ? 'RESULT' : 'PLAYING'}`);
   if (mode === 'PLAYING') await expect(page.getByTestId('cinema-screen-video')).toBeVisible();
   else if (mode === 'RESULT') await expect(page.getByTestId('cinema-screen-result')).toBeVisible();
   else if (mode === 'ENDED') await expect(page.getByTestId('cinema-screen-ended')).toBeVisible();
@@ -132,13 +132,15 @@ test('keeps P1 local video behavior and renders the seated audience without geom
   await expect(page.getByTestId('cinema-nameplate')).toHaveCount(0);
 });
 
-test('uses CSS placeholders while the Phase 1 image assets are not installed', async ({ page }) => {
+test('uses CSS fallbacks when Cinema chair and character assets are missing', async ({ page }) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 1080, height: 1920 });
   currentMode = 'WAITING';
   audienceCount = 2;
   await intercept(page);
   await page.route('**/assets/cinema-ffa/v2-seated50/**', (route) => route.fulfill({ status: 404, body: 'asset pending' }));
+  await page.route('**/assets/cinema-ffa/front-row/**', (route) => route.fulfill({ status: 404, body: 'asset pending' }));
+  await page.route('**/assets/chibi-clean-back/**', (route) => route.fulfill({ status: 404, body: 'asset pending' }));
   await page.route('**/cinema-static/seated50-dev-placeholder/**', (route) => route.fulfill({ status: 404, body: 'temporary crop not committed' }));
   await page.goto('/');
   await expect(page.getByTestId('cinema-seat')).toHaveCount(50);

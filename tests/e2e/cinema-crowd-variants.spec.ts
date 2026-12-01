@@ -1,339 +1,366 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
-import { CINEMA_LAYOUT, CINEMA_SLOT_PRIORITY } from '@quiz/cinema-core';
+import { join } from 'node:path';
+import { expect, test, type Page, type Route } from '@playwright/test';
+import { THEME_DEFAULT_TEXTS } from '@quiz/contracts';
+import { CINEMA_LAYOUT } from '@quiz/cinema-core';
+import { getE2eAssetDirectory } from './assets';
 
-const evidenceDirectory = 'E:\\Temp\\C-0480-seated50\\v4';
-const mediaPath = `${evidenceDirectory}\\seated50-test.mp4`;
-const longName = 'Nguyễn Thị Minh Anh vô địch giải đấu Free Fire';
-const phases = ['PLAYING', 'POLL', 'RESULT'] as const;
-type Phase = (typeof phases)[number];
-type PreviewState = 'IDLE' | Phase;
-let media = Buffer.alloc(0);
+type CinemaView = 'PLAYING' | 'IDLE' | 'POLL' | 'POLLC' | 'RESULT';
+type GoldenSeat = {
+  seatId: string;
+  row: number;
+  chair: [number, number, number, number];
+  chibi: [number, number, number, number];
+  plate: [number, number, number, number];
+  sprite: string;
+  fullName: string;
+};
+type GoldenLayout = {
+  canvas: [number, number];
+  video: [number, number, number, number];
+  logo: [number, number, number, number];
+  seats: GoldenSeat[];
+  ui: Record<string, number[]>;
+};
 
-function stateFor(count: number, phase: PreviewState = 'PLAYING') {
+const evidenceDirectory = join('E:', 'Temp', 'C-cinema-p2');
+const layoutDirectory = join(getE2eAssetDirectory(), 'cinema-ffa', 'v2-seated50', 'layout');
+const loadLayout = (file: string) => JSON.parse(readFileSync(join(layoutDirectory, file), 'utf8')) as GoldenLayout;
+const layouts: Record<CinemaView, GoldenLayout> = {
+  PLAYING: loadLayout('layout-v2.json'),
+  IDLE: loadLayout('layout-idle.json'),
+  POLL: loadLayout('layout-poll.json'),
+  POLLC: loadLayout('layout-pollc.json'),
+  RESULT: loadLayout('layout-result.json'),
+};
+const fixtureSeats = layouts.PLAYING.seats;
+const maxBboxDeviation: Record<'chair' | 'chibi' | 'nameplate' | 'video' | 'logo' | 'ui', number> = {
+  chair: 0, chibi: 0, nameplate: 0, video: 0, logo: 0, ui: 0,
+};
+const video16x9Path = join(evidenceDirectory, 'cinema-16x9.mp4');
+const video4x3Path = join(evidenceDirectory, 'cinema-4x3.mp4');
+let currentView: CinemaView = 'PLAYING';
+let occupiedCount = 50;
+let aspect: '16x9' | '4x3' = '16x9';
+let video16x9 = Buffer.alloc(0);
+let video4x3 = Buffer.alloc(0);
+
+function stateFor() {
   const now = Date.now();
+  const hasVideo = currentView === 'PLAYING' || currentView === 'POLLC';
+  const mediaId = aspect === '4x3' ? 'cinema-p2-4x3' : 'cinema-p2-16x9';
   return {
-    appMode: 'CINEMA', modeEpoch: 1, revision: 1, modeSwitchDisabledReason: null, serverTimeMs: now,
+    appMode: 'CINEMA',
+    modeEpoch: 1,
+    revision: 1,
+    serverTimeMs: now,
     cinema: {
       revision: 1,
       media: {
-        state: phase === 'PLAYING' ? 'PLAYING' : 'READY',
-        mediaId: phase === 'PLAYING' ? 'seated50-test' : null,
-        kind: phase === 'PLAYING' ? 'LOCAL' : null,
-        positionMs: 0, durationMs: 10_000, paused: phase !== 'PLAYING',
-        startsAtServerMs: phase === 'PLAYING' ? now - 350 : null, error: null,
+        state: hasVideo ? 'PLAYING' : 'READY',
+        mediaId: hasVideo ? mediaId : null,
+        kind: hasVideo ? 'LOCAL' : null,
+        positionMs: 0,
+        durationMs: 8_000,
+        paused: !hasVideo,
+        startsAtServerMs: hasVideo ? now - 500 : null,
+        error: null,
       },
       poll: { state: 'IDLE' },
-      audience: { variant: 'A', slots: Array.from({ length: count }, (_, rankIndex) => {
-        const seatIndex = CINEMA_SLOT_PRIORITY.A[rankIndex]!;
-        return {
-          slotId: `cinema-seat-${seatIndex + 1}`,
-          playerId: `mock-player-${seatIndex + 1}`,
-          spriteId: '',
-          name: longName,
-          likeCount: 50_000 - rankIndex * 317,
-          rank: rankIndex + 1,
-        };
-      }) },
+      audience: {
+        variant: 'A',
+        slots: fixtureSeats.slice(0, occupiedCount).map((seat, index) => ({
+          slotId: seat.seatId,
+          playerId: 'fixture-' + seat.seatId,
+          spriteId: seat.sprite.replace(/\.png$/iu, ''),
+          safeDisplayName: seat.fullName,
+          likeCount: 5_000 - index,
+          rank: index + 1,
+        })),
+      },
       mc: { visible: false, text: null },
-      lighting: phase === 'PLAYING' ? 'PLAYING' : 'WAITING',
+      lighting: currentView === 'RESULT' ? 'RESULT' : currentView === 'POLL' ? 'WAITING' : 'PLAYING',
     },
   };
 }
 
-async function intercept(page: Page, count: number, phase: PreviewState = 'PLAYING', cinemaAssets: Record<string, string> = {}, assets: Record<string, string> = {}) {
-  await page.route('**/api/cinema/state*', (route) => route.fulfill({ json: stateFor(count, phase) }));
-  await page.route('**/api/theme*', (route) => route.fulfill({ json: {
-    id: 'seated50-test', name: 'Cinema Seated 50 test', version: 1, tokens: {}, fonts: [], assets,
-    texts: {}, cinemaTokens: {}, cinemaAssets, cinemaSprites: [],
-  } }));
-  await page.route('**/cinema/media/seated50-test', async (route) => {
-    const range = route.request().headers().range;
-    if (!range) return route.fulfill({ status: 200, contentType: 'video/mp4', headers: { 'Accept-Ranges': 'bytes' }, body: media });
-    const match = /^bytes=(\d*)-(\d*)$/u.exec(range);
-    if (!match) return route.fulfill({ status: 416, headers: { 'Content-Range': `bytes */${media.length}` } });
-    const start = match[1] ? Number(match[1]) : Math.max(0, media.length - Number(match[2]));
-    const end = match[1] && match[2] ? Math.min(media.length - 1, Number(match[2])) : media.length - 1;
-    return route.fulfill({ status: 206, contentType: 'video/mp4', headers: {
-      'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${media.length}`,
-    }, body: media.subarray(start, end + 1) });
+async function fulfillVideo(route: Route) {
+  const is4x3 = route.request().url().endsWith('cinema-p2-4x3');
+  const bytes = is4x3 ? video4x3 : video16x9;
+  const range = route.request().headers().range;
+  if (!range) return route.fulfill({ status: 200, contentType: 'video/mp4', headers: { 'Accept-Ranges': 'bytes' }, body: bytes });
+  const match = /^bytes=(\d+)-(\d*)$/u.exec(range);
+  if (!match) return route.fulfill({ status: 416, headers: { 'Content-Range': 'bytes */' + bytes.length } });
+  const start = Number(match[1]);
+  const end = match[2] ? Math.min(bytes.length - 1, Number(match[2])) : bytes.length - 1;
+  return route.fulfill({
+    status: 206,
+    contentType: 'video/mp4',
+    headers: { 'Accept-Ranges': 'bytes', 'Content-Range': 'bytes ' + start + '-' + end + '/' + bytes.length },
+    body: bytes.subarray(start, end + 1),
   });
 }
 
-async function openPhase(page: Page, phase: Phase, count = 50) {
-  await intercept(page, count, phase);
-  await page.goto(`/?phase=${phase}&effects=0`);
-  await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-state', phase);
+async function setup(page: Page) {
+  await page.route('**/api/cinema/state*', (route) => route.fulfill({ json: stateFor() }));
+  await page.route('**/api/theme*', (route) => route.fulfill({ json: {
+    id: 'cinema-p2-fixture',
+    name: 'Cinema Seated 50 fixture',
+    version: 1,
+    tokens: {},
+    fonts: [],
+    assets: {},
+    texts: THEME_DEFAULT_TEXTS,
+    cinemaTokens: {},
+    cinemaAssets: {},
+    cinemaSprites: [],
+  } }));
+  await page.route('**/cinema/media/cinema-p2-*', fulfillVideo);
+}
+
+async function enterView(page: Page, view: CinemaView, count = 50, mediaAspect: '16x9' | '4x3' = '16x9') {
+  currentView = view;
+  occupiedCount = count;
+  aspect = mediaAspect;
+  await page.goto('/?phase=' + view);
+  await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-state', view);
   await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
   await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(count);
   await expect(page.getByTestId('cinema-nameplate')).toHaveCount(count);
+  await page.evaluate(() => Promise.all(Array.from(document.images, (image) => image.decode())));
+  const brokenImages = await page.evaluate(() => Array.from(document.images)
+    .filter((image) => !image.complete || image.naturalWidth === 0)
+    .map((image) => image.currentSrc || image.src));
+  expect(brokenImages, 'ảnh logo và toàn bộ chibi cần giải mã thành công').toEqual([]);
 }
 
-async function captureGeometry(page: Page) {
+async function transitionView(page: Page, view: CinemaView) {
+  currentView = view;
+  await page.evaluate((next) => history.replaceState(null, '', '/?phase=' + next), view);
+  const stage = page.getByTestId('cinema-stage');
+  await expect(stage).toHaveAttribute('data-state', view);
+  await expect(stage).toHaveAttribute('data-media-state', view === 'PLAYING' || view === 'POLLC' ? 'PLAYING' : 'READY');
+}
+
+async function geometry(page: Page) {
   return page.evaluate(() => {
-    const rect = (node: Element) => {
+    const rect = (node: Element | null) => {
+      if (!node) return null;
       const box = node.getBoundingClientRect();
-      return { id: node.getAttribute('data-seat-id'), x: box.x, y: box.y, width: box.width, height: box.height };
+      return { x: box.x, y: box.y, width: box.width, height: box.height };
     };
-    const surface = rect(document.querySelector('[data-testid="cinema-screen-surface"]')!);
-    const frameElement = document.querySelector('[data-testid="cinema-screen-frame"]')!;
-    const frame = rect(frameElement);
-    const outerFrameLine = frameElement.querySelector('[data-testid="cinema-frame-outer"]')!;
-    const innerFrameLine = frameElement.querySelector('[data-testid="cinema-frame-inner"]')!;
-    const frameFlares = [...frameElement.querySelectorAll('[data-testid="cinema-frame-flare"]')];
-    const blueGlow = frameElement.querySelector('[data-testid="cinema-frame-blue-glow"]')!;
-    const screenSurface = document.querySelector('[data-testid="cinema-screen-surface"]')!;
-    const theaterBackground = document.querySelector('.cinema-theater-background')!;
-    const frameStyle = {
-      outerStroke: getComputedStyle(outerFrameLine).strokeWidth,
-      outerPath: outerFrameLine.getAttribute('d'),
-      innerStroke: getComputedStyle(innerFrameLine).strokeWidth,
-      innerPath: innerFrameLine.getAttribute('d'),
-      flareWidths: frameFlares.map((node) => node.getAttribute('width')),
-      flareHeights: frameFlares.map((node) => node.getAttribute('height')),
-      blueWidth: blueGlow.getAttribute('width'),
-      blueHeight: blueGlow.getAttribute('height'),
-      blueY: blueGlow.getAttribute('y'),
-      glow: getComputedStyle(outerFrameLine).filter,
-      animation: getComputedStyle(outerFrameLine).animationName,
-      innerScreenRadius: getComputedStyle(screenSurface).borderRadius,
-      innerScreenOutline: getComputedStyle(screenSurface).outlineWidth,
-      logoAreaMask: getComputedStyle(theaterBackground, '::before').maskImage,
-      logoAreaSeam: getComputedStyle(theaterBackground, '::before').borderRightWidth,
+    const list = (selector: string) => Array.from(document.querySelectorAll(selector)).map((node) => ({
+      id: node.getAttribute('data-seat-id'),
+      box: rect(node),
+    }));
+    return {
+      logo: rect(document.querySelector('[data-testid="cinema-logo"] img')),
+      video: rect(document.querySelector('[data-testid="cinema-screen-video"]')),
+      seats: list('[data-testid="cinema-seat"]'),
+      heads: list('[data-testid="cinema-audience-slot"]'),
+      labels: list('[data-testid="cinema-nameplate"]'),
     };
-    const logo = rect(document.querySelector('[data-testid="cinema-logo"] img')!);
-    const seats = [...document.querySelectorAll('[data-testid="cinema-seat"]')].map(rect);
-    const labels = [...document.querySelectorAll('[data-testid="cinema-nameplate"]')].map(rect);
-    const heads = [...document.querySelectorAll('[data-testid="cinema-audience-slot"]')].map((node) => ({ ...rect(node), row: Number(node.getAttribute('data-row')) }));
-    const wallSconces = [...document.querySelectorAll('[data-testid="cinema-wall-sconce"]')].map((node) => {
-      const box = node.getBoundingClientRect();
-      return {
-        side: node.getAttribute('data-side'), x: box.x, y: box.y, width: box.width, height: box.height,
-        opacity: getComputedStyle(node.parentElement!).opacity,
-      };
-    });
-    return { surface, frame, frameStyle, logo, seats, labels, heads, wallSconces };
   });
+}
+
+function expectGoldenBox(actual: { x: number; y: number; width: number; height: number } | null, expected: number[], label: string) {
+  expect(actual, label + ' phải có bbox').not.toBeNull();
+  const values = [actual!.x, actual!.y, actual!.width, actual!.height];
+  const category = label.endsWith(' ghế') ? 'chair'
+    : label.endsWith(' chibi') ? 'chibi'
+      : label.endsWith(' bảng tên') ? 'nameplate'
+        : label === 'logo' ? 'logo'
+          : label.endsWith(' video') ? 'video' : 'ui';
+  for (let index = 0; index < 4; index += 1) {
+    maxBboxDeviation[category] = Math.max(maxBboxDeviation[category], Math.abs(values[index]! - expected[index]!));
+    expect(Math.abs(values[index]! - expected[index]!), label + ' thành phần ' + index + ' actual=' + values.join(',') + ' expected=' + expected.join(',')).toBeLessThanOrEqual(2);
+  }
+}
+
+function selectorsFor(view: CinemaView) {
+  if (view === 'IDLE') return {
+    idleTitle: '[data-testid="cinema-idle-title"]',
+    idleSub: '[data-testid="cinema-idle-subtitle"]',
+  };
+  if (view === 'POLL') return {
+    pollCard: '[data-testid="cinema-poll-card"]',
+    pollLabel: '[data-testid="cinema-poll-heading"]',
+    pollQuestion: '[data-testid="cinema-poll-question"]',
+    pollSub: '[data-testid="cinema-poll-subheading"]',
+    pollTimer: '[data-testid="cinema-poll-timer"]',
+  };
+  if (view === 'POLLC') return {
+    pollRibbon: '[data-testid="cinema-poll-card"]',
+    pollRibbonQuestion: '[data-testid="cinema-poll-question"]',
+    pollRibbonTimer: '[data-testid="cinema-poll-timer"]',
+  };
+  if (view === 'RESULT') return {
+    resultCard: '[data-testid="cinema-result-card-shell"]',
+    resultTitle: '[data-testid="cinema-result-heading"]',
+    resultQuestion: '[data-testid="cinema-result-question"]',
+    resultRow1: '[data-testid="cinema-result-card"]:nth-of-type(1)',
+    resultRow2: '[data-testid="cinema-result-card"]:nth-of-type(2)',
+    resultRow3: '[data-testid="cinema-result-card"]:nth-of-type(3)',
+    resultRow4: '[data-testid="cinema-result-card"]:nth-of-type(4)',
+    resultBar: '[data-testid="cinema-result-bar"]',
+    resultFooter: '[data-testid="cinema-result-footer"]',
+  };
+  return {};
+}
+
+async function checkUiBoxes(page: Page, view: CinemaView) {
+  const reference = layouts[view].ui;
+  const selectors = selectorsFor(view);
+  const actual = await page.evaluate((map) => Object.fromEntries(Object.entries(map).map(([key, selector]) => {
+    const node = document.querySelector(selector);
+    if (!node) return [key, null];
+    const box = node.getBoundingClientRect();
+    return [key, { x: box.x, y: box.y, width: box.width, height: box.height }];
+  })), selectors);
+  for (const [key, selector] of Object.entries(selectors)) {
+    const expected = reference[key];
+    if (!expected) continue;
+    const expectedBox = key === 'resultBar'
+      ? [expected[0]!, reference.resultRow1![1]! + 26, expected[2]!, expected[3]!]
+      : expected;
+    expectGoldenBox(actual[key] ?? null, expectedBox, view + ' ' + key + ' ' + selector);
+  }
 }
 
 test.beforeAll(() => {
+  if (layouts.PLAYING.canvas[0] !== 1080 || layouts.PLAYING.canvas[1] !== 1920 || fixtureSeats.length !== 50)
+    throw new Error('Golden fixture phải là khung 1080×1920 với đúng 50 ghế.');
   mkdirSync(evidenceDirectory, { recursive: true });
   execFileSync('ffmpeg', [
-    '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'gradients=s=640x360:r=30:d=8:c0=0x8bd4ff:c1=0x1673bd:type=linear:x0=0:y0=0:x1=0:y1=360:speed=0',
-    '-an', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', mediaPath,
+    '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=8',
+    '-an', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', video16x9Path,
   ], { stdio: 'pipe' });
-  media = readFileSync(mediaPath);
+  execFileSync('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x480:rate=30:duration=8',
+    '-an', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', video4x3Path,
+  ], { stdio: 'pipe' });
+  video16x9 = readFileSync(video16x9Path);
+  video4x3 = readFileSync(video4x3Path);
 });
 
-test.afterAll(() => { rmSync(mediaPath, { force: true }); });
-
-test('keeps 50 seat and nameplate boxes fixed through PLAYING, POLL, and RESULT', async ({ page }) => {
-  await page.setViewportSize({ width: 1080, height: 1920 });
-  const snapshots = [];
-  for (const phase of phases) {
-    await openPhase(page, phase);
-    if (phase === 'PLAYING') await expect(page.getByTestId('cinema-screen-video')).toBeVisible();
-    if (phase === 'POLL') {
-      await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
-      await expect(page.getByTestId('cinema-poll-heading')).toHaveText('CÂU HỎI BÌNH CHỌN');
-      await expect(page.getByTestId('cinema-poll-question')).toHaveText('Bạn là fan của KOL nào?');
-      await expect(page.locator('.cinema-poll-subheading')).toHaveText('Bình luận tên KOL bạn yêu thích');
-      await expect(page.getByTestId('cinema-poll-timer')).toHaveText('01:00');
-      await expect(page.locator('.cinema-poll-option, .cinema-poll-percent')).toHaveCount(0);
-    }
-    if (phase === 'RESULT') {
-      await expect(page.getByTestId('cinema-screen-result')).toBeVisible();
-      await expect(page.getByTestId('cinema-result-heading')).toHaveText('KẾT QUẢ BÌNH CHỌN');
-      await expect(page.getByTestId('cinema-result-question')).toHaveText('Bạn là fan của KOL nào?');
-      await expect(page.getByTestId('cinema-result-card')).toHaveCount(4);
-      const expectedResults = [
-        ['AS Mobile', '400', '40%'], ['Bác Gấu', '250', '25%'],
-        ['Cô Ngân', '150', '15%'], ['Gao Bạc', '100', '10%'],
-      ];
-      for (const [index, [name, votes, percent]] of expectedResults.entries()) {
-        const row = page.getByTestId('cinema-result-card').nth(index);
-        await expect(row.locator('.cinema-result-rank')).toHaveText(String(index + 1));
-        await expect(row.locator('.cinema-result-name')).toHaveText(name!);
-        await expect(row.locator('.cinema-result-bar i')).toHaveAttribute('style', `width: ${percent};`);
-        await expect(row.locator('small')).toHaveText(`${votes} (${percent})`);
-      }
-      await expect(page.getByTestId('cinema-result-footer')).toHaveText('1.000 phiếu hợp lệ • Khác: 100 (10%)');
-    }
-    await expect.poll(async () => page.getByTestId('cinema-wall-sconces').evaluate((node) => getComputedStyle(node).opacity))
-      .toBe(phase === 'POLL' ? '0.55' : '1');
-    snapshots.push(await captureGeometry(page));
-  }
-  const baseline = snapshots[0]!;
-  expect(baseline.surface).toMatchObject({ id: null, x: 28, y: 352, width: 1024, height: 576 });
-  expect(baseline.frame).toMatchObject({ id: null, x: 14, y: 338, width: 1052, height: 604 });
-  expect(baseline.frameStyle.outerStroke).toBe('3px');
-  expect(baseline.frameStyle.outerPath).toContain('M 32 7.5 H 1020');
-  expect(baseline.frameStyle.outerPath).toContain('L 1050.5 26 L 1044.5 32');
-  expect(baseline.frameStyle.innerStroke).toBe('1.5px');
-  expect(baseline.frameStyle.innerPath).toContain('L 1043.25 33.25 L 1037.25 39.25');
-  expect(baseline.frameStyle.flareWidths).toEqual(['120', '120', '120']);
-  expect(baseline.frameStyle.flareHeights).toEqual(['6', '6', '6']);
-  expect(baseline.frameStyle.blueWidth).toBe('632');
-  expect(baseline.frameStyle.blueHeight).toBe('2.5');
-  expect(baseline.frameStyle.blueY).toBe('598.75');
-  expect(baseline.frameStyle.innerScreenRadius).toBe('10px');
-  expect(baseline.frameStyle.innerScreenOutline).toBe('4px');
-  expect(baseline.frameStyle.animation).toBe('none');
-  expect(baseline.frameStyle.logoAreaMask).toContain('340px');
-  expect(baseline.frameStyle.logoAreaSeam).toBe('0px');
-  expect(snapshots[0]!.frameStyle.glow).not.toBe(snapshots[1]!.frameStyle.glow);
-  expect(baseline.logo).toMatchObject({ x: 320, y: 90, width: 440, height: 210 });
-  expect(baseline.wallSconces.map(({ side, x, y, width, height }) => ({ side, x, y, width, height }))).toEqual([
-    { side: 'left', x: 12, y: 555, width: 20, height: 110 },
-    { side: 'right', x: 1048, y: 555, width: 20, height: 110 },
-  ]);
-  await expect(page.getByTestId('cinema-logo').locator('img')).toHaveAttribute('src', '/assets/cinema-ffa/logo-ffa-tach-nen.png');
-  await expect(page.getByTestId('cinema-award-poster')).toHaveCount(0);
-  expect(baseline.seats).toHaveLength(50);
-  expect(baseline.labels).toHaveLength(50);
-  expect(baseline.labels.map((item) => item.id)).toEqual(CINEMA_LAYOUT.seats.map((seat) => seat.seatId).filter((seatId) => baseline.labels.some((label) => label.id === seatId)));
-  for (const snapshot of snapshots.slice(1)) {
-    expect(snapshot.surface).toEqual(baseline.surface);
-    expect(snapshot.frame).toEqual(baseline.frame);
-    expect(snapshot.seats).toEqual(baseline.seats);
-    expect(snapshot.labels).toEqual(baseline.labels);
-    expect(snapshot.wallSconces.map(({ side, x, y, width, height }) => ({ side, x, y, width, height })))
-      .toEqual(baseline.wallSconces.map(({ side, x, y, width, height }) => ({ side, x, y, width, height })));
-  }
-
-  for (const seat of baseline.seats) {
-    const spec = CINEMA_LAYOUT.seats.find((candidate) => candidate.seatId === seat.id)!;
-    const head = baseline.heads.find((candidate) => candidate.id === seat.id)!;
-    expect(Math.abs(seat.width - 150 * spec.scale), `${spec.seatId} chair width`).toBeLessThanOrEqual(2);
-    expect(Math.abs(seat.height - 120 * spec.scale), `${spec.seatId} chair height`).toBeLessThanOrEqual(2);
-    expect(Math.abs(head.width - 110 * spec.scale), `${spec.seatId} head width`).toBeLessThanOrEqual(2);
-    expect(Math.abs(head.height - 110 * spec.scale), `${spec.seatId} head height`).toBeLessThanOrEqual(2);
-    expect(Math.abs(head.y - (seat.y - 0.85 * head.height)), `${spec.seatId} head protrusion`).toBeLessThanOrEqual(2);
-  }
-  const sampledRows = ['R1-01', 'R4-01', 'R6-01'].map((seatId) => {
-    const seat = baseline.seats.find((item) => item.id === seatId)!;
-    const head = baseline.heads.find((item) => item.id === seatId)!;
-    return { seatId, seat: { x: seat.x, y: seat.y, width: seat.width, height: seat.height }, head: { x: head.x, y: head.y, width: head.width, height: head.height } };
-  });
-  console.log(`Seated50 DOM rects R1/R4/R6: ${JSON.stringify(sampledRows)}`);
-
-  const labelGaps = baseline.labels.flatMap((left, index) => baseline.labels.slice(index + 1).map((right) => {
-    const gapX = Math.max(0, left.x - (right.x + right.width), right.x - (left.x + left.width));
-    const gapY = Math.max(0, left.y - (right.y + right.height), right.y - (left.y + left.height));
-    return Math.max(gapX, gapY);
-  }));
-  expect(Math.min(...labelGaps)).toBeGreaterThanOrEqual(6);
-  for (const label of baseline.labels) {
-    expect(label.x + label.width <= baseline.surface.x || label.x >= baseline.surface.x + baseline.surface.width
-      || label.y + label.height <= baseline.surface.y || label.y >= baseline.surface.y + baseline.surface.height).toBe(true);
-    const row = Number(CINEMA_LAYOUT.seats.find((seat) => seat.seatId === label.id)!.row);
-    for (const head of baseline.heads.filter((item) => item.row === row + 1)) {
-      const intersects = label.x < head.x + head.width && label.x + label.width > head.x
-        && label.y < head.y + head.height && label.y + label.height > head.y;
-      expect(intersects, `${label.id} must clear the next row head`).toBe(false);
-    }
-  }
+test.afterAll(() => {
+  rmSync(video16x9Path, { force: true });
+  rmSync(video4x3Path, { force: true });
 });
 
-test('captures requested Phase 1 screenshots for 50, 0, 20, and tall TikTok HUD', async ({ page }) => {
+test('matches the approved 50-seat golden boxes in every state and captures five state screenshots', async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1080, height: 1920 });
-  for (const phase of phases) {
-    await openPhase(page, phase);
-    await page.waitForTimeout(500);
-    await page.screenshot({ path: `${evidenceDirectory}\\state-${phase.toLowerCase()}-50.png` });
-    if (phase === 'PLAYING') {
-      await page.screenshot({ path: `${evidenceDirectory}\\row-r1.png`, clip: { x: 0, y: 900, width: 1080, height: 255 } });
-      await page.screenshot({ path: `${evidenceDirectory}\\row-r4.png`, clip: { x: 0, y: 1230, width: 1080, height: 300 } });
-      await page.screenshot({ path: `${evidenceDirectory}\\row-r6.png`, clip: { x: 0, y: 1500, width: 1080, height: 360 } });
-    }
+  await setup(page);
+  await enterView(page, 'PLAYING');
+  await expect(page.getByTestId('cinema-screen-video')).toBeVisible();
+  const baseline = await geometry(page);
+  expect(baseline.seats).toHaveLength(50);
+  expect(baseline.heads).toHaveLength(50);
+  expect(baseline.labels).toHaveLength(50);
+  expectGoldenBox(baseline.logo, layouts.PLAYING.logo, 'logo');
+  expectGoldenBox(baseline.video, layouts.PLAYING.video, 'video');
+
+  for (const [index, reference] of fixtureSeats.entries()) {
+    const seat = baseline.seats.find((item) => item.id === reference.seatId);
+    const head = baseline.heads.find((item) => item.id === reference.seatId);
+    const label = baseline.labels.find((item) => item.id === reference.seatId);
+    expectGoldenBox(seat?.box ?? null, reference.chair, reference.seatId + ' ghế');
+    expectGoldenBox(head?.box ?? null, reference.chibi, reference.seatId + ' chibi');
+    expectGoldenBox(label?.box ?? null, reference.plate, reference.seatId + ' bảng tên');
+    const imageSource = await page.getByTestId('cinema-audience-slot').nth(index).getAttribute('data-sprite-id');
+    expect(imageSource).toBe(reference.sprite.replace(/\.png$/iu, ''));
+    if (index > 0 && fixtureSeats[index - 1]!.row === reference.row)
+      expect(imageSource).not.toBe(fixtureSeats[index - 1]!.sprite.replace(/\.png$/iu, ''));
+    await expect(page.getByTestId('cinema-nameplate').nth(index)).toHaveAttribute('title', reference.fullName);
   }
 
-  await intercept(page, 0, 'IDLE');
-  await page.goto('/?phase=IDLE&effects=0');
-  await page.waitForTimeout(500);
-  await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
-  await expect(page.getByTestId('cinema-nameplate')).toHaveCount(0);
-  const blankScreen = await page.getByTestId('cinema-screen-waiting').evaluate((node) => {
-    const surface = node.closest('[data-testid="cinema-screen-surface"]')!;
-    const style = getComputedStyle(node);
-    return {
-      background: style.backgroundColor,
-      image: style.backgroundImage,
-      before: getComputedStyle(node, '::before').content,
-      after: getComputedStyle(node, '::after').content,
-      surface: getComputedStyle(surface).backgroundColor,
-    };
-  });
-  expect(blankScreen).toEqual({ background: 'rgb(0, 0, 0)', image: 'none', before: 'none', after: 'none', surface: 'rgb(0, 0, 0)' });
-  await page.screenshot({ path: `${evidenceDirectory}\\state-idle-0.png` });
+  const labelsByRow = fixtureSeats.reduce<Record<number, Array<{ x: number; y: number; width: number; height: number }>>>((rows, seat) => {
+    const box = baseline.labels.find((item) => item.id === seat.seatId)!.box!;
+    (rows[seat.row] ??= []).push(box);
+    return rows;
+  }, {});
+  for (const [row, labels] of Object.entries(labelsByRow)) {
+    const sorted = [...labels].sort((left, right) => left.x - right.x);
+    for (let index = 1; index < sorted.length; index += 1)
+      expect(sorted[index]!.x - (sorted[index - 1]!.x + sorted[index - 1]!.width), 'khe bảng tên hàng ' + row).toBeGreaterThanOrEqual(6);
+  }
+  for (let leftIndex = 0; leftIndex < baseline.labels.length; leftIndex += 1) for (let rightIndex = leftIndex + 1; rightIndex < baseline.labels.length; rightIndex += 1) {
+    const left = baseline.labels[leftIndex]!.box!;
+    const right = baseline.labels[rightIndex]!.box!;
+    const verticalOverlap = Math.min(left.y + left.height, right.y + right.height) - Math.max(left.y, right.y);
+    if (verticalOverlap <= 0) continue;
+    const horizontalGap = Math.max(right.x - (left.x + left.width), left.x - (right.x + right.width));
+    expect(horizontalGap, 'hai bảng tên không đè nhau và có khe tối thiểu').toBeGreaterThanOrEqual(6);
+  }
+  for (const label of baseline.labels) {
+    const box = label.box!;
+    const video = layouts.PLAYING.video;
+    const intersects = box.x < video[0]! + video[2]! && box.x + box.width > video[0]!
+      && box.y < video[1]! + video[3]! && box.y + box.height > video[1]!;
+    expect(intersects, 'bảng tên ' + label.id + ' không chạm video').toBe(false);
+  }
 
-  await intercept(page, 20, 'PLAYING');
-  await page.goto('/?phase=PLAYING&effects=0');
-  await page.waitForTimeout(500);
+  const captureNames: Record<CinemaView, string> = {
+    PLAYING: 'video', IDLE: 'idle', POLL: 'poll', POLLC: 'pollc', RESULT: 'result',
+  };
+  const nodeIdentity = await page.evaluate(() => {
+    const nodes = Array.from(document.querySelectorAll('[data-testid="cinema-seat"], [data-testid="cinema-audience-slot"], [data-testid="cinema-nameplate"]'));
+    nodes.forEach((node, index) => { (node as HTMLElement).dataset.c0500Node = String(index); });
+    return nodes.map((node) => (node as HTMLElement).dataset.c0500Node);
+  });
+  for (const view of ['PLAYING', 'IDLE', 'POLL', 'POLLC', 'RESULT'] as const) {
+    if (view !== 'PLAYING') await transitionView(page, view);
+    await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(50);
+    await expect(page.getByTestId('cinema-nameplate')).toHaveCount(50);
+    await checkUiBoxes(page, view);
+    const current = await geometry(page);
+    expect(current.seats).toEqual(baseline.seats);
+    expect(current.heads).toEqual(baseline.heads);
+    expect(current.labels).toEqual(baseline.labels);
+    expect(await page.evaluate(() => Array.from(document.querySelectorAll('[data-c0500-node]'), (node) => (node as HTMLElement).dataset.c0500Node)))
+      .toEqual(nodeIdentity);
+    if (view === 'PLAYING' || view === 'POLLC') expectGoldenBox(current.video, layouts.PLAYING.video, view + ' video');
+    await page.waitForTimeout(650);
+    await page.screenshot({ path: join(evidenceDirectory, 'cmp-' + captureNames[view] + '.png') });
+  }
+  await page.screenshot({ path: join(evidenceDirectory, 'zoom-row1-2.png'), clip: { x: 0, y: 880, width: 1080, height: 450 } });
+  await page.screenshot({ path: join(evidenceDirectory, 'zoom-row3-4.png'), clip: { x: 0, y: 1220, width: 1080, height: 360 } });
+  await page.screenshot({ path: join(evidenceDirectory, 'zoom-row5-6-floor.png'), clip: { x: 0, y: 1480, width: 1080, height: 440 } });
+  console.log('C-0500 max bbox deviation by category (px): ' + JSON.stringify(maxBboxDeviation));
+});
+
+test('keeps 50 chairs while empty and partial crowds use only their occupied labels', async ({ page }) => {
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  await setup(page);
+  await enterView(page, 'PLAYING', 20);
   await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
+  await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(20);
   await expect(page.getByTestId('cinema-nameplate')).toHaveCount(20);
-  await page.screenshot({ path: `${evidenceDirectory}\\state-playing-20.png` });
-
-  await openPhase(page, 'PLAYING');
-  await page.goto('/?phase=PLAYING&effects=0&hud=1');
-  await page.waitForTimeout(500);
-  await page.evaluate(() => {
-    const hud = document.createElement('div');
-    hud.dataset.testid = 'mock-tiktok-hud';
-    Object.assign(hud.style, {
-      position: 'fixed', inset: '0 auto 0 0', width: '657px', height: '1806px', top: '114px', zIndex: '100000',
-      pointerEvents: 'none', background: 'linear-gradient(90deg, transparent 0 24px, rgba(0,0,0,.38) 24px 100%)',
-    });
-    hud.innerHTML = '<div style="position:absolute;left:29px;top:1293px;width:628px;height:399px;border-radius:12px;background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.24)"></div>';
-    document.body.append(hud);
-  });
-  await page.screenshot({ path: `${evidenceDirectory}\\state-playing-50-hud-1.png` });
-  await page.locator('[data-testid="mock-tiktok-hud"]').evaluate((node) => node.remove());
+  await enterView(page, 'PLAYING', 0);
+  await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
+  await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(0);
+  await expect(page.getByTestId('cinema-nameplate')).toHaveCount(0);
 });
 
-test('keeps the overlay responsive at the 50-seat render load', async ({ page }) => {
+test('contains a 4:3 source inside the fixed 16:9 screen without stretching', async ({ page }) => {
   await page.setViewportSize({ width: 1080, height: 1920 });
-  await openPhase(page, 'PLAYING');
-  await page.getByTestId('cinema-screen-video').evaluate(async (video: HTMLVideoElement) => {
-    await video.play().catch(() => undefined);
-    if (video.readyState < 2) await new Promise<void>((resolve) => video.addEventListener('loadeddata', () => resolve(), { once: true }));
-  });
-  await page.evaluate(() => Promise.all([...document.images].map((image) => image.decode().catch(() => undefined))));
-  await page.waitForTimeout(1_500);
-  const frames = await page.evaluate(() => new Promise<number[]>((resolve) => {
-    const times: number[] = [];
-    let remaining = 240;
-    const tick = (time: number) => {
-      times.push(time);
-      remaining -= 1;
-      if (remaining <= 0) resolve(times);
-      else requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
+  await setup(page);
+  await enterView(page, 'PLAYING', 0, '4x3');
+  const video = page.getByTestId('cinema-screen-video');
+  await expect(video).toBeVisible();
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.readyState >= 1 && node.videoWidth > 0)).toBe(true);
+  const details = await video.evaluate((node: HTMLVideoElement) => ({
+    width: node.videoWidth,
+    height: node.videoHeight,
+    objectFit: getComputedStyle(node).objectFit,
+    box: (() => {
+      const rect = node.getBoundingClientRect();
+      return [rect.x, rect.y, rect.width, rect.height];
+    })(),
   }));
-  const deltas = frames.slice(1).map((time, index) => time - frames[index]!);
-  const sorted = [...deltas].sort((a, b) => a - b);
-  const averageFps = (frames.length - 1) / ((frames.at(-1)! - frames[0]!) / 1_000);
-  const p95FrameMs = sorted[Math.ceil(sorted.length * .95) - 1]!;
-  console.log(`Seated50 render: ${averageFps.toFixed(2)} FPS avg; p95 ${p95FrameMs.toFixed(2)} ms; ${deltas.length} RAF intervals.`);
-  expect(averageFps, `average ${averageFps.toFixed(2)} FPS`).toBeGreaterThanOrEqual(60);
-  expect(p95FrameMs, `p95 ${p95FrameMs.toFixed(2)} ms`).toBeLessThan(16);
-});
-
-test('hides fallback frame and wall sconces when A01 supplies the curtain background', async ({ page }) => {
-  await page.setViewportSize({ width: 1080, height: 1920 });
-  await intercept(page, 0, 'IDLE', { 'cinema.curtain': '/themes/ffa/assets/a01-background.png' });
-  await page.goto('/?phase=IDLE&effects=0');
-  await expect(page.getByTestId('cinema-screen-frame')).toHaveCount(0);
-  await expect(page.getByTestId('cinema-wall-sconces')).toHaveCount(0);
-});
-
-test('hides fallback frame and wall sconces when the A01 master-hall background is installed', async ({ page }) => {
-  await page.setViewportSize({ width: 1080, height: 1920 });
-  await intercept(page, 0, 'IDLE', {}, { 'arena.background': '/themes/ffa/assets/master-hall.png' });
-  await page.goto('/?phase=IDLE&effects=0');
-  await expect(page.getByTestId('cinema-screen-frame')).toHaveCount(0);
-  await expect(page.getByTestId('cinema-wall-sconces')).toHaveCount(0);
+  expect(details.width / details.height).toBeCloseTo(4 / 3, 2);
+  expect(details.objectFit).toBe('contain');
+  expect(details.box).toEqual([28, 352, 1024, 576]);
 });

@@ -1,5 +1,19 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { applyCinemaLikeEvent, CinemaLikeTopIndex, CINEMA_COMMENT_REGION, CINEMA_CROWD_VARIANTS, CINEMA_LAYOUT, CINEMA_LIKE_CHALLENGE_RATIO, CINEMA_LIKE_HOLD_MS, CINEMA_ROW_COUNTS, CINEMA_SLOT_PRIORITY, emptyMediaState, isMediaEpochCurrent, mediaPositionAt, topCinemaLikePlayers, transitionMedia, updateCinemaLikeSeats, validateCinemaLayout } from './index';
+import { applyCinemaLikeEvent, CinemaLikeTopIndex, CINEMA_COMMENT_REGION, CINEMA_CROWD_VARIANTS, CINEMA_LAYOUT, CINEMA_LIKE_CHALLENGE_RATIO, CINEMA_LIKE_HOLD_MS, CINEMA_NAMEPLATE_FONT_SIZES, CINEMA_NAMEPLATE_HEIGHTS, CINEMA_ROW_COUNTS, CINEMA_ROW_GEOMETRY, CINEMA_SLOT_PRIORITY, emptyMediaState, isMediaEpochCurrent, mediaPositionAt, topCinemaLikePlayers, transitionMedia, updateCinemaLikeSeats, validateCinemaLayout } from './index';
+
+function localGoldenLayoutPath() {
+  let folder = dirname(fileURLToPath(import.meta.url));
+  for (let depth = 0; depth < 6; depth += 1) {
+    const candidate = resolve(folder, 'assets-local/cinema-ffa/v2-seated50/layout/layout-v2.json');
+    if (existsSync(candidate)) return candidate;
+    folder = dirname(folder);
+  }
+  return null;
+}
+const GOLDEN_LAYOUT_PATH = localGoldenLayoutPath();
 
 function ready() {
   return transitionMedia(transitionMedia(emptyMediaState(), { type: 'LOAD', mediaId: 'm-1' }), { type: 'READY', durationMs: 10_000 });
@@ -64,6 +78,17 @@ describe('Cinema 50-seat layout and like ranking', () => {
     expect(CINEMA_SLOT_PRIORITY.B).toEqual(CINEMA_SLOT_PRIORITY.A);
     expect(CINEMA_SLOT_PRIORITY.C).toEqual(CINEMA_SLOT_PRIORITY.A);
     expect(CINEMA_COMMENT_REGION).toEqual({ left: 29, top: 1407, right: 657, bottom: 1806 });
+  });
+
+  it.skipIf(!GOLDEN_LAYOUT_PATH)('matches all approved seat IDs, rows, centers, and footY values from layout-v2.json', () => {
+    const golden = JSON.parse(readFileSync(GOLDEN_LAYOUT_PATH!, 'utf8')) as {
+      seats: Array<{ seatId: string; row: number; x: number; footY: number }>;
+    };
+    expect(CINEMA_LAYOUT.seats.map(({ seatId, row, x, footY }) => ({ seatId, row, x, footY })))
+      .toEqual(golden.seats.map(({ seatId, row, x, footY }) => ({ seatId, row, x, footY })));
+    expect(CINEMA_ROW_GEOMETRY.map(({ count }) => count)).toEqual(CINEMA_ROW_COUNTS);
+    expect(CINEMA_ROW_GEOMETRY.map(({ labelHeight }) => labelHeight)).toEqual(CINEMA_NAMEPLATE_HEIGHTS);
+    expect(CINEMA_ROW_GEOMETRY.map(({ labelFontSize }) => labelFontSize)).toEqual(CINEMA_NAMEPLATE_FONT_SIZES);
   });
 
   it('rejects 49 seats and duplicate IDs', () => {
