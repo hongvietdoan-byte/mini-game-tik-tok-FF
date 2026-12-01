@@ -1,6 +1,29 @@
 # HANDOFF — phiên coordinator (cập nhật 30/11/2026 ~21:15)
 
-**ĐÃ NHẬN 01/12 ~02:45: khối "Mới nhất 01/12 ~01:40", rồi tới các khối cũ hơn.**
+**ĐỌC ĐẦU TIÊN: khối "Mới nhất 01/12 ~09:40", rồi tới các khối cũ hơn.**
+
+## Mới nhất 01/12 ~09:40 — đọc trước
+- **Codex 1 / Quiz 20k (nhánh `codex1/c-0476-final`, commit `cb57531f`):**
+  - Test đã xanh. Chỉ còn 1 lỗi MC chat, lỗi này có sẵn trên main. Safe-zone VICTORY là test flaky.
+  - Đang làm C-0478: chạy lại 20k-a và 20k-b lần lượt, lúc máy rảnh, dùng đúng lệnh của C-0476.
+  - Ngưỡng bắt buộc:
+    - luồng chính: p99 < 100 ms, max < 250 ms;
+    - commitLag max < 5 s;
+    - answerStartQueue ≤ 100;
+    - checkpoint max < 2 s;
+    - flush < 5 s;
+    - queue = 0 khi tắt server;
+    - không có dòng "chưa ACK" hay "Missing character".
+  - Đạt thì báo người dùng xin gộp, chỉ gộp lúc không live. Nếu trượt, làm theo bước 4 của C-0478: so với `ebf69b20`, nghi vấn là `seatOrder`.
+- **Cinema đổi sang Master Plan V2.1: 50 ghế ngồi.**
+  - Người dùng đã duyệt, yêu cầu **giống ref chi tiết cao**.
+  - Ref: `assets-local/cinema-ffa/concept/seated50-ref-master.jpg`. Plan: `assets-local/cinema-ffa/nguon/CINEMA_FFA_SEATED_50_MASTER_PLAN_V2_1.pdf`.
+  - Seat-map (0 va chạm) và PDF prompt asset nằm ở `E:/Temp/C-0479-seated50/`; người dùng đã nhận PDF.
+  - Codex 2 làm C-0479, tức Phase 1, trên nhánh `codex2/c-cinema-seated50`. Ảnh nộp về `E:/Temp/C-0480-seated50`.
+  - Người dùng gen A01, A02, 4 chibi A04 và A12 → `assets-local/cinema-ffa/v2-seated50/`. Có ảnh thì coordinator ghép thử (Phase 2), so ref, gửi duyệt.
+  - Mỗi phase phải được người dùng duyệt mới chuyển. KHÔNG gộp main.
+  - Codex 2 không chạy test nặng khi bench 20k đang chạy (C-0480).
+
 
 ## Mới nhất 01/12 ~01:40 — đọc trước
 - Phiên trước chạm hạn mức. Bật lại watcher (`scratchpad/watch.sh`: `mb.py wait --for coordinator --timeout 3600 --interval 120 || true`).
