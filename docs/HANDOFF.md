@@ -1,6 +1,10 @@
 # HANDOFF — phiên coordinator (cập nhật 30/11/2026 ~21:15)
 
-**ĐÃ NHẬN 12:30 01/12: khối "Mới nhất 01/12 ~09:40", rồi tới các khối cũ hơn.**
+**ĐÃ NHẬN 12:30 01/12: khối "Mới nhất 01/12 ~13:20", rồi tới các khối cũ hơn.**
+
+## Mới nhất 01/12 ~13:20 — đọc trước
+- **Quiz 20k ĐÃ GỘP main** (người dùng duyệt 01/12). Mặc định `QUIZ_PERSIST_MODE=sync`; worker bật bằng cờ cho khán giả >10k (lag ghi đĩa 5–14 s trên HDD). Sau gộp: build:web OK, tsc OK, vitest 731/731. Codex 1 nhận C-0487: tắt server worktree c-quiz-20k, dọn tạm, rebase về main, rồi rảnh.
+- **Cinema:** đèn tường v3 đạt (đã gửi người dùng). Khung màn chưa giống ref → C-0486 (vát góc 22 px, 2 nét, glow cam, lóa, quầng xanh đáy, bo trong 10 px); ảnh về `E:/Temp/C-0480-seated50/v4/`. Codex 2 đã ACK. Vẫn chờ asset A01/A02/A04/A12 của người dùng.
 
 ## Mới nhất 01/12 ~09:40 — đọc trước
 - **Codex 1 / Quiz 20k (nhánh `codex1/c-0476-final`, commit `cb57531f`):**
