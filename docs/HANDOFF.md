@@ -9,6 +9,7 @@
   - (2) Chạy xong phải đóng cửa sổ/tiến trình mình bật và dọn rác. Đã gửi Codex ở C-0493/C-0494.
   - (3) Không tự đổi thông số đã chốt trong plan rồi hỏi người dùng chọn.
 - **Codex 1 — C-0489 worker mặc định** (nhánh `codex1/c-worker-default`, mới nhất `4e82be78`, chưa gộp):
+  - **20:05 C-0498 xong (`c896d833`): 5k-1 commitLag p99 159 ms, 0 stall. Coordinator rút cổng p95 < 250 ms (checkpoint đã chạy sau ACK) → C-0499: cổng = checkpoint max < 2 s + không trùng stall; chạy 5k-2 → 20k → 50 → E2E → full test.**
   - Đã sửa: LOBBY ingest chia lát (`3468cb2f`), REVEAL precompute (`888d8975`), dispatch ANSWER ở 1.000 dòng (`4e82be78`). Mọi pha event-loop đạt ở 5k (LOBBY 69 ms, REVEAL 98 ms).
   - Còn trượt: commitLag 5k p99 2,3 s / max 2,5 s.
   - Gốc lỗi (coordinator đã soi code): `comment-persistence-worker.mjs:408` checkpoint TRUNCATE sau mỗi lô, **trước ACK**, ngưỡng 128 KiB (dòng 11), bỏ qua `checkpointSafeWindow` (dòng 309–316). Writer chỉ có 1 lô in-flight (`comment-batch-writer.ts:623`) nên hàng đợi dồn ở main.
@@ -21,7 +22,7 @@
   - Nền đã nắn khớp **đúng plan**: video 1024×576@(28,352) → `background/master-hall-fit-2160.png` (lòng màn đo được 28–1051 × 352–928).
   - Script ghép `E:/Temp/C-0493-phase2/compose.py` (`py compose.py video` hoặc `py compose.py video a04`), dùng seat-map gốc `E:/Temp/C-0479-seated50/seat-map.json`. Có bậc tối + mép vàng, bóng chân ghế, bóng đầu lên ghế, hàng xa tối/xanh hơn, lụa nằm trên cùng.
   - **Chibi (người dùng chốt 01/12 18:2x):** dùng bộ quay lưng có sẵn `assets-local/chibi-clean-back/` (63 mẫu), KHÔNG chờ A04 đợt 2. Bản ghép: `E:/Temp/C-0493-phase2/phase2-video.png` (`py compose.py video`).
-  - Bản v1 người dùng chê "chưa đạt ref, nhiều yếu tố sai". v2: `E:/Temp/C-0493-phase2/compose2.py` → `phase2-video-v2.png`, so ref `cmp-full-v2.png` (đủ 50 tên, sàn bóng, bậc sáng, chibi nhỏ lại, ghế hàng đầu to). Còn lệch: màn plan to hơn ref (không tự đổi), chibi có sẵn khác kiểu đầu tròn của ref, ánh sáng ghép chưa sâu. Chờ người dùng xem v2. KHÔNG gộp nhánh cinema.
+  - Bản v2 + SPEC đầy đủ (số đo, luật từng lớp, dữ liệu thật, 3 trạng thái, nghiệm thu bbox ≤ 2 px): `assets-local/cinema-ffa/v2-seated50/SPEC-layout-v2.md` + `layout/` (layout-v2.json, seat-map, compose2.py, ảnh golden). Bảng tên theo LOD plan 18/22/24/30/34 px. Chờ người dùng duyệt v2 → giao Codex 2. KHÔNG gộp nhánh cinema.
   - PDF prompt gửi người dùng: `E:/Temp/C-0479-seated50/Cinema-FFA-50ghe-prompt-asset.pdf`. Bản này đã bỏ A04, cần thêm lại A04 nếu gửi tiếp.
 
 ## Mới nhất 01/12 ~14:40 — đọc trước (đổi tài khoản)
