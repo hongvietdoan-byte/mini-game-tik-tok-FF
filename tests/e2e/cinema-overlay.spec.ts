@@ -10,6 +10,9 @@ const mediaPath = `${getE2eTempDirectory()}\\cinema-overlay-p1.mp4`;
 const cinemaGoldenLayout = JSON.parse(readFileSync(new URL('./fixtures/cinema-layout-v2.json', import.meta.url), 'utf8')) as {
   seats: Array<{ seatId: string; row: number; name: string; plate: [number, number, number, number] }>;
 };
+const cinemaStateLayouts = JSON.parse(readFileSync(new URL('./fixtures/cinema-state-layouts.json', import.meta.url), 'utf8')) as {
+  idle: { idleTitle: [number, number, number, number, number]; idleSub: [number, number, number, number, number] };
+};
 type Mode = 'PLAYING' | 'WAITING' | 'RESULT' | 'ENDED' | 'ERROR' | 'MISSING';
 let currentMode: Mode = 'WAITING';
 let audienceCount = 50;
@@ -66,18 +69,102 @@ async function intercept(page: Page) {
 
 async function openMode(page: Page, mode: Mode) {
   currentMode = mode;
-  await page.goto(`/?phase=${mode === 'RESULT' ? 'RESULT' : 'PLAYING'}`);
+  const phase = mode === 'WAITING' ? 'IDLE' : mode === 'RESULT' ? 'RESULT' : 'PLAYING';
+  await page.goto(`/?phase=${phase}`);
   if (mode === 'PLAYING') await expect(page.getByTestId('cinema-screen-video')).toBeVisible();
   else if (mode === 'RESULT') await expect(page.getByTestId('cinema-screen-result')).toBeVisible();
   else if (mode === 'ENDED') await expect(page.getByTestId('cinema-screen-ended')).toBeVisible();
+  else if (mode === 'WAITING') await expect(page.getByTestId('cinema-screen-idle')).toBeVisible();
   else await expect(page.getByTestId('cinema-screen-waiting')).toBeVisible();
 }
 
+async function waitForCinemaVisuals(page: Page) {
+  await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
+  await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(50);
+  const audience = page.getByTestId('cinema-audience');
+  await expect(audience.locator('.cinema-seat img')).toHaveCount(50);
+  await expect(audience.locator('.cinema-occupant')).toHaveCount(50);
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    const stage = document.querySelector<HTMLElement>('.cinema-audience:not(.cinema-audience-reflection-source)');
+    if (!stage) throw new Error('Không thấy lớp ghế Cinema chính.');
+    const images = Array.from(stage.querySelectorAll('img'));
+    await Promise.all(images.map((image) => image.decode().catch(() => undefined)));
+    const runningAnimations = document.getAnimations().filter((animation) => animation.playState === 'running');
+    await Promise.all(runningAnimations.map((animation) => animation.finished.catch(() => undefined)));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  });
+  const visuals = await audience.evaluate((stage) => {
+    const seats = Array.from(stage.querySelectorAll('.cinema-seat'));
+    const seatImages = Array.from(stage.querySelectorAll<HTMLImageElement>('.cinema-seat img'));
+    const chibis = Array.from(stage.querySelectorAll<HTMLImageElement>('.cinema-occupant'));
+    return {
+      seats: seats.length,
+      chibis: chibis.length,
+      seatImagesReady: seatImages.every((image) => image.complete && image.naturalWidth > 0),
+      chibisReady: chibis.every((image) => image.complete && image.naturalWidth > 0),
+      opacityOne: [...seats, ...chibis].every((node) => getComputedStyle(node).opacity === '1'),
+    };
+  });
+  expect(visuals).toEqual({ seats: 50, chibis: 50, seatImagesReady: true, chibisReady: true, opacityOne: true });
+}
+
 async function captureCinemaComparison(page: Page, name: string) {
+  await waitForCinemaVisuals(page);
   const outputDirectory = process.env.CINEMA_COMPARE_OUTPUT_DIR?.trim();
-  if (!outputDirectory) return;
+  if (name === 'idle') {
+    const title = page.getByTestId('cinema-idle-title');
+    await expect(title).toBeVisible();
+    await expect(title).toHaveText('CHƯƠNG TRÌNH SẮP BẮT ĐẦU');
+    const box = await title.boundingBox();
+    expect(box).not.toBeNull();
+    const [x, y, width, height, fontSize] = cinemaStateLayouts.idle.idleTitle;
+    expect(Math.abs(box!.x - x)).toBeLessThanOrEqual(2);
+    expect(Math.abs(box!.y - y)).toBeLessThanOrEqual(2);
+    expect(Math.abs(box!.width - width)).toBeLessThanOrEqual(2);
+    expect(Math.abs(box!.height - height)).toBeLessThanOrEqual(2);
+    expect(Math.abs(Number.parseFloat(await title.evaluate((node) => getComputedStyle(node).fontSize)) - fontSize)).toBeLessThanOrEqual(0.5);
+    const subtitle = page.getByTestId('cinema-idle-subtitle');
+    await expect(subtitle).toBeVisible();
+    const subtitleBox = await subtitle.boundingBox();
+    expect(subtitleBox).not.toBeNull();
+    const [subX, subY, subWidth, subHeight, subFontSize] = cinemaStateLayouts.idle.idleSub;
+    expect(Math.abs(subtitleBox!.x - subX)).toBeLessThanOrEqual(2);
+    expect(Math.abs(subtitleBox!.y - subY)).toBeLessThanOrEqual(2);
+    expect(Math.abs(subtitleBox!.width - subWidth)).toBeLessThanOrEqual(2);
+    expect(Math.abs(subtitleBox!.height - subHeight)).toBeLessThanOrEqual(2);
+    expect(Math.abs(Number.parseFloat(await subtitle.evaluate((node) => getComputedStyle(node).fontSize)) - subFontSize)).toBeLessThanOrEqual(0.5);
+  }
+  if (!outputDirectory) return page.screenshot();
   mkdirSync(outputDirectory, { recursive: true });
-  await page.screenshot({ path: join(outputDirectory, `cmp-${name}.png`) });
+  return page.screenshot({ path: join(outputDirectory, `cmp-${name}.png`) });
+}
+
+async function measureFloorLine(page: Page, screenshot: Buffer) {
+  return page.evaluate(async (base64) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${base64}`;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Không tạo được canvas để đo vạch sàn.');
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(300, 1690, 480, 71).data;
+    let bestY = 1690;
+    let bestMean = -1;
+    for (let y = 0; y < 71; y += 1) {
+      let sum = 0;
+      for (let x = 0; x < 480; x += 1) {
+        const index = (y * 480 + x) * 4;
+        sum += (pixels[index]! + pixels[index + 1]! + pixels[index + 2]!) / 3;
+      }
+      const mean = sum / 480;
+      if (mean > bestMean) { bestMean = mean; bestY = 1690 + y; }
+    }
+    return { y: bestY, mean: bestMean };
+  }, screenshot.toString('base64'));
 }
 
 test.beforeAll(() => {
@@ -106,7 +193,12 @@ test('keeps P1 local video behavior and renders the seated audience without geom
     if (node.readyState < 2) await new Promise<void>((resolve) => node.addEventListener('loadeddata', () => resolve(), { once: true }));
   });
   await expect.poll(() => video.evaluate((node: HTMLVideoElement) => !node.paused && node.currentTime > 0), { timeout: 5_000 }).toBe(true);
-  await captureCinemaComparison(page, 'video');
+  const videoScreenshot = await captureCinemaComparison(page, 'video');
+  expect(videoScreenshot).toBeDefined();
+  const floorLine = await measureFloorLine(page, videoScreenshot!);
+  console.log(`C-0518 floor line brightest y=${floorLine.y}, mean=${floorLine.mean.toFixed(1)}`);
+  expect(Math.abs(floorLine.y - 1714)).toBeLessThanOrEqual(1);
+  expect(floorLine.mean).toBeGreaterThanOrEqual(180);
   await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
   await expect(page.getByTestId('cinema-nameplate')).toHaveCount(50);
   const geometry = await page.getByTestId('cinema-seat').evaluateAll((nodes) => nodes.map((node) => {
@@ -161,6 +253,7 @@ test('keeps P1 local video behavior and renders the seated audience without geom
 
   for (const mode of ['WAITING', 'RESULT', 'ENDED'] as const) {
     await openMode(page, mode);
+    await waitForCinemaVisuals(page);
     expect(await page.getByTestId('cinema-seat').evaluateAll((nodes) => nodes.map((node) => {
       const box = node.getBoundingClientRect();
       return [node.getAttribute('data-seat-id'), box.x, box.y, box.width, box.height];

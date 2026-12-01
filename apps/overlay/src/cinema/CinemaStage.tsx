@@ -55,6 +55,10 @@ function CinemaFloor() {
   return <div className="cinema-floor" data-layer="6" data-testid="cinema-floor" aria-hidden="true" />;
 }
 
+function CinemaFloorLine() {
+  return <i className="cinema-floor-line" data-testid="cinema-floor-line" aria-hidden="true" />;
+}
+
 function CinemaSilk() {
   return <div className="cinema-silk" data-layer="8" aria-hidden="true">
     <img src={CINEMA_SILK_ASSET} alt="" data-testid="cinema-silk-image" />
@@ -314,6 +318,7 @@ export function CinemaStage({ state, clockOffsetMs = 0 }: { state: CinemaStateRe
     <div className="cinema-floor-reflection" aria-hidden="true"><Audience snapshot={state.cinema} reflection /></div>
     <Audience snapshot={state.cinema} />
     <div className="cinema-lighting" data-layer="7" data-testid="cinema-lighting" aria-hidden="true"><i /><i /><i /><i /></div>
+    <CinemaFloorLine />
     <CinemaSilk />
     <div className="cinema-cue-layer" data-layer="10" aria-hidden="true" />
   </div>;
