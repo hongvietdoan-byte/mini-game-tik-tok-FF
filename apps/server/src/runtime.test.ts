@@ -9,79 +9,215 @@ import { Store } from '@quiz/persistence';
 import { DEMO_PACK, DEMO_QUESTIONS } from '../../../fixtures/questions';
 import { SessionRuntime } from './runtime';
 
-describe('REVEAL benchmark stage persistence', () => {
+type CapturedPublicSnapshot = { state: string; achievementSnapshots?: { scope: string; achievementId: string; entries: { metricValue: number }[]; aggregateCount?: number }[] };
+
+type RuntimeFixture = {
+  dataDir: string;
+  scheduler: ManualScheduler;
+  store: Store;
+  adapter: MockAdapter;
+  runtime: SessionRuntime;
+};
+
+async function createFinalReveal(): Promise<RuntimeFixture> {
+  vi.stubEnv('QUIZ_BENCH_LOAD_ENDPOINT', '1');
+  vi.stubEnv('QUIZ_BENCH_PROFILE_STEPS', '1');
+  const dataDir = await mkdtemp(join(tmpdir(), 'quiz-runtime-round-end-'));
+  const scheduler = new ManualScheduler();
+  const store = new Store(join(dataDir, 'quiz.db'));
+  const adapter = new MockAdapter();
+  store.seedQuestions(DEMO_PACK, DEMO_QUESTIONS, scheduler.now());
+  const runtime = await SessionRuntime.create({
+    store,
+    scheduler,
+    adapter,
+    preflight: () => ({ checks: [{ id: 'runtime-test', status: 'PASS', reason: 'mock' }] }),
+  }, CreateSessionRequestSchema.parse({
+    name: 'Runtime ROUND_END test',
+    config: {
+      mode: 'MOCK',
+      packId: DEMO_PACK.id,
+      questionsPerRound: 10,
+      allowDemoQuestions: true,
+      seed: 7,
+      leaderboardInterval: 5,
+      timings: {
+        prepareMs: 500,
+        answerMs: 3_000,
+        revealMs: 500,
+        leaderboardMs: 500,
+        bigLeaderboardMs: 500,
+        roundEndMs: 500,
+        victoryMs: 1_000,
+        intermissionMs: 1_000,
+      },
+    },
+  }));
+
+  const sendCommand = (command: CommandBody) => runtime.dispatch({
+    commandId: `runtime-test-${randomUUID()}`,
+    expectedStateVersion: runtime.engine.stateVersion,
+    operatorId: 'runtime-test',
+    requestedAtMs: scheduler.now(),
+    command,
+  });
+  expect(sendCommand({ type: 'OPEN_LOBBY' }).result.ok).toBe(true);
+  await Promise.resolve();
+  for (let index = 0; index < 10; index += 1) {
+    runtime.ingest({ source: 'MOCK', userId: `viewer-${index}`, displayName: `Viewer ${index}`, text: 'FF FREE FIRE!!!' });
+  }
+  expect(sendCommand({ type: 'START_ROUND' }).result.ok).toBe(true);
+
+  const answeredQuestions = new Set<string>();
+  let advancedMs = 0;
+  const finalReveal = () => runtime.engine.state === 'REVEAL' && runtime.engine.round?.closed.length === 10;
+  while (!finalReveal()) {
+    if (advancedMs >= 60_000) throw new Error(`Timeout waiting for final REVEAL (state=${runtime.engine.state})`);
+    if (runtime.engine.state === 'ACCEPTING' && runtime.engine.round) {
+      const questionId = runtime.engine.round.questionInstanceIds[runtime.engine.round.questionIndex];
+      if (questionId && !answeredQuestions.has(questionId)) {
+        answeredQuestions.add(questionId);
+        const question = store.roundQuestions(runtime.engine.round.roundId).find((row) => row.id === questionId);
+        if (!question) throw new Error(`Missing round question ${questionId}`);
+        expect(runtime.ingest({
+          source: 'MOCK', userId: 'viewer-0', displayName: 'Viewer 0', text: question.snapshot.correctOptionId,
+        })).toEqual({ accepted: true });
+      }
+    }
+    scheduler.advance(1_000);
+    advancedMs += 1_000;
+    if (runtime.engine.state === 'ERROR') throw new Error(`Runtime entered ERROR: ${JSON.stringify(runtime.engine.error)}`);
+    if (!finalReveal()) await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  return { dataDir, scheduler, store, adapter, runtime };
+}
+
+async function advanceToRoundEnd(fixture: RuntimeFixture) {
+  for (let step = 0; step < 20 && fixture.runtime.engine.state !== 'ROUND_END'; step += 1) {
+    fixture.scheduler.advance(500);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  expect(fixture.runtime.engine.state).toBe('ROUND_END');
+}
+
+function capturePublicSnapshots(runtime: SessionRuntime) {
+  const snapshots: CapturedPublicSnapshot[] = [];
+  runtime.subscribe((batch) => {
+    for (const item of batch) {
+      if (item.audience === 'public' && item.message.type === 'STATE_SNAPSHOT')
+        snapshots.push(item.message.payload as CapturedPublicSnapshot);
+    }
+  });
+  return snapshots;
+}
+
+describe('ROUND_END benchmark achievement persistence', () => {
   afterEach(() => vi.unstubAllEnvs());
 
-  it('persists the final stage ranking after the REVEAL apply returns', async () => {
-    vi.stubEnv('QUIZ_BENCH_LOAD_ENDPOINT', '1');
-    vi.stubEnv('QUIZ_BENCH_PROFILE_STEPS', '1');
-    const dataDir = await mkdtemp(join(tmpdir(), 'quiz-runtime-reveal-'));
-    const scheduler = new ManualScheduler();
-    const store = new Store(join(dataDir, 'quiz.db'));
-    const adapter = new MockAdapter();
-    store.seedQuestions(DEMO_PACK, DEMO_QUESTIONS, scheduler.now());
-    const runtime = await SessionRuntime.create({
-      store,
-      scheduler,
-      adapter,
-      preflight: () => ({ checks: [{ id: 'runtime-test', status: 'PASS', reason: 'mock' }] }),
-    }, CreateSessionRequestSchema.parse({
-      name: 'Runtime REVEAL test',
-      config: {
-        mode: 'MOCK',
-        packId: DEMO_PACK.id,
-        questionsPerRound: 10,
-        allowDemoQuestions: true,
-        seed: 7,
-        leaderboardInterval: 5,
-        timings: {
-          prepareMs: 500,
-          answerMs: 3_000,
-          revealMs: 500,
-          leaderboardMs: 500,
-          bigLeaderboardMs: 500,
-          roundEndMs: 500,
-          victoryMs: 1_000,
-          intermissionMs: 1_000,
-        },
-      },
-    }));
-
+  it('precomputes at the final REVEAL without exposing ROUND achievements or writing them again at ROUND_END', async () => {
+    const fixture = await createFinalReveal();
+    const { runtime, scheduler, store } = fixture;
+    const saveSpy = vi.spyOn(store, 'saveAchievementSnapshot');
+    const publicSnapshots = capturePublicSnapshots(runtime);
     try {
-      const sendCommand = (command: CommandBody) => runtime.dispatch({
-        commandId: `runtime-test-${randomUUID()}`,
-        expectedStateVersion: runtime.engine.stateVersion,
-        operatorId: 'runtime-test',
-        requestedAtMs: scheduler.now(),
-        command,
-      });
-      expect(sendCommand({ type: 'OPEN_LOBBY' }).result.ok).toBe(true);
-      await Promise.resolve();
-      for (let index = 0; index < 10; index += 1) {
-        runtime.ingest({ source: 'MOCK', userId: `viewer-${index}`, displayName: `Viewer ${index}`, text: 'FF FREE FIRE!!!' });
-      }
-      expect(sendCommand({ type: 'START_ROUND' }).result.ok).toBe(true);
-
-      let advancedMs = 0;
-      const finalStageReveal = () => runtime.engine.state === 'REVEAL' && runtime.engine.round?.closed.length === 10;
-      while (!finalStageReveal()) {
-        if (advancedMs >= 60_000) throw new Error(`Timeout waiting for final REVEAL (state=${runtime.engine.state})`);
-        scheduler.advance(1_000);
-        advancedMs += 1_000;
-        if (runtime.engine.state === 'ERROR') throw new Error(`Runtime entered ERROR: ${JSON.stringify(runtime.engine.error)}`);
-        if (!finalStageReveal()) await new Promise<void>((resolve) => setImmediate(resolve));
-      }
-
       const roundId = runtime.engine.round!.roundId;
-      const finalStageSnapshots = () => store.rankingSnapshotsForRound(roundId, 'STAGE', 'STAGE_CHAMPION')
-        .filter((snapshot) => snapshot.scopeId === 'STAGE_2');
-      expect(finalStageSnapshots()).toHaveLength(0);
+      const currentRoundSnapshots = () => store.rankingSnapshotsForRound(roundId, 'ROUND', 'MOST_CORRECT');
+      expect(currentRoundSnapshots()).toHaveLength(0);
+      expect((runtime.publicSnapshot().achievementSnapshots ?? []).filter((snapshot) => snapshot.scope === 'ROUND')).toHaveLength(0);
+
       await new Promise((resolve) => setTimeout(resolve, 5));
-      expect(finalStageSnapshots()).toHaveLength(1);
+      expect(currentRoundSnapshots()).toHaveLength(1);
+      expect(saveSpy.mock.calls.filter(([input]) => input.scope === 'ROUND')).toHaveLength(4);
+      expect((runtime.publicSnapshot().achievementSnapshots ?? []).filter((snapshot) => snapshot.scope === 'ROUND')).toHaveLength(0);
+
+      const persistedAtReveal = saveSpy.mock.calls.filter(([input]) => input.scope === 'ROUND').length;
+      for (let step = 0; step < 20 && runtime.engine.state !== 'ROUND_END'; step += 1) {
+        scheduler.advance(500);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      expect(runtime.engine.state).toBe('ROUND_END');
+      expect(saveSpy.mock.calls.filter(([input]) => input.scope === 'ROUND')).toHaveLength(persistedAtReveal);
+
+      const roundEndPayload = [...publicSnapshots].reverse().find((snapshot) => snapshot.state === 'ROUND_END');
+      expect(roundEndPayload?.achievementSnapshots?.filter((snapshot) => snapshot.scope === 'ROUND')).toHaveLength(4);
+      expect(roundEndPayload?.achievementSnapshots).toEqual(runtime.publicSnapshot().achievementSnapshots);
+      expect(roundEndPayload?.achievementSnapshots?.find((snapshot) => snapshot.achievementId === 'MOST_CORRECT')?.entries[0]?.metricValue).toBe(10);
     } finally {
       runtime.dispose();
       await store.closeAsync().catch(() => {});
-      await rm(dataDir, { recursive: true, force: true });
+      await rm(fixture.dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('falls back to synchronous ROUND_END recomputation after the final question is voided', async () => {
+    const fixture = await createFinalReveal();
+    const { runtime, scheduler, store } = fixture;
+    const saveSpy = vi.spyOn(store, 'saveAchievementSnapshot');
+    try {
+      const roundId = runtime.engine.round!.roundId;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(store.rankingSnapshotsForRound(roundId, 'ROUND', 'MOST_CORRECT')[0]?.entries[0]?.metricValue).toBe(10);
+      const persistedAtReveal = saveSpy.mock.calls.filter(([input]) => input.scope === 'ROUND').length;
+      const finalQuestionId = runtime.engine.round!.questionInstanceIds.at(-1)!;
+      expect(runtime.dispatch({
+        commandId: `runtime-test-void-${randomUUID()}`,
+        expectedStateVersion: runtime.engine.stateVersion,
+        operatorId: 'runtime-test',
+        requestedAtMs: scheduler.now(),
+        command: { type: 'VOID_QUESTION', reason: 'Sửa đáp án câu cuối' },
+      }).result.ok).toBe(true);
+      expect(runtime.engine.round?.voided).toContain(finalQuestionId);
+
+      await advanceToRoundEnd(fixture);
+      expect(saveSpy.mock.calls.filter(([input]) => input.scope === 'ROUND').length).toBeGreaterThan(persistedAtReveal);
+      expect(store.rankingSnapshotsForRound(roundId, 'ROUND', 'MOST_CORRECT')[0]?.entries[0]?.metricValue).toBe(9);
+      expect(store.rankingSnapshotsForRound(roundId, 'ROUND', 'FIRST_CORRECT')[0]?.aggregateCount).toBe(1);
+    } finally {
+      runtime.dispose();
+      await store.closeAsync().catch(() => {});
+      await rm(fixture.dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('recomputes after recovery between precompute and ROUND_END without duplicating the snapshot revision or awards', async () => {
+    const fixture = await createFinalReveal();
+    let { runtime, scheduler, store } = fixture;
+    try {
+      const roundId = runtime.engine.round!.roundId;
+      const sessionId = runtime.session.id;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const before = store.rankingSnapshotsForRound(roundId, 'ROUND', 'MOST_CORRECT')[0];
+      expect(before?.revision).toBe(1);
+      expect(before?.entries[0]?.metricValue).toBe(10);
+
+      const databasePath = store.path;
+      runtime.dispose();
+      await store.closeAsync();
+      store = new Store(databasePath);
+      const recoveredStore = store;
+      runtime = await SessionRuntime.recover({ store, scheduler, adapter: new MockAdapter() }, store.getSession(sessionId)!);
+      const publicSnapshots = capturePublicSnapshots(runtime);
+      expect(store.rankingSnapshotsForRound(roundId, 'ROUND', 'MOST_CORRECT')).toHaveLength(1);
+      expect(runtime.dispatch({
+        commandId: `runtime-test-resume-${randomUUID()}`,
+        expectedStateVersion: runtime.engine.stateVersion,
+        operatorId: 'runtime-test',
+        requestedAtMs: scheduler.now(),
+        command: { type: 'RESOLVE_RECOVERY', decision: 'RESUME', reason: 'Tiếp tục sau khởi động lại' },
+      }).result.ok).toBe(true);
+
+      await advanceToRoundEnd({ ...fixture, runtime, scheduler, store });
+      const after = store.rankingSnapshotsForRound(roundId, 'ROUND', 'MOST_CORRECT')[0];
+      expect(after?.revision).toBe(before?.revision);
+      expect(store.currentAchievementAwards(roundId, 'ROUND', roundId, 'MOST_CORRECT')).toHaveLength(1);
+      expect(store.rankingSnapshotsForRound(roundId, 'ROUND', 'MOST_CORRECT')).toHaveLength(1);
+      const roundEndPayload = [...publicSnapshots].reverse().find((snapshot) => snapshot.state === 'ROUND_END');
+      expect(roundEndPayload?.achievementSnapshots?.find((snapshot) => snapshot.achievementId === 'MOST_CORRECT')?.entries[0]?.metricValue).toBe(10);
+      expect(recoveredStore.rankingSnapshotsForRound(roundId, 'ROUND', 'FIRST_CORRECT')[0]?.aggregateCount).toBe(1);
+    } finally {
+      runtime.dispose();
+      await store.closeAsync().catch(() => {});
+      await rm(fixture.dataDir, { recursive: true, force: true });
     }
   });
 });

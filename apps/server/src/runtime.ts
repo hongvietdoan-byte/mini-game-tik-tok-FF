@@ -386,6 +386,7 @@ export class SessionRuntime {
   private roundAchievementLongestStreak = new Map<string, number>();
   private roundAchievementClosedQuestions = new Set<string>();
   private roundAchievementCacheValid = false;
+  private roundAchievementsPrecomputed: { roundId: string; closedCount: number } | null = null;
   private roundAnswers: RuntimeRoundAnswer[] = [];
   private roundAnswersByQuestion = new Map<string, RuntimeRoundAnswer[]>();
   private correctAnswerRowsByQuestion = new Map<string, RuntimeRoundAnswer[]>();
@@ -653,6 +654,7 @@ export class SessionRuntime {
     // A recovered round uses the full evaluator once at Victory. New rounds
     // maintain these compact metrics incrementally as each question closes.
     this.roundAchievementCacheValid = false;
+    this.roundAchievementsPrecomputed = null;
     this.loadRound(r.roundId);
     this.audience.load(r.roundId, this.scheduler.now());
     this.loadRecentAnswerPlayerIds();
@@ -931,6 +933,9 @@ export class SessionRuntime {
     serverCpuProfiler.transition(prev, res.state);
 
     this.benchPhaseStep(phaseProfile, 'publish-outbox', () => this.publish(phaseProfile));
+    const benchmarkRoute = this.store.usesCommentPersistenceWorker ||
+      process.env.QUIZ_BENCH_PROFILE_STEPS === '1' ||
+      process.env.QUIZ_BENCH_LOAD_ENDPOINT === '1';
     for (const stageWork of finalizedStageWork) {
       const persistStage = () => this.safe(() => this.benchPhaseStep(
         phaseProfile,
@@ -943,11 +948,18 @@ export class SessionRuntime {
           phaseProfile,
         ),
       ));
-      const benchmarkRoute = this.store.usesCommentPersistenceWorker ||
-        process.env.QUIZ_BENCH_PROFILE_STEPS === '1' ||
-        process.env.QUIZ_BENCH_LOAD_ENDPOINT === '1';
       if (benchmarkRoute) setTimeout(persistStage, 0);
       else persistStage();
+    }
+    const closedFinalQuestion = res.state.round?.questionInstanceIds.at(-1);
+    const roundId = res.state.round?.roundId;
+    if (benchmarkRoute && roundId && closedFinalQuestion && res.events.some((event) =>
+      event.type === 'QUESTION_CLOSED' && event.questionInstanceId === closedFinalQuestion)) {
+      setTimeout(() => this.safe(() => this.benchPhaseStep(phaseProfile, 'precompute-round-achievements', () => {
+        if (!this.roundAchievementCacheValid || this.engine.round?.roundId !== roundId) return;
+        this.persistRoundAchievements(roundId, this.scheduler.now());
+        this.roundAchievementsPrecomputed = { roundId, closedCount: this.roundAchievementClosedQuestions.size };
+      })), 0);
     }
     this.benchPhaseStep(phaseProfile, 'arm-next-timer', () => this.arm());
     this.benchPhaseStep(phaseProfile, 'after-commit-effects', () => this.afterCommit(res.events, input));
@@ -997,6 +1009,7 @@ export class SessionRuntime {
           this.roundAchievementAnsweredCounts.clear();
           this.roundAchievementLongestStreak.clear();
           this.roundAchievementClosedQuestions.clear();
+          this.roundAchievementsPrecomputed = null;
           this.roundAchievementCacheValid = true;
           this.roundAnswers = [];
           this.roundAnswersByQuestion.clear();
@@ -1057,6 +1070,7 @@ export class SessionRuntime {
           break;
         case 'QUESTION_VOIDED':
           this.roundAchievementCacheValid = false;
+          this.roundAchievementsPrecomputed = null;
           this.scoringRowsByQuestion.delete(e.questionInstanceId);
           this.store.markQuestion(e.questionInstanceId, 'VOIDED', now, e.afterReveal);
           this.updateCachedQuestion(e.questionInstanceId, {
@@ -1089,7 +1103,13 @@ export class SessionRuntime {
             participantCount: this.participants,
             now,
           });
-          this.benchPhaseStep(phaseProfile, 'persist-round-achievements', () => this.persistRoundAchievements(e.roundId, now));
+          this.benchPhaseStep(phaseProfile, 'persist-round-achievements', () => {
+            const alreadyPersisted = this.roundAchievementCacheValid &&
+              this.roundAchievementsPrecomputed?.roundId === e.roundId &&
+              this.roundAchievementsPrecomputed.closedCount === this.roundAchievementClosedQuestions.size;
+            if (!alreadyPersisted) this.persistRoundAchievements(e.roundId, now);
+            this.roundAchievementsPrecomputed = null;
+          });
           break;
         case 'SESSION_STOPPED':
           if (this.engine.round) this.store.saveRoundPlayers(this.engine.round.roundId, this.roundTotalsForPersistence(), now);
@@ -1244,6 +1264,7 @@ export class SessionRuntime {
       // Khởi động lại/ghi dở có thể để lại một phần sổ cái; dựng lại toàn vòng để
       // không cộng lặp điểm khi sửa các dòng round_players.
       this.roundAchievementCacheValid = false;
+      this.roundAchievementsPrecomputed = null;
       const full = computeRoundScores(questions, this.roundAnswers, scoringOptions);
       this.roundScores = new Map(full.totals);
       this.roundPlayersWithStreak = new Set([...full.totals.values()]
@@ -3140,9 +3161,13 @@ export class SessionRuntime {
     };
     const profileIngest = (run: () => number) => {
       if (!phaseProfile) return run();
+      const startedHrMs = benchNowMs();
       const startedAt = performance.now();
       const processed = this.benchPhaseStep(phaseProfile, `ingest-batch-${comments.length}`, run);
-      console.log(`[bench-ingest] phase=${phaseProfile} batchSize=${processed} durationMs=${(performance.now() - startedAt).toFixed(2)}`);
+      const endedHrMs = benchNowMs();
+      console.log(`[bench-ingest] phase=${phaseProfile} batchSize=${processed}` +
+        ` durationMs=${(performance.now() - startedAt).toFixed(2)}` +
+        ` startHrMs=${startedHrMs.toFixed(3)} endHrMs=${endedHrMs.toFixed(3)}`);
       return processed;
     };
 
