@@ -20,8 +20,8 @@
   - Asset người dùng đã gen nằm ở `assets-local/cinema-ffa/v2-seated50/` (A01 `background/master-hall.png`, A02 `seats/chair-back.png`, A12 `fx/silk-*`). A01 có sẵn lụa 2 góc dưới.
   - Nền đã nắn khớp **đúng plan**: video 1024×576@(28,352) → `background/master-hall-fit-2160.png` (lòng màn đo được 28–1051 × 352–928).
   - Script ghép `E:/Temp/C-0493-phase2/compose.py` (`py compose.py video` hoặc `py compose.py video a04`), dùng seat-map gốc `E:/Temp/C-0479-seated50/seat-map.json`. Có bậc tối + mép vàng, bóng chân ghế, bóng đầu lên ghế, hàng xa tối/xanh hơn, lụa nằm trên cùng.
-  - **Chibi:** bộ đứng `chibi-clean-back` KHÔNG giống ref (lỗi coordinator đã bảo bỏ A04). Phải dùng **A04 seated** theo plan. 4 mẫu người dùng đã gen ở `E:/Temp/C-0479-seated50/gen/_khong_dung/A04-characters/` cho kết quả gần ref (`E:/Temp/C-0493-phase2/compare-3.png`). Đã đề xuất người dùng gen đợt 2 (≥ 12 mẫu, cùng prompt).
-  - Việc tiếp: có đợt 2 → ghép lại bằng A04 → gửi người dùng duyệt Phase 2 → mới giao Codex 2 dựng code (kèm lóa mép bậc/quầng sáng/phản chiếu sàn bằng CSS). KHÔNG gộp nhánh cinema.
+  - **Chibi (người dùng chốt 01/12 18:2x):** dùng bộ quay lưng có sẵn `assets-local/chibi-clean-back/` (63 mẫu), KHÔNG chờ A04 đợt 2. Bản ghép: `E:/Temp/C-0493-phase2/phase2-video.png` (`py compose.py video`).
+  - Việc tiếp: gửi người dùng duyệt Phase 2 bằng phase2-video.png → duyệt xong mới giao Codex 2 dựng code (kèm lóa mép bậc/quầng sáng/phản chiếu sàn bằng CSS). KHÔNG gộp nhánh cinema.
   - PDF prompt gửi người dùng: `E:/Temp/C-0479-seated50/Cinema-FFA-50ghe-prompt-asset.pdf`. Bản này đã bỏ A04, cần thêm lại A04 nếu gửi tiếp.
 
 ## Mới nhất 01/12 ~14:40 — đọc trước (đổi tài khoản)
