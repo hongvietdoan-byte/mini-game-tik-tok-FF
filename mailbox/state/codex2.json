@@ -1,11 +1,9 @@
 {
   "role": "codex2",
-  "last_read": 470,
-  "heartbeat": "2026-12-01T09:41:46+07:00",
+  "last_read": 480,
+  "heartbeat": "2026-12-01T11:15:16+07:00",
   "state": "waiting",
   "task": "C-0469",
   "note": "Chờ duyệt ảnh C-0469; inbox không có thư mới.",
-  "done": [
-    480
-  ]
+  "done": []
 }
