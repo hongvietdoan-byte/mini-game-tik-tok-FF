@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ACHIEVEMENT_REGISTRY,
   evaluateRoundAchievements,
+  evaluateRoundAchievementSummary,
   evaluateStageAchievements,
   type AchievementAnswer,
   type AchievementEvaluationInput,
@@ -85,6 +86,75 @@ describe('V5 achievement registry and evaluator', () => {
     ]);
     expect(result(round, 'FULL_PARTICIPATION')).toMatchObject({ aggregateCount: 3, totalQualified: 3, entries: [] });
     expect(result(round, 'FIRST_CORRECT')).toMatchObject({ aggregateCount: 3, totalQualified: 3, entries: [] });
+  });
+
+  it('đếm CORRECT_TOTAL là đáp án đúng và đảo đúng khi câu bị void', () => {
+    const input: AchievementEvaluationInput = {
+      roundId: 'round-compact-ledger', questions: questions(1),
+      answers: [answer('kept', 1), answer('voided', 1)],
+      scoreEvents: [
+        { questionInstanceId: 'q1', playerId: 'kept', reason: 'CORRECT_TOTAL', points: 850 },
+        { questionInstanceId: 'q1', playerId: 'voided', reason: 'CORRECT_TOTAL', points: 1_000 },
+        { questionInstanceId: 'q1', playerId: 'voided', reason: 'VOID_REVERSAL:CORRECT_TOTAL', points: -1_000 },
+      ],
+      leaderboardSnapshots: [],
+    };
+    const round = evaluateRoundAchievements(input);
+    expect(result(round, 'MOST_CORRECT').entries.map(({ playerId, metricValue }) => [playerId, metricValue]))
+      .toEqual([['kept', 1]]);
+    const stage = evaluateStageAchievements(input, stageDefinitions(1, 1)[0]!);
+    expect(result(stage, 'PERFECT_STAGE').aggregateCount).toBe(1);
+  });
+
+  it('tính trực tiếp từ cache runtime, bỏ câu/người trùng và dùng tên đã làm mới theo chính sách', () => {
+    const input: AchievementEvaluationInput = {
+      roundId: 'round-runtime-cache', questions: questions(3),
+      answers: [
+        { questionInstanceId: 'q2', playerId: 'p1', displayName: 'Tên cũ' },
+        { questionInstanceId: 'q1', playerId: 'p1', displayName: 'Tên cũ' },
+        { questionInstanceId: 'q1', playerId: 'p1', displayName: 'Tên trùng' },
+        { questionInstanceId: 'q3', playerId: 'p1', displayName: 'Tên cũ' },
+      ],
+      scoreEvents: [
+        correct('p1', 1),
+        correct('p1', 1),
+        { questionInstanceId: 'q1', playerId: 'p1', reason: 'VOID_REVERSAL:CORRECT', points: -500 },
+        correct('p1', 2),
+        correct('p1', 3),
+      ],
+      leaderboardSnapshots: [],
+    };
+    const round = evaluateRoundAchievements(input, (playerId) => playerId === 'p1' ? 'Người chơi đã lọc' : 'Người chơi');
+    expect(result(round, 'MOST_CORRECT').entries).toMatchObject([
+      { playerId: 'p1', safeDisplayName: 'Người chơi đã lọc', metricValue: 3 },
+    ]);
+    expect(result(round, 'LONGEST_STREAK').entries).toMatchObject([
+      { playerId: 'p1', safeDisplayName: 'Người chơi đã lọc', metricValue: 3 },
+    ]);
+    expect(result(round, 'FULL_PARTICIPATION').aggregateCount).toBe(1);
+  });
+
+  it('round summary tăng dần cho kết quả giống evaluator đầy đủ', () => {
+    const input: AchievementEvaluationInput = {
+      roundId: 'round-summary-parity', questions: questions(4),
+      answers: [
+        answer('p1', 1), answer('p1', 2), answer('p1', 3), answer('p1', 4),
+        answer('p2', 1), answer('p2', 2), answer('p2', 3),
+        answer('p3', 1), answer('p3', 2), answer('p3', 3), answer('p3', 4),
+      ],
+      scoreEvents: [
+        correct('p1', 1), correct('p1', 2), correct('p1', 3),
+        correct('p2', 1), correct('p2', 3),
+      ],
+      leaderboardSnapshots: [],
+    };
+    const full = evaluateRoundAchievements(input);
+    const summary = evaluateRoundAchievementSummary('round-summary-parity', 4, [
+      { playerId: 'p1', safeDisplayName: 'Safe p1', correctCount: 3, answeredCount: 4, longestStreak: 3 },
+      { playerId: 'p2', safeDisplayName: 'Safe p2', correctCount: 2, answeredCount: 3, longestStreak: 1 },
+      { playerId: 'p3', safeDisplayName: 'Safe p3', correctCount: 0, answeredCount: 4, longestStreak: 0 },
+    ]);
+    expect(summary).toEqual(full);
   });
 
   it('COMEBACK không xét chặng 1, loại newcomer và người chỉ trả lời 2 câu; PERFECT_STAGE chỉ trả tổng', () => {

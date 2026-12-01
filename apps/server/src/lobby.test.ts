@@ -1,8 +1,10 @@
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { performance } from 'node:perf_hooks';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CreateSessionRequestSchema, type CommandBody, type QuestionSnapshot } from '@quiz/contracts';
+import { rankPlayers } from '@quiz/quiz-core';
 import { ManualScheduler, MockAdapter } from '@quiz/live-adapters';
 import { DEMO_PACK, DEMO_QUESTIONS } from '../../../fixtures/questions';
 import { Store } from '@quiz/persistence';
@@ -14,6 +16,7 @@ type Harness = {
   runtime: SessionRuntime;
   scheduler: ManualScheduler;
   store: Store;
+  adapter: MockAdapter;
   preflightFails: (fail: boolean) => void;
 };
 type RuntimeInternals = {
@@ -22,6 +25,14 @@ type RuntimeInternals = {
   questionVoiceKey(snapshot: QuestionSnapshot): string;
   lobbyOpenedAtMs: number | null;
   lobbyAutoStartGatesPass(now: number): boolean;
+  roundScores: Map<string, { playerId: string; score: number; correctCount: number; streak: number }>;
+  roundPlayersWithStreak: Set<string>;
+  correctAnswerRowsByQuestion: Map<string, Array<{ answerId: number; playerId: string; option: string; receivedAtMs: number }>>;
+  throne: { correctElapsedMs: Map<string, number> };
+  roundTotalsForPersistence(): IterableIterator<{ playerId: string; score: number; correctCount: number; streak: number }>;
+  roundPlayerNames: Map<string, string>;
+  ranked: Array<{ playerId: string; score: number; correctCount: number; displayName: string; rank: number; tied: boolean }>;
+  rankRound(changedPlayerIds?: ReadonlySet<string>): void;
 };
 
 const opened: Harness[] = [];
@@ -29,27 +40,45 @@ const opened: Harness[] = [];
 afterEach(async () => {
   for (const item of opened.splice(0)) {
     item.runtime.dispose();
-    item.store.close();
+    await item.store.closeAsync();
     await rm(item.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
+  vi.restoreAllMocks();
 });
 
-async function makeRuntime(): Promise<Harness> {
+async function makeRuntime(options: { worker?: boolean; fastTimers?: boolean; singleComments?: boolean } = {}): Promise<Harness> {
   const root = await testTempRootAsync('lobby-seat-');
-  const store = new Store(join(root, 'quiz.db'));
+  const store = new Store(join(root, 'quiz.db'), { commentPersistenceMode: options.worker ? 'worker' : 'sync' });
   const scheduler = new ManualScheduler();
   store.seedQuestions(DEMO_PACK, DEMO_QUESTIONS, scheduler.now());
+  const adapter = new MockAdapter();
+  const runtimeAdapter = options.singleComments ? {
+    source: adapter.source,
+    connect: () => adapter.connect(),
+    disconnect: () => adapter.disconnect(),
+    status: () => adapter.status(),
+    onComment: (callback: Parameters<MockAdapter['onComment']>[0]) => adapter.onComment(callback),
+    onStatus: (callback: Parameters<MockAdapter['onStatus']>[0]) => adapter.onStatus(callback),
+    healthCheck: () => adapter.healthCheck(),
+  } : adapter;
   let preflightFail = false;
   const runtime = await SessionRuntime.create({
     store,
     scheduler,
-    adapter: new MockAdapter(),
+    adapter: runtimeAdapter,
     preflight: () => ({ checks: [{ id: 'test', status: preflightFail ? 'FAIL' : 'PASS', reason: 'mock' }] }),
   }, CreateSessionRequestSchema.parse({
     name: 'Lobby seat test',
-    config: { mode: 'MOCK', packId: DEMO_PACK.id, allowDemoQuestions: true, questionsPerRound: 10, mcVoiceEnabled: false },
+    config: {
+      mode: 'MOCK', packId: DEMO_PACK.id, allowDemoQuestions: true, questionsPerRound: 10,
+      mcVoiceEnabled: options.fastTimers === true,
+      ...(options.fastTimers ? { timings: {
+        prepareMs: 500, answerMs: 3_000, revealMs: 500, leaderboardMs: 500, bigLeaderboardMs: 500,
+        roundEndMs: 0, victoryMs: 1_000, intermissionMs: 1_000,
+      } } : {}),
+    },
   }));
-  const harness = { root, runtime, scheduler, store, preflightFails: (fail: boolean) => { preflightFail = fail; } };
+  const harness = { root, runtime, scheduler, store, adapter, preflightFails: (fail: boolean) => { preflightFail = fail; } };
   opened.push(harness);
   return harness;
 }
@@ -78,6 +107,225 @@ async function openLobby(harness: Harness) {
 }
 
 describe('ghế giành được ở LOBBY', () => {
+  it('duy trì cùng thứ tự và hạng khi merge phần người chơi vừa đổi điểm', async () => {
+    const harness = await makeRuntime();
+    await openLobby(harness);
+    const { runtime, scheduler } = harness;
+    reserve(runtime, 4);
+    expect(command(runtime, scheduler, { type: 'START_ROUND' }).result.ok).toBe(true);
+    const state = internals(runtime);
+    const totals = [
+      { playerId: 'MOCK:viewer-0', score: 50, correctCount: 2, streak: 0 },
+      { playerId: 'MOCK:viewer-1', score: 30, correctCount: 1, streak: 0 },
+      { playerId: 'MOCK:viewer-2', score: 30, correctCount: 1, streak: 0 },
+      { playerId: 'MOCK:viewer-3', score: 0, correctCount: 0, streak: 0 },
+    ];
+    state.roundScores = new Map(totals.map((total) => [total.playerId, total]));
+    state.roundPlayerNames = new Map(totals.map((total) => [total.playerId, total.playerId]));
+    const expected = () => rankPlayers(totals.map((total) => ({
+      playerId: total.playerId,
+      score: state.roundScores.get(total.playerId)!.score,
+      correctCount: state.roundScores.get(total.playerId)!.correctCount,
+      displayName: state.roundPlayerNames.get(total.playerId)!,
+    })));
+
+    state.rankRound();
+    expect(state.ranked).toEqual(expected());
+
+    state.roundScores.set('MOCK:viewer-2', { playerId: 'MOCK:viewer-2', score: 60, correctCount: 2, streak: 0 });
+    state.rankRound(new Set(['MOCK:viewer-2']));
+    expect(state.ranked).toEqual(expected());
+
+    state.roundScores.set('MOCK:viewer-0', { playerId: 'MOCK:viewer-0', score: 30, correctCount: 1, streak: 0 });
+    state.rankRound(new Set(['MOCK:viewer-0']));
+    expect(state.ranked).toEqual(expected());
+  });
+
+  it('giữ chuỗi đúng liên tiếp và reset chuỗi khi bỏ lỡ câu hỏi', async () => {
+    const harness = await makeRuntime({ fastTimers: true });
+    await openLobby(harness);
+    const { runtime, scheduler, store } = harness;
+    reserve(runtime, 35);
+    expect(command(runtime, scheduler, { type: 'START_ROUND' }).result.ok).toBe(true);
+    const roundId = runtime.engine.round!.roundId;
+    const playerId = 'MOCK:streak-player';
+
+    const advanceUntilAccepting = (questionIndex: number) => {
+      for (let step = 0; step < 30; step += 1) {
+        if (runtime.engine.state === 'ACCEPTING' && runtime.engine.round?.questionIndex === questionIndex) return;
+        const deadline = runtime.engine.timer?.deadlineMs;
+        expect(deadline).not.toBeNull();
+        scheduler.advance(Math.max(0, deadline! - scheduler.now()));
+      }
+      expect(runtime.engine.state).toBe('ACCEPTING');
+      expect(runtime.engine.round?.questionIndex).toBe(questionIndex);
+    };
+    const closeCurrentQuestion = () => {
+      const deadline = runtime.engine.timer?.deadlineMs;
+      expect(deadline).not.toBeNull();
+      scheduler.advance(Math.max(0, deadline! - scheduler.now()));
+    };
+    const answerCorrectly = (questionIndex: number) => {
+      const question = store.roundQuestions(roundId)[questionIndex]!;
+      scheduler.advance(250);
+      expect(runtime.ingest({
+        source: 'MOCK', userId: 'streak-player', displayName: 'Streak Player',
+        text: question.snapshot.correctOptionId,
+      })).toEqual({ accepted: true });
+      return question;
+    };
+
+    advanceUntilAccepting(0);
+    answerCorrectly(0);
+    const firstQuestionInstanceId = runtime.engine.round!.questionInstanceIds[0]!;
+    const state = internals(runtime);
+    const elapsedBeforeReveal = state.throne.correctElapsedMs.get(playerId);
+    expect(elapsedBeforeReveal).toBeGreaterThan(0);
+    expect(state.correctAnswerRowsByQuestion.get(firstQuestionInstanceId)?.map((answer) => answer.playerId))
+      .toEqual([playerId]);
+    closeCurrentQuestion();
+    expect(state.roundPlayersWithStreak.has(playerId)).toBe(true);
+    expect(state.throne.correctElapsedMs.get(playerId)).toBe(elapsedBeforeReveal);
+    const ranking = store.latestRankingSnapshot(roundId, 'QUESTION', firstQuestionInstanceId, 'FASTEST_CORRECT');
+    expect(ranking?.entries.map((entry) => entry.playerId)).toEqual([playerId]);
+    expect(ranking?.totalQualified).toBe(1);
+
+    advanceUntilAccepting(1);
+    closeCurrentQuestion(); // bỏ lỡ câu thứ hai
+    expect(internals(runtime).roundPlayersWithStreak.has(playerId)).toBe(false);
+    expect([...internals(runtime).roundTotalsForPersistence()].find((total) => total.playerId === playerId)?.streak).toBe(0);
+
+    advanceUntilAccepting(2);
+    answerCorrectly(2);
+    closeCurrentQuestion();
+    expect(internals(runtime).roundPlayersWithStreak.has(playerId)).toBe(true);
+  });
+
+  it('khôi phục đúng điểm sau restart giữa ACCEPTING dù round_players chưa ghi điểm từng câu', async () => {
+    const harness = await makeRuntime();
+    await openLobby(harness);
+    const { runtime, scheduler, store } = harness;
+    expect(command(runtime, scheduler, { type: 'START_ROUND' }).result.ok).toBe(true);
+    const advanceUntil = (state: string) => {
+      for (let step = 0; step < 30 && runtime.engine.state !== state; step += 1) {
+        const deadline = runtime.engine.timer?.deadlineMs;
+        expect(deadline).not.toBeNull();
+        scheduler.advance(Math.max(0, deadline! - scheduler.now()));
+      }
+      expect(runtime.engine.state).toBe(state);
+    };
+    advanceUntil('ACCEPTING');
+
+    const roundId = runtime.engine.round!.roundId;
+    const questionId = runtime.engine.round!.questionInstanceIds[0]!;
+    const playerId = 'MOCK:recover-scored-player';
+    const correctOption = store.roundQuestions(roundId)[0]!.snapshot.correctOptionId;
+    expect(runtime.ingest({ source: 'MOCK', userId: 'recover-scored-player', displayName: 'Recovered', text: correctOption })).toEqual({ accepted: true });
+    const acceptedDeadline = runtime.engine.timer!.deadlineMs!;
+    scheduler.advance(Math.max(0, acceptedDeadline - scheduler.now()));
+    expect(runtime.engine.round!.closed).toContain(questionId);
+    const scoreBeforeRestart = internals(runtime).roundScores.get(playerId)?.score;
+    expect(scoreBeforeRestart).toBeGreaterThan(0);
+    expect(store.raw.prepare(
+      'SELECT score_reason AS reason, points FROM score_events WHERE round_id = ? AND question_instance_id = ? AND player_id = ?',
+    ).all(roundId, questionId, playerId)).toEqual([{ reason: 'CORRECT_TOTAL', points: scoreBeforeRestart }]);
+    expect(store.rankedStandings(roundId).find((entry) => entry.playerId === playerId)?.score).toBe(0);
+
+    advanceUntil('ACCEPTING');
+    expect(runtime.engine.round!.questionIndex).toBe(1);
+    runtime.dispose();
+    await store.closeAsync();
+
+    const recoveredStore = new Store(join(harness.root, 'quiz.db'));
+    const recoveredAdapter = new MockAdapter();
+    harness.store = recoveredStore;
+    harness.adapter = recoveredAdapter;
+    harness.runtime = await SessionRuntime.recover(
+      { store: recoveredStore, scheduler, adapter: recoveredAdapter },
+      recoveredStore.getSession(runtime.id)!,
+    );
+    expect(internals(harness.runtime).roundScores.get(playerId)?.score).toBe(scoreBeforeRestart);
+    expect(recoveredStore.rankedStandings(roundId).find((entry) => entry.playerId === playerId)?.score).toBe(0);
+  });
+
+  it('không chặn chuyển trạng thái cuối vòng khi worker bị treo và DB đang khóa', async () => {
+    const harness = await makeRuntime({ worker: true, fastTimers: true, singleComments: true });
+    const { runtime, scheduler, store, adapter } = harness;
+    const writer = (store as unknown as { commentBatchWriter: {
+      waitUntilReady(): Promise<void>;
+      pauseDispatchForTest(): void;
+      resumeDispatchForTest(): void;
+    } }).commentBatchWriter;
+    const fallback = vi.spyOn(store, 'fallbackCommentPersistenceToSync');
+    await writer.waitUntilReady();
+    await openLobby(harness);
+    expect(await store.flushCommentPersistence(4_000)).toBe(true);
+    reserve(runtime, 35);
+    expect(await store.flushCommentPersistence(4_000)).toBe(true);
+    expect(command(runtime, scheduler, { type: 'START_ROUND' }).result.ok).toBe(true);
+    const roundId = runtime.engine.round!.roundId;
+    expect(await store.flushCommentPersistence(4_000)).toBe(true);
+    const correctOption = store.roundQuestions(roundId)[0]!.snapshot.correctOptionId;
+    const lockStore = new Store(store.path);
+    try {
+      writer.pauseDispatchForTest();
+      lockStore.raw.exec('BEGIN IMMEDIATE');
+      const startedAt = performance.now();
+      for (let step = 0; step < 300 && runtime.engine.state !== 'VICTORY'; step += 1) {
+        scheduler.advance(1_000);
+        if (runtime.engine.state === 'ACCEPTING' && runtime.metrics.accepted === 0)
+          adapter.emit({ userId: 'stall-answer', displayName: 'Viewer', text: correctOption });
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      expect(runtime.engine.state).toBe('VICTORY');
+      expect(runtime.engine.round?.questionIndex).toBe(9);
+      expect(performance.now() - startedAt).toBeLessThan(500);
+      scheduler.advance(1_000);
+      expect(runtime.engine.state).not.toBe('VICTORY');
+      expect(store.hasPendingCommentPersistence).toBe(true);
+      expect(fallback).not.toHaveBeenCalled();
+      lockStore.raw.exec('ROLLBACK');
+
+      // Round-end persistence stays asynchronous; only the explicit shutdown path may fall back.
+      await new Promise((resolve) => setTimeout(resolve, 5_300));
+      expect(store.hasPendingCommentPersistence).toBe(true);
+      expect(fallback).not.toHaveBeenCalled();
+      writer.resumeDispatchForTest();
+      // The worker drains every locked-round write as one durable backlog after
+      // the test releases SQLite; allow slow CI disks to finish that backlog.
+      expect(await store.flushCommentPersistence(30_000)).toBe(true);
+      expect(store.answersForRound(roundId)).toHaveLength(1);
+      expect(store.roundQuestions(roundId)).toHaveLength(10);
+      expect(store.roundQuestions(roundId).every((question) => question.status === 'CLOSED')).toBe(true);
+      expect(store.latestGameSnapshot(runtime.id)?.state).toBe(runtime.engine.state);
+    } finally {
+      if (lockStore.raw.inTransaction) lockStore.raw.exec('ROLLBACK');
+      lockStore.close();
+    }
+  }, 60_000);
+
+  it('fallback đồng bộ được bật rõ ràng cho nhánh tắt server', async () => {
+    const harness = await makeRuntime({ worker: true });
+    const { runtime, scheduler, store } = harness;
+    const writer = (store as unknown as { commentBatchWriter: {
+      waitUntilReady(): Promise<void>;
+      pauseDispatchForTest(): void;
+    } }).commentBatchWriter;
+    const fallback = vi.spyOn(store, 'fallbackCommentPersistenceToSync');
+    await writer.waitUntilReady();
+    await openLobby(harness);
+    reserve(runtime, 1);
+    expect(command(runtime, scheduler, { type: 'START_ROUND' }).result.ok).toBe(true);
+    const roundId = runtime.engine.round!.roundId;
+    writer.pauseDispatchForTest();
+    store.saveAudienceState(roundId, 1, { queue: ['pending'] }, scheduler.now());
+
+    expect(await runtime.flushCommentPersistence(0, 'server-shutdown', true)).toBe(true);
+    expect(fallback).toHaveBeenCalledTimes(1);
+    expect(store.hasPendingCommentPersistence).toBe(false);
+    expect(store.loadAudienceState(roundId)).toEqual({ queue: ['pending'] });
+  });
+
   it('chỉ nhận cụm từ cấu hình, một ghế mỗi người, hàng chờ tràn và giữ ghế khi bắt đầu vòng', async () => {
     const harness = await makeRuntime();
     await openLobby(harness);
@@ -107,6 +355,59 @@ describe('ghế giành được ở LOBBY', () => {
     expect(runtime.engine.round?.roundId).toBe(roundId);
     expect(runtime.publicSnapshot().participantCount).toBe(0);
     expect(store.answersForRound(roundId)).toEqual([]);
+  });
+
+  it('xếp batch lớn vào hàng đợi, cắt theo budget thời gian, vẫn chấm theo thời điểm nhận ban đầu', async () => {
+    const harness = await makeRuntime();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await openLobby(harness);
+    const { runtime, scheduler, store } = harness;
+    expect(command(runtime, scheduler, { type: 'START_ROUND' }).result.ok).toBe(true);
+    while (runtime.engine.state !== 'ACCEPTING') {
+      const deadline = runtime.engine.timer?.deadlineMs;
+      expect(deadline).not.toBeNull();
+      scheduler.advance(Math.max(0, deadline! - scheduler.now()));
+    }
+
+    const roundId = runtime.engine.round!.roundId;
+    const correctOption = store.roundQuestions(roundId)[0]!.snapshot.correctOptionId;
+    const acceptDeadline = runtime.engine.timer!.deadlineMs!;
+    const comments = Array.from({ length: 1_201 }, (_, index) => ({
+      userId: `chunk-${index}`,
+      displayName: `Chunk ${index}`,
+      text: correctOption,
+      eventId: `chunk-event-${index}`,
+    }));
+    expect(runtime.mockCommentBatch(comments).ok).toBe(true);
+    expect(runtime.metrics.received).toBe(0);
+    expect(runtime.engine.state).toBe('ACCEPTING');
+
+    // The source deadline can elapse while pre-deadline chunks yield; their original receipt time still counts.
+    scheduler.advance(acceptDeadline - scheduler.now() + 1);
+    expect(runtime.engine.state).toBe('ACCEPTING');
+    const lateComments = Array.from({ length: 1_201 }, (_, index) => ({
+      userId: `late-${index}`,
+      displayName: `Late ${index}`,
+      text: correctOption,
+      eventId: `late-event-${index}`,
+    }));
+    expect(runtime.mockCommentBatch(lateComments).ok).toBe(true);
+    const totalReceived = comments.length + lateComments.length;
+    let timerFiredBeforeLateQueueDrained = false;
+    for (let turn = 0; turn < 100 && runtime.metrics.received < totalReceived; turn += 1) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      if ((runtime.engine.state as string) === 'REVEAL' && runtime.metrics.received < totalReceived)
+        timerFiredBeforeLateQueueDrained = true;
+    }
+
+    expect(runtime.metrics.received).toBe(totalReceived);
+    expect(runtime.metrics.accepted).toBe(comments.length);
+    expect(runtime.engine.state).toBe('REVEAL');
+    expect(store.answersForRound(roundId)).toHaveLength(comments.length);
+    expect(timerFiredBeforeLateQueueDrained).toBe(true);
+    const characterRepairWarnings = warn.mock.calls.filter(([message]) =>
+      String(message).includes('Missing character assignment repaired before public snapshot'));
+    expect(characterRepairWarnings).toHaveLength(0);
   });
 
   it('chỉ qua cổng auto-start khi đủ ghế, sảnh đủ 30 giây, voice câu 1 sẵn sàng và preflight không FAIL', async () => {

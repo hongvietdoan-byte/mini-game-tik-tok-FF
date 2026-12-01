@@ -257,14 +257,12 @@ describe('MC chat', () => {
     Object.assign(runtime.engine, { state: 'VICTORY', round: null, sessionStatus: 'OPEN' });
     const runtimeInternals = runtime as unknown as {
       throne: { unlocked: boolean; holder: unknown; correctElapsedMs: Map<string, number> };
-      throneStreaks: Map<string, number>;
     };
     runtimeInternals.throne = {
       unlocked: true,
       holder: { playerId: 'previous-winner', streak: 5, correctCount: 5, score: 9_000 },
       correctElapsedMs: new Map([['previous-winner', 500]]),
     };
-    runtimeInternals.throneStreaks.set('previous-winner', 5);
     expect(runtime.publicSnapshot().throne.state).toBe('HELD');
     const transition = runtime.dispatch({
       commandId: 'c0384-open-lobby', expectedStateVersion: runtime.engine.stateVersion,
@@ -273,7 +271,6 @@ describe('MC chat', () => {
     expect(transition.result.ok).toBe(true);
 
     expect(runtime.publicSnapshot().throne).toEqual({ state: 'LOCKED', unlockAfterQuestion: 5 });
-    expect(runtimeInternals.throneStreaks.size).toBe(0);
     expect(store.history(runtime.id).actions.slice(0, historyBefore.actions.length)).toEqual(historyBefore.actions);
   });
 
@@ -285,18 +282,20 @@ describe('MC chat', () => {
     for (let index = 0; index < 24; index += 1) audience.onLobbyKeyword(`lobby-${index}`, `Lobby ${index}`, index);
     expect(runtime.publicSnapshot()).toMatchObject({ lobbyRoundNumber: 1, playingCount: 24 });
 
-    const answers = new Map([
-      ['q1', new Map([['p1', 'A'], ['p2', 'B']] )],
-      ['q2', new Map([['p2', 'C'], ['p3', 'D']] )],
-      ['q3', new Map([['p3', 'A']] )],
-    ]);
-    vi.spyOn(store, 'answersForQuestion').mockImplementation((qid) => (answers.get(qid) ?? new Map()) as never);
+    const answerPlayerIdsByQuestion = (runtime as unknown as {
+      answerPlayerIdsByQuestion: Map<string, Set<string>>;
+    }).answerPlayerIdsByQuestion;
+    answerPlayerIdsByQuestion.set('q1', new Set(['p1', 'p2']));
+    answerPlayerIdsByQuestion.set('q2', new Set(['p2', 'p3']));
+    answerPlayerIdsByQuestion.set('q3', new Set(['p3']));
+    const answersForQuestion = vi.spyOn(store, 'answersForQuestion');
     Object.assign(runtime.engine, {
       state: 'ACCEPTING',
       round: { roundId: 'round-9', roundNumber: 9, questionIndex: 2, questionInstanceIds: ['q1', 'q2', 'q3'] },
     });
     Object.assign(runtime, { participants: 30 });
     expect(runtime.publicSnapshot()).toMatchObject({ participantCount: 30, playingCount: 3 });
+    expect(answersForQuestion).not.toHaveBeenCalled();
   });
 
   it('đưa câu gặp timeout sau 40 giây sang ERROR và chỉ hiện chữ sau khi operator chọn fallback', async () => {

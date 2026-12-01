@@ -22,6 +22,8 @@ export class AudienceManager {
   private state: AudienceState | null = null;
   private roundId: string | null = null;
   private chars = new Map<string, string>();
+  /** Character ids already used; bounded by the small configured pool, unlike the audience map. */
+  private assignedCharacterIds = new Set<string>();
   private names = new Map<string, string>();
   private joined = 0;
   private lobbyReservation = false;
@@ -31,10 +33,13 @@ export class AudienceManager {
   private known = new Set<string>();
   /** Stable first-join positions, maintained as players register. */
   private joinOrderIndices = new Map<string, number>();
+  /** Compact recovery order for visible seats; the full audience order stays out of snapshots. */
+  private seatOrderIndices = new Map<string, number>();
   /** Latest throne holder; when they lose it, they rejoin the FIFO queue. */
   private throneHolderId: string | null = null;
   private warnedUnacceptedRankedPlayer = false;
   private dirty = false;
+  private lastFlushAtMs = 0;
   private answersCache: { qid: string; answers: Map<string, OptionId> } | null = null;
 
   constructor(
@@ -51,18 +56,25 @@ export class AudienceManager {
     return this.state ? Object.values(this.state.seats).filter((occupant) => occupant !== null).length : 0;
   }
 
+  get totalPlayers() {
+    return this.joined;
+  }
+
   /** Temporary seats are kept in memory until the preselected round actually starts. */
   openLobby() {
     this.roundId = null;
     this.state = createAudienceState(this.slots);
     this.throneHolderId = null;
     this.chars.clear();
+    this.assignedCharacterIds.clear();
     this.names.clear();
     this.known.clear();
     this.joinOrderIndices.clear();
+    this.seatOrderIndices.clear();
     this.joined = 0;
     this.answersCache = null;
     this.dirty = false;
+    this.lastFlushAtMs = 0;
     this.lobbyReservation = true;
     this.lobbyKey = null;
   }
@@ -78,25 +90,34 @@ export class AudienceManager {
     if (this.state && this.lobbyReservation) {
       this.roundId = roundId;
       this.lobbyReservation = false;
-      for (const playerId of this.known) {
+      // Only seated players have a character in the public lobby snapshot.
+      // Waitlisted players get one lazily if they are seated later.
+      for (const playerId of this.visiblePlayerIds()) {
         // Giữ nhân vật người xem đã thấy ở sảnh để không bị đổi hình khi vào vòng.
-        const proposed = this.chars.get(playerId) ?? assignCharacter(playerId, roundId, this.pool, this.seed, [...this.chars.values()]);
-        this.chars.set(playerId, this.store.assignCharacter(roundId, playerId, proposed, now));
+        const cached = this.chars.get(playerId);
+        const proposed = cached ?? assignCharacter(playerId, roundId, this.pool, this.seed, [...this.assignedCharacterIds]);
+        const assigned = this.store.assignCharacter(roundId, playerId, proposed, now);
+        this.chars.set(playerId, assigned);
+        this.assignedCharacterIds.add(assigned);
       }
-      this.store.saveAudienceState(roundId, 0, this.state, now);
+      this.store.saveAudienceState(roundId, this.state.rotationId, this.compactState(), now);
       this.dirty = false;
+      this.lastFlushAtMs = now;
       return;
     }
     this.roundId = roundId;
     this.state = createAudienceState(this.slots);
     this.chars.clear();
+    this.assignedCharacterIds.clear();
     this.names.clear();
     this.known.clear();
     this.joinOrderIndices.clear();
+    this.seatOrderIndices.clear();
     this.joined = 0;
     this.answersCache = null;
-    this.store.saveAudienceState(roundId, 0, this.state, now);
+    this.store.saveAudienceState(roundId, this.state.rotationId, this.compactState(), now);
     this.dirty = false;
+    this.lastFlushAtMs = now;
     this.lobbyReservation = false;
   }
 
@@ -105,10 +126,16 @@ export class AudienceManager {
     this.lobbyReservation = false;
     this.throneHolderId = null;
     this.roundId = roundId;
-    const savedState = this.store.loadAudienceState<AudienceState>(roundId);
+    const savedState = this.store.loadAudienceState<Partial<AudienceState> & { seatOrder?: string[] }>(roundId);
     let repairedState = false;
-    if (savedState) {
-      const hydrated = hydrateAudienceState(savedState);
+    if (savedState?.seats && typeof savedState.seats === 'object') {
+      const hydrated = hydrateAudienceState({
+        rotationId: Number.isInteger(savedState.rotationId) ? savedState.rotationId! : 0,
+        seats: savedState.seats,
+        queue: [],
+        lastActiveAt: {},
+        joinOrder: [],
+      });
       const currentSlotIds = this.slots.map((slot) => slot.slotId).sort();
       const savedSlotIds = Object.keys(hydrated.seats).sort();
       this.state = currentSlotIds.length === savedSlotIds.length && currentSlotIds.every((id, index) => id === savedSlotIds[index])
@@ -117,49 +144,72 @@ export class AudienceManager {
       repairedState = this.state !== hydrated;
     } else {
       this.state = createAudienceState(this.slots);
-    }
-    repairedState ||= !!savedState && !Array.isArray(savedState.joinOrder);
-    const originalJoinOrder = [...(this.state.joinOrder ?? [])];
-    const roundPlayers = this.store.roundPlayerJoinOrder(roundId);
-    const presentBeforeRepair = new Set([
-      ...Object.values(this.state.seats).flatMap((occupant) => occupant ? [occupant.playerId] : []),
-      ...this.state.queue,
-    ]);
-    const recoveredRoundPlayers = roundPlayers.filter((player) => !presentBeforeRepair.has(player.playerId));
-    for (const player of roundPlayers) {
-      if (presentBeforeRepair.has(player.playerId)) continue;
-      this.state = onPlayerJoined(this.state, player.playerId, player.joinedAtMs).state;
-      presentBeforeRepair.add(player.playerId);
       repairedState = true;
     }
-    if (recoveredRoundPlayers.length) {
-      const rankByPlayer = new Map(roundPlayers.map((player, index) => [player.playerId, index]));
-      const recoveredIds = new Set(recoveredRoundPlayers.map((player) => player.playerId));
-      const restoredOrder = [...new Set([
-        ...originalJoinOrder,
-        ...Object.values(this.state.seats).flatMap((occupant) => occupant ? [occupant.playerId] : []),
-        ...this.state.queue,
-      ])].filter((playerId) => !recoveredIds.has(playerId));
-      for (const player of recoveredRoundPlayers) {
-        const playerRank = rankByPlayer.get(player.playerId)!;
-        const nextRankedPlayer = restoredOrder.findIndex((playerId) => {
-          const existingRank = rankByPlayer.get(playerId);
-          return existingRank !== undefined && existingRank > playerRank;
-        });
-        if (nextRankedPlayer < 0) restoredOrder.push(player.playerId);
-        else restoredOrder.splice(nextRankedPlayer, 0, player.playerId);
-      }
-      this.state.joinOrder = restoredOrder;
+    const roundPlayers = this.store.roundPlayerJoinOrder(roundId);
+    const seatedBeforeRepair = new Set(this.visiblePlayerIds());
+    for (const player of roundPlayers) {
+      if (seatedBeforeRepair.has(player.playerId) || this.occupiedSeats >= this.slots.length) continue;
+      this.state = onPlayerJoined(this.state, player.playerId, player.joinedAtMs).state;
+      seatedBeforeRepair.add(player.playerId);
+      repairedState = true;
     }
+    const seatedIds = new Set(this.visiblePlayerIds());
+    const playerOrder = new Set<string>();
+    const lastActiveAt: Record<string, number> = {};
+    const queue: string[] = [];
+    for (const player of roundPlayers) {
+      if (playerOrder.has(player.playerId)) continue;
+      playerOrder.add(player.playerId);
+      lastActiveAt[player.playerId] = player.joinedAtMs;
+      if (!seatedIds.has(player.playerId)) queue.push(player.playerId);
+    }
+    // Read older full snapshots once so participants not yet written to round_players
+    // survive migration. New snapshots contain only rotationId and seats.
+    const legacyQueue = [
+      ...this.state.queue,
+      ...(Array.isArray(savedState?.queue) ? savedState.queue : []),
+    ];
+    for (const playerId of legacyQueue) {
+      if (playerOrder.has(playerId) || seatedIds.has(playerId)) continue;
+      playerOrder.add(playerId);
+      queue.push(playerId);
+      const previousActivity = savedState?.lastActiveAt?.[playerId];
+      if (Number.isFinite(previousActivity)) lastActiveAt[playerId] = previousActivity!;
+    }
+    const legacyJoinOrder = Array.isArray(savedState?.joinOrder) ? savedState.joinOrder : [];
+    for (const playerId of legacyJoinOrder) {
+      if (playerOrder.has(playerId) || !seatedIds.has(playerId)) continue;
+      playerOrder.add(playerId);
+      const previousActivity = savedState?.lastActiveAt?.[playerId];
+      if (Number.isFinite(previousActivity)) lastActiveAt[playerId] = previousActivity!;
+    }
+    const restoredJoinOrder = [...playerOrder];
+    for (const slot of this.orderedSlots()) {
+      const playerId = this.state.seats[slot.slotId]?.playerId;
+      if (!playerId || playerOrder.has(playerId)) continue;
+      playerOrder.add(playerId);
+      restoredJoinOrder.push(playerId);
+      const previousActivity = savedState?.lastActiveAt?.[playerId];
+      lastActiveAt[playerId] = Number.isFinite(previousActivity) ? previousActivity! : now;
+    }
+    this.state = { ...this.state, queue, joinOrder: restoredJoinOrder, lastActiveAt };
     this.dirty = repairedState;
+    this.lastFlushAtMs = now;
     this.chars = this.store.characterAssignments(roundId);
+    this.assignedCharacterIds = new Set(this.chars.values());
     const joinOrder = this.state.joinOrder ?? [];
     const ids = [...Object.values(this.state.seats).flatMap((o) => (o ? [o.playerId] : []))];
     const orderedKnown = [...new Set([...joinOrder, ...ids, ...this.state.queue])];
     this.known = new Set(orderedKnown);
     this.joinOrderIndices = new Map(orderedKnown.map((playerId, index) => [playerId, index]));
+    this.seatOrderIndices = new Map((Array.isArray(savedState?.seatOrder) ? savedState.seatOrder : [])
+      .filter((playerId, index, all) => seatedIds.has(playerId) && all.indexOf(playerId) === index)
+      .map((playerId, index) => [playerId, index]));
     this.names = this.store.displayNames(orderedKnown);
-    for (const playerId of orderedKnown) {
+    // Queue entries are not rendered individually. Repair only visible seats;
+    // Top 10 and throne characters are repaired on demand by characterOf().
+    for (const playerId of ids) {
       if (this.chars.has(playerId)) continue;
       const assigned = this.assignRoundCharacter(playerId, now);
       this.chars.set(playerId, assigned);
@@ -173,15 +223,21 @@ export class AudienceManager {
     return this.chars.get(playerId) ?? this.repairCharacter(playerId, now);
   }
 
+  /** Shared with Store's active comment batch so it can answer assignment lookups from RAM. */
+  commentBatchCharacterCache(): Map<string, string> {
+    return this.chars;
+  }
+
   /** Persist the first accepted answer's assignment inside the answer transaction. */
   persistRoundCharacter(playerId: string, now: number): string | undefined {
-    if (!this.roundId) return undefined;
-    const saved = this.store.characterAssignments(this.roundId);
-    const existing = saved.get(playerId);
+    if (!this.roundId || !this.state || !Object.values(this.state.seats).some((occupant) => occupant === null)) return undefined;
+    const existing = this.chars.get(playerId);
     if (existing) return existing;
-    const used = new Set([...saved.values(), ...this.chars.values()]);
-    const proposed = assignCharacter(playerId, this.roundId, this.pool, this.seed, [...used]);
-    return this.store.assignCharacter(this.roundId, playerId, proposed, now);
+    const proposed = assignCharacter(playerId, this.roundId, this.pool, this.seed, [...this.assignedCharacterIds]);
+    const assigned = this.store.assignCharacter(this.roundId, playerId, proposed, now);
+    this.chars.set(playerId, assigned);
+    this.assignedCharacterIds.add(assigned);
+    return assigned;
   }
 
   /** Stable registration order used by the throne tie-break, including lobby arrivals. */
@@ -191,6 +247,13 @@ export class AudienceManager {
 
   registrationOrder(): string[] {
     return [...(this.state?.joinOrder ?? [])];
+  }
+
+  /** Persist only players that are about to appear in a public ranked view. */
+  ensureRoundCharacters(playerIds: readonly string[], now: number) {
+    if (!this.roundId) return;
+    for (const playerId of playerIds)
+      if (!this.chars.has(playerId)) this.assignRoundCharacter(playerId, now);
   }
 
   updateDisplayName(playerId: string, displayName: string): boolean {
@@ -254,22 +317,31 @@ export class AudienceManager {
     this.joinOrderIndices.set(playerId, this.joinOrderIndices.size);
     this.joined += 1;
     this.names.set(playerId, displayName);
-    if (persistCharacter && this.roundId) {
-      const proposed = this.chars.get(playerId) ?? assignCharacter(playerId, this.roundId, this.pool, this.seed, [...this.chars.values()]);
-      this.chars.set(playerId, this.store.assignCharacter(this.roundId, playerId, proposed, now));
-    } else if (this.lobbyReservation && !this.chars.has(playerId)) {
+    if (persistCharacter && this.roundId && hasVacantSeat) {
+      const cached = this.chars.get(playerId);
+      const proposed = cached ?? assignCharacter(playerId, this.roundId, this.pool, this.seed, [...this.assignedCharacterIds]);
+      const assigned = cached ?? this.store.assignCharacter(this.roundId, playerId, proposed, now);
+      this.chars.set(playerId, assigned);
+      this.assignedCharacterIds.add(assigned);
+    } else if (this.lobbyReservation && hasVacantSeat && !this.chars.has(playerId)) {
       // Sảnh chưa có roundId: gán tạm trong RAM (không ghi DB) để mỗi người có nhân vật riêng.
       this.lobbyKey ??= `lobby-${Math.floor(now)}`;
-      this.chars.set(playerId, assignCharacter(playerId, this.lobbyKey, this.pool, this.seed, [...this.chars.values()]));
+      const assigned = assignCharacter(playerId, this.lobbyKey, this.pool, this.seed, [...this.assignedCharacterIds]);
+      this.chars.set(playerId, assigned);
+      this.assignedCharacterIds.add(assigned);
     }
-    this.dirty = true;
+    this.dirty ||= hasVacantSeat;
     // LOBBY also displays the waiting count, so every new participant changes
     // the public audience view even when all 30 seats are already occupied.
     return true;
   }
 
   /** Select the round Top 30 at REVEAL, with the throne holder represented only on the throne. */
-  reorderByRank(ranked: readonly Pick<LeaderboardEntry, 'playerId' | 'score' | 'correctCount'>[], throneHolderId: string | null = null): boolean {
+  reorderByRank(
+    ranked: readonly Pick<LeaderboardEntry, 'playerId' | 'score' | 'correctCount'>[],
+    throneHolderId: string | null = null,
+    now = Date.now(),
+  ): boolean {
     if (!this.state || !this.roundId) return false;
     const previous = this.state;
     const currentlySeated = new Set(this.visiblePlayerIds().filter((playerId) => playerId !== throneHolderId));
@@ -321,7 +393,7 @@ export class AudienceManager {
         }
         groupIds.sort((a, b) =>
           Number(currentlySeated.has(b)) - Number(currentlySeated.has(a)) ||
-          this.joinOrderIndex(a) - this.joinOrderIndex(b) ||
+          this.seatOrderIndex(a) - this.seatOrderIndex(b) ||
           (a < b ? -1 : a > b ? 1 : 0),
         );
         selectedIds.push(...groupIds);
@@ -337,7 +409,7 @@ export class AudienceManager {
       };
       const seatedInBoundary = this.visiblePlayerIds()
         .filter(isBoundaryMember)
-        .sort((a, b) => this.joinOrderIndex(a) - this.joinOrderIndex(b));
+        .sort((a, b) => this.seatOrderIndex(a) - this.seatOrderIndex(b));
       for (const playerId of seatedInBoundary) takeBoundaryMember(playerId);
       for (const playerId of previous.queue) {
         if (selectedIds.length >= orderedSlots.length) break;
@@ -393,6 +465,12 @@ export class AudienceManager {
       processTieGroup(0, 0, 0, getMissingRankedIds());
     }
 
+    // A queue player can become visible only after this ranking pass. Assign
+    // their durable character before the next public snapshot instead of
+    // repairing it while rendering (which hides a missed seat transition).
+    for (const playerId of selectedIds)
+      if (!this.chars.has(playerId)) this.assignRoundCharacter(playerId, now);
+
     const selected = new Set(selectedIds);
     for (let index = 0; index < orderedSlots.length; index += 1) {
       const slotId = orderedSlots[index]!.slotId;
@@ -439,15 +517,40 @@ export class AudienceManager {
     const changed = seatsChanged || nextQueue !== previous.queue;
     this.throneHolderId = throneHolderId;
     if (changed) this.state = { ...previous, seats: nextSeats, queue: nextQueue };
-    if (changed) this.dirty = true;
+    this.seatOrderIndices = new Map(selectedIds.map((playerId, index) => [playerId, index]));
+    if (seatsChanged) this.dirty = true;
     return changed;
   }
 
   /** Ghi trạng thái nếu có thay đổi (gọi trong transaction của mỗi lần chuyển trạng thái hoặc theo nhịp). */
-  flush(now: number) {
-    if (!this.dirty || !this.state || !this.roundId) return;
-    this.store.saveAudienceState(this.roundId, this.state.rotationId, this.state, now);
+  shouldFlushAtBeat(now: number) {
+    return !!this.state && !!this.roundId && (this.dirty || now - this.lastFlushAtMs >= 10_000);
+  }
+
+  flush(now: number, phaseProfile?: string, force = false) {
+    if ((!this.dirty && !force) || !this.state || !this.roundId) return;
+    const profile = process.env.QUIZ_BENCH_PROFILE_STEPS === '1';
+    const startedAt = profile ? performance.now() : 0;
+    const jsonBytes = this.store.saveAudienceState(this.roundId, this.state.rotationId, this.compactState(), now);
+    if (profile) {
+      const durationMs = performance.now() - startedAt;
+      console.log(`[bench-audience-flush] phase=${phaseProfile ?? 'unknown'} jsonBytes=${jsonBytes} durationMs=${durationMs.toFixed(2)}`);
+    }
     this.dirty = false;
+    this.lastFlushAtMs = now;
+  }
+
+  private compactState() {
+    if (!this.state) throw new Error('Audience state is not initialized.');
+    const seatOrder = this.orderedSlots().flatMap((slot) => {
+      const playerId = this.state!.seats[slot.slotId]?.playerId;
+      return playerId ? [playerId] : [];
+    });
+    return { rotationId: this.state.rotationId, seats: this.state.seats, seatOrder };
+  }
+
+  private seatOrderIndex(playerId: string) {
+    return this.seatOrderIndices.get(playerId) ?? this.joinOrderIndex(playerId);
   }
 
   private orderedSlots(): Slot[] {
@@ -469,11 +572,13 @@ export class AudienceManager {
     revealed: { qid: string; correctOptionId: OptionId } | null,
     now = Date.now(),
     hiddenPlayerIds: readonly string[] = [],
+    answeredPlayerIds?: ReadonlySet<string>,
+    correctPlayerIds?: ReadonlySet<string>,
   ): AudienceView | null {
     if (!this.state) return null;
     const hidden = new Set(hiddenPlayerIds);
     let answers: Map<string, OptionId> | null = null;
-    if (revealed) {
+    if (revealed && (!answeredPlayerIds || !correctPlayerIds)) {
       if (this.answersCache?.qid !== revealed.qid)
         this.answersCache = { qid: revealed.qid, answers: this.store.answersForQuestion(revealed.qid) };
       answers = this.answersCache.answers;
@@ -498,11 +603,17 @@ export class AudienceManager {
               pinned: occ.pinned,
               result: !revealed
                 ? null
-                : answers!.has(occ.playerId)
-                  ? answers!.get(occ.playerId) === revealed.correctOptionId
-                    ? ('correct' as const)
-                    : ('wrong' as const)
-                  : ('none' as const),
+                : answeredPlayerIds && correctPlayerIds
+                  ? !answeredPlayerIds.has(occ.playerId)
+                    ? ('none' as const)
+                    : correctPlayerIds.has(occ.playerId)
+                      ? ('correct' as const)
+                      : ('wrong' as const)
+                  : answers!.has(occ.playerId)
+                    ? answers!.get(occ.playerId) === revealed.correctOptionId
+                      ? ('correct' as const)
+                      : ('wrong' as const)
+                    : ('none' as const),
             }
           : null,
       };
@@ -513,9 +624,13 @@ export class AudienceManager {
   private assignRoundCharacter(playerId: string, now: number): string {
     const roundId = this.roundId;
     if (!roundId) throw new Error('Không thể gán nhân vật bền khi chưa có vòng.');
-    const used = [...this.store.characterAssignments(roundId).values(), ...this.chars.values()];
-    const proposed = assignCharacter(playerId, roundId, this.pool, this.seed, used);
-    return this.store.assignCharacter(roundId, playerId, proposed, now);
+    const cached = this.chars.get(playerId);
+    if (cached) return cached;
+    const proposed = assignCharacter(playerId, roundId, this.pool, this.seed, [...this.assignedCharacterIds]);
+    const assigned = this.store.assignCharacter(roundId, playerId, proposed, now);
+    this.chars.set(playerId, assigned);
+    this.assignedCharacterIds.add(assigned);
+    return assigned;
   }
 
   /** Drop the old front row when restoring a 7×5 audience snapshot for the throne layout. */
@@ -547,21 +662,25 @@ export class AudienceManager {
   }
 
   private repairCharacter(playerId: string, now: number): string | undefined {
+    const wasKnown = this.known.has(playerId);
     if (this.roundId) {
       const assigned = this.assignRoundCharacter(playerId, now);
       this.chars.set(playerId, assigned);
       this.known.add(playerId);
       this.joined = this.known.size;
-      console.warn('Missing character assignment repaired before public snapshot.', { roundId: this.roundId, playerId, characterId: assigned });
+      if (!wasKnown)
+        console.warn('Missing character assignment repaired before public snapshot.', { roundId: this.roundId, playerId, characterId: assigned });
       return assigned;
     }
     if (this.lobbyReservation) {
       this.lobbyKey ??= `lobby-${Math.floor(now)}`;
-      const assigned = assignCharacter(playerId, this.lobbyKey, this.pool, this.seed, [...this.chars.values()]);
+      const assigned = assignCharacter(playerId, this.lobbyKey, this.pool, this.seed, [...this.assignedCharacterIds]);
       this.chars.set(playerId, assigned);
+      this.assignedCharacterIds.add(assigned);
       this.known.add(playerId);
       this.joined = this.known.size;
-      console.warn('Missing lobby character assignment repaired before public snapshot.', { playerId, characterId: assigned });
+      if (!wasKnown)
+        console.warn('Missing lobby character assignment repaired before public snapshot.', { playerId, characterId: assigned });
       return assigned;
     }
     throw new Error(`Audience player ${playerId} has no character assignment outside a round or lobby.`);

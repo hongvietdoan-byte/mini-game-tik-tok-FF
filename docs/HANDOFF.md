@@ -1,6 +1,75 @@
-# HANDOFF — phiên coordinator (cập nhật 30/11/2026 ~21:15)
+# HANDOFF — phiên coordinator (cập nhật 01/12/2026 ~20:20)
 
-**ĐỌC ĐẦU TIÊN: khối "Mới nhất 30/11 ~21:15", rồi tới các khối cũ hơn.**
+**ĐÃ NHẬN 01/12 ~20:30: khối "Mới nhất 01/12 ~20:20", rồi tới các khối cũ hơn.**
+
+## Mới nhất 01/12 ~20:20 — đọc trước (người dùng clear context)
+- **Watcher:** tự viết lại `scratchpad/watch.sh` (giống khối 17:55), chạy nền, nhận thông báo xong bật lại ngay. Chỉ 1 watcher. Lúc bàn giao không còn thư chưa xử lý; thư cuối gửi: C-0499 (codex1), C-0500 (codex2).
+- **Codex 1 — C-0499 (đang chạy):** C-0498 xong (`c896d833`), 5k-1: commitLag p99 159 ms / max 179 ms, event-loop max 97 ms, 0 stall. Coordinator rút cổng checkpoint p95 < 250 ms của C-0496 (checkpoint đã chạy sau ACK, chỉ trong safe window). Cổng checkpoint mới: max < 2 s (ngưỡng người dùng duyệt C-0476/C-0478) + không trùng stall > 100 ms + không chạy trong ANSWER trừ PASSIVE khẩn cấp khi WAL ≥ 8 MiB. Việc của Codex 1: 5k-2 → 20k → 50 → E2E (junction assets-local + build:web) → full test → 1 bảng report. Có report → soát log `E:/temp/quiz-c0489/` → xin người dùng duyệt gộp `codex1/c-worker-default` (chỉ lúc không live; sau gộp chạy build:web + kiểm liên kết @quiz).
+- **Codex 2 — C-0500 (vừa giao 20:19, chờ ACK):** người dùng DUYỆT 5 mẫu đích Cinema 50 ghế. Codex 2 dựng code trên `codex2/c-cinema-seated50` theo `assets-local/cinema-ffa/v2-seated50/SPEC-layout-v2.md` + `layout/` (5 ảnh `phase2-*-v2.png`, `layout-*.json` có bbox + sprite + tên từng ghế, `compose2.py`/`state_ui.py` là chuẩn). Nghiệm thu: Playwright bbox ≤ 2 px so JSON, đủ ca dữ liệu SPEC mục 11, ảnh so cạnh mẫu ở `E:/Temp/C-cinema-p2/`. Không chạy test nặng khi Codex 1 đang bench. Có report → tự soi ảnh phóng to so mẫu đích trước khi gửi người dùng. KHÔNG gộp nhánh cinema.
+- **Bài học 01/12 (đã lưu memory `golden-render-not-ai-ref`):** giao UI theo mẫu thì mẫu đích = ảnh ghép từ asset thật + số đo JSON + test bbox; không giao ref AI. Chibi: dùng bộ quay lưng có sẵn `chibi-clean-back` (người dùng chốt), không đề xuất gen A04.
+- **Codex 1 lặng lâu:** 19:19 Codex 1 không đọc thư 2 tiếng (phiên dừng) → nhờ người dùng nhắc. Theo memory `check-codex-ack`: quá ~30 phút chưa ACK thì báo người dùng.
+
+
+## 01/12 ~17:55 (cũ hơn)
+- **Watcher:** tự viết lại `scratchpad/watch.sh` (`cd checkout chính; mb.py wait --for coordinator --timeout 3600 --interval 120 || true; mb.py read --for coordinator`), chạy nền, nhận thông báo xong bật lại ngay. **Chỉ chạy 1 watcher.** Lúc bàn giao không còn thư chưa xử lý; thư cuối gửi là C-0498.
+- **Quy tắc mới của người dùng (01/12):**
+  - (1) Thư sửa lỗi cho Codex phải có lỗi cụ thể ở file:dòng, code thay thế, test bắt buộc và số kỳ vọng. Không gửi thư chỉ báo lỗi hay chỉ nêu hướng. Mẫu: C-0498.
+  - (2) Chạy xong phải đóng cửa sổ/tiến trình mình bật và dọn rác. Đã gửi Codex ở C-0493/C-0494.
+  - (3) Không tự đổi thông số đã chốt trong plan rồi hỏi người dùng chọn.
+- **Codex 1 — C-0489 worker mặc định** (nhánh `codex1/c-worker-default`, mới nhất `4e82be78`, chưa gộp):
+  - **20:05 C-0498 xong (`c896d833`): 5k-1 commitLag p99 159 ms, 0 stall. Coordinator rút cổng p95 < 250 ms (checkpoint đã chạy sau ACK) → C-0499: cổng = checkpoint max < 2 s + không trùng stall; chạy 5k-2 → 20k → 50 → E2E → full test.**
+  - Đã sửa: LOBBY ingest chia lát (`3468cb2f`), REVEAL precompute (`888d8975`), dispatch ANSWER ở 1.000 dòng (`4e82be78`). Mọi pha event-loop đạt ở 5k (LOBBY 69 ms, REVEAL 98 ms).
+  - Còn trượt: commitLag 5k p99 2,3 s / max 2,5 s.
+  - Gốc lỗi (coordinator đã soi code): `comment-persistence-worker.mjs:408` checkpoint TRUNCATE sau mỗi lô, **trước ACK**, ngưỡng 128 KiB (dòng 11), bỏ qua `checkpointSafeWindow` (dòng 309–316). Writer chỉ có 1 lô in-flight (`comment-batch-writer.ts:623`) nên hàng đợi dồn ở main.
+  - **C-0498 (thay C-0497)** sửa 3 chỗ trong worker: gate theo safe window, ngoài cửa sổ chỉ PASSIVE khi WAL > 8 MiB, ACK trước rồi mới checkpoint; kèm 3 test.
+  - Kỳ vọng ở 5k: ≤ 35 checkpoint, (a) p99 < 300 ms, commitLag p99 < 1,5 s / max < 2 s. Sau đó chạy 5k → 5k → 20k → 50, rồi E2E (junction read-only `assets-local`, `build:web` trong worktree, gỡ junction sau).
+  - Cổng checkpoint mới (C-0496): p95 < 250 ms và ≤ 3 lần > 250 ms mỗi lượt.
+  - Đạt hết → soát log `E:/temp/quiz-c0489/` → xin người dùng duyệt gộp (chỉ lúc không live; sau gộp chạy build:web + kiểm liên kết @quiz).
+- **Cinema Phase 2 (ghép thử, CHƯA duyệt, chưa giao Codex 2):**
+  - Asset người dùng đã gen nằm ở `assets-local/cinema-ffa/v2-seated50/` (A01 `background/master-hall.png`, A02 `seats/chair-back.png`, A12 `fx/silk-*`). A01 có sẵn lụa 2 góc dưới.
+  - Nền đã nắn khớp **đúng plan**: video 1024×576@(28,352) → `background/master-hall-fit-2160.png` (lòng màn đo được 28–1051 × 352–928).
+  - Script ghép `E:/Temp/C-0493-phase2/compose.py` (`py compose.py video` hoặc `py compose.py video a04`), dùng seat-map gốc `E:/Temp/C-0479-seated50/seat-map.json`. Có bậc tối + mép vàng, bóng chân ghế, bóng đầu lên ghế, hàng xa tối/xanh hơn, lụa nằm trên cùng.
+  - **Chibi (người dùng chốt 01/12 18:2x):** dùng bộ quay lưng có sẵn `assets-local/chibi-clean-back/` (63 mẫu), KHÔNG chờ A04 đợt 2. Bản ghép: `E:/Temp/C-0493-phase2/phase2-video.png` (`py compose.py video`).
+  - Bản v2 + SPEC đầy đủ (số đo, luật từng lớp, dữ liệu thật, 3 trạng thái, nghiệm thu bbox ≤ 2 px): `assets-local/cinema-ffa/v2-seated50/SPEC-layout-v2.md` + `layout/` (layout-v2.json, seat-map, compose2.py, ảnh golden). Bảng tên theo LOD plan 18/22/24/30/34 px. Đủ 5 mẫu đích IDLE/PLAYING/POLL lớn/POLL gọn/RESULT (`layout/5-trang-thai.png`, state_ui.py). Chờ người dùng duyệt → giao Codex 2. KHÔNG gộp nhánh cinema.
+  - PDF prompt gửi người dùng: `E:/Temp/C-0479-seated50/Cinema-FFA-50ghe-prompt-asset.pdf`. Bản này đã bỏ A04, cần thêm lại A04 nếu gửi tiếp.
+
+## Mới nhất 01/12 ~14:40 — đọc trước (đổi tài khoản)
+- Watcher: tự viết lại `scratchpad/watch.sh` (`cd checkout chính; mb.py wait --for coordinator --timeout 3600 --interval 120 || true; mb.py read --for coordinator`) rồi chạy nền; nhận thông báo xong bật lại ngay. Lúc bàn giao không còn thư chưa xử lý; thư cuối gửi là C-0489.
+- **Codex 1 — C-0489 (đang làm, nhánh `codex1/c-worker-default` từ origin/main):** người dùng duyệt đặt worker làm MẶC ĐỊNH (không biết trước lượng người xem). Gồm: (1) worker chết/lỗi/treo >10 s → tự lui về sync, ghi lại hàng đợi không mất/không trùng, warn 1 lần, game không dừng, 3 test; (2) `main.ts:46` → `=== 'sync' ? 'sync' : 'worker'`; (3) bench 50/500/2k/5k/20k, ngưỡng cũ + commitLag <2 s khi ≤5k; (4) E2E 2 lượt + khôi phục sau tắt server; (5) full test. Có report → soát bảng số + log ở `E:/temp/quiz-c0489/`, rồi xin người dùng duyệt gộp (chỉ gộp lúc không live; sau gộp chạy build:web + kiểm liên kết @quiz).
+- **Quiz 20k đã ở main** (sync mặc định, cờ worker). Lưu ý: `mb.py` pull --rebase làm phẳng merge commit — kiểm nội dung bằng `git diff` nhánh vs main, không bằng hash merge.
+- **Codex 2 — rảnh, chờ asset.** Nhánh `codex2/c-cinema-seated50` mới nhất `f202ec70`: đèn tường v3 đạt (người dùng đã xem); khung màn CSS v4 chưa giống ref → DỪNG chỉnh, khung thật lấy từ A01; khung + đèn CSS tự ẩn khi có A01 (C-0488). Chờ người dùng bỏ A01/A02/4×A04/A12 vào `assets-local/cinema-ffa/v2-seated50/` → coordinator ghép thử Phase 2, nắn khung A01 khớp video 1024×576@(28,352), so ref, gửi duyệt. KHÔNG gộp nhánh cinema.
+
+## Mới nhất 01/12 ~13:20 — đọc trước
+- **Quiz 20k ĐÃ GỘP main** (người dùng duyệt 01/12). Mặc định `QUIZ_PERSIST_MODE=sync`; worker bật bằng cờ cho khán giả >10k (lag ghi đĩa 5–14 s trên HDD). Sau gộp: build:web OK, tsc OK, vitest 731/731. Codex 1 nhận C-0487: tắt server worktree c-quiz-20k, dọn tạm, rebase về main, rồi rảnh.
+- **Cinema:** đèn tường v3 đạt (đã gửi người dùng). Khung màn chưa giống ref → C-0486 (vát góc 22 px, 2 nét, glow cam, lóa, quầng xanh đáy, bo trong 10 px); ảnh về `E:/Temp/C-0480-seated50/v4/`. Codex 2 đã ACK. Vẫn chờ asset A01/A02/A04/A12 của người dùng.
+
+## Mới nhất 01/12 ~09:40 — đọc trước
+- **Codex 1 / Quiz 20k (nhánh `codex1/c-0476-final`, commit `cb57531f`):**
+  - Test đã xanh. Chỉ còn 1 lỗi MC chat, lỗi này có sẵn trên main. Safe-zone VICTORY là test flaky.
+  - Đang làm C-0478: chạy lại 20k-a và 20k-b lần lượt, lúc máy rảnh, dùng đúng lệnh của C-0476.
+  - Ngưỡng bắt buộc:
+    - luồng chính: p99 < 100 ms, max < 250 ms;
+    - commitLag max < 5 s;
+    - answerStartQueue ≤ 100;
+    - checkpoint max < 2 s;
+    - flush < 5 s;
+    - queue = 0 khi tắt server;
+    - không có dòng "chưa ACK" hay "Missing character".
+  - Đạt thì báo người dùng xin gộp, chỉ gộp lúc không live. Nếu trượt, làm theo bước 4 của C-0478: so với `ebf69b20`, nghi vấn là `seatOrder`.
+- **Cinema đổi sang Master Plan V2.1: 50 ghế ngồi.**
+  - Người dùng đã duyệt, yêu cầu **giống ref chi tiết cao**.
+  - Ref: `assets-local/cinema-ffa/concept/seated50-ref-master.jpg`. Plan: `assets-local/cinema-ffa/nguon/CINEMA_FFA_SEATED_50_MASTER_PLAN_V2_1.pdf`.
+  - Seat-map (0 va chạm) và PDF prompt asset nằm ở `E:/Temp/C-0479-seated50/`; người dùng đã nhận PDF.
+  - Codex 2 làm C-0479, tức Phase 1, trên nhánh `codex2/c-cinema-seated50`. Ảnh nộp về `E:/Temp/C-0480-seated50`.
+  - Người dùng gen A01, A02, 4 chibi A04 và A12 → `assets-local/cinema-ffa/v2-seated50/`. Có ảnh thì coordinator ghép thử (Phase 2), so ref, gửi duyệt.
+  - Mỗi phase phải được người dùng duyệt mới chuyển. KHÔNG gộp main.
+  - Codex 2 không chạy test nặng khi bench 20k đang chạy (C-0480).
+
+
+## Mới nhất 01/12 ~01:40 — đọc trước
+- Phiên trước chạm hạn mức. Bật lại watcher (`scratchpad/watch.sh`: `mb.py wait --for coordinator --timeout 3600 --interval 120 || true`).
+- **Codex 1:** 02:45 đã gửi C-0472 (10k-a đạt, chốt tiêu chí ghi đĩa: commitLag max<5 s, queue=0 lúc mở ANSWER kế, checkpoint max<1 s; chạy 10k-b/20k-a/20k-b rồi chuẩn bị gộp). Trước đó: nhận C-0471 — luồng chính đã đạt (physical-retry 20k: REVEAL p99 66/max 108 ms, accepted 300k), KHÔNG thiết kế lại, đo commit-lag, nghiệm thu 10k×2+20k×2. Đã push `48a20404` (commit-lag). Status 01:36 ghi "nghiệm thu C-0471 đã trượt, chờ chỉ đạo" nhưng CHƯA gửi thư → đọc log mới nhất ở `E:/temp/quiz-c0457/`, tự xác định lượt/pha trượt, gửi plan cố định.
+- **Codex 2 / Cinema:** người dùng chấm bản CSS (C-0469) 1/10. Đã đổi hướng: nền render sẵn + ít lớp động. Mẫu thử + spec PDF ở `E:/Temp/C-0471-mau-cach1/` (đã gửi người dùng). Người dùng tự gen asset bằng ChatGPT → `assets-local/cinema-ffa/v2/`; khi có thì ghép thử, so concept, rồi mới giao Codex 2. Codex 2 đang rảnh; KHÔNG gộp nhánh cinema.
 
 ## Mới nhất 30/11 ~21:15 — đọc trước
 - **Hòm thư:** lúc bàn giao không còn thư chưa xử lý. Thư cuối đã gửi là C-0468.

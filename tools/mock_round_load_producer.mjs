@@ -1,0 +1,205 @@
+import { performance } from 'node:perf_hooks';
+
+const BATCH_SIZE = 200;
+const BURST_LIMIT_MS = 1_000;
+const POLL_MS = 20;
+const API_TIMEOUT_MS = 15_000;
+
+let stopRequested = false;
+let configured = false;
+
+process.on('message', (message) => {
+  if (!message || typeof message !== 'object') return;
+  if (message.type === 'stop') stopRequested = true;
+  if (message.type === 'configure' && !configured) {
+    configured = true;
+    void run(message).catch((error) => {
+      console.error(`LOAD_PRODUCER_FAILED: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    });
+  }
+});
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+}
+
+async function request(base, token, path, init = {}) {
+  const response = await fetch(new URL(path, base), {
+    ...init,
+    headers: {
+      authorization: `Bearer ${token}`,
+      ...(init.body ? { 'content-type': 'application/json' } : {}),
+      ...init.headers,
+    },
+    signal: AbortSignal.timeout(API_TIMEOUT_MS),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = payload && typeof payload === 'object'
+      ? [payload.code, payload.message].filter((value) => typeof value === 'string').join(': ')
+      : '';
+    throw new Error(`HTTP ${response.status}${detail ? ` — ${detail}` : ''}`);
+  }
+  return payload;
+}
+
+async function waitForIngestBatch({ base, token, sessionId, batchId }) {
+  const deadline = Date.now() + 600_000;
+  const path = `/api/sessions/${encodeURIComponent(sessionId)}/bench/ingest/${encodeURIComponent(batchId)}`;
+  while (Date.now() < deadline) {
+    const status = await request(base, token, path);
+    if (status?.done === true) {
+      if (status.error) throw new Error(`Ingest batch ${batchId} thất bại: ${status.error}`);
+      return status;
+    }
+    await wait(20);
+  }
+  throw new Error(`Ingest batch ${batchId} chưa xong sau 600000 ms.`);
+}
+
+function prepareBatches({ players, playerOffset, textForPlayer, eventPrefix }) {
+  const batches = [];
+  for (let firstPlayer = 0; firstPlayer < players; firstPlayer += BATCH_SIZE) {
+    const end = Math.min(players, firstPlayer + BATCH_SIZE);
+    batches.push(Array.from({ length: end - firstPlayer }, (_, offset) => {
+      const player = playerOffset + firstPlayer + offset;
+      const userId = `bench-${String(player + 1).padStart(5, '0')}`;
+      return {
+        userId,
+        displayName: `Khán giả ${player + 1}`,
+        text: textForPlayer(player),
+        eventId: `${eventPrefix}-${userId}`,
+      };
+    }));
+  }
+  return batches;
+}
+
+async function sendPreparedBatches({ base, token, sessionId, batches, onSent, onResult }) {
+  const startedAt = performance.now();
+  if (stopRequested) return { dispatchMs: 0, responseMs: 0 };
+  const replies = batches.map((comments, batch) => {
+    onSent(comments.length);
+    return request(base, token, `/api/sessions/${encodeURIComponent(sessionId)}/comments/batch`, {
+      method: 'POST',
+      body: JSON.stringify(comments),
+    }).then((result) => {
+      if (!result || result.ok !== true || typeof result.batchId !== 'string')
+        throw new Error(`Server không nhận được batch ${batch + 1}.`);
+      if (result.received !== comments.length)
+        throw new Error(`Batch ${batch + 1}: server xếp hàng ${result.received}/${comments.length}.`);
+      return waitForIngestBatch({ base, token, sessionId, batchId: result.batchId });
+    }).then((result) => {
+      if (!result || result.received !== comments.length)
+        throw new Error(`Batch ${batch + 1}: ingest xong ${result?.received ?? 0}/${comments.length}.`);
+      onResult(result, comments.length);
+    });
+  });
+  const dispatchMs = Number((performance.now() - startedAt).toFixed(1));
+  await Promise.all(replies);
+  const responseMs = Number((performance.now() - startedAt).toFixed(1));
+  if (dispatchMs > BURST_LIMIT_MS)
+    throw new Error(`Đã gửi hết payload sau ${dispatchMs}ms, vượt giới hạn ${BURST_LIMIT_MS}ms.`);
+  return { dispatchMs, responseMs };
+}
+
+async function run(options) {
+  const { base, token, sessionId, players, playerOffset = 0, producerId = 'p1', totalPlayers = players } = options;
+  if (typeof base !== 'string' || !base.startsWith('http://127.0.0.1:')) throw new Error('Base URL không phải localhost của benchmark.');
+  if (typeof token !== 'string' || !token || typeof sessionId !== 'string' || !sessionId) throw new Error('Thiếu cấu hình phát tải.');
+  if (!Number.isInteger(players) || players < 1 || players > 20_000) throw new Error('Số người chơi ngoài giới hạn 1–20000.');
+  if (!Number.isInteger(playerOffset) || playerOffset < 0 || !Number.isInteger(totalPlayers)
+    || totalPlayers < players || playerOffset + players > totalPlayers || typeof producerId !== 'string' || !producerId)
+    throw new Error('Dải player producer không hợp lệ.');
+
+  const totals = {
+    lobbySent: 0, lobbyReceived: 0, lobbyJoined: 0,
+    answerSent: 0, answerReceived: 0, answerAccepted: 0,
+    questions: 0,
+  };
+  const seenQuestions = new Set();
+  let preparedQuestion = null;
+  let lobbySent = false;
+  try {
+    while (!stopRequested) {
+      const snapshot = await request(base, token, `/api/sessions/${encodeURIComponent(sessionId)}/state`);
+      if (snapshot.sessionStatus !== 'OPEN' || snapshot.public?.state === 'VICTORY') break;
+      if (snapshot.public?.state === 'LOBBY' && !lobbySent) {
+        lobbySent = true;
+        const sentBefore = totals.lobbySent;
+        const receivedBefore = totals.lobbyReceived;
+        const joinedBefore = totals.lobbyJoined;
+        const batches = prepareBatches({
+          players, playerOffset,
+          textForPlayer: () => 'Free Fire',
+          eventPrefix: 'bench-lobby',
+        });
+        const { dispatchMs, responseMs } = await sendPreparedBatches({
+          base, token, sessionId, batches,
+          onSent: (count) => { totals.lobbySent += count; },
+          onResult: (result) => {
+            totals.lobbyReceived += Number(result.received) || 0;
+            totals.lobbyJoined += Number(result.audienceAdded) || 0;
+          },
+        });
+        const lobbyResult = {
+          type: 'lobby_complete', producerId,
+          sent: totals.lobbySent - sentBefore,
+          received: totals.lobbyReceived - receivedBefore,
+          joined: totals.lobbyJoined - joinedBefore,
+          dispatchMs,
+          responseMs,
+        };
+        console.log(`LOAD_LOBBY producer=${producerId} sent=${lobbyResult.sent} received=${lobbyResult.received} joined=${lobbyResult.joined} dispatchMs=${dispatchMs} responseMs=${responseMs}`);
+        process.send?.(lobbyResult);
+        if (lobbyResult.sent !== players || lobbyResult.received !== players || lobbyResult.joined !== players)
+          throw new Error(`Producer ${producerId}: tải sảnh gửi/nhận/tham gia không khớp: ${JSON.stringify(lobbyResult)}.`);
+      }
+      const readingQuestion = snapshot.public?.state === 'READING' ? snapshot.current : null;
+      if (readingQuestion && !seenQuestions.has(readingQuestion.questionInstanceId)
+        && preparedQuestion?.questionInstanceId !== readingQuestion.questionInstanceId) {
+        preparedQuestion = {
+          questionInstanceId: readingQuestion.questionInstanceId,
+          batches: prepareBatches({
+            players, playerOffset,
+            textForPlayer: () => readingQuestion.correctOptionId,
+            eventPrefix: `bench-${readingQuestion.questionInstanceId}`,
+          }),
+        };
+        console.log(`LOAD_PREPARED producer=${producerId} question=${readingQuestion.questionInstanceId} state=READING rows=${players} batches=${preparedQuestion.batches.length}`);
+      }
+      const acceptingQuestion = snapshot.public?.state === 'ACCEPTING' ? snapshot.current : null;
+      if (acceptingQuestion && !seenQuestions.has(acceptingQuestion.questionInstanceId)) {
+        if (preparedQuestion?.questionInstanceId !== acceptingQuestion.questionInstanceId)
+          throw new Error(`Producer ${producerId}: chưa chuẩn bị payload khi câu ${acceptingQuestion.questionInstanceId} mở nhận đáp án.`);
+        const question = acceptingQuestion;
+        seenQuestions.add(question.questionInstanceId);
+        totals.questions += 1;
+        const sentBefore = totals.answerSent;
+        const receivedBefore = totals.answerReceived;
+        const acceptedBefore = totals.answerAccepted;
+        const { dispatchMs, responseMs } = await sendPreparedBatches({
+          base, token, sessionId, batches: preparedQuestion.batches,
+          onSent: (count) => { totals.answerSent += count; },
+          onResult: (result) => {
+            totals.answerReceived += Number(result.received) || 0;
+            totals.answerAccepted += Number(result.accepted) || 0;
+          },
+        });
+        console.log(`LOAD_QUESTION producer=${producerId} question=${question.questionInstanceId} sent=${totals.answerSent - sentBefore} received=${totals.answerReceived - receivedBefore} accepted=${totals.answerAccepted - acceptedBefore} dispatchMs=${dispatchMs} responseMs=${responseMs}`);
+        preparedQuestion = null;
+      } else {
+        await wait(POLL_MS);
+      }
+    }
+    console.log(`LOAD_TOTAL producer=${producerId} questions=${totals.questions} lobbySent=${totals.lobbySent} lobbyReceived=${totals.lobbyReceived} lobbyJoined=${totals.lobbyJoined} answerSent=${totals.answerSent} answerReceived=${totals.answerReceived} answerAccepted=${totals.answerAccepted}`);
+    if (!lobbySent || totals.lobbySent !== players || totals.lobbyReceived !== players || totals.lobbyJoined !== players
+      || totals.questions === 0 || totals.answerSent !== players * totals.questions
+      || totals.answerReceived !== totals.answerSent || totals.answerAccepted !== totals.answerSent)
+      throw new Error(`Producer ${producerId}: tổng phát tải không khớp: ${JSON.stringify(totals)}.`);
+    process.send?.({ type: 'producer_complete', producerId, ...totals, totalPlayers });
+  } finally {
+    if (process.connected) process.disconnect();
+  }
+}

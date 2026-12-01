@@ -1063,6 +1063,8 @@ export type RankingSnapshotEntries = {
   aggregateCount?: number;
   /** ID nhận thưởng nội bộ để đồng hạng qua ngưỡng cũng idempotent; không đưa vào PublicSnapshot. */
   awardPlayerIds?: string[];
+  /** Compact full tie awards; public ranking entries remain capped to Top N. */
+  awardGroups?: { rank: number; metricValue: number; tied: boolean; playerIds: string[] }[];
 };
 
 /** Bản public đã opaque playerId và lọc tên; snapshot cũ không cần trường này. */
@@ -1336,6 +1338,8 @@ export type AdminSnapshot = {
     optionCounts: Record<OptionId, number>;
     voided: boolean;
   } | null;
+  /** Có mặt khi worker lưu bình luận đã chậm ACK liên tục ít nhất 5 giây. */
+  persistenceWarning?: { pendingRows: number } | null;
   metrics: IngestMetrics;
   recentRejections: { atMs: number; reason: RejectReason }[];
   /** Tương thích với snapshot cũ; SessionRuntime luôn trả mảng. */
@@ -1484,6 +1488,9 @@ export const SimulatorRequestSchema = z.object({
   participation: z.number().min(0).max(1).default(0.9),
   spamRate: z.number().min(0).max(1).default(0.15),
   noiseRate: z.number().min(0).max(1).default(0.1),
+  lateRate: z.number().min(0).max(1).optional(),
+  /** Gom toàn bộ đáp án đúng hạn vào cửa sổ burst để thử tải dồn. */
+  answerBurstWindowMs: z.number().int().min(1).max(60_000).optional(),
   seed: z.number().int().default(20261111),
 });
 export type SimulatorRequest = z.infer<typeof SimulatorRequestSchema>;

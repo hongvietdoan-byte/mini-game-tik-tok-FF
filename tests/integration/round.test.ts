@@ -40,11 +40,14 @@ function expectScoresMatchReference(h: Harness, rid: string) {
   const ref = referenceScores(h.store, rid);
   const stored = storedScores(h.store, rid);
   const sums = ledgerSums(h.store, rid);
-  expect(stored.size).toBe(ref.size);
-  for (const [p, r] of ref) {
-    expect(stored.get(p), `player ${p}`).toEqual(r);
-    expect(sums.get(p) ?? 0, `ledger ${p}`).toBe(r.score);
+  const status = h.store.raw.prepare('SELECT status FROM rounds WHERE id = ?').get(rid) as { status: string };
+  // round_players is a final-round projection; during a round, answers + score_events are authoritative.
+  if (status.status === 'COMPLETED') {
+    expect(stored.size).toBe(ref.size);
+    for (const [p, r] of ref) expect(stored.get(p), `player ${p}`).toEqual(r);
   }
+  for (const [p, r] of ref)
+    expect(sums.get(p) ?? 0, `ledger ${p}`).toBe(r.score);
   return ref;
 }
 
@@ -343,9 +346,11 @@ describe('Nhận đáp án', () => {
     const expectedSpeedPoints = scoringMode === 'KAHOOT'
       ? Math.round((1000 * (2 * scoredWindowMs - fastest.responseMs)) / (2 * scoredWindowMs)) - 500
       : Math.floor((50 * (scoredWindowMs - fastest.responseMs)) / scoredWindowMs);
-    const speedEntry = h.store.ledgerRows(rid).find((entry) =>
-      entry.questionInstanceId === questionId && entry.playerId === h.store.findPlayerId('MOCK', 'reader') && entry.reason === 'SPEED');
-    expect(speedEntry?.points).toBe(expectedSpeedPoints);
+    const playerId = h.store.findPlayerId('MOCK', 'reader');
+    const questionPoints = h.store.ledgerRows(rid)
+      .filter((entry) => entry.questionInstanceId === questionId && entry.playerId === playerId)
+      .reduce((total, entry) => total + entry.points, 0);
+    expect(questionPoints).toBe((scoringMode === 'KAHOOT' ? 500 : 100) + expectedSpeedPoints);
 
     expect(send('late-reader', correctOptionId)).toEqual({ accepted: false, reason: 'NOT_ACCEPTING' });
   });

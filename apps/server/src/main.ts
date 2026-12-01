@@ -1,12 +1,30 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PerformanceObserver } from 'node:perf_hooks';
+import { format } from 'node:util';
 import { questionLengthWarnings } from '@quiz/contracts';
 import { RealScheduler } from '@quiz/live-adapters';
 import { Store } from '@quiz/persistence';
+import { reportMainConnectionSqlCounts } from '@quiz/persistence';
 import { DEMO_PACK, DEMO_QUESTIONS } from '../../../fixtures/index';
 import { buildApp, loadOrCreateAdminToken } from './app';
 import { configuredMcVoiceRuntime } from './voice/configured-runtime';
+import { recordBenchSpan, traceBenchScheduler } from './bench-profiler';
+
+const MINIMAL_BENCH_LOGS = process.env.QUIZ_BENCH_LOG_MODE === 'minimal';
+if (MINIMAL_BENCH_LOGS) {
+  const finalSummaryLines: string[] = [];
+  console.log = (...args: unknown[]) => {
+    const line = format(...args);
+    if (line.startsWith('[bench-sql-counts]') || line.startsWith('[bench-checkpoint-summary]') ||
+      line.startsWith('[bench-persistence-summary]'))
+      finalSummaryLines.push(line);
+  };
+  process.once('exit', () => {
+    if (finalSummaryLines.length) process.stdout.write(`${finalSummaryLines.join('\n')}\n`);
+  });
+}
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '..', '..', '..', '..');
 const DATA = process.env.QUIZ_DATA_DIR ?? join(ROOT, 'data');
@@ -19,8 +37,29 @@ if (HOST !== '127.0.0.1' && HOST !== 'localhost' && process.env.QUIZ_ALLOW_REMOT
   process.exit(1);
 }
 
-const scheduler = new RealScheduler();
-const store = new Store(process.env.QUIZ_DB ?? join(DATA, 'quiz.db'));
+const scheduler = traceBenchScheduler(new RealScheduler());
+const walAutoCheckpointValue = process.env.QUIZ_WAL_AUTOCHECKPOINT_PAGES;
+const walAutoCheckpointPages = walAutoCheckpointValue === undefined ? undefined : Number(walAutoCheckpointValue);
+if (walAutoCheckpointPages !== undefined && (!Number.isInteger(walAutoCheckpointPages) || walAutoCheckpointPages < 0))
+  throw new Error('QUIZ_WAL_AUTOCHECKPOINT_PAGES phải là số nguyên không âm.');
+const store = new Store(process.env.QUIZ_DB ?? join(DATA, 'quiz.db'), {
+  commentPersistenceMode: process.env.QUIZ_PERSIST_MODE === 'worker' ? 'worker' : 'sync',
+  walAutoCheckpointPages,
+  profilePragmas: process.env.QUIZ_BENCH_PROFILE_STEPS === '1',
+  benchSpanRecorder: process.env.QUIZ_BENCH_PROFILE_STEPS === '1' ? recordBenchSpan : undefined,
+});
+// Prune and prime the live-ingest caches before Fastify opens its port.
+store.primeCommentIngestCache(scheduler.now(), { pruneStale: true });
+if (process.env.QUIZ_BENCH_PROFILE_STEPS === '1') {
+  const gcObserver = new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) {
+      if (entry.duration < 5) continue;
+      const kind = (entry as PerformanceEntry & { kind?: number }).kind ?? 'unknown';
+      console.log(`[bench-gc] startMs=${entry.startTime.toFixed(2)} durationMs=${entry.duration.toFixed(2)} kind=${kind}`);
+    }
+  });
+  gcObserver.observe({ entryTypes: ['gc'] });
+}
 const mcVoice = await configuredMcVoiceRuntime({ cacheDirectory: join(dirname(store.path), 'mc-voice-cache') });
 if (!mcVoice && process.env.CLIPAI_TOKEN?.trim())
   console.warn('[quiz] MC Voice chưa sẵn sàng; cần cấu hình runtime cục bộ đã duyệt. Không có chi tiết provider nào được ghi log.');
@@ -70,12 +109,18 @@ if (health.web.overlay) console.log(`[quiz] Overlay (OBS Browser Source 1080x192
 if (!health.web.dashboard || !health.web.overlay) console.log('[quiz] chưa có bản build web — chạy: corepack pnpm build:web');
 
 let closing = false;
-for (const sig of ['SIGINT', 'SIGTERM'] as const)
-  process.on(sig, () => {
-    if (closing) return;
-    closing = true;
-    void quiz.close().finally(() => {
-      store.close();
+const shutdown = () => {
+  if (closing) return;
+  closing = true;
+  void (async () => {
+    try { await quiz.close(); }
+    finally {
+      await store.closeAsync();
+      reportMainConnectionSqlCounts();
       process.exit(0);
-    });
-  });
+    }
+  })();
+};
+for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, shutdown);
+if (process.env.QUIZ_BENCH_PROFILE_STEPS === '1')
+  process.on('message', (message) => { if (message === 'QUIZ_BENCH_SHUTDOWN') shutdown(); });

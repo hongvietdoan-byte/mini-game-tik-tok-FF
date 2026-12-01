@@ -10,6 +10,7 @@ import {
   CONTRACT_VERSION,
   ClientAckSchema,
   ClientHelloSchema,
+  CommandEnvelopeSchema,
   CreateSessionRequestSchema,
   HudConfigUpdateSchema,
   HudImageSlotSchema,
@@ -59,6 +60,7 @@ import { McVoiceService } from './voice/service';
 import { McChatPresetStore } from './mc-chat-presets';
 import { questionVoiceScripts } from './voice/question-script';
 import { containsPlayerIdentity } from './voice/safety';
+import { traceBenchOperation } from './bench-profiler';
 import { preflightAssets } from './preflight-assets';
 import { commentSourcePreflight, overlayAckPreflight, overlayAudioPreflight } from './preflight-health';
 import { HudConfigError, HudConfigStore, MAX_HUD_IMAGE_BYTES } from './hud-config';
@@ -157,6 +159,7 @@ const MockCommentSchema = z.object({
   eventId: z.string().min(1).max(200).optional(),
   sourceTimestampMs: z.number().finite().optional(),
 });
+const MockCommentBatchSchema = z.array(MockCommentSchema).min(1).max(1_000);
 
 export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   const { store, scheduler } = opts;
@@ -214,6 +217,25 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   let primaryOverlayInstanceId: string | null = null;
 
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 256 * 1024 });
+  if (process.env.QUIZ_BENCH_PROFILE_STEPS === '1') {
+    app.addHook('onRoute', (routeOptions) => {
+      const route = routeOptions as unknown as {
+        method: string | string[];
+        url: string;
+        handler?: unknown;
+        wsHandler?: unknown;
+      };
+      const method = Array.isArray(route.method) ? route.method.join(',') : route.method;
+      const label = `http ${method} ${route.url}`;
+      for (const key of ['handler', 'wsHandler'] as const) {
+        const handler = route[key];
+        if (typeof handler !== 'function') continue;
+        route[key] = function (this: unknown, ...args: unknown[]) {
+          return traceBenchOperation(label, () => Reflect.apply(handler, this, args));
+        };
+      }
+    });
+  }
   app.addContentTypeParser(
     ['application/octet-stream', 'image/png', 'image/jpeg', 'image/webp'],
     { parseAs: 'buffer' },
@@ -1098,6 +1120,10 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     if (!guard(req, reply, true)) return reply;
     const s = sessionOr404(req.params.id, reply);
     if (!s) return reply;
+    const command = CommandEnvelopeSchema.safeParse(req.body);
+    if (command.success && (command.data.command.type === 'STOP' ||
+      (command.data.command.type === 'RESOLVE_RECOVERY' && command.data.command.decision === 'STOP')))
+      await s.flushCommentPersistence(5_000);
     const out = s.dispatch(req.body);
     return reply.code(out.status).send(out.result);
   });
@@ -1177,6 +1203,48 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     if (!parsed.success) return badRequest(reply, parsed.error);
     return mockOnly(reply, () => s.mockComment(parsed.data));
   });
+
+  if (process.env.QUIZ_BENCH_LOAD_ENDPOINT === '1') {
+    app.post<{ Params: { id: string } }>('/api/sessions/:id/comments/batch', async (req, reply) => {
+      if (!guard(req, reply, true)) return reply;
+      const s = sessionOr404(req.params.id, reply);
+      if (!s) return reply;
+      const parsed = MockCommentBatchSchema.safeParse(req.body ?? []);
+      if (!parsed.success) return badRequest(reply, parsed.error);
+      return mockOnly(reply, () => s.mockCommentBatch(parsed.data));
+    });
+
+    app.get<{ Params: { id: string; batchId: string } }>('/api/sessions/:id/bench/ingest/:batchId', async (req, reply) => {
+      if (!guard(req, reply, false)) return reply;
+      const s = sessionOr404(req.params.id, reply);
+      if (!s) return reply;
+      const status = s.mockCommentBatchStatus(req.params.batchId);
+      if (!status) return reply.code(404).send({ ok: false, code: 'NOT_FOUND', message: 'Không tìm thấy lô ingest benchmark.' });
+      return { ok: true, ...status };
+    });
+
+    app.post<{ Params: { id: string } }>('/api/sessions/:id/bench/checkpoint', async (req, reply) => {
+      if (!guard(req, reply, true)) return reply;
+      const s = sessionOr404(req.params.id, reply);
+      if (!s) return reply;
+      const acknowledged = await s.flushCommentPersistence(30_000);
+      if (!acknowledged)
+        return reply.code(503).send({ ok: false, code: 'PERSISTENCE_PENDING', message: 'Worker SQLite chưa xác nhận hết lô ghi.' });
+      const checkpoint = await store.checkpointCommentPersistence(30_000);
+      if (!checkpoint)
+        return reply.code(503).send({ ok: false, code: 'CHECKPOINT_UNAVAILABLE', message: 'SQLite worker chưa thể checkpoint WAL.' });
+      const result = {
+        ok: true,
+        durationMs: checkpoint.durationMs,
+        checkpoint: checkpoint.result,
+        journalMode: store.raw.pragma('journal_mode', { simple: true }),
+        synchronous: store.raw.pragma('synchronous', { simple: true }),
+        walAutoCheckpoint: store.raw.pragma('wal_autocheckpoint', { simple: true }),
+      };
+      console.log(`[wal-checkpoint] ${JSON.stringify(result)}`);
+      return result;
+    });
+  }
 
   app.get<{ Params: { id: string } }>('/api/sessions/:id/history', async (req, reply) => {
     if (!guard(req, reply, false)) return reply;
@@ -1322,7 +1390,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     const helloTimer = setTimeout(() => {
       if (!role) socket.close(4400, 'HELLO timeout');
     }, 5_000);
-    socket.on('message', (data) => {
+    socket.on('message', (data) => traceBenchOperation('websocket.message', () => {
       let msg: unknown;
       try {
         msg = JSON.parse(String(data));
@@ -1377,7 +1445,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
         pushOverlayInfo();
         if (rt) socket.send(JSON.stringify(rt.wrap('STATE_SNAPSHOT', withHudVersion(rt.publicSnapshot()))));
       }
-    });
+    }));
     socket.on('close', () => {
       clearTimeout(helloTimer);
       overlayClients.delete(socket);
@@ -1416,8 +1484,10 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
       unsubscribeCinemaLikes = null;
       cinema.dispose();
       unsub?.();
+      const closingRuntime = rt;
       rt?.dispose();
       rt = null;
+      await closingRuntime?.flushCommentPersistence(30_000, 'server-shutdown', true);
       await rawCommentRecorder?.close();
       for (const ws of [...overlayClients, ...adminClients]) ws.terminate();
       await app.close();

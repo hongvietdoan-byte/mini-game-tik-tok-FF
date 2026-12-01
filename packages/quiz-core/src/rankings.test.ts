@@ -1,6 +1,13 @@
 import { performance } from 'node:perf_hooks';
 import { describe, expect, it } from 'vitest';
-import { questionTop3, stageDefinitions, stageScores, stageTop3 } from './rankings';
+import {
+  questionTop3,
+  questionTop3UniqueAnswers,
+  stageDefinitions,
+  stageScores,
+  singleQuestionStageScores,
+  stageTop3,
+} from './rankings';
 import type { QuestionRankingAnswer, RankingScoreEvent, RankingStageAnswer, RankingStageQuestion } from './rankings';
 
 const answer = (answerId: number, playerId: string, receivedAtMs: number, optionId = 'A', questionInstanceId = 'q1') => ({
@@ -73,6 +80,33 @@ describe('questionTop3', () => {
   });
 });
 
+describe('questionTop3UniqueAnswers', () => {
+  it('khớp bảng xếp hạng chuẩn với dữ liệu duy nhất và đồng hạng tràn Top 3', () => {
+    const answers = [
+      answer(9, 'p4', 1_020),
+      answer(7, 'p2', 1_020),
+      answer(5, 'p1', 1_010),
+      answer(8, 'p3', 1_010),
+      answer(10, 'p5', 1_020),
+      answer(11, 'p6', 1_020),
+      answer(12, 'wrong', 1_005, 'B'),
+      answer(13, 'other-question', 1_005, 'A', 'other-question'),
+      answer(14, 'too-early', 999),
+    ];
+    const input = { questionInstanceId: 'q1', correctOptionId: 'A', openedAtMs: 1_000, answers };
+    const expected = questionTop3(input);
+    const actual = questionTop3UniqueAnswers(input);
+
+    expect(actual).toEqual(expected);
+    expect(actual).toMatchObject({ totalQualified: 6, tiedOverflowCount: 3 });
+    expect(actual?.entries.map(({ playerId, rank, tied }) => ({ playerId, rank, tied }))).toEqual([
+      { playerId: 'p1', rank: 1, tied: true },
+      { playerId: 'p3', rank: 1, tied: true },
+      { playerId: 'p2', rank: 3, tied: true },
+    ]);
+  });
+});
+
 describe('stage rankings', () => {
   it('chia 15 câu thành ba chặng 5 câu; hỗ trợ số câu khác 15 và chặng cuối ngắn', () => {
     expect(stageDefinitions(15, 5)).toEqual([
@@ -119,6 +153,47 @@ describe('stage rankings', () => {
     for (const stage of [first, second])
       for (const entry of stage) totalsByPlayer.set(entry.playerId, (totalsByPlayer.get(entry.playerId) ?? 0) - entry.stageScore);
     expect([...totalsByPlayer.values()].every((total) => total === 0)).toBe(true);
+  });
+
+  it('tính CORRECT_TOTAL gọn như một câu đúng và VOID_REVERSAL của tổng đó', () => {
+    const stage = stageDefinitions(1, 1)[0]!;
+    const questions = [{ questionInstanceId: 'q1', questionIndex: 1 }];
+    const answers: RankingStageAnswer[] = [
+      { questionInstanceId: 'q1', playerId: 'a', displayName: 'A' },
+      { questionInstanceId: 'q1', playerId: 'b', displayName: 'B' },
+    ];
+    const events: RankingScoreEvent[] = [
+      { questionInstanceId: 'q1', playerId: 'a', reason: 'CORRECT_TOTAL', points: 900 },
+      { questionInstanceId: 'q1', playerId: 'b', reason: 'CORRECT_TOTAL', points: 1_000 },
+      { questionInstanceId: 'q1', playerId: 'b', reason: 'VOID_REVERSAL:CORRECT_TOTAL', points: -1_000 },
+    ];
+
+    expect(stageScores(stage, questions, answers, events).map(({ playerId, stageScore, correctCount }) =>
+      ({ playerId, stageScore, correctCount }))).toEqual([
+      { playerId: 'a', stageScore: 900, correctCount: 1 },
+      { playerId: 'b', stageScore: 0, correctCount: 0 },
+    ]);
+    expect(singleQuestionStageScores('q1', answers, events)).toEqual(stageScores(stage, questions, answers, events));
+  });
+
+  it('tính stage một câu bằng fast path, giữ điểm và số câu đúng sau VOID_REVERSAL', () => {
+    const stage = stageDefinitions(1, 1)[0]!;
+    const questions = [{ questionInstanceId: 'q1', questionIndex: 1 }];
+    const answers: RankingStageAnswer[] = [
+      { questionInstanceId: 'q1', playerId: 'a', displayName: 'An toàn A' },
+      { questionInstanceId: 'q1', playerId: 'b', displayName: 'An toàn B' },
+    ];
+    const events: RankingScoreEvent[] = [
+      { questionInstanceId: 'q1', playerId: 'a', reason: 'CORRECT', points: 500 },
+      { questionInstanceId: 'q1', playerId: 'a', reason: 'SPEED', points: 200 },
+      { questionInstanceId: 'q1', playerId: 'b', reason: 'CORRECT', points: 500 },
+      { questionInstanceId: 'q1', playerId: 'b', reason: 'VOID_REVERSAL:CORRECT', points: -500 },
+      { questionInstanceId: 'q1', playerId: 'b', reason: 'VOID_REVERSAL:SPEED', points: -200 },
+    ];
+    const resolve = (_playerId: string, fallback: string) => fallback;
+
+    expect(singleQuestionStageScores('q1', answers, events, resolve))
+      .toEqual(stageScores(stage, questions, answers, events, resolve));
   });
 
   it('xếp theo điểm rồi số câu đúng, đồng hạng khi cả hai metric bằng nhau', () => {
