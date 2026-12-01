@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 520,
-  "heartbeat": "2026-12-02T03:20:12+07:00",
+  "heartbeat": "2026-12-02T03:21:04+07:00",
   "state": "working",
-  "task": "C-0520",
-  "note": "origin/main: 2 lần load worker đều 3 lỗi; C-0386 2 lần fail (một lần chờ ảnh complete, một lần thiếu ribbon text). Đang chạy cùng cặp kiểm tra trên nhánh cinema.",
+  "task": "C-0521",
+  "note": "C-0520 đã báo cáo; đang sửa subtitle IDLE và đo bbox Cinema theo yêu cầu C-0521",
   "done": []
 }
