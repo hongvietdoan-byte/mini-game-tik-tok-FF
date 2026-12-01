@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 514,
-  "heartbeat": "2026-12-02T00:45:28+07:00",
-  "state": "waiting",
-  "task": "C-0512",
-  "note": "20k-4/5 đã report X-0815; cổng trượt, dừng theo yêu cầu. C-0512 đã đánh dấu xử lý; dọn .data bị host policy chặn, chờ hướng dẫn tiếp theo.",
+  "heartbeat": "2026-12-02T00:52:12+07:00",
+  "state": "working",
+  "task": "C-0515",
+  "note": "ACK X-0816 đã gửi; đọc BOARD xong. Đang kiểm tra cache thành tích và khởi tạo runtime trong worktree 42f7b733.",
   "done": []
 }
