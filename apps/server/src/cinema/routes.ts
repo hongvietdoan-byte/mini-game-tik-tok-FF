@@ -1,7 +1,7 @@
 import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { ChangeAppModeSchema, CinemaAudienceSettingsSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema } from '@quiz/contracts';
+import { ChangeAppModeSchema, CinemaAudienceSettingsSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema } from '@quiz/contracts';
 import type { CinemaSnapshot } from '@quiz/contracts';
 import type { CinemaRuntime } from './cinema-runtime';
 import { CinemaMediaError, CinemaMediaLibrary, MAX_CINEMA_MEDIA_BYTES, parseByteRange } from './media-library';
@@ -94,6 +94,15 @@ export async function registerCinemaRoutes(options: {
     const parsed = CinemaCrowdSettingsSchema.safeParse(request.body ?? {});
     if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Chọn phương án A, B hoặc C.' });
     const ack = runtime.setCrowdVariant(parsed.data);
+    if (ack.ok) broadcast();
+    return reply.code(ack.ok ? 200 : 409).send(ack);
+  });
+
+  app.patch('/api/cinema/fx', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    const parsed = CinemaFxCommandSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Thiết lập đèn và hiệu ứng Cinema không hợp lệ.' });
+    const ack = runtime.setFx(parsed.data);
     if (ack.ok) broadcast();
     return reply.code(ack.ok ? 200 : 409).send(ack);
   });

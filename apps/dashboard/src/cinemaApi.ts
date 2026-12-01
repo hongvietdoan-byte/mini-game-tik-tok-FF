@@ -1,4 +1,4 @@
-import type { AppMode, CinemaCrowdVariant, CinemaMediaRecord, CinemaSnapshot } from '@quiz/contracts';
+import type { AppMode, CinemaCrowdVariant, CinemaFxSettings, CinemaMediaRecord, CinemaSnapshot } from '@quiz/contracts';
 import { ApiError } from './api/client';
 
 export type CinemaStateResponse = {
@@ -61,6 +61,11 @@ export const cinemaApi = {
   setCrowdVariant(token: string, variant: CinemaCrowdVariant, revision: number) {
     return request<CinemaAck>('/api/cinema/crowd', token, {
       method: 'PATCH', body: JSON.stringify({ commandId: crypto.randomUUID(), expectedRevision: revision, variant }),
+    });
+  },
+  setFx(token: string, patch: Partial<CinemaFxSettings>, revision: number) {
+    return request<CinemaAck>('/api/cinema/fx', token, {
+      method: 'PATCH', body: JSON.stringify({ ...patch, commandId: crypto.randomUUID(), expectedRevision: revision }),
     });
   },
   getTopLikes() {

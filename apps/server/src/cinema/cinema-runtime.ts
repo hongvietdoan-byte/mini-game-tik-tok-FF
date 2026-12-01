@@ -1,4 +1,5 @@
-import type { AppMode, ChangeAppMode, CinemaCrowdSettings, CinemaCrowdVariant, CinemaLighting, CinemaLikeReset, CinemaMediaCommand, CinemaSnapshot } from '@quiz/contracts';
+import { CinemaFxSettingsSchema, DEFAULT_CINEMA_FX } from '@quiz/contracts';
+import type { AppMode, ChangeAppMode, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaLighting, CinemaLikeReset, CinemaMediaCommand, CinemaSnapshot } from '@quiz/contracts';
 import { applyCinemaLikeEvent, CinemaLikeTopIndex, CINEMA_CROWD_VARIANTS, CINEMA_LIKE_REFRESH_MS, CINEMA_SLOT_PRIORITY, emptyMediaState, isMediaEpochCurrent, mediaPositionAt, topCinemaLikePlayers, transitionMedia, updateCinemaLikeSeats, type CinemaLikePlayer, type CinemaLikeSeat, type MediaState } from '@quiz/cinema-core';
 import type { LiveLike } from '@quiz/live-adapters';
 import type { Store } from '@quiz/persistence';
@@ -32,6 +33,7 @@ export class CinemaRuntime {
   private currentEpoch: number;
   private currentRevision = 0;
   private media: MediaState = emptyMediaState();
+  private fx: CinemaFxSettings;
   private audienceVariant: CinemaCrowdVariant = 'A';
   private readonly likePlayers = new Map<string, CinemaLikePlayer>();
   private readonly likeTopIndex = new CinemaLikeTopIndex(100);
@@ -53,6 +55,8 @@ export class CinemaRuntime {
   ) {
     this.currentMode = appMode(store.getJsonSetting('app_mode'));
     this.currentEpoch = storedEpoch(store.getJsonSetting('mode_epoch'));
+    const storedFx = CinemaFxSettingsSchema.safeParse(store.getJsonSetting('cinema_fx'));
+    this.fx = storedFx.success ? storedFx.data : DEFAULT_CINEMA_FX;
     if (store.getJsonSetting('app_mode') === undefined) store.setJsonSetting('app_mode', this.currentMode, now());
     if (store.getJsonSetting('mode_epoch') === undefined) store.setJsonSetting('mode_epoch', this.currentEpoch, now());
   }
@@ -173,6 +177,19 @@ export class CinemaRuntime {
     return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
   }
 
+  setFx(command: CinemaFxCommand): CinemaAck {
+    const duplicate = this.acknowledgements.get(command.commandId);
+    if (duplicate) return { ...duplicate, duplicate: true };
+    if (command.expectedRevision !== this.currentRevision)
+      return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'STALE_REVISION', message: 'Thiết lập Cinema đã thay đổi. Hãy tải lại trước khi lưu.' });
+    const patch = Object.fromEntries(Object.entries(command).filter(([key]) => key !== 'commandId' && key !== 'expectedRevision')) as Partial<CinemaFxSettings>;
+    this.fx = { ...this.fx, ...patch };
+    this.store.setJsonSetting('cinema_fx', this.fx, this.now());
+    console.info('cinema fx changed', JSON.stringify(patch));
+    this.currentRevision += 1;
+    return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
+  }
+
   ingestLike(like: LiveLike): boolean {
     if (this.currentMode !== 'CINEMA') return false;
     const current = this.likePlayers.get(like.playerId);
@@ -253,6 +270,7 @@ export class CinemaRuntime {
       audience: { variant, slots: rankedSlots },
       mc: { visible: false, text: null },
       lighting,
+      fx: this.fx,
     };
   }
 

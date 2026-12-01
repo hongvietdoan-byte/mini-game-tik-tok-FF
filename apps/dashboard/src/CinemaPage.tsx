@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CinemaMediaRecord } from '@quiz/contracts';
+import type { CinemaFxSettings, CinemaMediaRecord } from '@quiz/contracts';
+import { ApiError } from './api/client';
 import { cinemaApi, type CinemaMediaCommandInput, type CinemaStateResponse } from './cinemaApi';
 import './cinema.css';
 
@@ -41,6 +42,8 @@ export function CinemaPage({ token }: { token: string }) {
   const [seekValue, setSeekValue] = useState(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [dimDraft, setDimDraft] = useState<number | null>(null);
+  const lastSentDim = useRef<number | null>(null);
   const [likeLeaders, setLikeLeaders] = useState<Array<{ rank: number; safeDisplayName: string; likeCount: number }>>([]);
   const [likeCountsApproximate, setLikeCountsApproximate] = useState(true);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -69,6 +72,14 @@ export function CinemaPage({ token }: { token: string }) {
   const selected = media.find((item) => item.id === state?.cinema.media.mediaId) ?? null;
   const mediaState = state?.cinema.media;
   const canControl = Boolean(token && state?.appMode === 'CINEMA' && !busy);
+  const fx = state?.cinema.fx;
+  const lightsOn = !fx || !state ? true : fx.lightsMode === 'MANUAL' ? fx.manualLightsOn : state.cinema.lighting !== 'PLAYING';
+  const autoLightsReason = state?.cinema.lighting === 'PLAYING' ? 'đang chiếu' : state?.cinema.lighting === 'RESULT' ? 'đang hiện kết quả' : 'đang chờ';
+
+  useEffect(() => {
+    setDimDraft(null);
+    lastSentDim.current = null;
+  }, [state?.revision]);
 
   async function runCommand(command: CinemaMediaCommandInput) {
     if (!state || !token) return;
@@ -81,6 +92,53 @@ export function CinemaPage({ token }: { token: string }) {
       await refresh();
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Không thực hiện được lệnh video.'); }
     finally { setBusy(false); }
+  }
+
+  async function updateFx(patch: Partial<CinemaFxSettings>) {
+    if (!state || !token) return;
+    setBusy(true);
+    setMessage('');
+    const send = async (revision: number, retried: boolean): Promise<void> => {
+      try {
+        const ack = await cinemaApi.setFx(token, patch, revision);
+        if (!ack.ok) {
+          if (ack.code === 'STALE_REVISION' && !retried) {
+            const fresh = await cinemaApi.getState();
+            setState(fresh);
+            await send(fresh.revision, true);
+            return;
+          }
+          throw new Error(ack.message ?? 'Không cập nhật được đèn và hiệu ứng Cinema.');
+        }
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'STALE_REVISION' && !retried) {
+          const fresh = await cinemaApi.getState();
+          setState(fresh);
+          await send(fresh.revision, true);
+          return;
+        }
+        throw error;
+      }
+    };
+    try {
+      await send(state.revision, false);
+      setMessage('Đã cập nhật đèn phòng và hiệu ứng.');
+      await refresh();
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Không cập nhật được đèn và hiệu ứng Cinema.'); }
+    finally { setBusy(false); }
+  }
+
+  function commitDim() {
+    if (!fx || dimDraft === null || dimDraft === fx.dimPercent || lastSentDim.current === dimDraft) return;
+    lastSentDim.current = dimDraft;
+    void updateFx({ dimPercent: dimDraft });
+  }
+
+  function toggleHouseLights() {
+    if (!fx) return;
+    void updateFx(fx.lightsMode === 'AUTO'
+      ? { lightsMode: 'MANUAL', manualLightsOn: !lightsOn }
+      : { manualLightsOn: !lightsOn });
   }
 
   async function importVideo(file?: File) {
@@ -145,6 +203,35 @@ export function CinemaPage({ token }: { token: string }) {
         </div>
         <div className="cinema-seek-row"><input aria-label="Vị trí video" type="range" min="0" max={mediaState?.durationMs ?? 0} step="1000" value={Math.min(seekValue, mediaState?.durationMs ?? 0)} disabled={!canControl || !selected} onChange={(event) => setSeekValue(Number(event.currentTarget.value))} /><span>{Math.floor(seekValue / 1000)}s / {Math.floor((mediaState?.durationMs ?? 0) / 1000)}s</span><button type="button" disabled={!canControl || !selected} onClick={() => void runCommand({ type: 'SEEK', positionMs: seekValue })}>Tua</button></div>
         <div className="cinema-schedule"><label>Hẹn giờ phát<input aria-label="Hẹn giờ phát" type="datetime-local" value={scheduleValue} onChange={(event) => setScheduleValue(event.currentTarget.value)} /></label><button type="button" disabled={!canControl || !selected} onClick={() => { const startsAtServerMs = new Date(scheduleValue).getTime(); if (!Number.isFinite(startsAtServerMs)) { setMessage('Chọn thời điểm phát hợp lệ.'); return; } void runCommand({ type: 'PLAY', startsAtServerMs }); }}>Đặt lịch</button><small>Overlay mở muộn sẽ tự tua theo giờ máy chủ.</small></div>
+        {fx && <section className="cinema-fx-panel" data-testid="cinema-fx-panel" aria-labelledby="cinema-fx-title">
+          <div className="cinema-fx-title"><div><span className="eyebrow">ĐÈN PHÒNG</span><h3 id="cinema-fx-title">Đèn phòng &amp; hiệu ứng</h3></div>
+            <p className="cinema-fx-status" data-testid="cinema-fx-status"><b>{fx.lightsMode === 'AUTO' ? 'TỰ ĐỘNG' : 'THỦ CÔNG'}</b><span>Đèn: {lightsOn ? 'đang sáng' : 'đang tắt'}{fx.lightsMode === 'AUTO' ? ` (tự động: ${autoLightsReason})` : ''}</span></p>
+          </div>
+          <div className="cinema-fx-button-row">
+            <div className="cinema-fx-mode" role="group" aria-label="Chế độ đèn phòng">
+              <button type="button" aria-pressed={fx.lightsMode === 'AUTO'} disabled={!canControl} onClick={() => void updateFx({ lightsMode: 'AUTO' })}>Tự động</button>
+              <button type="button" aria-pressed={fx.lightsMode === 'MANUAL'} disabled={!canControl} onClick={() => void updateFx({ lightsMode: 'MANUAL' })}>Thủ công</button>
+            </div>
+            <button type="button" className="cinema-fx-light-toggle" disabled={!canControl} onClick={toggleHouseLights}>{lightsOn ? 'Tắt đèn' : 'Bật đèn'}</button>
+            {fx.lightsMode === 'MANUAL' && <button type="button" disabled={!canControl} onClick={() => void updateFx({ lightsMode: 'AUTO' })}>Trả về Tự động</button>}
+          </div>
+          <div className="cinema-fx-fields">
+            <label className="cinema-fx-range">Độ tối <span>{dimDraft ?? fx.dimPercent}%</span>
+              <input aria-label="Độ tối" type="range" min="0" max="60" step="5" value={dimDraft ?? fx.dimPercent} disabled={!canControl}
+                onChange={(event) => setDimDraft(Number(event.currentTarget.value))} onPointerUp={commitDim} onKeyUp={commitDim} onBlur={commitDim} />
+            </label>
+            <label>Tốc độ chuyển
+              <select aria-label="Tốc độ chuyển" value={fx.transition} disabled={!canControl} onChange={(event) => void updateFx({ transition: event.currentTarget.value as CinemaFxSettings['transition'] })}>
+                <option value="FAST">Nhanh · 1 s</option><option value="NORMAL">Vừa · 2,5 s</option><option value="SLOW">Chậm · 4 s</option>
+              </select>
+            </label>
+          </div>
+          <div className="cinema-fx-toggles">
+            <label><input type="checkbox" checked={fx.sparkleEnabled} disabled={!canControl} onChange={(event) => void updateFx({ sparkleEnabled: event.currentTarget.checked })} />Lấp lánh nhẹ</label>
+            <label><input type="checkbox" checked={fx.videoSpillEnabled} disabled={!canControl} onChange={(event) => void updateFx({ videoSpillEnabled: event.currentTarget.checked })} />Ánh video hắt xuống ghế</label>
+          </div>
+          <small className="cinema-fx-note">Mặc định tắt. Bật sau khi đã xem thử trên TikTok.</small>
+        </section>}
         <div className="cinema-audience-control" data-testid="cinema-crowd-variant-control">
           <label>Phương án khán giả</label>
           <p>A · 30 người · mặc định vận hành</p>

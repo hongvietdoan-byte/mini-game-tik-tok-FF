@@ -38,6 +38,26 @@
 .cinema-schedule label,.cinema-audience-control label { display:grid; gap:6px; color:#c8c2b6; font-size:12px; font-weight:700; }
 .cinema-schedule input { min-height:36px; padding:7px 9px; border:1px solid #494337; border-radius:7px; color:#f1eee7; background:#11120f; }
 .cinema-schedule small { grid-column:1/-1; font-size:11px; }
+.cinema-fx-panel { display:grid; gap:13px; margin-top:18px; padding:16px; border:1px solid #51452d; border-radius:10px; background:linear-gradient(145deg,#25231c,#191a16 72%); }
+.cinema-fx-title { display:flex; align-items:start; justify-content:space-between; gap:12px; }
+.cinema-fx-title h3 { margin:4px 0 0; font-size:15px; }
+.cinema-fx-status { display:grid; gap:4px; margin:0; color:#d8d1c2; text-align:right; font-size:11px; }
+.cinema-fx-status b { color:#e3c879; letter-spacing:.08em; }
+.cinema-fx-button-row,.cinema-fx-mode { display:flex; align-items:center; gap:7px; flex-wrap:wrap; }
+.cinema-fx-panel button,.cinema-fx-panel select { min-height:34px; padding:7px 10px; border:1px solid #514832; border-radius:7px; color:#eee8dc; background:#24241f; font-size:11px; font-weight:700; }
+.cinema-fx-panel button[aria-pressed="true"] { border-color:#b89b5a; color:#f4df9f; background:#3a321f; }
+.cinema-fx-panel button:disabled,.cinema-fx-panel select:disabled { opacity:.55; cursor:not-allowed; }
+.cinema-fx-light-toggle { border-color:#937440!important; color:#f3d68a!important; }
+.cinema-fx-fields { display:grid; grid-template-columns:minmax(150px,1fr) minmax(145px,.75fr); gap:16px; align-items:end; }
+.cinema-fx-fields>label,.cinema-fx-range { display:grid; gap:7px; color:#c8c2b6; font-size:11px; font-weight:700; }
+.cinema-fx-range { grid-template-columns:1fr auto; }
+.cinema-fx-range input { grid-column:1/-1; width:100%; accent-color:#d4af58; }
+.cinema-fx-range span { color:#f2d995; font-variant-numeric:tabular-nums; }
+.cinema-fx-fields select { width:100%; }
+.cinema-fx-toggles { display:flex; gap:16px; flex-wrap:wrap; }
+.cinema-fx-toggles label { display:flex; align-items:center; gap:7px; color:#d7d1c5; font-size:11px; }
+.cinema-fx-toggles input { accent-color:#d4af58; }
+.cinema-fx-note { color:#aaa69b; font-size:10px; }
 .cinema-audience-control { margin-top:18px; padding-top:15px; border-top:1px solid #36342c; }
 .cinema-audience-control label { grid-template-columns:1fr auto; }
 .cinema-audience-control input { grid-column:1/-1; width:100%; accent-color:#d4af58; }

@@ -1,6 +1,6 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import type { CinemaSnapshot } from '@quiz/contracts';
-import type { CinemaState } from '@quiz/cinema-core';
+import { resolveHouseLights, type CinemaState } from '@quiz/cinema-core';
 import { useTheme } from '../theme';
 import {
   cinemaAudienceLayout,
@@ -10,6 +10,7 @@ import {
   type CinemaAudiencePosition,
 } from './cinemaAudience';
 import { calculateCinemaResult, CINEMA_COPY, normalizeCinemaText } from './cinemaText';
+import { CinemaFxLayer } from './CinemaFxLayer';
 import './cinema.css';
 
 export type CinemaStateResponse = {
@@ -163,7 +164,6 @@ function AudienceView({ snapshot, reflection = false }: { snapshot: CinemaSnapsh
         {items.map((item) => <CinemaChairShadow key={`shadow-${item.seat.seatId}`} item={item} reflection={reflection} />)}
         {items.map((item) => <SeatChair key={`seat-${item.seat.seatId}`} item={item} reflection={reflection} />)}
         {items.filter((item) => item.occupant).map((item) => <CinemaHeadShadow key={`head-shadow-${item.seat.seatId}`} item={item} reflection={reflection} />)}
-        {items.map((item) => <SeatNameplate key={`name-${item.seat.seatId}`} item={item} reflection={reflection} />)}
       </div>;
     })}
   </section>;
@@ -182,12 +182,22 @@ const Audience = memo(AudienceView, (previous, next) => {
     });
 });
 
-function CinemaScreen({ state, viewState, clockOffsetMs }: { state: CinemaStateResponse; viewState: CinemaViewState; clockOffsetMs: number }) {
+function CinemaNameplates({ snapshot }: { snapshot: CinemaSnapshot }) {
+  const layout = useMemo(() => cinemaAudienceLayout(snapshot.audience.slots), [snapshot.audience.slots]);
+  return <section className="cinema-nameplates" data-layer="10" data-testid="cinema-nameplates" aria-hidden="true">
+    {layout.map((item) => <SeatNameplate key={`name-${item.seat.seatId}`} item={item} />)}
+  </section>;
+}
+
+function CinemaScreen({ state, viewState, clockOffsetMs, spillRef }: { state: CinemaStateResponse; viewState: CinemaViewState; clockOffsetMs: number; spillRef: RefObject<HTMLDivElement> }) {
   const video = useRef<HTMLVideoElement>(null);
+  const spillCanvas = useRef<HTMLCanvasElement | null>(null);
+  const warnedSpill = useRef(false);
   const theme = useTheme();
   const [videoError, setVideoError] = useState(false);
   const [needsAudioGesture, setNeedsAudioGesture] = useState(false);
   const media = state.cinema.media;
+  const videoSpillEnabled = state.cinema.fx.videoSpillEnabled;
   const serverNow = Date.now() + clockOffsetMs;
   const isScheduled = media.state === 'PLAYING' && (media.startsAtServerMs ?? 0) > serverNow;
   const isPlaying = media.state === 'PLAYING' && !isScheduled && !videoError;
@@ -224,6 +234,51 @@ function CinemaScreen({ state, viewState, clockOffsetMs }: { state: CinemaStateR
     const timer = window.setInterval(sync, 250);
     return () => { active = false; window.clearInterval(timer); };
   }, [source, media.mediaId, media.positionMs, media.durationMs, media.startsAtServerMs, media.state, isPlaying, clockOffsetMs]);
+
+  useEffect(() => {
+    const target = spillRef.current;
+    const element = video.current;
+    if (!target || !element || !videoSpillEnabled || !isPlaying) {
+      if (target) delete target.dataset.disabled;
+      return;
+    }
+    if (!spillCanvas.current) {
+      spillCanvas.current = document.createElement('canvas');
+      spillCanvas.current.width = 16;
+      spillCanvas.current.height = 4;
+    }
+    const context = spillCanvas.current.getContext('2d', { willReadFrequently: true });
+    if (!context) return;
+    delete target.dataset.disabled;
+    const sample = () => {
+      if (element.readyState < 2 || element.videoWidth <= 0 || element.videoHeight <= 0) return;
+      try {
+        context.drawImage(element, 0, element.videoHeight * 0.7, element.videoWidth, element.videoHeight * 0.3, 0, 0, 16, 4);
+        const pixels = context.getImageData(0, 0, 16, 4).data;
+        let red = 0;
+        let green = 0;
+        let blue = 0;
+        for (let index = 0; index < pixels.length; index += 4) {
+          red += pixels[index] ?? 0;
+          green += pixels[index + 1] ?? 0;
+          blue += pixels[index + 2] ?? 0;
+        }
+        const count = pixels.length / 4;
+        target.style.setProperty('--spill', `rgb(${Math.round(red / count)} ${Math.round(green / count)} ${Math.round(blue / count)})`);
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'SecurityError') {
+          target.dataset.disabled = 'true';
+          if (!warnedSpill.current) {
+            warnedSpill.current = true;
+            console.warn('cinema video spill disabled: SecurityError');
+          }
+        }
+      }
+    };
+    sample();
+    const timer = window.setInterval(sample, 500);
+    return () => window.clearInterval(timer);
+  }, [media.mediaId, media.state, isPlaying, videoSpillEnabled, spillRef]);
 
   const videoElement = isPlaying && source && canShowVideo ? <video
     ref={video}
@@ -303,15 +358,26 @@ export function CinemaStage({ state, clockOffsetMs = 0 }: { state: CinemaStateRe
   const viewState: CinemaViewState = phase === 'PLAYING' || phase === 'POLL' || phase === 'POLLC' || phase === 'RESULT' || phase === 'IDLE'
     ? phase
     : lighting === 'PLAYING' ? 'PLAYING' : lighting === 'RESULT' ? 'RESULT' : 'IDLE';
+  const houseLights = resolveHouseLights(state.cinema.fx, viewState === 'POLLC' ? 'POLL' : viewState);
+  const spillRef = useRef<HTMLDivElement>(null);
+  const stageFxStyle = {
+    '--house-dim': houseLights.dimOpacity,
+    '--house-ms': `${houseLights.transitionMs}ms`,
+    '--cinema-logo-mask': 'url("/assets/cinema-ffa/logo-ffa-tach-nen.png")',
+  } as CSSProperties;
   return <div
     className="cinema-stage"
     data-testid="cinema-stage"
     data-lighting={lighting}
     data-state={viewState}
     data-media-state={state.cinema.media.state}
+    data-lights={houseLights.lightsOn ? 'on' : 'off'}
+    data-spill={state.cinema.fx.videoSpillEnabled && !houseLights.lightsOn ? 'on' : 'off'}
+    data-sparkle={state.cinema.fx.sparkleEnabled && houseLights.lightsOn ? 'on' : 'off'}
+    style={stageFxStyle}
   >
     <div className="cinema-theater-background" data-layer="0" data-testid="cinema-background" style={{ backgroundImage: `url(${CINEMA_A01_ASSET})` }} />
-    <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} viewState={viewState} clockOffsetMs={clockOffsetMs} /></div>
+    <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} viewState={viewState} clockOffsetMs={clockOffsetMs} spillRef={spillRef} /></div>
     <i className="cinema-under-screen" data-layer="4" data-testid="cinema-under-screen" aria-hidden="true" />
     <div className="cinema-logo" data-layer="3" data-testid="cinema-logo"><img src={CINEMA_LOGO_ASSET} alt="FREE FIRE AWARDS" /></div>
     <CinemaFloor />
@@ -320,6 +386,9 @@ export function CinemaStage({ state, clockOffsetMs = 0 }: { state: CinemaStateRe
     <div className="cinema-lighting" data-layer="7" data-testid="cinema-lighting" aria-hidden="true"><i /><i /><i /><i /></div>
     <CinemaFloorLine />
     <CinemaSilk />
-    <div className="cinema-cue-layer" data-layer="10" aria-hidden="true" />
+    <CinemaFxLayer dimOpacity={houseLights.dimOpacity} transitionMs={houseLights.transitionMs} lightsOn={houseLights.lightsOn}
+      sparkleEnabled={state.cinema.fx.sparkleEnabled} videoSpillEnabled={state.cinema.fx.videoSpillEnabled} spillRef={spillRef} />
+    <CinemaNameplates snapshot={state.cinema} />
+    <div className="cinema-cue-layer" data-layer="12" aria-hidden="true" />
   </div>;
 }

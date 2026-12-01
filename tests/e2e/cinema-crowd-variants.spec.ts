@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { THEME_DEFAULT_TEXTS } from '@quiz/contracts';
+import { DEFAULT_CINEMA_FX, THEME_DEFAULT_TEXTS } from '@quiz/contracts';
 import { CINEMA_LAYOUT } from '@quiz/cinema-core';
 import { getE2eAssetDirectory } from './assets';
 
@@ -81,6 +81,7 @@ function stateFor() {
       },
       mc: { visible: false, text: null },
       lighting: currentView === 'RESULT' ? 'RESULT' : currentView === 'POLL' ? 'WAITING' : 'PLAYING',
+      fx: DEFAULT_CINEMA_FX,
     },
   };
 }

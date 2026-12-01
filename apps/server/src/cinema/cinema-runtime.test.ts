@@ -2,12 +2,53 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Store } from '@quiz/persistence';
+import { DEFAULT_CINEMA_FX } from '@quiz/contracts';
 import { CinemaRuntime } from './cinema-runtime';
 import { CinemaMediaLibrary } from './media-library';
 
 describe('Cinema runtime mode epochs and media ACKs', () => {
+  it('persists validated FX settings, merges partial commands, remembers duplicates, and rejects stale revisions', () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const log = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const cinema = new CinemaRuntime(store, library, () => 1000, () => null);
+    try {
+      expect(cinema.snapshot().fx).toEqual(DEFAULT_CINEMA_FX);
+      const command = { commandId: 'fx-1', expectedRevision: 0, lightsMode: 'MANUAL', manualLightsOn: false, sparkleEnabled: true } as const;
+      expect(cinema.setFx(command)).toMatchObject({ ok: true, duplicate: false, revision: 1 });
+      expect(cinema.snapshot().fx).toEqual({ ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, sparkleEnabled: true });
+      expect(store.getJsonSetting('cinema_fx')).toEqual(cinema.snapshot().fx);
+      expect(cinema.setFx(command)).toMatchObject({ ok: true, duplicate: true, revision: 1 });
+      expect(cinema.setFx({ commandId: 'fx-stale', expectedRevision: 0, dimPercent: 60 })).toMatchObject({ ok: false, code: 'STALE_REVISION', revision: 1 });
+      expect(cinema.snapshot().fx.dimPercent).toBe(DEFAULT_CINEMA_FX.dimPercent);
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(log).toHaveBeenCalledWith('cinema fx changed', JSON.stringify({ lightsMode: 'MANUAL', manualLightsOn: false, sparkleEnabled: true }));
+
+      const reloaded = new CinemaRuntime(store, library, () => 1000, () => null);
+      expect(reloaded.snapshot().fx).toEqual(cinema.snapshot().fx);
+      reloaded.dispose();
+    } finally {
+      log.mockRestore();
+      cinema.dispose();
+      store.close();
+    }
+  });
+
+  it('uses defaults when persisted Cinema FX settings fail schema validation', () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused');
+    store.setJsonSetting('cinema_fx', { ...DEFAULT_CINEMA_FX, dimPercent: 61 }, 1000);
+    const cinema = new CinemaRuntime(store, library, () => 1000, () => null);
+    try {
+      expect(cinema.snapshot().fx).toEqual(DEFAULT_CINEMA_FX);
+    } finally {
+      cinema.dispose();
+      store.close();
+    }
+  });
+
   it('switches modes 20 times, executes duplicate commands once, and rejects stale revisions', () => {
     const store = new Store(':memory:');
     const library = new CinemaMediaLibrary(store, 'unused');

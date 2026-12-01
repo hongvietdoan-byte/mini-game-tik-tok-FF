@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Store } from '@quiz/persistence';
 import { CinemaRuntime } from './cinema-runtime';
 import { CinemaMediaLibrary } from './media-library';
@@ -15,6 +15,43 @@ afterEach(async () => {
 });
 
 describe('Cinema routes', () => {
+  it('guards Cinema FX, validates partial settings, and broadcasts a successful update', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-fx-routes-'));
+    directories.push(directory);
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory);
+    const runtime = new CinemaRuntime(store, library, () => 1000, () => null);
+    const app = Fastify();
+    const broadcast = vi.fn();
+    await registerCinemaRoutes({
+      app, runtime, library, now: () => 1000,
+      guard: (request, reply, mutating) => {
+        if (mutating && request.headers.authorization === 'Bearer test-token') return true;
+        reply.code(401).send({ ok: false, code: 'UNAUTHORIZED' });
+        return false;
+      },
+      broadcast,
+    });
+    try {
+      const unauthorized = await app.inject({ method: 'PATCH', url: '/api/cinema/fx', payload: { commandId: 'fx-unauth', expectedRevision: 0, sparkleEnabled: true } });
+      expect(unauthorized.statusCode).toBe(401);
+
+      const headers = { authorization: 'Bearer test-token' };
+      const invalid = await app.inject({ method: 'PATCH', url: '/api/cinema/fx', headers, payload: { commandId: 'fx-invalid', expectedRevision: 0, dimPercent: 61 } });
+      expect(invalid.statusCode).toBe(422);
+      expect(broadcast).not.toHaveBeenCalled();
+
+      const valid = await app.inject({ method: 'PATCH', url: '/api/cinema/fx', headers, payload: { commandId: 'fx-valid', expectedRevision: 0, sparkleEnabled: true } });
+      expect(valid.statusCode).toBe(200);
+      expect(valid.json()).toMatchObject({ ok: true, revision: 1 });
+      expect(broadcast).toHaveBeenCalledTimes(1);
+    } finally {
+      await app.close();
+      runtime.dispose();
+      store.close();
+    }
+  });
+
   it('serves full and partial bytes, rejects ranges beyond EOF, and ACKs mode changes idempotently', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-routes-'));
     directories.push(directory);

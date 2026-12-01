@@ -1171,6 +1171,26 @@ export const CinemaLightingSchema = z.enum(['PLAYING', 'WAITING', 'RESULT']);
 export type CinemaLighting = z.infer<typeof CinemaLightingSchema>;
 export const CinemaCrowdVariantSchema = z.enum(['A', 'B', 'C']);
 export type CinemaCrowdVariant = z.infer<typeof CinemaCrowdVariantSchema>;
+export const CinemaLightTransitionSchema = z.enum(['FAST', 'NORMAL', 'SLOW']);
+export type CinemaLightTransition = z.infer<typeof CinemaLightTransitionSchema>;
+export const CinemaFxSettingsSchema = z.object({
+  lightsMode: z.enum(['AUTO', 'MANUAL']),
+  manualLightsOn: z.boolean(),
+  dimPercent: z.number().int().min(0).max(60),
+  transition: CinemaLightTransitionSchema,
+  sparkleEnabled: z.boolean(),
+  videoSpillEnabled: z.boolean(),
+}).strict();
+export type CinemaFxSettings = z.infer<typeof CinemaFxSettingsSchema>;
+export const DEFAULT_CINEMA_FX: CinemaFxSettings = {
+  lightsMode: 'AUTO', manualLightsOn: true, dimPercent: 35, transition: 'NORMAL',
+  sparkleEnabled: false, videoSpillEnabled: false,
+};
+export const CinemaFxCommandSchema = CinemaFxSettingsSchema.partial().extend({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+}).strict();
+export type CinemaFxCommand = z.infer<typeof CinemaFxCommandSchema>;
 export const CinemaSnapshotSchema = z.object({
   revision: z.number().int().nonnegative(),
   media: z.object({
@@ -1196,6 +1216,7 @@ export const CinemaSnapshotSchema = z.object({
   }).strict(),
   mc: z.object({ visible: z.boolean(), text: z.string().nullable() }).strict(),
   lighting: CinemaLightingSchema,
+  fx: CinemaFxSettingsSchema,
 }).strict();
 export type CinemaSnapshot = z.infer<typeof CinemaSnapshotSchema>;
 

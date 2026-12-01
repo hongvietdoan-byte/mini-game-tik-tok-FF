@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { DEFAULT_CINEMA_FX } from '@quiz/contracts';
 import type { CinemaSnapshot } from '@quiz/contracts';
 import { CinemaCharacterEnricher, loadCinemaBackSpriteIds } from './character-enrichment';
 
@@ -19,7 +20,7 @@ function snapshot(playerIds: string[]): CinemaSnapshot {
         safeDisplayName: `Player ${index + 1}`, likeCount: 10, rank: index + 1,
       })),
     },
-    mc: { visible: false, text: null }, lighting: 'WAITING',
+    mc: { visible: false, text: null }, lighting: 'WAITING', fx: DEFAULT_CINEMA_FX,
   };
 }
 

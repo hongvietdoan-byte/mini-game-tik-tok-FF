@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { DEFAULT_HUD_CONFIG, type HudConfig } from '@quiz/contracts';
+import { DEFAULT_CINEMA_FX, DEFAULT_HUD_CONFIG, type HudConfig } from '@quiz/contracts';
 import { createServer, type ViteDevServer } from '../../apps/dashboard/node_modules/vite/dist/node/index.js';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { SessionConfigSchema, type AdminSnapshot, type CommandEnvelope, type CreateSessionRequest } from '@quiz/contracts';
@@ -1063,4 +1063,92 @@ test('C-0301 thẻ bù trễ LIVE đổi AUTO/MANUAL, báo lỗi API và khoá k
   await stopDashboardSession(page);
   await expect(page.getByTestId('closed-session')).toBeVisible();
   await expect(page.getByTestId('stream-delay-card')).toHaveCount(0);
+});
+
+test('C-0505 renders and controls house-light FX without submitting slider movement until release', async ({ page }) => {
+  const state = {
+    appMode: 'CINEMA', modeEpoch: 1, revision: 1, modeSwitchDisabledReason: null, serverTimeMs: Date.now(),
+    cinema: {
+      revision: 1,
+      media: { state: 'READY', mediaId: null, kind: null, positionMs: 0, durationMs: null, paused: false, startsAtServerMs: null, error: null },
+      poll: { state: 'IDLE' }, audience: { variant: 'A', slots: [] }, mc: { visible: false, text: null },
+      lighting: 'PLAYING', fx: { ...DEFAULT_CINEMA_FX },
+    },
+  };
+  const patches: Array<Record<string, unknown>> = [];
+  let forceStaleOnce = true;
+  await page.route('**/api/cinema/state*', (route) => route.fulfill({ json: state }));
+  await page.route('**/api/cinema/media', (route) => route.fulfill({ json: { media: [] } }));
+  await page.route('**/api/cinema/likes/top', (route) => route.fulfill({ json: { leaders: [], approximate: true, refreshedEveryMs: 5_000 } }));
+  await page.route('**/api/cinema/fx', async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    patches.push(body);
+    const { commandId: _commandId, expectedRevision: _expectedRevision, ...patch } = body;
+    if (forceStaleOnce) {
+      forceStaleOnce = false;
+      state.revision += 1;
+      state.cinema.revision = state.revision;
+      await route.fulfill({ status: 409, json: { ok: false, code: 'STALE_REVISION', message: 'State changed.' } });
+      return;
+    }
+    Object.assign(state.cinema.fx, patch);
+    state.revision += 1;
+    state.cinema.revision = state.revision;
+    await route.fulfill({ json: { ok: true, revision: state.revision } });
+  });
+  await launchDashboard(page);
+  await page.getByRole('button', { name: 'Cinema', exact: true }).click();
+  const panel = page.getByTestId('cinema-fx-panel');
+  await expect(panel).toBeVisible();
+  await expect(panel.getByTestId('cinema-fx-status')).toContainText('TỰ ĐỘNG');
+  await expect(panel.getByTestId('cinema-fx-status')).toContainText('Đèn: đang tắt (tự động: đang chiếu)');
+  await expect(panel.getByRole('button', { name: 'Tự động' })).toHaveAttribute('aria-pressed', 'true');
+  await panel.getByRole('button', { name: 'Bật đèn' }).click();
+  await expect.poll(() => patches.length).toBe(2);
+  await expect(panel.getByRole('button', { name: 'Tự động', exact: true })).toBeEnabled();
+  expect(patches[0]).toMatchObject({ lightsMode: 'MANUAL', manualLightsOn: true, expectedRevision: 1 });
+  expect(patches[1]).toMatchObject({ lightsMode: 'MANUAL', manualLightsOn: true, expectedRevision: 2 });
+  await expect(panel.getByTestId('cinema-fx-status')).toContainText('THỦ CÔNG');
+
+  await panel.getByRole('button', { name: 'Tự động', exact: true }).click();
+  await expect.poll(() => patches.length).toBe(3);
+  await expect(panel.getByRole('button', { name: 'Thủ công', exact: true })).toBeEnabled();
+  expect(patches[2]).toMatchObject({ lightsMode: 'AUTO' });
+  await expect(panel.getByRole('button', { name: 'Trả về Tự động' })).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Thủ công', exact: true }).click();
+  await expect(panel.getByRole('button', { name: 'Trả về Tự động' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Tắt đèn', exact: true })).toBeEnabled();
+  await panel.getByRole('button', { name: 'Tắt đèn', exact: true }).click();
+  await expect.poll(() => patches.length).toBe(5);
+  expect(patches[4]).toMatchObject({ manualLightsOn: false });
+
+  const dim = panel.getByRole('slider', { name: 'Độ tối' });
+  await expect(dim).toBeEnabled();
+  await dim.fill('60');
+  await expect(dim).toHaveValue('60');
+  expect(patches).toHaveLength(5);
+  await dim.dispatchEvent('pointerup');
+  await expect.poll(() => patches.length).toBe(6);
+  expect(patches[5]).toMatchObject({ dimPercent: 60 });
+  await dim.evaluate((node) => (node as HTMLInputElement).blur());
+  await page.waitForTimeout(100);
+  expect(patches).toHaveLength(6);
+
+  await expect(panel.getByLabel('Tốc độ chuyển')).toBeEnabled();
+  await panel.getByLabel('Tốc độ chuyển').selectOption('SLOW');
+  await expect.poll(() => patches.length).toBe(7);
+  await expect(panel.getByLabel('Lấp lánh nhẹ')).toBeEnabled();
+  expect(patches[6]).toMatchObject({ transition: 'SLOW' });
+  await panel.getByLabel('Lấp lánh nhẹ').click();
+  await expect.poll(() => patches.length).toBe(8);
+  await expect(panel.getByLabel('Lấp lánh nhẹ')).toBeChecked();
+  await expect(panel.getByLabel('Ánh video hắt xuống ghế')).toBeEnabled();
+  await panel.getByLabel('Ánh video hắt xuống ghế').click();
+  await expect.poll(() => patches.length).toBe(9);
+  await expect(panel.getByLabel('Ánh video hắt xuống ghế')).toBeChecked();
+  await expect(panel.getByText('Mặc định tắt. Bật sau khi đã xem thử trên TikTok.')).toBeVisible();
+
+  const outputDirectory = process.env.CINEMA_FX_OUTPUT_DIR?.trim() || 'E:\\Temp\\C-cinema-fx\\nop';
+  await mkdir(outputDirectory, { recursive: true });
+  await panel.screenshot({ path: join(outputDirectory, 'dashboard-cinema-fx.png') });
 });
