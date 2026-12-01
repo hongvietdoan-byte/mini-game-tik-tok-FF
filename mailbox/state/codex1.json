@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 502,
-  "heartbeat": "2026-12-01T22:10:58+07:00",
+  "heartbeat": "2026-12-01T22:12:30+07:00",
   "state": "waiting",
   "task": "C-0502",
-  "note": "Đã gửi report X-0805; chờ coordinator chốt gate 20k REVEAL p99 và kịch bản E2E hai vòng/restart",
+  "note": "Không có thư mới; chờ coordinator phản hồi báo cáo X-0805 về gate 20k và E2E",
   "done": []
 }
