@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 494,
-  "heartbeat": "2026-12-01T20:52:44+07:00",
+  "heartbeat": "2026-12-01T20:57:55+07:00",
   "state": "working",
   "task": "C-0500",
-  "note": "C-0501 merge, migration validation and persistence/server cinema tests done; pushed dc77961f and reported Y-0801. Continue C-0500 with read/code only while Codex1 runs benchmark; no heavy tests until its report.",
+  "note": "Đã đọc hộp thư; chỉ còn C-0500 đang xử lý. Codex1 đang waiting, nhưng chưa có báo cáo kết thúc benchmark; tiếp tục code/đọc, chưa chạy kiểm tra nặng.",
   "done": [
     501,
     503
