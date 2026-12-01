@@ -390,6 +390,7 @@ export class SessionRuntime {
   private roundAnswersByQuestion = new Map<string, RuntimeRoundAnswer[]>();
   private correctAnswerRowsByQuestion = new Map<string, RuntimeRoundAnswer[]>();
   private correctAnswerPlayerIdsByQuestion = new Map<string, Set<string>>();
+  private scoringRowsByQuestion = new Map<string, QuestionScoringRow[]>();
   private firstCorrectReceivedAtByQuestion = new Map<string, number>();
   private roundLedgerRows: RuntimeRoundLedgerRow[] = [];
   private roundLedgerRowsByQuestion = new Map<string, RuntimeRoundLedgerRow[]>();
@@ -670,6 +671,7 @@ export class SessionRuntime {
     this.roundAnswersByQuestion = new Map();
     this.correctAnswerRowsByQuestion = new Map();
     this.correctAnswerPlayerIdsByQuestion = new Map();
+    this.scoringRowsByQuestion = new Map();
     this.firstCorrectReceivedAtByQuestion = new Map();
     for (const answer of this.roundAnswers) {
       const rows = this.roundAnswersByQuestion.get(answer.questionInstanceId) ?? [];
@@ -701,6 +703,13 @@ export class SessionRuntime {
     this.roundPlayersWithStreak = new Set([...this.roundScores.values()]
       .filter((total) => total.streak > 0)
       .map((total) => total.playerId));
+    const openQuestionId = r.questionInstanceIds[r.questionIndex];
+    if (openQuestionId && this.questionRows.get(openQuestionId)?.status === 'OPEN') {
+      const rows: QuestionScoringRow[] = [];
+      this.scoringRowsByQuestion.set(openQuestionId, rows);
+      for (const answer of this.correctAnswerRowsByQuestion.get(openQuestionId) ?? [])
+        this.appendScoringRowForCorrectAnswer(rows, answer);
+    }
     this.roundAnswerOrder = this.roundAnswers.reduce((max, answer) => Math.max(max, answer.answerId), 0);
     this.roundLedgerRows = this.store.ledgerRows(r.roundId);
     this.roundLedgerRowsByQuestion = new Map();
@@ -993,6 +1002,7 @@ export class SessionRuntime {
           this.roundAnswersByQuestion.clear();
           this.correctAnswerRowsByQuestion.clear();
           this.correctAnswerPlayerIdsByQuestion.clear();
+          this.scoringRowsByQuestion.clear();
           this.firstCorrectReceivedAtByQuestion.clear();
           this.roundLedgerRows = [];
           this.roundLedgerRowsByQuestion.clear();
@@ -1024,6 +1034,7 @@ export class SessionRuntime {
           this.answerPlayerIdsByQuestion.set(e.questionInstanceId, new Set());
           this.correctAnswerRowsByQuestion.set(e.questionInstanceId, []);
           this.correctAnswerPlayerIdsByQuestion.set(e.questionInstanceId, new Set());
+          this.scoringRowsByQuestion.set(e.questionInstanceId, []);
           if (this.engine.round) {
             const end = this.engine.round.questionIndex;
             const keep = new Set(this.engine.round.questionInstanceIds.slice(Math.max(0, end - 2), end + 1));
@@ -1040,11 +1051,13 @@ export class SessionRuntime {
           this.updateCachedQuestion(e.questionInstanceId, { status: 'CLOSED', closedAtMs: now });
           integrity = this.benchPhaseStep(phaseProfile, 'score-round', () =>
             this.scoreRound(now, 'AFTER_QUESTION', e.questionInstanceId, phaseProfile)) ?? integrity;
+          this.scoringRowsByQuestion.delete(e.questionInstanceId);
           this.rememberClosedQuestionDelaySample(e.questionInstanceId);
           this.store.recordCommentPersistenceQuestionBoundary();
           break;
         case 'QUESTION_VOIDED':
           this.roundAchievementCacheValid = false;
+          this.scoringRowsByQuestion.delete(e.questionInstanceId);
           this.store.markQuestion(e.questionInstanceId, 'VOIDED', now, e.afterReveal);
           this.updateCachedQuestion(e.questionInstanceId, {
             status: 'VOIDED', voidedAfterReveal: e.afterReveal,
@@ -1134,7 +1147,6 @@ export class SessionRuntime {
     const scoringOptions = { mode: this.config.scoringMode ?? 'CLASSIC', speedBonusMax: this.config.speedBonusMax ?? 0 } as const;
     let ledger: LedgerEntry[];
     let scoringQuestion: (typeof questions)[number] | null = null;
-    let scoringRows: QuestionScoringRow[] = [];
     let expectedTotals: Map<string, PlayerTotals> | null = null;
     let changedScorePlayerIds: Set<string> | null = null;
     if (kind === 'AFTER_VOID') {
@@ -1161,30 +1173,25 @@ export class SessionRuntime {
       this.appendRoundLedgerRowsByQuestion(reversals);
     }
     else {
-      scoringQuestion = questions.find((entry) => entry.questionInstanceId === qid) ?? null;
-      if (!scoringQuestion) throw new Error(`Thiếu câu hỏi ${qid} khi chấm điểm.`);
-      // Chấm từ đáp án và standings đã có trong RAM; timer không truy vấn bảng answers/round_players.
-      scoringRows = [];
-      for (const answer of this.correctAnswerRowsByQuestion.get(qid) ?? []) {
-        const previous = this.roundScores.get(answer.playerId)
-          ?? { playerId: answer.playerId, score: 0, correctCount: 0, streak: 0 };
-        scoringRows.push({
-          ...previous,
-          // Scores for players who missed the previous question are lazily
-          // reset when ranking below. Preserve the streak only for players
-          // that were correct in that immediately preceding question.
-          streak: this.roundPlayersWithStreak.has(answer.playerId) ? previous.streak : 0,
-          questionInstanceId: answer.questionInstanceId,
-          playerId: answer.playerId,
-          option: answer.option,
-          receivedAtMs: answer.receivedAtMs,
-        });
+      const questionForScoring = questions.find((entry) => entry.questionInstanceId === qid) ?? null;
+      if (!questionForScoring) throw new Error(`Thiếu câu hỏi ${qid} khi chấm điểm.`);
+      scoringQuestion = questionForScoring;
+      let scoringRows = this.scoringRowsByQuestion.get(qid);
+      if (!scoringRows) {
+        // Recovery/legacy fallback. Normal live answers are projected to these
+        // rows as they arrive so the REVEAL timer avoids building thousands.
+        scoringRows = [];
+        for (const answer of this.correctAnswerRowsByQuestion.get(qid) ?? []) {
+          const previous = this.roundScores.get(answer.playerId)
+            ?? { playerId: answer.playerId, score: 0, correctCount: 0, streak: 0 };
+          scoringRows.push(this.questionScoringRow(answer, previous));
+        }
       }
       const delta = this.benchPhaseStep(phaseProfile, 'compute-question-score-delta', () => computeQuestionScoreDeltaFromCorrectRows(
-          scoringQuestion!,
-          scoringRows,
-          scoringOptions,
-        ));
+        questionForScoring,
+        scoringRows,
+        scoringOptions,
+      ));
       ledger = delta.ledger;
       const changedPlayerIds = this.correctAnswerPlayerIdsByQuestion.get(qid) ?? new Set<string>();
       changedScorePlayerIds = changedPlayerIds;
@@ -1321,6 +1328,25 @@ export class SessionRuntime {
         streamDelayMs: question?.streamDelayMs ?? null,
       };
     });
+  }
+
+  private questionScoringRow(answer: RuntimeRoundAnswer, previous: PlayerTotals): QuestionScoringRow {
+    return {
+      ...previous,
+      // A stale cached streak is valid only when this player also answered
+      // correctly in the immediately preceding closed question.
+      streak: this.roundPlayersWithStreak.has(answer.playerId) ? previous.streak : 0,
+      questionInstanceId: answer.questionInstanceId,
+      playerId: answer.playerId,
+      option: answer.option,
+      receivedAtMs: answer.receivedAtMs,
+    };
+  }
+
+  private appendScoringRowForCorrectAnswer(rows: QuestionScoringRow[], answer: RuntimeRoundAnswer) {
+    const previous = this.roundScores.get(answer.playerId)
+      ?? { playerId: answer.playerId, score: 0, correctCount: 0, streak: 0 };
+    rows.push(this.questionScoringRow(answer, previous));
   }
 
   /** Ngai được replay từ câu đã chốt và đáp án lưu; không có cột holder riêng. */
@@ -2906,6 +2932,8 @@ export class SessionRuntime {
       const correctRows = this.correctAnswerRowsByQuestion.get(qid) ?? [];
       correctRows.push(cachedAnswer);
       this.correctAnswerRowsByQuestion.set(qid, correctRows);
+      const scoringRows = this.scoringRowsByQuestion.get(qid);
+      if (scoringRows) this.appendScoringRowForCorrectAnswer(scoringRows, cachedAnswer);
       const correctPlayerIds = this.correctAnswerPlayerIdsByQuestion.get(qid) ?? new Set<string>();
       correctPlayerIds.add(accepted.playerId);
       this.correctAnswerPlayerIdsByQuestion.set(qid, correctPlayerIds);
