@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 521,
-  "heartbeat": "2026-12-02T03:27:48+07:00",
+  "heartbeat": "2026-12-02T03:29:48+07:00",
   "state": "working",
-  "task": "C-0521",
-  "note": "C-0520 đã báo cáo; đang sửa subtitle IDLE và đo bbox Cinema theo yêu cầu C-0521",
+  "task": "C-0505",
+  "note": "C-0521 đã xong và push; đang triển khai C-0505 trên nhánh Cinema FX riêng",
   "done": []
 }
