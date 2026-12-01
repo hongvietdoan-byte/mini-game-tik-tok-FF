@@ -37,7 +37,7 @@ export const CINEMA_COPY = Object.freeze({
   scheduled: 'SẮP BẮT ĐẦU',
   waiting: 'SÂN KHẤU ĐANG CHỜ',
   idleHeading: 'CHƯƠNG TRÌNH SẮP BẮT ĐẦU',
-  idleSubheading: 'Ngồi vào ghế và bình luận để có tên trên rạp',
+  idleSubheading: 'Thả tim để có ghế và hiện tên trên rạp',
   resultKicker: 'FFA AWARDS • KẾT QUẢ GIẢ LẬP',
   resultHeading: 'KẾT QUẢ BÌNH CHỌN',
   resultQuestion: 'Bạn là fan của KOL nào?',

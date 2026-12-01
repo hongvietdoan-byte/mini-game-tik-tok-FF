@@ -250,7 +250,7 @@
 .cinema-idle-screen { position: absolute; left: 28px; top: 352px; width: 1024px; height: 576px; background: rgb(6, 7, 14); }
 .cinema-idle-title { position: absolute; left: 189px; top: 583px; width: 702px; height: 58px; color: #f0c86e; font-size: 48px; font-weight: 700; line-height: 58px; text-align: center; white-space: nowrap; }
 .cinema-idle-divider { position: absolute; left: 400px; top: 659px; width: 280px; height: 2px; background: rgba(240, 200, 110, .63); }
-.cinema-idle-subtitle { position: absolute; left: 254px; top: 689px; width: 571px; height: 34px; color: #c8c8d7; font-size: 28px; font-weight: 600; line-height: 34px; text-align: center; white-space: nowrap; }
+.cinema-idle-subtitle { position: absolute; left: 296.82px; top: 689px; width: 485.36px; height: 34px; color: #c8c8d7; font-size: 28px; font-weight: 600; line-height: 34px; text-align: center; white-space: nowrap; }
 .cinema-screen-poll { background: transparent; }
 .cinema-poll-card { position: absolute; box-sizing: border-box; left: 150px; top: 452px; width: 780px; height: 376px; border: 2px solid #f0c86e; border-radius: 18px; background: rgba(8, 10, 22, .8824); box-shadow: 0 0 10px rgba(255, 170, 60, .78); }
 .cinema-poll-heading { position: absolute; left: 257px; top: 44px; width: 265px; color: #f0c86e; font-size: 26px; font-weight: 700; line-height: 31px; text-align: center; }
