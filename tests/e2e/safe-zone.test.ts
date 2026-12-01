@@ -101,7 +101,8 @@ async function inspectSafeZone(page: Page): Promise<{ issues: SafeZoneIssue[]; r
       });
     });
     const blockersFound = blockers.flatMap(({ label, selectors }) => {
-      const element = selectors.map((selector) => stage.querySelector(selector)).find((candidate) => candidate && visible(candidate));
+      // P1 mounts the simulated TikTok HUD beside #stage so the stage can scale independently.
+      const element = selectors.map((selector) => document.querySelector(selector)).find((candidate) => candidate && visible(candidate));
       return element ? [{ label, box: element.getBoundingClientRect() }] : [];
     });
 

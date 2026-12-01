@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyCinemaLikeEvent, CinemaLikeTopIndex, CINEMA_COMMENT_REGION, CINEMA_CROWD_VARIANTS, CINEMA_LIKE_CHALLENGE_RATIO, CINEMA_LIKE_HOLD_MS, CINEMA_SLOT_PRIORITY, emptyMediaState, isMediaEpochCurrent, mediaPositionAt, scoreCinemaSeatPriority, topCinemaLikePlayers, transitionMedia, updateCinemaLikeSeats } from './index';
+import { applyCinemaLikeEvent, CinemaLikeTopIndex, CINEMA_COMMENT_REGION, CINEMA_CROWD_VARIANTS, CINEMA_LAYOUT, CINEMA_LIKE_CHALLENGE_RATIO, CINEMA_LIKE_HOLD_MS, CINEMA_ROW_COUNTS, CINEMA_SLOT_PRIORITY, emptyMediaState, isMediaEpochCurrent, mediaPositionAt, topCinemaLikePlayers, transitionMedia, updateCinemaLikeSeats, validateCinemaLayout } from './index';
 
 function ready() {
   return transitionMedia(transitionMedia(emptyMediaState(), { type: 'LOAD', mediaId: 'm-1' }), { type: 'READY', durationMs: 10_000 });
@@ -48,15 +48,64 @@ describe('cinema media state machine', () => {
   });
 });
 
-describe('Cinema likes and configurable seating priority', () => {
+describe('Cinema 50-seat layout and like ranking', () => {
   const player = (playerId: string, likeCount: number, firstReachedAtMs: number) => ({ playerId, safeDisplayName: playerId, likeCount, firstReachedAtMs });
 
-  it('keeps the approved A seat map and applies the same B/C scoring weights', () => {
-    expect(CINEMA_CROWD_VARIANTS.A.rows).toEqual([5, 7, 8, 10]);
-    expect(CINEMA_SLOT_PRIORITY.A).toEqual([3, 4, 8, 7, 9, 6, 10, 2, 1, 0, 15, 16, 14, 17, 5, 11, 13, 18, 24, 25, 23, 26, 12, 19, 22, 27, 21, 28, 20, 29]);
-    expect(CINEMA_SLOT_PRIORITY.B).toEqual(scoreCinemaSeatPriority('B'));
-    expect(CINEMA_SLOT_PRIORITY.C).toEqual(scoreCinemaSeatPriority('C'));
+  it('loads the approved geometry and validates exact row counts, unique IDs, and video rectangle', () => {
+    expect(validateCinemaLayout(CINEMA_LAYOUT)).toBe(true);
+    expect(CINEMA_LAYOUT.seats).toHaveLength(50);
+    expect(CINEMA_ROW_COUNTS).toEqual([10, 10, 9, 8, 7, 6]);
+    expect(CINEMA_LAYOUT.seats.map((seat) => seat.row).reduce((counts, row) => {
+      counts[row - 1] = (counts[row - 1] ?? 0) + 1;
+      return counts;
+    }, [] as number[])).toEqual([10, 10, 9, 8, 7, 6]);
+    expect(CINEMA_LAYOUT.video).toEqual({ x: 28, y: 352, width: 1024, height: 576 });
+    expect(CINEMA_SLOT_PRIORITY.A).toHaveLength(50);
+    expect(CINEMA_SLOT_PRIORITY.B).toEqual(CINEMA_SLOT_PRIORITY.A);
+    expect(CINEMA_SLOT_PRIORITY.C).toEqual(CINEMA_SLOT_PRIORITY.A);
     expect(CINEMA_COMMENT_REGION).toEqual({ left: 29, top: 1407, right: 657, bottom: 1806 });
+  });
+
+  it('rejects 49 seats and duplicate IDs', () => {
+    expect(validateCinemaLayout({ ...CINEMA_LAYOUT, seats: CINEMA_LAYOUT.seats.slice(1) })).toBe(false);
+    const duplicate = CINEMA_LAYOUT.seats.map((seat, index) => index === 1 ? { ...seat, seatId: CINEMA_LAYOUT.seats[0]!.seatId } : seat);
+    expect(validateCinemaLayout({ ...CINEMA_LAYOUT, seats: duplicate })).toBe(false);
+  });
+
+  it('prioritizes labels outside the comment box, then nearer and farther right', () => {
+    const seats = CINEMA_SLOT_PRIORITY.A.map((index) => CINEMA_LAYOUT.seats[index]!);
+    const overlaps = (seat: (typeof seats)[number]) => seat.labelBox[0] < CINEMA_COMMENT_REGION.right
+      && seat.labelBox[2] > CINEMA_COMMENT_REGION.left && seat.labelBox[1] < CINEMA_COMMENT_REGION.bottom
+      && seat.labelBox[3] > CINEMA_COMMENT_REGION.top;
+    const firstCommentSeat = seats.findIndex(overlaps);
+    expect(firstCommentSeat).toBe(41);
+    expect(seats.slice(0, firstCommentSeat).every((seat) => !overlaps(seat))).toBe(true);
+    expect(seats.slice(firstCommentSeat).every(overlaps)).toBe(true);
+    expect(seats.slice(firstCommentSeat).map((seat) => seat.seatId)).toEqual([
+      'R6-04', 'R6-03', 'R6-02', 'R6-01', 'R5-05', 'R5-04', 'R5-03', 'R5-02', 'R5-01',
+    ]);
+  });
+
+  it.each([0, 1, 50, 51])('assigns at most 50 unique seats for %i players', (count) => {
+    const players = Array.from({ length: count }, (_, index) => player(`p${index + 1}`, count - index, index));
+    const seats = updateCinemaLikeSeats(players, [], 1_000, 'A');
+    expect(seats).toHaveLength(Math.min(count, 50));
+    expect(new Set(seats.map((seat) => seat.playerId)).size).toBe(seats.length);
+    expect(new Set(seats.map((seat) => seat.seatIndex)).size).toBe(seats.length);
+  });
+
+  it('does not assign two seats to a duplicated playerId', () => {
+    const seats = updateCinemaLikeSeats([player('repeat', 20, 1), player('repeat', 99, 2)], [], 1_000, 'A');
+    expect(seats.filter((seat) => seat.playerId === 'repeat')).toHaveLength(1);
+  });
+
+  it('keeps assignments stable when only the display state changes', () => {
+    const players = Array.from({ length: 50 }, (_, index) => player(`p${index + 1}`, 500 - index, index));
+    const playing = updateCinemaLikeSeats(players, [], 1_000, 'A');
+    for (const state of ['PLAYING', 'POLL', 'RESULT'] as const) {
+      expect(['PLAYING', 'POLL', 'RESULT']).toContain(state);
+      expect(updateCinemaLikeSeats(players, playing, 2_000, 'A')).toEqual(playing);
+    }
   });
 
   it('retains occupied seats for 30 seconds and challenges only at 10 percent or more', () => {

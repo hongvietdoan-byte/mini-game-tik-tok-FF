@@ -1,9 +1,14 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import type { CinemaCrowdVariant, CinemaSnapshot } from '@quiz/contracts';
-import { themeAssetChildUrl, useTheme } from '../theme';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import type { CinemaSnapshot } from '@quiz/contracts';
+import type { CinemaState } from '@quiz/cinema-core';
+import { useTheme } from '../theme';
 import {
+  CINEMA_CHARACTER_ASSET_ROOT,
+  CINEMA_CHAIR_ASSET,
+  CINEMA_HEAD_SPRITES,
+  CINEMA_PLACEHOLDER_ROOT,
   cinemaAudienceLayout,
-  formatCinemaLikeBadge,
+  measuredCinemaNameplateText,
   type CinemaAudiencePosition,
 } from './cinemaAudience';
 import { CINEMA_COPY, normalizeCinemaText } from './cinemaText';
@@ -24,9 +29,7 @@ export function useCinemaState() {
     let active = true;
     const refresh = async () => {
       try {
-        const crowd = new URLSearchParams(window.location.search).get('crowd');
-        const stateUrl = crowd === 'B' || crowd === 'C' ? `/api/cinema/state?crowd=${crowd}` : '/api/cinema/state';
-        const response = await fetch(stateUrl, { cache: 'no-store' });
+        const response = await fetch('/api/cinema/state', { cache: 'no-store' });
         if (!response.ok) return;
         const next = await response.json() as CinemaStateResponse;
         if (!next || !['QUIZ', 'CINEMA'].includes(next.appMode) || !Number.isFinite(next.serverTimeMs)
@@ -43,21 +46,6 @@ export function useCinemaState() {
   }, []);
   return { state, clockOffsetMs };
 }
-
-function safeSpriteUrl(directory: string | undefined, spriteId: string, spriteIds: readonly string[]) {
-  if (!directory || !/^[a-zA-Z0-9_-]{1,80}$/u.test(spriteId)) return '';
-  const placeholder = /^front-placeholder-(\d{2})$/u.exec(spriteId);
-  const mappedId = spriteIds.includes(spriteId)
-    ? spriteId
-    : placeholder && spriteIds.length ? spriteIds[(Number(placeholder[1]) - 1) % spriteIds.length] : '';
-  return mappedId ? themeAssetChildUrl(directory, `${mappedId}.png`) : '';
-}
-
-const FRONT_ROW_SPRITES = [
-  'chibi-002-a124', 'chibi-010-dasha', 'chibi-016-iris', 'chibi-018-jota',
-  'chibi-021-kapella', 'chibi-025-kla', 'chibi-027-laura', 'chibi-036-moco',
-  'chibi-042-olivia', 'chibi-046-paloma', 'chibi-049-ryden', 'chibi-057-tatsuya',
-] as const;
 
 const CINEMA_DUST_POINTS = [
   [8, 20], [19, 42], [31, 14], [43, 56], [56, 26], [68, 45], [82, 18], [93, 64],
@@ -92,132 +80,82 @@ function CinemaTierInlay() {
   </svg>;
 }
 
-function Figure({ item, spriteUrl, frontSpriteUrl }: {
-  item: CinemaAudiencePosition;
-  spriteUrl: string;
-  frontSpriteUrl: string;
-}) {
-  const [spriteFailed, setSpriteFailed] = useState(false);
-  const selectedSpriteUrl = item.frontRow && frontSpriteUrl ? frontSpriteUrl : spriteUrl;
-  useEffect(() => setSpriteFailed(false), [selectedSpriteUrl]);
-  return <div
-    className={`cinema-figure cinema-figure-row-${item.row} cinema-figure-middle${item.frontRow ? ' cinema-figure-front-row' : ''} tone-${item.index % 4}`}
-    data-testid="cinema-audience-slot"
-    data-slot-id={item.slot.slotId}
-    data-player-id={item.slot.playerId ?? item.slot.slotId}
-    data-sprite-id={item.spriteId}
-    data-rank={item.rank}
-    data-row={item.row}
-    data-column={item.column}
-    data-front-row={item.frontRow ? 'true' : 'false'}
-    data-jitter-x={item.jitterX}
-    data-jitter-y={item.jitterY}
-    data-depth={item.depth}
-    style={{ left: `${item.x}px`, top: `${item.y}px`, width: `${item.width}px`, height: `${item.height}px`, zIndex: Math.round(item.y), transform: 'translateX(-50%)', '--cinema-depth': item.depth, '--cinema-shadow-width': `${item.width * 0.7}px`, '--cinema-shadow-height': `${item.width * 0.7 * 0.18}px`, '--cinema-reflection-image': selectedSpriteUrl ? `url("${selectedSpriteUrl}")` : 'none' } as CSSProperties}
-  >
-    <i className="cinema-contact-shadow" aria-hidden="true" />
-    {selectedSpriteUrl && !spriteFailed ? <img src={selectedSpriteUrl} alt="" aria-hidden="true" onError={() => setSpriteFailed(true)} /> : <>
-      <i className="cinema-figure-shadow" aria-hidden="true" />
-      <i className="cinema-figure-hair" aria-hidden="true" />
-      <i className="cinema-figure-head" aria-hidden="true" />
-      <i className="cinema-figure-neck" aria-hidden="true" />
-      <i className="cinema-figure-body" aria-hidden="true" />
-      <i className="cinema-figure-arm cinema-figure-arm-left" aria-hidden="true" />
-      <i className="cinema-figure-arm cinema-figure-arm-right" aria-hidden="true" />
-      <i className="cinema-figure-leg cinema-figure-leg-left" aria-hidden="true" />
-      <i className="cinema-figure-leg cinema-figure-leg-right" aria-hidden="true" />
-    </>}
+function SeatChair({ item }: { item: CinemaAudiencePosition }) {
+  const [fallback, setFallback] = useState(false);
+  const [missing, setMissing] = useState(false);
+  const image = fallback ? `${CINEMA_PLACEHOLDER_ROOT}/chair-front.png` : CINEMA_CHAIR_ASSET;
+  return <div className="cinema-seat" data-testid="cinema-seat" data-seat-id={item.seat.seatId}
+    data-row={item.seat.row} data-column={item.seat.column}
+    style={{ left: `${item.chairLeft}px`, top: `${item.chairTop}px`, width: `${item.chairWidth}px`, height: `${item.chairHeight}px`, '--cinema-depth': item.depth } as CSSProperties}>
+    {missing ? <i className="cinema-seat-fallback" data-testid="cinema-seat-fallback" aria-hidden="true" />
+      : <img src={image} alt="" aria-hidden="true" onError={() => fallback ? setMissing(true) : setFallback(true)} />}
   </div>;
 }
 
-const defaultCinemaSilk = '/assets/cinema-ffa/nguon/nen-lua-vang-3840x2160.png';
+function SeatHead({ item }: { item: CinemaAudiencePosition }) {
+  const [fallback, setFallback] = useState(false);
+  const [missing, setMissing] = useState(false);
+  const characterId = item.spriteId && /^[a-zA-Z0-9_-]{1,80}$/u.test(item.spriteId) ? item.spriteId : '';
+  const desired = characterId ? `${CINEMA_CHARACTER_ASSET_ROOT}/${encodeURIComponent(characterId)}/base.png` : '';
+  const placeholder = `${CINEMA_PLACEHOLDER_ROOT}/${CINEMA_HEAD_SPRITES[item.seatIndex % CINEMA_HEAD_SPRITES.length]}.png`;
+  return <div className="cinema-occupant" data-testid="cinema-audience-slot" data-player-id={item.playerId ?? ''}
+    data-seat-id={item.seat.seatId} data-rank={item.rank ?? ''} data-row={item.seat.row} data-column={item.seat.column}
+    style={{ left: `${item.headLeft ?? 0}px`, top: `${item.headTop ?? 0}px`, width: `${item.headWidth ?? 0}px`, height: `${item.headHeight ?? 0}px` }}>
+    {missing ? <i className="cinema-head-fallback" data-testid="cinema-head-fallback" aria-hidden="true" />
+      : <img src={!fallback && desired ? desired : placeholder} alt="" aria-hidden="true"
+        onError={() => desired && !fallback ? setFallback(true) : setMissing(true)} />}
+  </div>;
+}
 
-function Audience({ snapshot, silk }: { snapshot: CinemaSnapshot; silk: string }) {
-  const theme = useTheme();
-  const spriteIds = theme.cinemaSprites ?? [];
-  const queryVariant = new URLSearchParams(window.location.search).get('crowd');
-  const variant: CinemaCrowdVariant = queryVariant === 'B' || queryVariant === 'C' ? queryVariant : 'A';
-  const showRankOverlay = new URLSearchParams(window.location.search).get('rank') === '1';
-  const layout = useMemo(() => cinemaAudienceLayout(snapshot.audience.slots, spriteIds, variant), [snapshot.audience.slots, spriteIds, variant]);
-  const tiers = (() => {
-    const feetByRow = new Map<number, number>();
-    for (const item of layout) feetByRow.set(item.row, item.y + item.height);
-    let start = 990;
-    return [...feetByRow.keys()].sort((left, right) => right - left).map((row) => {
-      const feet = feetByRow.get(row)!;
-      const rowItems = layout.filter((item) => item.row === row);
-      const minFigureX = Math.min(...rowItems.map((item) => item.x - item.width / 2));
-      const maxFigureX = Math.max(...rowItems.map((item) => item.x + item.width / 2));
-      const faceHeight = [36, 28, 22, 18][row] ?? 18;
-      const left = Math.max(0, minFigureX - 24);
-      const right = Math.min(1080, maxFigureX + 24);
-      const tier = { row, top: start, height: feet - start, feet, faceHeight, width: right - left, left };
-      start = feet;
-      return tier;
-    });
-  })();
-  const spriteDirectory = theme.cinemaAssets?.['cinema.chibiBank'];
-  const frontRowBank = (theme.cinemaAssets as Record<string, string> | undefined)?.['cinema.frontRowBank'];
-  const names = layout.filter((item) => item.nameplate);
-  return <section className="cinema-audience" data-layer="7" data-testid="cinema-audience" data-crowd={variant} aria-label={normalizeCinemaText(CINEMA_COPY.audienceLabel)}>
-    <div className="cinema-audience-tiers" data-testid="cinema-audience-tiers" aria-hidden="true">
-      {tiers.map((tier) => <i key={tier.row} className="cinema-tier" data-testid="cinema-tier" data-row={tier.row}
-        style={{ top: `${tier.top}px`, height: `${tier.height}px`, left: `${tier.left}px`, width: `${tier.width}px`, '--cinema-tier-face-height': `${tier.faceHeight}px` } as CSSProperties}>
-        <b className="cinema-tier-tread" /><b className="cinema-tier-face" />
-      </i>)}
-    </div>
-    <CinemaTierInlay />
-    <div className="cinema-audience-silk" data-testid="cinema-audience-silk" aria-hidden="true" style={{ '--cinema-silk-image': `url("${silk}")` } as CSSProperties}>
-      <i className="cinema-audience-silk-left" /><i className="cinema-audience-silk-right" />
-    </div>
-    {layout.map((item) => {
-      const frontIndex = FRONT_ROW_SPRITES.indexOf(item.spriteId as typeof FRONT_ROW_SPRITES[number]);
-      const frontSpriteUrl = frontRowBank && frontIndex >= 0
-        ? themeAssetChildUrl(frontRowBank, `front-${String(frontIndex + 1).padStart(2, '0')}.png`)
-        : '';
-      return <Figure key={item.slot.slotId} item={item} spriteUrl={safeSpriteUrl(spriteDirectory, item.spriteId, spriteIds)} frontSpriteUrl={frontSpriteUrl} />;
+function SeatNameplate({ item }: { item: CinemaAudiencePosition }) {
+  if (!item.occupant || !item.safeName) return null;
+  const contentWidth = Math.max(0, item.nameplateWidth - 26);
+  const name = measuredCinemaNameplateText(item.safeName, contentWidth, item.nameplateFontSize);
+  return <span className="cinema-nameplate" data-testid="cinema-nameplate" data-seat-id={item.seat.seatId}
+    data-player-id={item.playerId ?? ''} data-rank={item.rank ?? ''} data-row={item.seat.row} data-column={item.seat.column}
+    title={item.safeName}
+    style={{ left: `${item.nameplateLeft}px`, top: `${item.nameplateTop}px`, width: `${item.nameplateWidth}px`, height: `${item.nameplateHeight}px`, fontSize: `${item.nameplateFontSize}px` }}>
+    <svg className="cinema-nameplate-crown" viewBox="0 0 24 20" aria-hidden="true"><path d="M2 5 7 9 11.5 2 16 9 22 5 19.5 16H4.5L2 5Zm2 13h16" /></svg>
+    <b>{normalizeCinemaText(name)}</b>
+  </span>;
+}
+
+function AudienceView({ snapshot }: { snapshot: CinemaSnapshot }) {
+  const layout = useMemo(() => cinemaAudienceLayout(snapshot.audience.slots), [snapshot.audience.slots]);
+  const rows = [...new Set(layout.map((item) => item.seat.row))];
+  return <section className="cinema-audience" data-layer="7" data-testid="cinema-audience" aria-label={normalizeCinemaText(CINEMA_COPY.audienceLabel)}>
+    {rows.map((row) => {
+      const items = layout.filter((item) => item.seat.row === row);
+      const footY = items[0]!.seat.footY;
+      return <div className={`cinema-seat-row cinema-seat-row-${row}`} key={row} data-row={row} data-testid="cinema-seat-row" style={{ zIndex: row, '--cinema-depth': items[0]!.depth } as CSSProperties}>
+        <i className="cinema-step" data-testid="cinema-step" data-row={row} style={{ top: `${footY - 5}px` }} aria-hidden="true" />
+        {items.filter((item) => item.occupant).map((item) => <SeatHead key={`head-${item.seat.seatId}`} item={item} />)}
+        {items.map((item) => <SeatChair key={`seat-${item.seat.seatId}`} item={item} />)}
+        {items.map((item) => <SeatNameplate key={`name-${item.seat.seatId}`} item={item} />)}
+      </div>;
     })}
-    <div className="cinema-nameplates" data-layer="9" data-testid="cinema-nameplates">
-      {names.map((item) => <Fragment key={item.slot.slotId}>
-        <span data-testid="cinema-nameplate" data-slot-id={item.slot.slotId}
-          data-rank={item.rank} data-row={item.row} data-column={item.column} data-max-name-chars={item.nameplateMaxChars}
-          className={`cinema-nameplate${item.rank <= 3 ? ' cinema-nameplate-top-three' : ''}`}
-          style={{ left: `${item.nameplateLeft}px`, top: `${item.nameplateTop}px`, width: `${item.nameplateWidth}px`, height: `${item.nameplateHeight}px`, fontSize: `${item.nameplateFontSize}px` }}>
-          <b>{normalizeCinemaText(item.nameplateText ?? '')}</b>
-          <i className="cinema-nameplate-pointer" aria-hidden="true" />
-        </span>
-        {item.rank <= 3 && <span className="cinema-like-badge" data-testid="cinema-like-badge" data-rank={item.rank} data-row={item.row}
-          data-like-count={item.nameplateHearts} aria-label={`${formatCinemaLikeBadge(item.nameplateHearts)} lượt thích`}
-          style={{ left: `${item.x}px`, top: `${(item.nameplateTop ?? 0) + (item.nameplateHeight ?? 0) + item.pointerOffset + 4}px`, fontSize: '14px' }}>
-          <svg className="cinema-like-badge-heart" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 21.35 10.55 20.03C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35Z" /></svg>
-          <span>{formatCinemaLikeBadge(item.nameplateHearts).replace(/^♥\s*/u, '')}</span>
-        </span>}
-      </Fragment>)}
-    </div>
-    {showRankOverlay && <div className="cinema-rank-debug" data-testid="cinema-rank-debug" aria-hidden="true">
-      <div className="cinema-rank-comment-region" />
-      {layout.map((item) => <b key={`seat-rank-${item.slot.slotId}`} data-rank={item.rank} style={{ left: `${item.x}px`, top: `${item.y + item.height * 0.68}px` }}>{item.rank}</b>)}
-    </div>}
   </section>;
 }
 
-function useServerNow(serverTimeMs: number, clockOffsetMs: number) {
-  const [now, setNow] = useState(serverTimeMs);
-  useEffect(() => {
-    setNow(Date.now() + clockOffsetMs);
-    const timer = window.setInterval(() => setNow(Date.now() + clockOffsetMs), 200);
-    return () => window.clearInterval(timer);
-  }, [clockOffsetMs, serverTimeMs]);
-  return now;
-}
+const Audience = memo(AudienceView, (previous, next) => {
+  const left = previous.snapshot.audience;
+  const right = next.snapshot.audience;
+  return left.variant === right.variant && left.slots.length === right.slots.length
+    && left.slots.every((slot, index) => {
+      const other = right.slots[index];
+      return Boolean(other && slot.slotId === other.slotId && slot.playerId === other.playerId
+        && slot.spriteId === other.spriteId && slot.name === other.name
+        && slot.likeCount === other.likeCount && slot.rank === other.rank);
+    });
+});
 
-function CinemaScreen({ state, clockOffsetMs }: { state: CinemaStateResponse; clockOffsetMs: number }) {
+function CinemaScreen({ state, viewState, clockOffsetMs }: { state: CinemaStateResponse; viewState: CinemaState; clockOffsetMs: number }) {
   const video = useRef<HTMLVideoElement>(null);
   const theme = useTheme();
   const [videoError, setVideoError] = useState(false);
   const [needsAudioGesture, setNeedsAudioGesture] = useState(false);
   const media = state.cinema.media;
-  const serverNow = useServerNow(state.serverTimeMs, clockOffsetMs);
+  const serverNow = Date.now() + clockOffsetMs;
   const isScheduled = media.state === 'PLAYING' && (media.startsAtServerMs ?? 0) > serverNow;
   const isPlaying = media.state === 'PLAYING' && !isScheduled && !videoError;
   const isEnded = media.state === 'ENDED';
@@ -231,8 +169,9 @@ function CinemaScreen({ state, clockOffsetMs }: { state: CinemaStateResponse; cl
     let active = true;
     const sync = () => {
       if (!active || !element.duration || !Number.isFinite(element.duration)) return;
-      const startsAt = media.startsAtServerMs ?? serverNow;
-      const elapsed = media.state === 'PLAYING' ? Math.max(0, serverNow - startsAt) : 0;
+      const currentServerTime = Date.now() + clockOffsetMs;
+      const startsAt = media.startsAtServerMs ?? currentServerTime;
+      const elapsed = media.state === 'PLAYING' ? Math.max(0, currentServerTime - startsAt) : 0;
       const targetMs = Math.min(media.durationMs ?? Number.MAX_SAFE_INTEGER, media.positionMs + elapsed);
       if (Math.abs(element.currentTime * 1000 - targetMs) > 750) element.currentTime = targetMs / 1000;
       if (isPlaying) {
@@ -249,7 +188,7 @@ function CinemaScreen({ state, clockOffsetMs }: { state: CinemaStateResponse; cl
     return () => { active = false; window.clearInterval(timer); };
   }, [source, media.mediaId, media.positionMs, media.durationMs, media.startsAtServerMs, media.state, isPlaying, clockOffsetMs]);
 
-  if (state.cinema.lighting === 'RESULT') return <div className="cinema-screen-result" data-layer="9" data-testid="cinema-screen-result">
+  if (viewState === 'RESULT') return <div className="cinema-screen-result" data-layer="9" data-testid="cinema-screen-result">
     <div className="cinema-result-heading">
       <svg className="cinema-result-ticket" viewBox="0 0 48 48" aria-hidden="true">
         <path d="M9 18h30v24H9zM15 18V7l9 7 9-7v11M17 27l5 5 10-10" />
@@ -279,7 +218,18 @@ function CinemaScreen({ state, clockOffsetMs }: { state: CinemaStateResponse; cl
     </article>)}</div>
     <footer className="cinema-result-footer">{normalizeCinemaText(CINEMA_COPY.resultFooter)}</footer>
   </div>;
-  if (isEnded) return <div className="cinema-screen-ended" data-layer="9" data-testid="cinema-screen-ended">
+  if (viewState === 'POLL') return <div className="cinema-screen-poll" data-layer="9" data-testid="cinema-screen-poll">
+    <span className="cinema-poll-kicker">BÌNH CHỌN TRỰC TIẾP</span>
+    <b>Bạn yêu thích phần trình diễn nào?</b>
+    <span className="cinema-poll-timer">00:42</span>
+    <div className="cinema-poll-options" data-testid="cinema-poll-options">
+      {['Sao Băng', 'Mây Lạc', 'Gió Neon', 'Lửa Tím'].map((option, index) => <div className="cinema-poll-option" key={option}>
+        <span>{option}</span><b>{[42, 25, 18, 10][index]}%</b><i style={{ width: `${[42, 25, 18, 10][index]}%` }} />
+      </div>)}
+    </div>
+    <small>1.000 phiếu hợp lệ · Khác 5%</small>
+  </div>;
+  if (isEnded && viewState === 'IDLE') return <div className="cinema-screen-ended" data-layer="9" data-testid="cinema-screen-ended">
     <span className="cinema-result-kicker">{normalizeCinemaText(CINEMA_COPY.endedKicker)}</span>
     <b>{normalizeCinemaText(CINEMA_COPY.endedHeading)}</b>
     <small>{normalizeCinemaText(CINEMA_COPY.endedThanks)}</small>
@@ -313,13 +263,17 @@ function CinemaScreen({ state, clockOffsetMs }: { state: CinemaStateResponse; cl
 export function CinemaStage({ state, clockOffsetMs = 0 }: { state: CinemaStateResponse; clockOffsetMs?: number }) {
   const theme = useTheme();
   const logo = theme.cinemaAssets?.['cinema.logo'];
-  const silk = defaultCinemaSilk;
   const lighting = state.cinema.lighting;
+  const phase = new URLSearchParams(window.location.search).get('phase');
+  const viewState: CinemaState = phase === 'PLAYING' || phase === 'POLL' || phase === 'RESULT' || phase === 'IDLE'
+    ? phase
+    : lighting === 'PLAYING' ? 'PLAYING' : lighting === 'RESULT' ? 'RESULT' : 'IDLE';
   const effectsEnabled = new URLSearchParams(window.location.search).get('effects') !== '0';
   return <div
     className="cinema-stage"
     data-testid="cinema-stage"
     data-lighting={lighting}
+    data-state={viewState}
     data-media-state={state.cinema.media.state}
     data-effects={effectsEnabled ? 'on' : 'off'}
   >
@@ -332,10 +286,10 @@ export function CinemaStage({ state, clockOffsetMs = 0 }: { state: CinemaStateRe
     <div className="cinema-cup-glow" data-layer="2" data-testid="cinema-cup-glow" aria-hidden="true" />
     <div className="cinema-logo" data-layer="2" data-testid="cinema-logo">{logo ? <img src={logo} alt="FREE FIRE AWARDS" /> : <span>FREE FIRE<br/><b>AWARDS</b></span>}</div>
     <div className="cinema-screen-frame" data-layer="3" data-testid="cinema-screen-frame" aria-hidden="true"><i/><b/><i/></div>
-    <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} clockOffsetMs={clockOffsetMs} /></div>
+    <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} viewState={viewState} clockOffsetMs={clockOffsetMs} /></div>
     <div className="cinema-lighting" data-layer="5" data-testid="cinema-lighting" aria-hidden="true"><i/><i/><i/><i/><i/></div>
     <CinemaFloor effectsEnabled={effectsEnabled} />
-    <Audience snapshot={state.cinema} silk={silk} />
+    <Audience snapshot={state.cinema} />
     <div className="cinema-cue-layer" data-layer="10" aria-hidden="true" />
   </div>;
 }

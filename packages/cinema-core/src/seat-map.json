@@ -1,0 +1,814 @@
+{
+ "canvas": {
+  "width": 1080,
+  "height": 1920
+ },
+ "video": {
+  "x": 28,
+  "y": 352,
+  "width": 1024,
+  "height": 576
+ },
+ "seats": [
+  {
+   "seatId": "R1-01",
+   "row": 1,
+   "column": 1,
+   "x": 117.0,
+   "footY": 1065,
+   "scale": 0.52,
+   "nameAnchorY": 963.1,
+   "labelTier": "far",
+   "labelBox": [
+    74.0,
+    943.1,
+    160.0,
+    963.1
+   ]
+  },
+  {
+   "seatId": "R1-02",
+   "row": 1,
+   "column": 2,
+   "x": 211.0,
+   "footY": 1065,
+   "scale": 0.52,
+   "nameAnchorY": 963.1,
+   "labelTier": "far",
+   "labelBox": [
+    168.0,
+    943.1,
+    254.0,
+    963.1
+   ]
+  },
+  {
+   "seatId": "R1-03",
+   "row": 1,
+   "column": 3,
+   "x": 305.0,
+   "footY": 1065,
+   "scale": 0.52,
+   "nameAnchorY": 963.1,
+   "labelTier": "far",
+   "labelBox": [
+    262.0,
+    943.1,
+    348.0,
+    963.1
+   ]
+  },
+  {
+   "seatId": "R1-04",
+   "row": 1,
+   "column": 4,
+   "x": 399.0,
+   "footY": 1065,
+   "scale": 0.52,
+   "nameAnchorY": 963.1,
+   "labelTier": "far",
+   "labelBox": [
+    356.0,
+    943.1,
+    442.0,
+    963.1
+   ]
+  },
+  {
+   "seatId": "R1-05",
+   "row": 1,
+   "column": 5,
+   "x": 493.0,
+   "footY": 1065,
+   "scale": 0.52,
+   "nameAnchorY": 963.1,
+   "labelTier": "far",
+   "labelBox": [
+    450.0,
+    943.1,
+    536.0,
+    963.1
+   ]
+  },
+  {
+   "seatId": "R1-06",
+   "row": 1,
+   "column": 6,
+   "x": 587.0,
+   "footY": 1065,
+   "scale": 0.52,
+   "nameAnchorY": 963.1,
+   "labelTier": "far",
+   "labelBox": [
+    544.0,
+    943.1,
+    630.0,
+    963.1
+   ]
+  },
+  {
+   "seatId": "R1-07",
+   "row": 1,
+   "column": 7,
+   "x": 681.0,
+   "footY": 1065,
+   "scale": 0.52,
+   "nameAnchorY": 963.1,
+   "labelTier": "far",
+   "labelBox": [
+    638.0,
+    943.1,
+    724.0,
+    963.1
+   ]
+  },
+  {
+   "seatId": "R1-08",
+   "row": 1,
+   "column": 8,
+   "x": 775.0,
+   "footY": 1065,
+   "scale": 0.52,
+   "nameAnchorY": 963.1,
+   "labelTier": "far",
+   "labelBox": [
+    732.0,
+    943.1,
+    818.0,
+    963.1
+   ]
+  },
+  {
+   "seatId": "R1-09",
+   "row": 1,
+   "column": 9,
+   "x": 869.0,
+   "footY": 1065,
+   "scale": 0.52,
+   "nameAnchorY": 963.1,
+   "labelTier": "far",
+   "labelBox": [
+    826.0,
+    943.1,
+    912.0,
+    963.1
+   ]
+  },
+  {
+   "seatId": "R1-10",
+   "row": 1,
+   "column": 10,
+   "x": 963.0,
+   "footY": 1065,
+   "scale": 0.52,
+   "nameAnchorY": 963.1,
+   "labelTier": "far",
+   "labelBox": [
+    920.0,
+    943.1,
+    1006.0,
+    963.1
+   ]
+  },
+  {
+   "seatId": "R2-01",
+   "row": 2,
+   "column": 1,
+   "x": 103.5,
+   "footY": 1178,
+   "scale": 0.6,
+   "nameAnchorY": 1061.1,
+   "labelTier": "far",
+   "labelBox": [
+    59.0,
+    1039.1,
+    148.0,
+    1061.1
+   ]
+  },
+  {
+   "seatId": "R2-02",
+   "row": 2,
+   "column": 2,
+   "x": 200.5,
+   "footY": 1178,
+   "scale": 0.6,
+   "nameAnchorY": 1061.1,
+   "labelTier": "far",
+   "labelBox": [
+    156.0,
+    1039.1,
+    245.0,
+    1061.1
+   ]
+  },
+  {
+   "seatId": "R2-03",
+   "row": 2,
+   "column": 3,
+   "x": 297.5,
+   "footY": 1178,
+   "scale": 0.6,
+   "nameAnchorY": 1061.1,
+   "labelTier": "far",
+   "labelBox": [
+    253.0,
+    1039.1,
+    342.0,
+    1061.1
+   ]
+  },
+  {
+   "seatId": "R2-04",
+   "row": 2,
+   "column": 4,
+   "x": 394.5,
+   "footY": 1178,
+   "scale": 0.6,
+   "nameAnchorY": 1061.1,
+   "labelTier": "far",
+   "labelBox": [
+    350.0,
+    1039.1,
+    439.0,
+    1061.1
+   ]
+  },
+  {
+   "seatId": "R2-05",
+   "row": 2,
+   "column": 5,
+   "x": 491.5,
+   "footY": 1178,
+   "scale": 0.6,
+   "nameAnchorY": 1061.1,
+   "labelTier": "far",
+   "labelBox": [
+    447.0,
+    1039.1,
+    536.0,
+    1061.1
+   ]
+  },
+  {
+   "seatId": "R2-06",
+   "row": 2,
+   "column": 6,
+   "x": 588.5,
+   "footY": 1178,
+   "scale": 0.6,
+   "nameAnchorY": 1061.1,
+   "labelTier": "far",
+   "labelBox": [
+    544.0,
+    1039.1,
+    633.0,
+    1061.1
+   ]
+  },
+  {
+   "seatId": "R2-07",
+   "row": 2,
+   "column": 7,
+   "x": 685.5,
+   "footY": 1178,
+   "scale": 0.6,
+   "nameAnchorY": 1061.1,
+   "labelTier": "far",
+   "labelBox": [
+    641.0,
+    1039.1,
+    730.0,
+    1061.1
+   ]
+  },
+  {
+   "seatId": "R2-08",
+   "row": 2,
+   "column": 8,
+   "x": 782.5,
+   "footY": 1178,
+   "scale": 0.6,
+   "nameAnchorY": 1061.1,
+   "labelTier": "far",
+   "labelBox": [
+    738.0,
+    1039.1,
+    827.0,
+    1061.1
+   ]
+  },
+  {
+   "seatId": "R2-09",
+   "row": 2,
+   "column": 9,
+   "x": 879.5,
+   "footY": 1178,
+   "scale": 0.6,
+   "nameAnchorY": 1061.1,
+   "labelTier": "far",
+   "labelBox": [
+    835.0,
+    1039.1,
+    924.0,
+    1061.1
+   ]
+  },
+  {
+   "seatId": "R2-10",
+   "row": 2,
+   "column": 10,
+   "x": 976.5,
+   "footY": 1178,
+   "scale": 0.6,
+   "nameAnchorY": 1061.1,
+   "labelTier": "far",
+   "labelBox": [
+    932.0,
+    1039.1,
+    1021.0,
+    1061.1
+   ]
+  },
+  {
+   "seatId": "R3-01",
+   "row": 3,
+   "column": 1,
+   "x": 122.2,
+   "footY": 1310,
+   "scale": 0.7,
+   "nameAnchorY": 1174.3,
+   "labelTier": "mid",
+   "labelBox": [
+    74.0,
+    1150.3,
+    170.4,
+    1174.3
+   ]
+  },
+  {
+   "seatId": "R3-02",
+   "row": 3,
+   "column": 2,
+   "x": 226.7,
+   "footY": 1310,
+   "scale": 0.7,
+   "nameAnchorY": 1174.3,
+   "labelTier": "mid",
+   "labelBox": [
+    178.4,
+    1150.3,
+    274.9,
+    1174.3
+   ]
+  },
+  {
+   "seatId": "R3-03",
+   "row": 3,
+   "column": 3,
+   "x": 331.1,
+   "footY": 1310,
+   "scale": 0.7,
+   "nameAnchorY": 1174.3,
+   "labelTier": "mid",
+   "labelBox": [
+    282.9,
+    1150.3,
+    379.3,
+    1174.3
+   ]
+  },
+  {
+   "seatId": "R3-04",
+   "row": 3,
+   "column": 4,
+   "x": 435.6,
+   "footY": 1310,
+   "scale": 0.7,
+   "nameAnchorY": 1174.3,
+   "labelTier": "mid",
+   "labelBox": [
+    387.3,
+    1150.3,
+    483.8,
+    1174.3
+   ]
+  },
+  {
+   "seatId": "R3-05",
+   "row": 3,
+   "column": 5,
+   "x": 540.0,
+   "footY": 1310,
+   "scale": 0.7,
+   "nameAnchorY": 1174.3,
+   "labelTier": "mid",
+   "labelBox": [
+    491.8,
+    1150.3,
+    588.2,
+    1174.3
+   ]
+  },
+  {
+   "seatId": "R3-06",
+   "row": 3,
+   "column": 6,
+   "x": 644.4,
+   "footY": 1310,
+   "scale": 0.7,
+   "nameAnchorY": 1174.3,
+   "labelTier": "mid",
+   "labelBox": [
+    596.2,
+    1150.3,
+    692.7,
+    1174.3
+   ]
+  },
+  {
+   "seatId": "R3-07",
+   "row": 3,
+   "column": 7,
+   "x": 748.9,
+   "footY": 1310,
+   "scale": 0.7,
+   "nameAnchorY": 1174.3,
+   "labelTier": "mid",
+   "labelBox": [
+    700.7,
+    1150.3,
+    797.1,
+    1174.3
+   ]
+  },
+  {
+   "seatId": "R3-08",
+   "row": 3,
+   "column": 8,
+   "x": 853.3,
+   "footY": 1310,
+   "scale": 0.7,
+   "nameAnchorY": 1174.3,
+   "labelTier": "mid",
+   "labelBox": [
+    805.1,
+    1150.3,
+    901.6,
+    1174.3
+   ]
+  },
+  {
+   "seatId": "R3-09",
+   "row": 3,
+   "column": 9,
+   "x": 957.8,
+   "footY": 1310,
+   "scale": 0.7,
+   "nameAnchorY": 1174.3,
+   "labelTier": "mid",
+   "labelBox": [
+    909.6,
+    1150.3,
+    1006.0,
+    1174.3
+   ]
+  },
+  {
+   "seatId": "R4-01",
+   "row": 4,
+   "column": 1,
+   "x": 120.0,
+   "footY": 1452,
+   "scale": 0.83,
+   "nameAnchorY": 1291.8,
+   "labelTier": "mid",
+   "labelBox": [
+    64.0,
+    1263.8,
+    176.0,
+    1291.8
+   ]
+  },
+  {
+   "seatId": "R4-02",
+   "row": 4,
+   "column": 2,
+   "x": 240.0,
+   "footY": 1452,
+   "scale": 0.83,
+   "nameAnchorY": 1291.8,
+   "labelTier": "mid",
+   "labelBox": [
+    184.0,
+    1263.8,
+    296.0,
+    1291.8
+   ]
+  },
+  {
+   "seatId": "R4-03",
+   "row": 4,
+   "column": 3,
+   "x": 360.0,
+   "footY": 1452,
+   "scale": 0.83,
+   "nameAnchorY": 1291.8,
+   "labelTier": "mid",
+   "labelBox": [
+    304.0,
+    1263.8,
+    416.0,
+    1291.8
+   ]
+  },
+  {
+   "seatId": "R4-04",
+   "row": 4,
+   "column": 4,
+   "x": 480.0,
+   "footY": 1452,
+   "scale": 0.83,
+   "nameAnchorY": 1291.8,
+   "labelTier": "mid",
+   "labelBox": [
+    424.0,
+    1263.8,
+    536.0,
+    1291.8
+   ]
+  },
+  {
+   "seatId": "R4-05",
+   "row": 4,
+   "column": 5,
+   "x": 600.0,
+   "footY": 1452,
+   "scale": 0.83,
+   "nameAnchorY": 1291.8,
+   "labelTier": "mid",
+   "labelBox": [
+    544.0,
+    1263.8,
+    656.0,
+    1291.8
+   ]
+  },
+  {
+   "seatId": "R4-06",
+   "row": 4,
+   "column": 6,
+   "x": 720.0,
+   "footY": 1452,
+   "scale": 0.83,
+   "nameAnchorY": 1291.8,
+   "labelTier": "mid",
+   "labelBox": [
+    664.0,
+    1263.8,
+    776.0,
+    1291.8
+   ]
+  },
+  {
+   "seatId": "R4-07",
+   "row": 4,
+   "column": 7,
+   "x": 840.0,
+   "footY": 1452,
+   "scale": 0.83,
+   "nameAnchorY": 1291.8,
+   "labelTier": "mid",
+   "labelBox": [
+    784.0,
+    1263.8,
+    896.0,
+    1291.8
+   ]
+  },
+  {
+   "seatId": "R4-08",
+   "row": 4,
+   "column": 8,
+   "x": 960.0,
+   "footY": 1452,
+   "scale": 0.83,
+   "nameAnchorY": 1291.8,
+   "labelTier": "mid",
+   "labelBox": [
+    904.0,
+    1263.8,
+    1016.0,
+    1291.8
+   ]
+  },
+  {
+   "seatId": "R5-01",
+   "row": 5,
+   "column": 1,
+   "x": 124.3,
+   "footY": 1605,
+   "scale": 1.0,
+   "nameAnchorY": 1412.8,
+   "labelTier": "near",
+   "labelBox": [
+    59.0,
+    1380.8,
+    189.6,
+    1412.8
+   ]
+  },
+  {
+   "seatId": "R5-02",
+   "row": 5,
+   "column": 2,
+   "x": 262.9,
+   "footY": 1605,
+   "scale": 1.0,
+   "nameAnchorY": 1412.8,
+   "labelTier": "near",
+   "labelBox": [
+    197.6,
+    1380.8,
+    328.1,
+    1412.8
+   ]
+  },
+  {
+   "seatId": "R5-03",
+   "row": 5,
+   "column": 3,
+   "x": 401.4,
+   "footY": 1605,
+   "scale": 1.0,
+   "nameAnchorY": 1412.8,
+   "labelTier": "near",
+   "labelBox": [
+    336.1,
+    1380.8,
+    466.7,
+    1412.8
+   ]
+  },
+  {
+   "seatId": "R5-04",
+   "row": 5,
+   "column": 4,
+   "x": 540.0,
+   "footY": 1605,
+   "scale": 1.0,
+   "nameAnchorY": 1412.8,
+   "labelTier": "near",
+   "labelBox": [
+    474.7,
+    1380.8,
+    605.3,
+    1412.8
+   ]
+  },
+  {
+   "seatId": "R5-05",
+   "row": 5,
+   "column": 5,
+   "x": 678.6,
+   "footY": 1605,
+   "scale": 1.0,
+   "nameAnchorY": 1412.8,
+   "labelTier": "near",
+   "labelBox": [
+    613.3,
+    1380.8,
+    743.9,
+    1412.8
+   ]
+  },
+  {
+   "seatId": "R5-06",
+   "row": 5,
+   "column": 6,
+   "x": 817.1,
+   "footY": 1605,
+   "scale": 1.0,
+   "nameAnchorY": 1412.8,
+   "labelTier": "near",
+   "labelBox": [
+    751.9,
+    1380.8,
+    882.4,
+    1412.8
+   ]
+  },
+  {
+   "seatId": "R5-07",
+   "row": 5,
+   "column": 7,
+   "x": 955.7,
+   "footY": 1605,
+   "scale": 1.0,
+   "nameAnchorY": 1412.8,
+   "labelTier": "near",
+   "labelBox": [
+    890.4,
+    1380.8,
+    1021.0,
+    1412.8
+   ]
+  },
+  {
+   "seatId": "R6-01",
+   "row": 6,
+   "column": 1,
+   "x": 131.7,
+   "footY": 1785,
+   "scale": 1.18,
+   "nameAnchorY": 1558.9,
+   "labelTier": "near",
+   "labelBox": [
+    54.0,
+    1522.9,
+    209.3,
+    1558.9
+   ]
+  },
+  {
+   "seatId": "R6-02",
+   "row": 6,
+   "column": 2,
+   "x": 295.0,
+   "footY": 1785,
+   "scale": 1.18,
+   "nameAnchorY": 1558.9,
+   "labelTier": "near",
+   "labelBox": [
+    217.3,
+    1522.9,
+    372.7,
+    1558.9
+   ]
+  },
+  {
+   "seatId": "R6-03",
+   "row": 6,
+   "column": 3,
+   "x": 458.3,
+   "footY": 1785,
+   "scale": 1.18,
+   "nameAnchorY": 1558.9,
+   "labelTier": "near",
+   "labelBox": [
+    380.7,
+    1522.9,
+    536.0,
+    1558.9
+   ]
+  },
+  {
+   "seatId": "R6-04",
+   "row": 6,
+   "column": 4,
+   "x": 621.7,
+   "footY": 1785,
+   "scale": 1.18,
+   "nameAnchorY": 1558.9,
+   "labelTier": "near",
+   "labelBox": [
+    544.0,
+    1522.9,
+    699.3,
+    1558.9
+   ]
+  },
+  {
+   "seatId": "R6-05",
+   "row": 6,
+   "column": 5,
+   "x": 785.0,
+   "footY": 1785,
+   "scale": 1.18,
+   "nameAnchorY": 1558.9,
+   "labelTier": "near",
+   "labelBox": [
+    707.3,
+    1522.9,
+    862.7,
+    1558.9
+   ]
+  },
+  {
+   "seatId": "R6-06",
+   "row": 6,
+   "column": 6,
+   "x": 948.3,
+   "footY": 1785,
+   "scale": 1.18,
+   "nameAnchorY": 1558.9,
+   "labelTier": "near",
+   "labelBox": [
+    870.7,
+    1522.9,
+    1026.0,
+    1558.9
+   ]
+  }
+ ]
+}

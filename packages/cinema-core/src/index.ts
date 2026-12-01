@@ -99,72 +99,105 @@ export function isMediaEpochCurrent(messageEpoch: number, currentEpoch: number):
   return Number.isSafeInteger(messageEpoch) && messageEpoch === currentEpoch;
 }
 
-export const CINEMA_CROWD_VARIANTS = {
-  A: { people: 30, rows: [5, 7, 8, 10], heights: [400, 290, 220, 170], feet: [1920, 1640, 1430, 1260] },
-  B: { people: 40, rows: [6, 7, 8, 9, 10], heights: [360, 270, 210, 170, 140], feet: [1920, 1660, 1470, 1320, 1190] },
-  C: { people: 46, rows: [8, 8, 9, 10, 11], heights: [300, 240, 190, 160, 135], feet: [1920, 1700, 1520, 1370, 1240] },
-} as const;
-export type CinemaCrowdVariant = keyof typeof CINEMA_CROWD_VARIANTS;
-export type CinemaCrowdSeat = { row: number; column: number; index: number; x: number; top: number; height: number; plateLeft: number; plateTop: number; plateWidth: number; plateHeight: number };
+export type CinemaState = 'IDLE' | 'PLAYING' | 'POLL' | 'RESULT';
+export type SeatSlot = {
+  seatId: string;
+  row: number;
+  column: number;
+  x: number;
+  footY: number;
+  scale: number;
+  nameAnchorY: number;
+  labelTier: 'far' | 'mid' | 'near';
+  labelBox: [left: number, top: number, right: number, bottom: number];
+};
+export type SeatOccupant = {
+  seatId: string;
+  playerId: string;
+  safeDisplayName: string;
+  characterId: string;
+  displayPriority: number;
+  joinedAt: number;
+};
+export type CinemaLayout = {
+  canvas: { width: 1080; height: 1920 };
+  video: { x: 28; y: 352; width: 1024; height: 576 };
+  seats: SeatSlot[];
+};
+
+export const CINEMA_VIDEO_RECT = { x: 28, y: 352, width: 1024, height: 576 } as const;
+export const CINEMA_ROW_COUNTS = [10, 10, 9, 8, 7, 6] as const;
 export const CINEMA_COMMENT_REGION = { left: 29, top: 1407, right: 657, bottom: 1806 } as const;
 
-function variantSeats(variant: CinemaCrowdVariant): CinemaCrowdSeat[] {
-  const config = CINEMA_CROWD_VARIANTS[variant];
-  const seats: CinemaCrowdSeat[] = [];
-  let index = 0;
-  config.rows.forEach((count, row) => {
-    const height = config.heights[row]!;
-    const bodyWidth = height * (row === 0 ? 0.52 : 0.39);
-    const leftCenter = 24 + bodyWidth / 2;
-    const centerSpan = 1080 - 48 - bodyWidth;
-    const step = centerSpan / (row % 2 ? count : Math.max(1, count - 1));
-    const font = row === 0 ? 18 : row === 1 ? 16 : 14;
-    const plateHeight = font + 12;
-    // Keep the approved A1/A2 plates outside the lower-left comment box.
-    const plateGap = variant === 'A' && row === 0 ? 30 : 24;
-    const plateWidth = Math.max(0, step - plateGap);
-    for (let column = 0; column < count; column += 1) {
-      // Even rows fill the safe center span. Odd rows shift exactly half a step,
-      // while using a slightly smaller step so their bodies still keep 24px margins.
-      const x = row % 2 ? leftCenter + (column + 1) * step : leftCenter + column * step;
-      const top = config.feet[row]! - height;
-      const headTop = top + height * 0.08;
-      const plateLeft = x - plateWidth / 2;
-      const plateTop = headTop - plateHeight - 16;
-      seats.push({ row, column, index: index++, x, top, height, plateLeft, plateTop, plateWidth, plateHeight });
-    }
-  });
-  return seats;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function overlapsComment(seat: CinemaCrowdSeat) {
-  return seat.plateLeft < CINEMA_COMMENT_REGION.right && seat.plateLeft + seat.plateWidth > CINEMA_COMMENT_REGION.left
-    && seat.plateTop < CINEMA_COMMENT_REGION.bottom && seat.plateTop + seat.plateHeight + 6 > CINEMA_COMMENT_REGION.top;
+export function validateCinemaLayout(value: unknown): value is CinemaLayout {
+  if (!isRecord(value) || !isRecord(value.canvas) || !isRecord(value.video) || !Array.isArray(value.seats)) return false;
+  if (value.canvas.width !== 1080 || value.canvas.height !== 1920) return false;
+  if (value.video.x !== CINEMA_VIDEO_RECT.x || value.video.y !== CINEMA_VIDEO_RECT.y
+    || value.video.width !== CINEMA_VIDEO_RECT.width || value.video.height !== CINEMA_VIDEO_RECT.height) return false;
+  if (value.seats.length !== CINEMA_ROW_COUNTS.reduce((sum, count) => sum + count, 0)) return false;
+
+  const seatIds = new Set<string>();
+  const rowCounts = Array.from({ length: CINEMA_ROW_COUNTS.length }, () => 0);
+  const rowColumns = new Set<string>();
+  for (const candidate of value.seats) {
+    if (!isRecord(candidate) || typeof candidate.seatId !== 'string' || !candidate.seatId.trim()
+      || typeof candidate.row !== 'number' || !Number.isInteger(candidate.row)
+      || typeof candidate.column !== 'number' || !Number.isInteger(candidate.column)
+      || typeof candidate.x !== 'number' || !Number.isFinite(candidate.x)
+      || typeof candidate.footY !== 'number' || !Number.isFinite(candidate.footY)
+      || typeof candidate.scale !== 'number' || !Number.isFinite(candidate.scale)
+      || typeof candidate.nameAnchorY !== 'number' || !Number.isFinite(candidate.nameAnchorY)
+      || !['far', 'mid', 'near'].includes(String(candidate.labelTier))
+      || !Array.isArray(candidate.labelBox) || candidate.labelBox.length !== 4
+      || !candidate.labelBox.every((part) => typeof part === 'number' && Number.isFinite(part))) return false;
+    const row = candidate.row as number;
+    const column = candidate.column as number;
+    if (row < 1 || row > CINEMA_ROW_COUNTS.length || column < 1 || column > CINEMA_ROW_COUNTS[row - 1]!) return false;
+    if (seatIds.has(candidate.seatId)) return false;
+    const rowColumn = `${row}:${column}`;
+    if (rowColumns.has(rowColumn)) return false;
+    seatIds.add(candidate.seatId);
+    rowColumns.add(rowColumn);
+    rowCounts[row - 1]! += 1;
+    const [left, top, right, bottom] = candidate.labelBox as [number, number, number, number];
+    if (left < 0 || top < 0 || right > 1080 || bottom > 1920 || right <= left || bottom <= top) return false;
+  }
+  return rowCounts.every((count, row) => count === CINEMA_ROW_COUNTS[row]);
 }
 
-/** Formula mandated by the approved comment-safe ranking map, applied to all B/C seats. */
-export function scoreCinemaSeatPriority(variant: CinemaCrowdVariant): number[] {
-  const seats = variantSeats(variant);
-  const maxHeight = Math.max(...seats.map((seat) => seat.height));
-  return [...seats].sort((left, right) => {
-    const score = (seat: CinemaCrowdSeat) => 0.5 * (overlapsComment(seat) ? 0 : 1)
-      + 0.3 * seat.height / maxHeight + 0.2 * (1 - Math.abs(seat.x - 540) / 540);
-    return score(right) - score(left) || left.index - right.index;
-  }).map((seat) => seat.index);
+import rawCinemaLayout from './seat-map.json' with { type: 'json' };
+export const CINEMA_LAYOUT = rawCinemaLayout as CinemaLayout;
+if (!validateCinemaLayout(CINEMA_LAYOUT)) throw new Error('Cinema seat-map.json không hợp lệ.');
+
+// P1 server still accepts its existing variant command. All aliases resolve to
+// the same approved 50-seat layout; the overlay no longer renders variants.
+export const CINEMA_CROWD_VARIANTS = {
+  A: { people: 50, rows: [...CINEMA_ROW_COUNTS] },
+  B: { people: 50, rows: [...CINEMA_ROW_COUNTS] },
+  C: { people: 50, rows: [...CINEMA_ROW_COUNTS] },
+} as const;
+export type CinemaCrowdVariant = keyof typeof CINEMA_CROWD_VARIANTS;
+function overlapsComment(seat: SeatSlot) {
+  const [left, top, right, bottom] = seat.labelBox;
+  return left < CINEMA_COMMENT_REGION.right && right > CINEMA_COMMENT_REGION.left
+    && top < CINEMA_COMMENT_REGION.bottom && bottom > CINEMA_COMMENT_REGION.top;
 }
 
-const seatIndex = (variant: CinemaCrowdVariant, row: number, column: number) =>
-  CINEMA_CROWD_VARIANTS[variant].rows.slice(0, row).reduce((sum, value) => sum + value, 0) + column;
+const safeSeats = CINEMA_LAYOUT.seats.filter((seat) => !overlapsComment(seat))
+  .sort((left, right) => right.row - left.row || right.x - left.x || left.column - right.column);
+const commentSeats = CINEMA_LAYOUT.seats.filter(overlapsComment)
+  .sort((left, right) => right.row - left.row || right.x - left.x || left.column - right.column);
+const baseCinemaSeatPriority = [...safeSeats, ...commentSeats].map((seat) => CINEMA_LAYOUT.seats.indexOf(seat));
 
-/** Approved user map is configuration data so the ranking engine never encodes special seat rules. */
+/** Non-overlapping comment-safe seats first, near rows and right side first. */
 export const CINEMA_SLOT_PRIORITY: Record<CinemaCrowdVariant, number[]> = {
-  A: [
-    [0, 3], [0, 4], [1, 3], [1, 2], [1, 4], [1, 1], [1, 5], [0, 2], [0, 1], [0, 0],
-    [2, 3], [2, 4], [2, 2], [2, 5], [1, 0], [1, 6], [2, 1], [2, 6],
-    [3, 4], [3, 5], [3, 3], [3, 6], [2, 0], [2, 7], [3, 2], [3, 7], [3, 1], [3, 8], [3, 0], [3, 9],
-  ].map(([row, column]) => seatIndex('A', row!, column!)),
-  B: scoreCinemaSeatPriority('B'),
-  C: scoreCinemaSeatPriority('C'),
+  A: baseCinemaSeatPriority,
+  B: [...baseCinemaSeatPriority],
+  C: [...baseCinemaSeatPriority],
 };
 
 export type CinemaLikePlayer = { playerId: string; safeDisplayName: string; likeCount: number; firstReachedAtMs: number };
