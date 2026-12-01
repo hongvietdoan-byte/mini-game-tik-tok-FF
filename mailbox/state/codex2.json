@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 517,
-  "heartbeat": "2026-12-02T01:57:01+07:00",
+  "heartbeat": "2026-12-02T01:57:13+07:00",
   "state": "working",
   "task": "C-0518",
-  "note": "Đã ACK; đang kiểm tra worktree, ảnh IDLE/POLL và trạng thái bench trước khi sửa/test.",
+  "note": "Đang khắc phục ảnh Cinema IDLE/POLL và vạch sàn; kiểm tra điều kiện bench trước khi chạy test theo C-0518.",
   "done": [
     519
   ]
