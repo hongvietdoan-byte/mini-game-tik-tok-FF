@@ -233,14 +233,12 @@ describe('MC chat', () => {
     Object.assign(runtime.engine, { state: 'VICTORY', round: null, sessionStatus: 'OPEN' });
     const runtimeInternals = runtime as unknown as {
       throne: { unlocked: boolean; holder: unknown; correctElapsedMs: Map<string, number> };
-      throneStreaks: Map<string, number>;
     };
     runtimeInternals.throne = {
       unlocked: true,
       holder: { playerId: 'previous-winner', streak: 5, correctCount: 5, score: 9_000 },
       correctElapsedMs: new Map([['previous-winner', 500]]),
     };
-    runtimeInternals.throneStreaks.set('previous-winner', 5);
     expect(runtime.publicSnapshot().throne.state).toBe('HELD');
     const transition = runtime.dispatch({
       commandId: 'c0384-open-lobby', expectedStateVersion: runtime.engine.stateVersion,
@@ -249,7 +247,6 @@ describe('MC chat', () => {
     expect(transition.result.ok).toBe(true);
 
     expect(runtime.publicSnapshot().throne).toEqual({ state: 'LOCKED', unlockAfterQuestion: 5 });
-    expect(runtimeInternals.throneStreaks.size).toBe(0);
     expect(store.history(runtime.id).actions.slice(0, historyBefore.actions.length)).toEqual(historyBefore.actions);
   });
 

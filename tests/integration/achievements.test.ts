@@ -72,9 +72,11 @@ describe('V5 achievement runtime integration', () => {
     }
     const correctNet = new Map<string, number>();
     for (const event of events) {
-      if (event.reason !== 'CORRECT' && event.reason !== 'VOID_REVERSAL:CORRECT') continue;
+      if (event.reason !== 'CORRECT' && event.reason !== 'CORRECT_TOTAL' &&
+        event.reason !== 'VOID_REVERSAL:CORRECT' && event.reason !== 'VOID_REVERSAL:CORRECT_TOTAL') continue;
       const key = `${event.questionInstanceId}\u0000${event.playerId}`;
-      correctNet.set(key, (correctNet.get(key) ?? 0) + (event.reason === 'CORRECT' ? 1 : -1));
+      correctNet.set(key, (correctNet.get(key) ?? 0) +
+        (event.reason === 'CORRECT' || event.reason === 'CORRECT_TOTAL' ? 1 : -1));
     }
     const validQuestions = questionRows.filter((question) => question.status === 'CLOSED');
     const correctByPlayer = new Map<string, number>();

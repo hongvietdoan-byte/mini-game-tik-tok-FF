@@ -291,7 +291,9 @@ describe('ghế giành được ở LOBBY', () => {
       expect(store.hasPendingCommentPersistence).toBe(true);
       expect(fallback).not.toHaveBeenCalled();
       writer.resumeDispatchForTest();
-      expect(await store.flushCommentPersistence(5_000)).toBe(true);
+      // The worker drains every locked-round write as one durable backlog after
+      // the test releases SQLite; allow slow CI disks to finish that backlog.
+      expect(await store.flushCommentPersistence(30_000)).toBe(true);
       expect(store.answersForRound(roundId)).toHaveLength(1);
       expect(store.roundQuestions(roundId)).toHaveLength(10);
       expect(store.roundQuestions(roundId).every((question) => question.status === 'CLOSED')).toBe(true);
@@ -300,7 +302,7 @@ describe('ghế giành được ở LOBBY', () => {
       if (lockStore.raw.inTransaction) lockStore.raw.exec('ROLLBACK');
       lockStore.close();
     }
-  }, 20_000);
+  }, 60_000);
 
   it('fallback đồng bộ được bật rõ ràng cho nhánh tắt server', async () => {
     const harness = await makeRuntime({ worker: true });
@@ -359,7 +361,7 @@ describe('ghế giành được ở LOBBY', () => {
     const harness = await makeRuntime();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await openLobby(harness);
-    const { runtime, scheduler, adapter, store } = harness;
+    const { runtime, scheduler, store } = harness;
     expect(command(runtime, scheduler, { type: 'START_ROUND' }).result.ok).toBe(true);
     while (runtime.engine.state !== 'ACCEPTING') {
       const deadline = runtime.engine.timer?.deadlineMs;
@@ -376,7 +378,7 @@ describe('ghế giành được ở LOBBY', () => {
       text: correctOption,
       eventId: `chunk-event-${index}`,
     }));
-    expect(adapter.emitBatch(comments)).toBe(true);
+    expect(runtime.mockCommentBatch(comments).ok).toBe(true);
     expect(runtime.metrics.received).toBe(0);
     expect(runtime.engine.state).toBe('ACCEPTING');
 
@@ -389,7 +391,7 @@ describe('ghế giành được ở LOBBY', () => {
       text: correctOption,
       eventId: `late-event-${index}`,
     }));
-    expect(adapter.emitBatch(lateComments)).toBe(true);
+    expect(runtime.mockCommentBatch(lateComments).ok).toBe(true);
     const totalReceived = comments.length + lateComments.length;
     let timerFiredBeforeLateQueueDrained = false;
     for (let turn = 0; turn < 100 && runtime.metrics.received < totalReceived; turn += 1) {

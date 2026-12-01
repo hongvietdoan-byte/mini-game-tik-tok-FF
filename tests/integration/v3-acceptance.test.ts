@@ -90,7 +90,7 @@ function expectQuestionScoresNotDuplicated(h: Harness, questionId: string): void
     `)
     .get(questionId) as { n: number }).n;
   const correctRows = (h.store.raw
-    .prepare("SELECT COUNT(*) AS n FROM score_events WHERE question_instance_id = ? AND score_reason = 'CORRECT'")
+    .prepare("SELECT COUNT(*) AS n FROM score_events WHERE question_instance_id = ? AND score_reason IN ('CORRECT', 'CORRECT_TOTAL')")
     .get(questionId) as { n: number }).n;
 
   expect(duplicates).toBe(0);

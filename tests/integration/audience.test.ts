@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { ManualScheduler } from '@quiz/live-adapters';
 import type { SessionConfig } from '@quiz/contracts';
-import { AUTH, boot, command, createSession, rt, runUntil, tempDbPath, type Harness } from './helpers';
+import { AUTH, boot, command, createSession, referenceScores, rt, runUntil, tempDbPath, type Harness } from './helpers';
 
 const open: Harness[] = [];
 afterEach(async () => {
@@ -127,10 +127,20 @@ describe('V3 §6 — 30 ghế khán giả', () => {
 
     runUntil(h, () => r.engine.state === 'REVEAL');
     const after = r.publicSnapshot().audience!;
-    const ranked = h.store.rankedStandings(r.engine.round!.roundId);
+    const roundId = r.engine.round!.roundId;
+    const reference = referenceScores(h.store, roundId);
+    const displayNames = h.store.displayNames([...reference.keys()]);
+    const ranked = [...reference].map(([playerId, total]) => ({
+      playerId,
+      score: total.score,
+      correctCount: total.correct,
+      displayName: displayNames.get(playerId) ?? 'Người chơi',
+    }));
     const currentSeatOrder = new Set(a.seats.flatMap((seat) => seat.occupant ? [seat.occupant.safeDisplayName] : []));
-    const savedAudience = h.store.loadAudienceState<{ joinOrder?: string[] }>(r.engine.round!.roundId);
-    const joinPosition = new Map((savedAudience?.joinOrder ?? []).map((playerId, index) => [playerId, index]));
+    const joinPosition = new Map([...ranked].map((entry) => {
+      const sequence = Number(entry.playerId.slice(entry.playerId.lastIndexOf('v') + 1));
+      return [entry.playerId, Number.isFinite(sequence) ? sequence : Number.MAX_SAFE_INTEGER] as const;
+    }));
     const expectedNames = [...ranked]
       .sort((left, right) => right.score - left.score || right.correctCount - left.correctCount ||
         Number(currentSeatOrder.has(right.displayName)) - Number(currentSeatOrder.has(left.displayName)) ||
