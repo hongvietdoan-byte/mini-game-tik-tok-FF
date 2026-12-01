@@ -75,6 +75,44 @@ function CinemaWallSconces() {
   </div>;
 }
 
+function CinemaScreenFrame() {
+  return <div className="cinema-screen-frame" data-layer="3" data-testid="cinema-screen-frame" aria-hidden="true">
+    <svg className="cinema-screen-frame-art" viewBox="0 0 1052 604" preserveAspectRatio="none">
+      <defs>
+        <linearGradient id="cinema-frame-warm-gradient" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="#ffb347" />
+          <stop offset="24%" stopColor="#ffe08a" />
+          <stop offset="50%" stopColor="#ffb347" />
+          <stop offset="76%" stopColor="#ffe08a" />
+          <stop offset="100%" stopColor="#ffb347" />
+        </linearGradient>
+        <linearGradient id="cinema-frame-flare-gradient" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="#ffb347" stopOpacity="0" />
+          <stop offset="20%" stopColor="#ffbd5f" stopOpacity=".75" />
+          <stop offset="50%" stopColor="#fff4d1" />
+          <stop offset="80%" stopColor="#ffbd5f" stopOpacity=".75" />
+          <stop offset="100%" stopColor="#ffb347" stopOpacity="0" />
+        </linearGradient>
+        <linearGradient id="cinema-frame-blue-gradient" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="#3aa0ff" stopOpacity="0" />
+          <stop offset="18%" stopColor="#3aa0ff" stopOpacity=".65" />
+          <stop offset="50%" stopColor="#3aa0ff" />
+          <stop offset="82%" stopColor="#3aa0ff" stopOpacity=".65" />
+          <stop offset="100%" stopColor="#3aa0ff" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <path className="cinema-frame-outer-halo" d="M 32 7.5 H 1020 L 1026 1.5 L 1050.5 26 L 1044.5 32 V 572 L 1050.5 578 L 1026 602.5 L 1020 596.5 H 32 L 26 602.5 L 1.5 578 L 7.5 572 V 32 L 1.5 26 L 26 1.5 L 32 7.5 Z" />
+      <path className="cinema-frame-outer" data-testid="cinema-frame-outer" d="M 32 7.5 H 1020 L 1026 1.5 L 1050.5 26 L 1044.5 32 V 572 L 1050.5 578 L 1026 602.5 L 1020 596.5 H 32 L 26 602.5 L 1.5 578 L 7.5 572 V 32 L 1.5 26 L 26 1.5 L 32 7.5 Z" />
+      <path className="cinema-frame-inner" data-testid="cinema-frame-inner" d="M 39.25 14.75 H 1012.75 L 1018.75 8.75 L 1043.25 33.25 L 1037.25 39.25 V 564.75 L 1043.25 570.75 L 1018.75 595.25 L 1012.75 589.25 H 39.25 L 33.25 595.25 L 8.75 570.75 L 14.75 564.75 V 39.25 L 8.75 33.25 L 33.25 8.75 L 39.25 14.75 Z" />
+      <rect className="cinema-frame-flare" data-testid="cinema-frame-flare" x="26" y="-1" width="120" height="6" rx="3" />
+      <rect className="cinema-frame-flare" data-testid="cinema-frame-flare" x="466" y="-1" width="120" height="6" rx="3" />
+      <rect className="cinema-frame-flare" data-testid="cinema-frame-flare" x="906" y="-1" width="120" height="6" rx="3" />
+      <rect className="cinema-frame-blue-halo" x="210" y="596" width="632" height="8" rx="4" />
+      <rect className="cinema-frame-blue-glow" data-testid="cinema-frame-blue-glow" x="210" y="598.75" width="632" height="2.5" rx="1.25" />
+    </svg>
+  </div>;
+}
+
 function CinemaTierInlay() {
   const rayEnds = [0, 135, 270, 405, 540, 675, 810, 945, 1080];
   return <svg className="cinema-floor-inlay cinema-tier-inlay" viewBox="0 0 1080 1920" preserveAspectRatio="none" aria-hidden="true">
@@ -267,7 +305,7 @@ export function CinemaStage({ state, clockOffsetMs = 0 }: { state: CinemaStateRe
     <div className="cinema-theater-background" data-layer="0" />
     <div className="cinema-cup-glow" data-layer="2" data-testid="cinema-cup-glow" aria-hidden="true" />
     <div className="cinema-logo" data-layer="2" data-testid="cinema-logo"><img src={logo || CINEMA_LOGO_ASSET} alt="FREE FIRE AWARDS" /></div>
-    <div className="cinema-screen-frame" data-layer="3" data-testid="cinema-screen-frame" aria-hidden="true"><b/></div>
+    <CinemaScreenFrame />
     <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} viewState={viewState} clockOffsetMs={clockOffsetMs} /></div>
     <div className="cinema-lighting" data-layer="5" data-testid="cinema-lighting" aria-hidden="true"><i/><i/><i/><i/><i/></div>
     {!hasA01Background && <CinemaWallSconces />}

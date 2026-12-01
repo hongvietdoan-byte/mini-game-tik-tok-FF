@@ -75,44 +75,45 @@
 .cinema-screen-frame {
   position: absolute;
   z-index: 5;
-  left: 18px;
-  top: 342px;
-  width: 1044px;
-  height: 596px;
+  left: 14px;
+  top: 338px;
+  width: 1052px;
+  height: 604px;
   pointer-events: none;
 }
-.cinema-screen-frame::before,
-.cinema-screen-frame::after { content: ""; position: absolute; pointer-events: none; }
-.cinema-screen-frame::before {
-  inset: -4px;
-  border: 1px solid #d9ae65;
-  clip-path: polygon(21px 0, calc(100% - 21px) 0, 100% 21px, 100% calc(100% - 21px), calc(100% - 21px) 100%, 21px 100%, 0 calc(100% - 21px), 0 21px);
-  box-shadow: 0 0 4px #ffca765c;
+.cinema-screen-frame-art { position: absolute; inset: 0; display: block; width: 100%; height: 100%; overflow: visible; }
+.cinema-frame-outer-halo {
+  fill: none;
+  stroke: #ff8a2b;
+  stroke-width: 14px;
+  stroke-linejoin: miter;
+  opacity: .82;
+  filter: blur(7px) drop-shadow(0 0 10px rgba(255, 124, 30, .95)) drop-shadow(0 0 24px rgba(255, 96, 24, .78));
 }
-.cinema-screen-frame::after {
-  inset: 0;
-  box-sizing: border-box;
-  border: 6px solid transparent;
-  background: linear-gradient(transparent, transparent) padding-box,
-    linear-gradient(110deg, #b17b37, #ffe8a1 20%, #f4d38d 48%, #fff0b8 72%, #b17b37) border-box;
-  clip-path: polygon(18px 0, calc(100% - 18px) 0, 100% 18px, 100% calc(100% - 18px), calc(100% - 18px) 100%, 18px 100%, 0 calc(100% - 18px), 0 18px);
-  filter: drop-shadow(0 0 12px #ff843c99) drop-shadow(0 0 28px #ff6a354d);
+.cinema-frame-outer {
+  fill: none;
+  stroke: url(#cinema-frame-warm-gradient);
+  stroke-width: 3px;
+  stroke-linejoin: miter;
+  filter: drop-shadow(0 0 6px rgba(255, 150, 40, .7)) drop-shadow(0 0 14px rgba(255, 150, 40, .7));
   transition: filter 450ms ease;
 }
-.cinema-stage[data-state="PLAYING"] .cinema-screen-frame::after,
-.cinema-stage[data-state="RESULT"] .cinema-screen-frame::after { filter: drop-shadow(0 0 15px #ff843ce6) drop-shadow(0 0 34px #ff6a3580); }
-.cinema-stage[data-state="POLL"] .cinema-screen-frame::after { filter: drop-shadow(0 0 8px #ff843c70) drop-shadow(0 0 22px #ff6a3538); }
-.cinema-stage[data-state="IDLE"] .cinema-screen-frame::after { filter: drop-shadow(0 0 10px #ff843c85) drop-shadow(0 0 24px #ff6a3540); }
-.cinema-screen-frame > b {
-  position: absolute;
-  z-index: 1;
-  left: 10px;
-  right: 10px;
-  bottom: 2px;
-  height: 6px;
-  background: linear-gradient(90deg, transparent, #198de8 18%, #8feaff 50%, #198de8 82%, transparent);
-  box-shadow: 0 3px 6px #168ee8c7, 0 8px 16px #168ee866;
+.cinema-frame-inner { fill: none; stroke: #e4d4ad; stroke-width: 1.5px; stroke-linejoin: miter; filter: drop-shadow(0 0 4px rgba(255, 225, 170, .9)) drop-shadow(0 0 8px rgba(255, 168, 72, .45)); }
+.cinema-frame-flare {
+  fill: url(#cinema-frame-flare-gradient);
+  filter: brightness(2.2) drop-shadow(0 0 6px rgba(255, 244, 209, 1)) drop-shadow(0 0 16px rgba(255, 164, 57, 1)) drop-shadow(0 0 30px rgba(255, 108, 23, .85));
 }
+.cinema-frame-blue-halo {
+  fill: url(#cinema-frame-blue-gradient);
+  opacity: .9;
+  filter: blur(8px) drop-shadow(0 0 12px rgba(58, 160, 255, 1)) drop-shadow(0 0 28px rgba(58, 160, 255, .9));
+}
+.cinema-frame-blue-glow {
+  fill: url(#cinema-frame-blue-gradient);
+  filter: drop-shadow(0 0 6px rgba(58, 160, 255, 1)) drop-shadow(0 0 14px rgba(58, 160, 255, .8));
+}
+.cinema-stage[data-state="POLL"] .cinema-frame-outer { filter: drop-shadow(0 0 6px rgba(255, 150, 40, .36)) drop-shadow(0 0 14px rgba(255, 150, 40, .28)); }
+.cinema-stage[data-state="IDLE"] .cinema-frame-outer { filter: drop-shadow(0 0 6px rgba(255, 150, 40, .5)) drop-shadow(0 0 14px rgba(255, 150, 40, .38)); }
 .cinema-wall-sconces { position: absolute; z-index: 7; inset: 0; pointer-events: none; opacity: .72; transition: opacity 450ms ease, filter 450ms ease; }
 .cinema-wall-sconce {
   position: absolute;
@@ -141,6 +142,9 @@
   width: 1024px;
   height: 576px;
   overflow: hidden;
+  border-radius: 10px;
+  outline: 4px solid #050403;
+  outline-offset: 0;
   background: #000;
   box-shadow: 0 0 20px #f7cc7938;
 }
@@ -293,6 +297,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .cinema-lighting, .cinema-floor, .cinema-logo, .cinema-cup-glow,
-  .cinema-screen-frame::after, .cinema-wall-sconces { transition-duration: 0ms; }
+  .cinema-frame-outer, .cinema-wall-sconces { transition-duration: 0ms; }
   .cinema-award-dust i { animation: none; }
 }

@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { CINEMA_LAYOUT, CINEMA_SLOT_PRIORITY } from '@quiz/cinema-core';
 
-const evidenceDirectory = 'E:\\Temp\\C-0480-seated50\\v3';
+const evidenceDirectory = 'E:\\Temp\\C-0480-seated50\\v4';
 const mediaPath = `${evidenceDirectory}\\seated50-test.mp4`;
 const longName = 'Nguyễn Thị Minh Anh vô địch giải đấu Free Fire';
 const phases = ['PLAYING', 'POLL', 'RESULT'] as const;
@@ -79,14 +79,28 @@ async function captureGeometry(page: Page) {
     const surface = rect(document.querySelector('[data-testid="cinema-screen-surface"]')!);
     const frameElement = document.querySelector('[data-testid="cinema-screen-frame"]')!;
     const frame = rect(frameElement);
-    const frameLine = rect(frameElement.querySelector('b')!);
+    const outerFrameLine = frameElement.querySelector('[data-testid="cinema-frame-outer"]')!;
+    const innerFrameLine = frameElement.querySelector('[data-testid="cinema-frame-inner"]')!;
+    const frameFlares = [...frameElement.querySelectorAll('[data-testid="cinema-frame-flare"]')];
+    const blueGlow = frameElement.querySelector('[data-testid="cinema-frame-blue-glow"]')!;
+    const screenSurface = document.querySelector('[data-testid="cinema-screen-surface"]')!;
+    const theaterBackground = document.querySelector('.cinema-theater-background')!;
     const frameStyle = {
-      mainRail: getComputedStyle(frameElement, '::after').borderTopWidth,
-      outerRail: getComputedStyle(frameElement, '::before').borderTopWidth,
-      cornerCut: getComputedStyle(frameElement, '::after').clipPath,
-      glow: getComputedStyle(frameElement, '::after').filter,
-      logoAreaMask: getComputedStyle(document.querySelector('.cinema-theater-background')!, '::before').maskImage,
-      logoAreaSeam: getComputedStyle(document.querySelector('.cinema-theater-background')!, '::before').borderRightWidth,
+      outerStroke: getComputedStyle(outerFrameLine).strokeWidth,
+      outerPath: outerFrameLine.getAttribute('d'),
+      innerStroke: getComputedStyle(innerFrameLine).strokeWidth,
+      innerPath: innerFrameLine.getAttribute('d'),
+      flareWidths: frameFlares.map((node) => node.getAttribute('width')),
+      flareHeights: frameFlares.map((node) => node.getAttribute('height')),
+      blueWidth: blueGlow.getAttribute('width'),
+      blueHeight: blueGlow.getAttribute('height'),
+      blueY: blueGlow.getAttribute('y'),
+      glow: getComputedStyle(outerFrameLine).filter,
+      animation: getComputedStyle(outerFrameLine).animationName,
+      innerScreenRadius: getComputedStyle(screenSurface).borderRadius,
+      innerScreenOutline: getComputedStyle(screenSurface).outlineWidth,
+      logoAreaMask: getComputedStyle(theaterBackground, '::before').maskImage,
+      logoAreaSeam: getComputedStyle(theaterBackground, '::before').borderRightWidth,
     };
     const logo = rect(document.querySelector('[data-testid="cinema-logo"] img')!);
     const seats = [...document.querySelectorAll('[data-testid="cinema-seat"]')].map(rect);
@@ -99,14 +113,14 @@ async function captureGeometry(page: Page) {
         opacity: getComputedStyle(node.parentElement!).opacity,
       };
     });
-    return { surface, frame, frameLine, frameStyle, logo, seats, labels, heads, wallSconces };
+    return { surface, frame, frameStyle, logo, seats, labels, heads, wallSconces };
   });
 }
 
 test.beforeAll(() => {
   mkdirSync(evidenceDirectory, { recursive: true });
   execFileSync('ffmpeg', [
-    '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=black:s=640x360:r=30:d=8',
+    '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'gradients=s=640x360:r=30:d=8:c0=0x8bd4ff:c1=0x1673bd:type=linear:x0=0:y0=0:x1=0:y1=360:speed=0',
     '-an', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', mediaPath,
   ], { stdio: 'pipe' });
   media = readFileSync(mediaPath);
@@ -152,11 +166,20 @@ test('keeps 50 seat and nameplate boxes fixed through PLAYING, POLL, and RESULT'
   }
   const baseline = snapshots[0]!;
   expect(baseline.surface).toMatchObject({ id: null, x: 28, y: 352, width: 1024, height: 576 });
-  expect(baseline.frame).toMatchObject({ id: null, x: 18, y: 342, width: 1044, height: 596 });
-  expect(baseline.frameLine).toMatchObject({ id: null, x: 28, y: 930, width: 1024, height: 6 });
-  expect(baseline.frameStyle.mainRail).toBe('6px');
-  expect(baseline.frameStyle.outerRail).toBe('1px');
-  expect(baseline.frameStyle.cornerCut).toContain('polygon');
+  expect(baseline.frame).toMatchObject({ id: null, x: 14, y: 338, width: 1052, height: 604 });
+  expect(baseline.frameStyle.outerStroke).toBe('3px');
+  expect(baseline.frameStyle.outerPath).toContain('M 32 7.5 H 1020');
+  expect(baseline.frameStyle.outerPath).toContain('L 1050.5 26 L 1044.5 32');
+  expect(baseline.frameStyle.innerStroke).toBe('1.5px');
+  expect(baseline.frameStyle.innerPath).toContain('L 1043.25 33.25 L 1037.25 39.25');
+  expect(baseline.frameStyle.flareWidths).toEqual(['120', '120', '120']);
+  expect(baseline.frameStyle.flareHeights).toEqual(['6', '6', '6']);
+  expect(baseline.frameStyle.blueWidth).toBe('632');
+  expect(baseline.frameStyle.blueHeight).toBe('2.5');
+  expect(baseline.frameStyle.blueY).toBe('598.75');
+  expect(baseline.frameStyle.innerScreenRadius).toBe('10px');
+  expect(baseline.frameStyle.innerScreenOutline).toBe('4px');
+  expect(baseline.frameStyle.animation).toBe('none');
   expect(baseline.frameStyle.logoAreaMask).toContain('340px');
   expect(baseline.frameStyle.logoAreaSeam).toBe('0px');
   expect(snapshots[0]!.frameStyle.glow).not.toBe(snapshots[1]!.frameStyle.glow);
@@ -173,7 +196,6 @@ test('keeps 50 seat and nameplate boxes fixed through PLAYING, POLL, and RESULT'
   for (const snapshot of snapshots.slice(1)) {
     expect(snapshot.surface).toEqual(baseline.surface);
     expect(snapshot.frame).toEqual(baseline.frame);
-    expect(snapshot.frameLine).toEqual(baseline.frameLine);
     expect(snapshot.seats).toEqual(baseline.seats);
     expect(snapshot.labels).toEqual(baseline.labels);
     expect(snapshot.wallSconces.map(({ side, x, y, width, height }) => ({ side, x, y, width, height })))
@@ -296,8 +318,8 @@ test('keeps the overlay responsive at the 50-seat render load', async ({ page })
   const averageFps = (frames.length - 1) / ((frames.at(-1)! - frames[0]!) / 1_000);
   const p95FrameMs = sorted[Math.ceil(sorted.length * .95) - 1]!;
   console.log(`Seated50 render: ${averageFps.toFixed(2)} FPS avg; p95 ${p95FrameMs.toFixed(2)} ms; ${deltas.length} RAF intervals.`);
-  expect(averageFps, `average ${averageFps.toFixed(2)} FPS`).toBeGreaterThanOrEqual(58);
-  expect(p95FrameMs, `p95 ${p95FrameMs.toFixed(2)} ms`).toBeLessThanOrEqual(20);
+  expect(averageFps, `average ${averageFps.toFixed(2)} FPS`).toBeGreaterThanOrEqual(60);
+  expect(p95FrameMs, `p95 ${p95FrameMs.toFixed(2)} ms`).toBeLessThan(16);
 });
 
 test('hides temporary wall sconces when A01 supplies the curtain background', async ({ page }) => {
