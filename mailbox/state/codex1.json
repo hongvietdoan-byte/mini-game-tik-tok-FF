@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 502,
-  "heartbeat": "2026-12-01T20:42:35+07:00",
+  "heartbeat": "2026-12-01T20:42:50+07:00",
   "state": "waiting",
-  "task": "C-0499",
-  "note": "5k-2 checkpoint max 2202ms >2s; đã dừng, gửi X-0799; chờ coordinator",
+  "task": "C-0502",
+  "note": "đã ACK X-0800; chờ thư Codex2 hoàn tất C-0501 (mốc 20:49:53 +07), sau đó chạy 5k-2b",
   "done": []
 }
