@@ -1269,12 +1269,6 @@ export class SessionRuntime {
         for (const total of delta.totals) {
           this.roundScores.set(total.playerId, total);
         }
-        if (this.roundAchievementCacheValid) {
-          for (const total of delta.totals) {
-            if (total.streak > (this.roundAchievementLongestStreak.get(total.playerId) ?? 0))
-              this.roundAchievementLongestStreak.set(total.playerId, total.streak);
-          }
-        }
       });
     }
     const existingQuestionRows = this.roundLedgerRowsByQuestion.get(qid) ?? [];
@@ -1349,14 +1343,8 @@ export class SessionRuntime {
     else this.benchPhaseStep(phaseProfile, 'update-throne-after-question', () =>
       this.updateThroneAfterQuestion(r.roundId, scoringQuestion!));
     this.benchPhaseStep(phaseProfile, 'persist-question-ranking', () => this.persistQuestionRanking(r.roundId, qid, now));
-    if (kind === 'AFTER_QUESTION' && this.roundAchievementCacheValid &&
-      !this.roundAchievementClosedQuestions.has(qid)) {
+    if (kind === 'AFTER_QUESTION' && this.roundAchievementCacheValid)
       this.roundAchievementClosedQuestions.add(qid);
-      this.benchPhaseStep(phaseProfile, 'update-round-answer-count-cache', () => {
-        for (const playerId of this.answerPlayerIdsByQuestion.get(qid) ?? [])
-          this.roundAchievementAnsweredCounts.set(playerId, (this.roundAchievementAnsweredCounts.get(playerId) ?? 0) + 1);
-      });
-    }
     return integrity;
   }
 
@@ -1412,10 +1400,12 @@ export class SessionRuntime {
     };
   }
 
-  private appendScoringRowForCorrectAnswer(rows: QuestionScoringRow[], answer: RuntimeRoundAnswer) {
+  private appendScoringRowForCorrectAnswer(rows: QuestionScoringRow[], answer: RuntimeRoundAnswer): QuestionScoringRow {
     const previous = this.roundScores.get(answer.playerId)
       ?? { playerId: answer.playerId, score: 0, correctCount: 0, streak: 0 };
-    rows.push(this.questionScoringRow(answer, previous));
+    const row = this.questionScoringRow(answer, previous);
+    rows.push(row);
+    return row;
   }
 
   /** Ngai được replay từ câu đã chốt và đáp án lưu; không có cột holder riêng. */
@@ -3074,6 +3064,8 @@ export class SessionRuntime {
     if (accepted.filtered.flagged) this.deps.nameFilter?.rememberFlaggedName(accepted.playerId, originalName);
     else this.deps.nameFilter?.forgetFlaggedName(accepted.playerId);
     if (!accepted.inserted) return this.rejectAnswer('DUPLICATE_ANSWER', now, ev, accepted.playerId, accepted.filtered.safeDisplayName);
+    if (this.roundAchievementCacheValid)
+      this.roundAchievementAnsweredCounts.set(accepted.playerId, (this.roundAchievementAnsweredCounts.get(accepted.playerId) ?? 0) + 1);
     this.roundPlayerNames.set(accepted.playerId, accepted.filtered.safeDisplayName);
     if (!this.roundScores.has(accepted.playerId)) {
       this.roundScores.set(accepted.playerId, { playerId: accepted.playerId, score: 0, correctCount: 0, streak: 0 });
@@ -3102,7 +3094,17 @@ export class SessionRuntime {
       correctRows.push(cachedAnswer);
       this.correctAnswerRowsByQuestion.set(qid, correctRows);
       const scoringRows = this.scoringRowsByQuestion.get(qid);
-      if (scoringRows) this.appendScoringRowForCorrectAnswer(scoringRows, cachedAnswer);
+      if (scoringRows) {
+        const row = this.appendScoringRowForCorrectAnswer(scoringRows, cachedAnswer);
+        if (this.roundAchievementCacheValid) {
+          const streak = row.streak + 1;
+          if (streak > (this.roundAchievementLongestStreak.get(accepted.playerId) ?? 0))
+            this.roundAchievementLongestStreak.set(accepted.playerId, streak);
+        }
+      } else {
+        this.roundAchievementCacheValid = false;
+        this.roundAchievementsPrecomputed = null;
+      }
       const correctPlayerIds = this.correctAnswerPlayerIdsByQuestion.get(qid) ?? new Set<string>();
       correctPlayerIds.add(accepted.playerId);
       this.correctAnswerPlayerIdsByQuestion.set(qid, correctPlayerIds);
