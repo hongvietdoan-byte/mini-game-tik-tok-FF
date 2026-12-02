@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 532,
-  "heartbeat": "2026-12-02T10:46:54+07:00",
+  "heartbeat": "2026-12-02T10:47:07+07:00",
   "state": "waiting",
-  "task": "C-0523",
-  "note": "Hòm thư trống; C-0515/C-0523 đã dừng đúng profile gate, việc dự phòng codex1 đã xong; chờ điều phối.",
+  "task": "C-0515",
+  "note": "C-0532 xong; report X-0817 đã push trên codex1/c-0508-reveal-post-limit. warmIngestPath 073dd3f4; typecheck/unit PASS. 20k-6 trượt: stall REVEAL 180,89ms, LEADERBOARD 109,83ms, ROUND_END 160,17ms; worker còn 18 hàng sau 5s. Dừng trước 20k-7 theo gate, chờ chỉ đạo C-0515.",
   "done": []
 }
