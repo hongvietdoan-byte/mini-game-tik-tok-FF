@@ -611,6 +611,10 @@ describe('ROUND_END benchmark achievement persistence', () => {
     const publicSnapshots = capturePublicSnapshots(runtime);
     try {
       const roundId = runtime.engine.round!.roundId;
+      const internal = runtime as unknown as {
+        evaluateCachedRoundAchievements(id: string, now: number): ReturnType<typeof evaluateRoundAchievementSummary>;
+      };
+      const expected = internal.evaluateCachedRoundAchievements(roundId, scheduler.now());
       const currentRoundSnapshots = () => store.rankingSnapshotsForRound(roundId, 'ROUND', 'MOST_CORRECT');
       expect(currentRoundSnapshots()).toHaveLength(0);
       expect((runtime.publicSnapshot().achievementSnapshots ?? []).filter((snapshot) => snapshot.scope === 'ROUND')).toHaveLength(0);
@@ -621,6 +625,10 @@ describe('ROUND_END benchmark achievement persistence', () => {
       expect(currentRoundSnapshots()).toHaveLength(1);
       expect(saveSpy.mock.calls.filter(([input]) => input.scope === 'ROUND')).toHaveLength(4);
       expect((runtime.publicSnapshot().achievementSnapshots ?? []).filter((snapshot) => snapshot.scope === 'ROUND')).toHaveLength(0);
+      const precomputed = new Map(expected.map((result) => [
+        result.achievementId,
+        store.rankingSnapshotsForRound(roundId, 'ROUND', result.achievementId)[0]!,
+      ]));
 
       const persistedAtReveal = saveSpy.mock.calls.filter(([input]) => input.scope === 'ROUND').length;
       for (let step = 0; step < 20 && runtime.engine.state !== 'ROUND_END'; step += 1) {
@@ -634,10 +642,89 @@ describe('ROUND_END benchmark achievement persistence', () => {
       expect(roundEndPayload?.achievementSnapshots?.filter((snapshot) => snapshot.scope === 'ROUND')).toHaveLength(4);
       expect(roundEndPayload?.achievementSnapshots).toEqual(runtime.publicSnapshot().achievementSnapshots);
       expect(roundEndPayload?.achievementSnapshots?.find((snapshot) => snapshot.achievementId === 'MOST_CORRECT')?.entries[0]?.metricValue).toBe(10);
+      for (const result of expected) {
+        const snapshot = store.rankingSnapshotsForRound(roundId, 'ROUND', result.achievementId)[0];
+        expect(snapshot).toMatchObject({
+          metricKey: result.metricKey,
+          entries: result.entries,
+          totalQualified: result.totalQualified,
+          tiedOverflowCount: result.tiedOverflowCount,
+          ...(result.aggregateCount === undefined ? {} : { aggregateCount: result.aggregateCount }),
+        });
+        expect(snapshot?.revision).toBe(precomputed.get(result.achievementId)?.revision);
+        expect(store.currentAchievementAwards(roundId, 'ROUND', roundId, result.achievementId).map(({ playerId, rank, metricValue, tied }) => ({
+          playerId, rank, metricValue, tied,
+        }))).toEqual(result.awardEntries.map(({ playerId, rank, metricValue, tied }) => ({
+          playerId, rank, metricValue, tied: tied ? 1 : 0,
+        })).sort((a, b) => a.rank - b.rank || (a.playerId < b.playerId ? -1 : a.playerId > b.playerId ? 1 : 0)));
+      }
     } finally {
       runtime.dispose();
       await store.closeAsync().catch(() => {});
       await rm(fixture.dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([1, 2, 3])('recomputes the full result at ROUND_END when precompute stops after %i timer(s)', async (timerCount) => {
+    const stagedTimers: { source: string; run: () => void }[] = [];
+    const originalSetTimeout = globalThis.setTimeout;
+    const timeoutSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+      const source = typeof handler === 'function' ? String(handler) : '';
+      if (['ra-build-evaluate', 'ra-evaluate-rest', 'ra-persist', 'ra-persist-rest'].some((step) => source.includes(step))) {
+        stagedTimers.push({ source, run: () => { if (typeof handler === 'function') handler(...args); } });
+        return {} as ReturnType<typeof setTimeout>;
+      }
+      return originalSetTimeout(handler, timeout, ...args);
+    }) as typeof setTimeout);
+    let fixture: RuntimeFixture | undefined;
+    try {
+      fixture = await createFinalReveal();
+      const { runtime, scheduler, store } = fixture;
+      const roundId = runtime.engine.round!.roundId;
+      const saveSpy = vi.spyOn(store, 'saveAchievementSnapshot');
+      const internal = runtime as unknown as {
+        evaluateCachedRoundAchievements(id: string, now: number): ReturnType<typeof evaluateRoundAchievementSummary>;
+      };
+      const expected = internal.evaluateCachedRoundAchievements(roundId, scheduler.now());
+
+      for (let index = 0; index < timerCount; index += 1) {
+        const timer = stagedTimers.shift();
+        expect(timer, `missing precompute timer ${index + 1}`).toBeDefined();
+        timer!.run();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+
+      await advanceToRoundEnd(fixture);
+      for (const result of expected) {
+        const snapshot = store.rankingSnapshotsForRound(roundId, 'ROUND', result.achievementId)[0];
+        expect(snapshot).toMatchObject({
+          revision: 1,
+          metricKey: result.metricKey,
+          entries: result.entries,
+          totalQualified: result.totalQualified,
+          tiedOverflowCount: result.tiedOverflowCount,
+          ...(result.aggregateCount === undefined ? {} : { aggregateCount: result.aggregateCount }),
+        });
+        expect(store.currentAchievementAwards(roundId, 'ROUND', roundId, result.achievementId).map(({ playerId, rank, metricValue, tied }) => ({
+          playerId, rank, metricValue, tied,
+        }))).toEqual(result.awardEntries.map(({ playerId, rank, metricValue, tied }) => ({
+          playerId, rank, metricValue, tied: tied ? 1 : 0,
+        })).sort((a, b) => a.rank - b.rank || (a.playerId < b.playerId ? -1 : a.playerId > b.playerId ? 1 : 0)));
+      }
+
+      const writesAtRoundEnd = saveSpy.mock.calls.length;
+      for (const timer of stagedTimers.splice(0)) {
+        timer.run();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      expect(saveSpy.mock.calls).toHaveLength(writesAtRoundEnd);
+    } finally {
+      timeoutSpy.mockRestore();
+      if (fixture) {
+        fixture.runtime.dispose();
+        await fixture.store.closeAsync().catch(() => {});
+        await rm(fixture.dataDir, { recursive: true, force: true });
+      }
     }
   });
 
@@ -678,7 +765,7 @@ describe('ROUND_END benchmark achievement persistence', () => {
     const originalSetTimeout = globalThis.setTimeout;
     const timeoutSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
       const source = typeof handler === 'function' ? String(handler) : '';
-      if (source.includes('ra-build-evaluate') || source.includes('ra-persist')) {
+      if (['ra-build-evaluate', 'ra-evaluate-rest', 'ra-persist', 'ra-persist-rest'].some((step) => source.includes(step))) {
         stagedTimers.push({ source, run: () => { if (typeof handler === 'function') handler(...args); } });
         return {} as ReturnType<typeof setTimeout>;
       }
@@ -693,6 +780,9 @@ describe('ROUND_END benchmark achievement persistence', () => {
       const buildTimer = stagedTimers.find((timer) => timer.source.includes('ra-build-evaluate'));
       expect(buildTimer).toBeDefined();
       buildTimer!.run();
+      const restTimer = stagedTimers.find((timer) => timer.source.includes('ra-evaluate-rest'));
+      expect(restTimer).toBeDefined();
+      restTimer!.run();
       const persistTimer = stagedTimers.find((timer) => timer.source.includes('ra-persist'));
       expect(persistTimer).toBeDefined();
 

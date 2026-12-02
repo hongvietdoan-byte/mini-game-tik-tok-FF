@@ -254,9 +254,28 @@ describe('V5 achievement registry and evaluator', () => {
         answeredCount: Math.floor(random() * 7),
         longestStreak: Math.floor(random() * 16),
       }));
-      expect(evaluateRoundAchievementSummary(`rank-random-${batch}`, 5, players))
-        .toEqual(referenceRoundSummary(`rank-random-${batch}`, 5, players));
+      const full = evaluateRoundAchievementSummary(`rank-random-${batch}`, 5, players);
+      expect(full).toEqual(referenceRoundSummary(`rank-random-${batch}`, 5, players));
+      expect([
+        ...evaluateRoundAchievementSummary(`rank-random-${batch}`, 5, players, 'STREAK'),
+        ...evaluateRoundAchievementSummary(`rank-random-${batch}`, 5, players, 'REST'),
+      ]).toEqual(full);
     }
+  });
+
+  it('STREAK nối REST giữ nguyên kết quả cho 20k người đồng hạng', () => {
+    const players = Array.from({ length: 20_000 }, (_, index) => ({
+      playerId: `tie-${String(index).padStart(5, '0')}`,
+      safeDisplayName: `Player ${index % 100}`,
+      correctCount: 15,
+      answeredCount: 15,
+      longestStreak: 15,
+    }));
+    const full = evaluateRoundAchievementSummary('rank-tied-20k', 15, players);
+    expect([
+      ...evaluateRoundAchievementSummary('rank-tied-20k', 15, players, 'STREAK'),
+      ...evaluateRoundAchievementSummary('rank-tied-20k', 15, players, 'REST'),
+    ]).toEqual(full);
   });
 
   it('20k người giữ median evaluateRoundAchievementSummary dưới 15 ms', () => {

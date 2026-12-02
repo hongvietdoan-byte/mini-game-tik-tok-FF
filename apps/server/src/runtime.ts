@@ -387,6 +387,7 @@ export class SessionRuntime {
   private roundAchievementLongestStreak = new Map<string, number>();
   private roundAchievementClosedQuestions = new Set<string>();
   private roundAchievementCacheValid = false;
+  private roundAchievementGeneration = 0;
   private roundAchievementsPrecomputed: { roundId: string; closedCount: number } | null = null;
   private revealPrep: {
     qid: string; closeNow: number;
@@ -695,6 +696,7 @@ export class SessionRuntime {
     // A recovered round uses the full evaluator once at Victory. New rounds
     // maintain these compact metrics incrementally as each question closes.
     this.roundAchievementCacheValid = false;
+    this.roundAchievementGeneration += 1;
     this.roundAchievementsPrecomputed = null;
     this.loadRound(r.roundId);
     this.audience.load(r.roundId, this.scheduler.now());
@@ -1047,6 +1049,7 @@ export class SessionRuntime {
           this.roundAchievementAnsweredCounts.clear();
           this.roundAchievementLongestStreak.clear();
           this.roundAchievementClosedQuestions.clear();
+          this.roundAchievementGeneration += 1;
           this.roundAchievementsPrecomputed = null;
           this.roundAchievementCacheValid = true;
           this.roundAnswers = [];
@@ -1108,6 +1111,7 @@ export class SessionRuntime {
           break;
         case 'QUESTION_VOIDED':
           this.roundAchievementCacheValid = false;
+          this.roundAchievementGeneration += 1;
           this.roundAchievementsPrecomputed = null;
           this.scoringRowsByQuestion.delete(e.questionInstanceId);
           this.store.markQuestion(e.questionInstanceId, 'VOIDED', now, e.afterReveal);
@@ -1146,6 +1150,7 @@ export class SessionRuntime {
               this.roundAchievementsPrecomputed?.roundId === e.roundId &&
               this.roundAchievementsPrecomputed.closedCount === this.roundAchievementClosedQuestions.size;
             if (!alreadyPersisted) this.persistRoundAchievements(e.roundId, now);
+            this.roundAchievementGeneration += 1;
             this.roundAchievementsPrecomputed = null;
           });
           break;
@@ -1301,6 +1306,7 @@ export class SessionRuntime {
       // Khởi động lại/ghi dở có thể để lại một phần sổ cái; dựng lại toàn vòng để
       // không cộng lặp điểm khi sửa các dòng round_players.
       this.roundAchievementCacheValid = false;
+      this.roundAchievementGeneration += 1;
       this.roundAchievementsPrecomputed = null;
       const full = computeRoundScores(questions, this.roundAnswers, scoringOptions);
       this.roundScores = new Map(full.totals);
@@ -3103,6 +3109,7 @@ export class SessionRuntime {
         }
       } else {
         this.roundAchievementCacheValid = false;
+        this.roundAchievementGeneration += 1;
         this.roundAchievementsPrecomputed = null;
       }
       const correctPlayerIds = this.correctAnswerPlayerIdsByQuestion.get(qid) ?? new Set<string>();
@@ -3904,7 +3911,7 @@ export class SessionRuntime {
     };
   }
 
-  private evaluateCachedRoundAchievements(roundId: string, now: number): AchievementSnapshotResult[] {
+  private buildRoundAchievementPlayers(): RoundAchievementPlayerSummary[] {
     const players: RoundAchievementPlayerSummary[] = [];
     for (const [playerId, answeredCount] of this.roundAchievementAnsweredCounts) {
       players.push({
@@ -3915,10 +3922,20 @@ export class SessionRuntime {
         longestStreak: this.roundAchievementLongestStreak.get(playerId) ?? 0,
       });
     }
+    return players;
+  }
+
+  private evaluateRoundAchievementPart(
+    roundId: string,
+    players: readonly RoundAchievementPlayerSummary[],
+    now: number,
+    part?: 'STREAK' | 'REST',
+  ): AchievementSnapshotResult[] {
     const results = evaluateRoundAchievementSummary(
       roundId,
       this.roundAchievementClosedQuestions.size,
       players,
+      part,
     );
     const resolveSafeDisplayName = this.cachedSafeDisplayNameResolver(now);
     for (const result of results) {
@@ -3932,19 +3949,44 @@ export class SessionRuntime {
     return results;
   }
 
+  private evaluateCachedRoundAchievements(roundId: string, now: number): AchievementSnapshotResult[] {
+    return this.evaluateRoundAchievementPart(roundId, this.buildRoundAchievementPlayers(), now);
+  }
+
   private scheduleRoundAchievementPrecompute(roundId: string, phaseProfile?: string) {
     setTimeout(() => this.safe(() => {
-      const results = this.benchPhaseStep(phaseProfile, 'ra-build-evaluate', () => {
+      const prepared = this.benchPhaseStep(phaseProfile, 'ra-build-evaluate', () => {
         if (!this.roundAchievementCacheValid || this.engine.round?.roundId !== roundId) return null;
-        return this.evaluateCachedRoundAchievements(roundId, this.scheduler.now());
+        const closedCount = this.roundAchievementClosedQuestions.size;
+        const generation = this.roundAchievementGeneration;
+        const persistedAt = this.scheduler.now();
+        const players = this.buildRoundAchievementPlayers();
+        const streakResults = this.evaluateRoundAchievementPart(roundId, players, persistedAt, 'STREAK');
+        return { closedCount, generation, persistedAt, players, streakResults };
       });
-      if (!results) return;
-      const persistedAt = this.scheduler.now();
-      setTimeout(() => this.safe(() => this.benchPhaseStep(phaseProfile, 'ra-persist', () => {
-        if (!this.roundAchievementCacheValid || this.engine.round?.roundId !== roundId) return;
-        this.persistAchievementResults(roundId, results, persistedAt);
-        this.roundAchievementsPrecomputed = { roundId, closedCount: this.roundAchievementClosedQuestions.size };
-      })), 0);
+      if (!prepared) return;
+      const isCurrent = () => this.roundAchievementCacheValid &&
+        this.engine.round?.roundId === roundId &&
+        this.roundAchievementClosedQuestions.size === prepared.closedCount &&
+        this.roundAchievementGeneration === prepared.generation;
+
+      setTimeout(() => this.safe(() => {
+        if (!isCurrent()) return;
+        const restResults = this.benchPhaseStep(phaseProfile, 'ra-evaluate-rest', () =>
+          this.evaluateRoundAchievementPart(roundId, prepared.players, prepared.persistedAt, 'REST'));
+        setTimeout(() => this.safe(() => {
+          if (!isCurrent()) return;
+          this.benchPhaseStep(phaseProfile, 'ra-persist', () =>
+            this.persistAchievementResults(roundId, prepared.streakResults, prepared.persistedAt));
+          setTimeout(() => this.safe(() => {
+            if (!isCurrent()) return;
+            this.benchPhaseStep(phaseProfile, 'ra-persist-rest', () => {
+              this.persistAchievementResults(roundId, restResults, prepared.persistedAt);
+              this.roundAchievementsPrecomputed = { roundId, closedCount: prepared.closedCount };
+            });
+          }), 0);
+        }), 0);
+      }), 0);
     }), 0);
   }
 

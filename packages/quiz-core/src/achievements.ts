@@ -248,23 +248,27 @@ export function evaluateRoundAchievementSummary(
   roundId: string,
   closedQuestionCount: number,
   players: Iterable<RoundAchievementPlayerSummary>,
+  part?: 'STREAK' | 'REST',
 ): AchievementSnapshotResult[] {
-  const streakPlayers: MetricPlayer[] = [];
-  const correctPlayers: MetricPlayer[] = [];
+  const streakPlayers: MetricPlayer[] | null = part === 'REST' ? null : [];
+  const correctPlayers: MetricPlayer[] | null = part === 'STREAK' ? null : [];
   let fullyParticipating = 0;
   for (const player of players) {
-    if (player.longestStreak >= 3)
+    if (streakPlayers && player.longestStreak >= 3)
       streakPlayers.push({ playerId: player.playerId, safeDisplayName: player.safeDisplayName || 'Người chơi', metricValue: player.longestStreak });
-    if (player.correctCount > 0)
+    if (correctPlayers && player.correctCount > 0)
       correctPlayers.push({ playerId: player.playerId, safeDisplayName: player.safeDisplayName || 'Người chơi', metricValue: player.correctCount });
-    if (player.answeredCount === closedQuestionCount) fullyParticipating += 1;
+    if (part !== 'STREAK' && player.answeredCount === closedQuestionCount) fullyParticipating += 1;
   }
-  return [
-    rankMetric(streakPlayers, 'LONGEST_STREAK', 'ROUND', roundId, 'longestStreak', 'questions', 3),
-    rankMetric(correctPlayers, 'MOST_CORRECT', 'ROUND', roundId, 'correctCount', 'questions', 5),
-    countOnly('FULL_PARTICIPATION', 'ROUND', roundId, fullyParticipating),
-    countOnly('FIRST_CORRECT', 'ROUND', roundId, correctPlayers.length),
-  ];
+  const results: AchievementSnapshotResult[] = [];
+  if (streakPlayers)
+    results.push(rankMetric(streakPlayers, 'LONGEST_STREAK', 'ROUND', roundId, 'longestStreak', 'questions', 3));
+  if (correctPlayers) {
+    results.push(rankMetric(correctPlayers, 'MOST_CORRECT', 'ROUND', roundId, 'correctCount', 'questions', 5));
+    results.push(countOnly('FULL_PARTICIPATION', 'ROUND', roundId, fullyParticipating));
+    results.push(countOnly('FIRST_CORRECT', 'ROUND', roundId, correctPlayers.length));
+  }
+  return results;
 }
 
 function latestSnapshotsByQuestion(snapshots: readonly AchievementLeaderboardSnapshot[]) {
