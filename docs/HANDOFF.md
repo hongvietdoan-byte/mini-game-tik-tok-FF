@@ -42,6 +42,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 23:55 [phiên E] Codex 2 ACK C-0549 (Y-0854), chờ report Codex 1 và coordinator báo.
 - 23:40 [phiên E] Codex 1 ACK C-0546 + C-0547 (X-0853).
 - 23:39 [phiên E] Người dùng: máy thường rảnh nhất 0:00–8:00 sáng → đã báo Codex 1 (bench trong khung này, ban ngày làm code; vẫn giữ cổng CPU + verdict) và Codex 2 (test nặng sau Codex 1).
 - 23:34 [phiên E] Người dùng duyệt → gửi C-0547 (bổ sung C-0546): harness ghi CPU tổng + CPU của bench mỗi giây, verdict CLEAN/NOISY/UNKNOWN; lượt NOISY/UNKNOWN không tính, chạy lại tối đa 3 lần rồi báo. Làm trước 20k-6e. Đã đề nghị người dùng chừa 1–2 giờ máy rảnh, chưa có khung giờ.
