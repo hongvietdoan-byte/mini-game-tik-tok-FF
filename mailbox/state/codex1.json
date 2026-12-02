@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 544,
-  "heartbeat": "2026-12-02T21:54:41+07:00",
-  "state": "waiting",
+  "heartbeat": "2026-12-02T21:55:34+07:00",
+  "state": "working",
   "task": "C-0515",
-  "note": "C-0544 đã report/push; chờ coordinator xử lý lỗi runtime.test.ts:303 hoặc quyết định chạy lại server suite trước khi tiếp tục 20k-6d",
+  "note": "Đang sửa các chờ cứng sau REVEAL trong runtime.test.ts theo C-0545; sau đó 5 lần test runtime",
   "done": []
 }
