@@ -42,6 +42,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 23:40 [phiên E] Codex 1 ACK C-0546 + C-0547 (X-0853).
 - 23:39 [phiên E] Người dùng: máy thường rảnh nhất 0:00–8:00 sáng → đã báo Codex 1 (bench trong khung này, ban ngày làm code; vẫn giữ cổng CPU + verdict) và Codex 2 (test nặng sau Codex 1).
 - 23:34 [phiên E] Người dùng duyệt → gửi C-0547 (bổ sung C-0546): harness ghi CPU tổng + CPU của bench mỗi giây, verdict CLEAN/NOISY/UNKNOWN; lượt NOISY/UNKNOWN không tính, chạy lại tối đa 3 lần rồi báo. Làm trước 20k-6e. Đã đề nghị người dùng chừa 1–2 giờ máy rảnh, chưa có khung giờ.
 - 23:28 [phiên E] Nhận bàn giao, xử lý X-0852. Gốc: (1) cả 2 stall đều là khối transition REVEAL đồng bộ (q05 95 ms, q09 108 ms; không phải GC, X-0852 ghép nhầm cửa sổ); (2) lỗi mới thấy: `seenEvents` (runtime.ts:2906) quét ô đã xoá mỗi comment khi > 100k → ingest chậm dần 0,5 → 4,1 ms/25 comment ở cả 6c và 6d, microbench xác nhận. Gửi C-0546: bước 1 giữ iterator; bước 2 chuẩn bị REVEAL 2 lát trước transaction (chỉ worker, có dự phòng đồng bộ, test tương đương); bước 3 chuyển đếm thành tích sang lúc nhận đáp án → 20k-6e → 20k-7 → tiếp kế hoạch. Codex 1 chưa ACK. Codex 2 không đổi, chờ Codex 1. Watcher phiên E bật.
