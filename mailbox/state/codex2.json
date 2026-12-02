@@ -1,7 +1,7 @@
 {
   "role": "codex2",
   "last_read": 524,
-  "heartbeat": "2026-12-02T11:42:43+07:00",
+  "heartbeat": "2026-12-02T11:49:15+07:00",
   "state": "working",
   "task": "C-0525",
   "note": "Đã sửa giữ nguyên bbox bảng tên cho cả 3 tier; typecheck, 49 unit liên quan và 2 E2E mục tiêu đều pass. Chờ codex1 dừng benchmark để chạy full unit/E2E rồi hoàn tất C-0525.",
@@ -13,6 +13,7 @@
     530,
     531,
     533,
-    535
+    535,
+    537
   ]
 }
