@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 524,
-  "heartbeat": "2026-12-02T21:52:42+07:00",
+  "heartbeat": "2026-12-02T22:12:43+07:00",
   "state": "waiting",
   "task": "C-0525",
-  "note": "C-0525 vẫn chờ C1 hoàn tất tối ưu rankMetric và benchmark 20k-6d; chưa chạy full unit/E2E hoặc benchmark cạnh tranh tài nguyên.",
+  "note": "C-0525 vẫn chờ CPU gate của Codex1; mới nhất TB 34,69% (5 mẫu), chưa chạy 20k-6d/7, nên giữ hoãn full unit/E2E.",
   "done": [
     526,
     527,
