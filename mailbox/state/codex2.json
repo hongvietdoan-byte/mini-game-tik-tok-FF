@@ -1,12 +1,13 @@
 {
   "role": "codex2",
   "last_read": 524,
-  "heartbeat": "2026-12-02T09:09:12+07:00",
+  "heartbeat": "2026-12-02T09:10:35+07:00",
   "state": "working",
   "task": "C-0525",
   "note": "Đã ACK C-0525, gộp spec C-0526/C-0527; kiểm tra branch/worktree và cổng bench Codex1 trước khi code.",
   "done": [
     526,
-    527
+    527,
+    528
   ]
 }
