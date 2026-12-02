@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 524,
-  "heartbeat": "2026-12-02T12:32:20+07:00",
+  "heartbeat": "2026-12-02T12:32:57+07:00",
   "state": "waiting",
   "task": "C-0525",
-  "note": "Đã sửa hai lỗi C-0539, commit 978071c1 đã push và report; 49 unit mục tiêu + 18 server cinema pass. Chờ Codex1 báo 20k-7 trước full unit/E2E theo C-0537",
+  "note": "C-0540 đã đánh dấu xử lý; chờ cổng CPU <25%/10s và Codex1 báo để chạy full unit/E2E, đo benchmark 2 lần theo chỉ dẫn",
   "done": [
     526,
     527,
