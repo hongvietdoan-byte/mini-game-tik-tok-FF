@@ -1,6 +1,6 @@
 # HANDOFF — phiên coordinator (cập nhật 01/12/2026 ~22:25)
 
-**ĐÃ NHẬN 01/12 22:40: khối "Mới nhất 01/12 ~22:25 — GỘP 2 PHIÊN", rồi Nhật ký chung, rồi các khối cũ hơn.**
+**ĐỌC ĐẦU TIÊN: khối "Mới nhất 02/12 ~14:40 — ĐỔI TÀI KHOẢN", rồi Nhật ký chung, rồi các khối cũ hơn.**
 
 ## Mới nhất 01/12 ~22:25 — GỘP 2 PHIÊN (người dùng đổi tài khoản)
 Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi chung; B: mẫu đích + brief giao diện Cinema). Người dùng: phiên sau **gộp về 1 phiên xử lý cả 2 mảng**.
@@ -10,10 +10,27 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - **Plan lõi chung Quiz + Cinema ĐÃ DUYỆT:** `docs/briefs/PLAN-loi-chung-quiz-cinema.md` (P0 → P6, Codex 1 = lõi server, Codex 2 = giao diện; mục 4 bậc giảm tải L1–L3 ưu tiên trải nghiệm mượt, người đến trước giữ ghế; mục 4b bảng đo tải dashboard; bench tối đa 50k). Brief P1 gửi Codex 1 khi worker đã gộp main VÀ C-0500 xong.
 - **Không làm hai lần:** trước khi giao, `git pull` + đọc Nhật ký chung + `git log -15 -- mailbox`.
 
+## Mới nhất 02/12 ~14:40 — ĐỔI TÀI KHOẢN (phiên C bàn giao)
+- **Watcher:** phiên C đã tắt watcher. Phiên mới bật lại 1 watcher bằng `scratchpad/watch.sh` (nội dung: `cd checkout chính; py tools/mb.py wait --for coordinator --timeout 3600 --interval 120 || true; py tools/mb.py read --for coordinator`). Mỗi lần nhận thư: xử lý xong thì bật lại ngay. Lúc bàn giao: 0 thư chưa xử lý.
+- **Codex 1, C-0515/C-0534 (nhánh `codex1/c-0508-reveal-post-limit`, `fb83bf9e`):**
+  - Đã có tên lười + 2 timer `ra-build-evaluate`/`ra-persist` (mỗi timer < 40 ms) + POLL_MS 250. Unit PASS, chưa bench.
+  - Theo C-0542: chờ cổng CPU < 25% (TB 10 s) không giới hạn thời gian, kiểm 10 phút/lần, không report trung gian.
+  - Cổng đạt → 20k-6b → 20k-7 → 50-4 → 5k-3 → E2E (+2 vòng + harness tắt/mở server, ngoài tests/e2e) → full test → report.
+  - Sau report: xin người dùng duyệt gộp nhánh worker (chỉ lúc không live; gộp xong build:web + kiểm liên kết @quiz).
+  - Profile phải spawn `node --cpu-prof --import tsx main.ts` (C-0532).
+- **Codex 2, C-0525 (nhánh `codex2/c-cinema-like-rules`, `978071c1`):**
+  - Đã nghiệm thu: luật ghế theo tim, nhịp đổi ghế chỉnh trên dashboard, bảng tên 3 cấp (ảnh ≤ 3 px so mẫu `layout/phase2-video-tier3.png`).
+  - C-0539 đã sửa 2 lỗi: hàng chờ xếp theo điểm trước; VIP > 10 phút chọn người ngồi lâu nhất.
+  - Còn: full unit/E2E + đo lại bench tick 20k (lần đo lúc máy bận: p99 11,9 ms, ngưỡng < 5 ms), chạy SAU Codex 1 theo C-0537, cùng cổng CPU (C-0540). Còn ≥ 5 ms → yêu cầu cpuprofile top 5, chưa tối ưu.
+  - Report cuối C-0525 có → soát rồi gửi người dùng ảnh tier3 + kết quả. KHÔNG gộp nhánh cinema vào main.
+- **Máy bận:** CPU 40–88% do việc dự án khác. Có 3 pytest treo `gui/tests/test_app.py` từ 06:25 (PID 103508, 55860, 116916), đã nhờ người dùng tự tắt. Coordinator/Codex KHÔNG tắt tiến trình dự án khác; dịch vụ Adobe thường trú không chặn cổng.
+- **Luật ghế đã chốt:** xem memory `cinema-like-seat-rules`, brief C-0525 → C-0530.
+
 ## Quy tắc nhiều phiên coordinator (người dùng 01/12 ~21:10)
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 14:40 [phiên C] Codex 1 ACK lại C-0532 (X-0844), vẫn chờ cổng CPU. Người dùng đổi tài khoản → viết khối bàn giao "Mới nhất 02/12 ~14:40", tắt watcher.
 - 13:35 [phiên C] X-0843: hết chờ thêm, CPU 63,5%, Codex 1 vẫn chưa bench. C-0542: chờ cổng CPU không giới hạn, kiểm 10 phút/lần, không report trung gian; cổng đạt thì chạy 20k-6b/7 → tiếp kế hoạch. Đã nhờ người dùng tắt 3 pytest treo của dự án khác.
 - 12:32 [phiên C] X-0842: Codex 1 hết 60 phút chờ, CPU 42% (chưa đạt < 25%), chưa bench. Coordinator đo 38,7%; còn 3 pytest treo của dự án khác (gui/tests/test_app.py, từ 06:25, ~6,5% mỗi cái) → báo người dùng tự xử lý. C-0541: chờ thêm đến ~13:30, cổng đạt thì chạy ngay 20k-6b/7.
 - 12:25 [phiên C] Y-0841 (Codex 2, `978071c1`): 2 lỗi luật C-0539 đã sửa đúng, unit cinema PASS → nghiệm thu phần luật. Bench tick 20k đỏ (p99 11,9 ms) đo lúc máy bận → C-0540: đo lại cùng cổng CPU khi chạy full test, còn ≥5 ms thì gửi profile.
