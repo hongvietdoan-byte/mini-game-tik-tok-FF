@@ -30,6 +30,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 21:09 [phiên D] Người dùng cho tắt http.server cũ: đã tắt 7 cái mở trước 15:00 (cổng 8765/8766 từ 01/12, 8791, 8805, 8806, 18833, 18834). Để nguyên 5 cái mới mở sau 20:48 (đang dùng).
 - 19:41 [phiên D] X-0845: Codex 1 đo CPU 24% (đạt) nhưng lại dừng vì Adobe CC; lượt 20k-6b đầu trượt vì harness hết 45 s chờ health dù server đã listen cổng 55183 (log E:/temp/quiz-c0534/20k-6b). Gửi C-0543: Adobe không chặn cổng (nhắc C-0536), soi hàm chờ health (cổng/URL), sửa tối thiểu hoặc nâng timeout 120 s, chạy 20k-6c → 20k-7 → tiếp C-0542.
 - 19:04 [phiên D] Người dùng cho tắt mọi tiến trình treo: đã tắt 3 pytest test_app.py (103508, 55860, 116916), pytest test_overlay_skin + node con (120760, 41376), python + node --check chờ stdin (88176, 58624). CPU tổng sau đó vẫn ~27–54%. Không đụng các http.server/live_replay_tail/hold.py (server chờ, không treo).
 - 19:03 [phiên D] Người dùng duyệt → đã tắt pwsh 62384 (Codex quét assets-local.old-c0500 treo từ 01/12 22:20). 3 pytest treo vẫn để người dùng xử lý.
