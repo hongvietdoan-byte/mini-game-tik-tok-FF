@@ -413,6 +413,8 @@ export class SessionRuntime {
   private publicPlayerIds = new Map<string, string>();
   private fastestCorrectByQuestion = new Map<string, { playerId: string; responseMs: number } | null>();
   private seenEvents = new Set<string>();
+  // Giữ một iterator: gọi lại values() mỗi lần phải quét hết các ô đã xoá ở đầu Set.
+  private seenEventsOldest = this.seenEvents.values();
   private rejections: { atMs: number; reason: RejectReason }[] = [];
   /** Khóa gồm source + TikTok ID chỉ tồn tại nội bộ; snapshot admin dùng playerId opaque. */
   private spamAttempts = new Map<string, SpamAttemptState>();
@@ -2829,6 +2831,16 @@ export class SessionRuntime {
     return this.ingestInternal(raw, false);
   }
 
+  private rememberEventId(key: string): boolean {
+    if (this.seenEvents.has(key)) return false;
+    this.seenEvents.add(key);
+    if (this.seenEvents.size > MAX_SEEN_EVENTS) {
+      const first = this.seenEventsOldest.next().value;
+      if (first !== undefined) this.seenEvents.delete(first);
+    }
+    return true;
+  }
+
   private ingestInternal(
     raw: RawComment,
     insideBatchTransaction: boolean,
@@ -2901,12 +2913,7 @@ export class SessionRuntime {
     const roundId = this.engine.round!.roundId;
     if (ev.eventId) {
       const key = `${ev.source}:${ev.eventId}`;
-      if (this.seenEvents.has(key)) return this.reject('DUPLICATE_EVENT', now);
-      this.seenEvents.add(key);
-      if (this.seenEvents.size > MAX_SEEN_EVENTS) {
-        const first = this.seenEvents.values().next().value;
-        if (first !== undefined) this.seenEvents.delete(first);
-      }
+      if (!this.rememberEventId(key)) return this.reject('DUPLICATE_EVENT', now);
     }
 
     const sourceName = String(ev.displayName ?? '').trim();

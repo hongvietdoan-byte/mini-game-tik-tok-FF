@@ -235,8 +235,10 @@ export class Store {
   private readonly pendingAsyncPlayerIds = new Map<string, { id: string; seq: number }>();
   private readonly knownPlayerIds = new Map<string, string>();
   private readonly recentCommentTouches = new Map<string, { displayName: string; now: number; uniqueId: string | null }>();
+  private readonly recentTouchOldest = this.recentCommentTouches.keys();
   private readonly pendingAsyncEventIds = new Set<string>();
   private readonly processedEventIds = new Map<string, number>();
+  private readonly processedEventOldest = this.processedEventIds.keys();
   private commentIngestCacheReady = false;
   private stagedWorkerPayload: CommentWriteBatch | null = null;
   private stagedWorkerAtomicPayload = false;
@@ -769,7 +771,7 @@ export class Store {
     this.processedEventIds.delete(key);
     this.processedEventIds.set(key, receivedAtMs);
     while (this.processedEventIds.size > PROCESSED_EVENT_CACHE_MAX) {
-      const oldestKey = this.processedEventIds.keys().next().value;
+      const oldestKey = this.processedEventOldest.next().value;
       if (oldestKey === undefined) break;
       this.processedEventIds.delete(oldestKey);
     }
@@ -1483,7 +1485,7 @@ export class Store {
         this.recentCommentTouches.delete(id);
         this.recentCommentTouches.set(id, touch);
         if (this.recentCommentTouches.size > KNOWN_PLAYER_CACHE_MAX) {
-          const oldestId = this.recentCommentTouches.keys().next().value;
+          const oldestId = this.recentTouchOldest.next().value;
           if (oldestId !== undefined) this.recentCommentTouches.delete(oldestId);
         }
       }

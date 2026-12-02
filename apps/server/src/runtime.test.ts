@@ -22,7 +22,7 @@ type RuntimeFixture = {
   runtime: SessionRuntime;
 };
 
-async function createFinalReveal(): Promise<RuntimeFixture> {
+async function createFinalReveal(options: { stopAtFirstAccepting?: boolean } = {}): Promise<RuntimeFixture> {
   vi.stubEnv('QUIZ_BENCH_LOAD_ENDPOINT', '1');
   vi.stubEnv('QUIZ_BENCH_PROFILE_STEPS', '1');
   const dataDir = await mkdtemp(join(tmpdir(), 'quiz-runtime-round-end-'));
@@ -75,6 +75,8 @@ async function createFinalReveal(): Promise<RuntimeFixture> {
   let advancedMs = 0;
   const finalReveal = () => runtime.engine.state === 'REVEAL' && runtime.engine.round?.closed.length === 10;
   while (!finalReveal()) {
+    if (options.stopAtFirstAccepting && runtime.engine.state === 'ACCEPTING')
+      return { dataDir, scheduler, store, adapter, runtime };
     if (advancedMs >= 60_000) throw new Error(`Timeout waiting for final REVEAL (state=${runtime.engine.state})`);
     if (runtime.engine.state === 'ACCEPTING' && runtime.engine.round) {
       const questionId = runtime.engine.round.questionInstanceIds[runtime.engine.round.questionIndex];
@@ -409,6 +411,43 @@ describe('ingest path warmup', () => {
       runtime?.dispose();
       await store.closeAsync().catch(() => {});
       await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('eventId bounded cache', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('keeps the newest 100k event ids in FIFO order and rejects a duplicate of the newest id', async () => {
+    const fixture = await createFinalReveal({ stopAtFirstAccepting: true });
+    const { runtime, store } = fixture;
+    const internal = runtime as unknown as {
+      rememberEventId(key: string): boolean;
+      seenEvents: Set<string>;
+    };
+    const eventKeys = Array.from({ length: 160_000 }, (_, index) => `MOCK:event-${index}`);
+
+    try {
+      expect(runtime.engine.state).toBe('ACCEPTING');
+      for (const key of eventKeys) {
+        if (!internal.rememberEventId(key)) throw new Error(`Unexpected duplicate while seeding ${key}`);
+      }
+      expect(Array.from(internal.seenEvents)).toEqual(eventKeys.slice(-100_000));
+
+      const questionId = runtime.engine.round!.questionInstanceIds[runtime.engine.round!.questionIndex];
+      const question = store.roundQuestions(runtime.engine.round!.roundId).find((row) => row.id === questionId);
+      expect(question).toBeTruthy();
+      expect(runtime.ingest({
+        source: 'MOCK',
+        userId: 'duplicate-latest',
+        displayName: 'Người xem trùng',
+        text: question!.snapshot.correctOptionId,
+        eventId: 'event-159999',
+      })).toEqual({ accepted: false, reason: 'DUPLICATE_EVENT' });
+    } finally {
+      runtime.dispose();
+      await store.closeAsync().catch(() => {});
+      await rm(fixture.dataDir, { recursive: true, force: true });
     }
   });
 });
