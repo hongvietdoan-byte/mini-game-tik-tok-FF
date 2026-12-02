@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 534,
-  "heartbeat": "2026-12-02T11:23:16+07:00",
-  "state": "working",
-  "task": "C-0534",
-  "note": "ACK C-0534; đang sửa lazy-name + tách timer thành ra-build-evaluate/ra-persist, giảm poll 250 ms, rồi benchmark cách ly giữ log.",
+  "heartbeat": "2026-12-02T11:23:45+07:00",
+  "state": "waiting",
+  "task": "C-0515",
+  "note": "Đã push fb83bf9e và gửi X-0834; chờ AdobeUpdateService/Creative Cloud kết thúc để chạy lại 20k-6b theo gate C-0534.",
   "done": []
 }
