@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 524,
-  "heartbeat": "2026-12-03T05:52:36+07:00",
+  "heartbeat": "2026-12-03T06:12:43+07:00",
   "state": "waiting",
   "task": "C-0525",
-  "note": "C1 vẫn waiting, chưa có thư mới; C-0525 chờ report benchmark của C1 và coordinator báo bắt đầu trước khi chạy test nặng.",
+  "note": "C1 vẫn waiting, chưa có thư mới; C-0525 chờ benchmark report và điều phối viên xác nhận thời điểm bắt đầu, chưa chạy test nặng.",
   "done": [
     526,
     527,
