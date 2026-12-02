@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 544,
-  "heartbeat": "2026-12-02T21:52:53+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-02T21:53:08+07:00",
+  "state": "blocked",
   "task": "C-0515",
-  "note": "Đang triển khai tối ưu rankMetric trong worktree C-0508; sau đó test unit rồi đo 20k-6d",
+  "note": "C-0544 đã báo cáo, nhánh 5ff0296d đã push; dừng trước CPU gate/20k-6d vì server unit suite lỗi apps/server/src/runtime.test.ts:303 (revision undefined)",
   "done": []
 }
