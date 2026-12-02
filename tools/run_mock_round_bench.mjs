@@ -1,14 +1,13 @@
-import { appendFileSync, createWriteStream, mkdirSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { cpus } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import net from 'node:net';
+import { summarizeBenchCpu } from './bench_cpu_summary.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const require = createRequire(import.meta.url);
-const tsxCli = require.resolve('tsx/cli');
 const flags = new Map();
 for (let index = 2; index < process.argv.length; index += 2) {
   const key = process.argv[index];
@@ -44,7 +43,15 @@ const dataDir = join(artifactDir, `${runId}.data`);
 const serverLogPath = join(artifactDir, `${runId}.server.log`);
 const stallsLogPath = join(artifactDir, 'stalls.log');
 const cpuProfilePath = cpuProfileState ? join(artifactDir, `${runId}.cpuprofile`) : '';
+const cpuSelfPath = join(artifactDir, `${runId}.cpu-self.ndjson`);
+const cpuPath = join(artifactDir, `${runId}.cpu.ndjson`);
+const benchEnv = {
+  ...process.env,
+  QUIZ_BENCH_CPU_SELF_LOG: cpuSelfPath,
+  NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import ${pathToFileURL(resolve(root, 'tools/bench_cpu_self.mjs')).href}`.trim(),
+};
 writeFileSync(serverLogPath, '', { encoding: 'utf8', flag: 'wx' });
+writeFileSync(cpuSelfPath, '', { encoding: 'utf8', flag: 'wx' });
 const runHeader = `=== run ${runId} starts persistMode=${persistMode} ===\n`;
 if (logMode === 'full') appendFileSync(stallsLogPath, `\n${runHeader}`, 'utf8');
 else writeFileSync(stallsLogPath, runHeader, 'utf8');
@@ -60,10 +67,10 @@ const logStartup = (message) => {
 };
 const port = await reservePort();
 const base = `http://127.0.0.1:${port}`;
-const server = spawn(process.execPath, [tsxCli, resolve(root, 'apps/server/src/main.ts')], {
+const server = spawn(process.execPath, ['--import', 'tsx', resolve(root, 'apps/server/src/main.ts')], {
   cwd: root,
   env: {
-    ...process.env,
+    ...benchEnv,
     QUIZ_HOST: '127.0.0.1',
     QUIZ_PORT: String(port),
     QUIZ_DATA_DIR: dataDir,
@@ -100,10 +107,26 @@ server.stderr.on('data', relayServer);
 
 let checker;
 let exitCode = 1;
+const totalSamples = [];
+let cpuTimer = null;
+let cpuStartedAtMs = null;
+let cpuEndedAtMs = null;
 try {
   await waitForServer(server, base, serverLogPath, startup, logStartup);
+  cpuStartedAtMs = Date.now();
+  let previousCpu = cpuTimes();
+  cpuTimer = setInterval(() => {
+    const nextCpu = cpuTimes();
+    const span = nextCpu.total - previousCpu.total;
+    if (span > 0) totalSamples.push({
+      t: Date.now(),
+      totalPct: +((1 - (nextCpu.idle - previousCpu.idle) / span) * 100).toFixed(2),
+    });
+    previousCpu = nextCpu;
+  }, 1_000);
   checker = spawn(process.execPath, [
-    tsxCli,
+    '--import',
+    'tsx',
     resolve(root, 'tools/mock_round_check.ts'),
     '--base', base,
     '--data-dir', dataDir,
@@ -111,9 +134,11 @@ try {
     '--questions', String(questions),
     '--timeout-ms', String(timeoutMs),
     '--external-load',
-  ], { cwd: root, env: process.env, stdio: 'inherit', windowsHide: true });
+  ], { cwd: root, env: benchEnv, stdio: 'inherit', windowsHide: true });
   exitCode = await waitForExit(checker);
 } finally {
+  if (cpuTimer !== null) clearInterval(cpuTimer);
+  cpuEndedAtMs = Date.now();
   if (checker && checker.exitCode === null) checker.kill('SIGTERM');
   if (server.exitCode === null) {
     const serverExit = waitForExit(server);
@@ -124,9 +149,21 @@ try {
   }
   await new Promise((resolveClose, rejectClose) => serverLog.end((error) => error ? rejectClose(error) : resolveClose()));
   appendFileSync(stallsLogPath, `=== run ${runId} ends ===\n`, 'utf8');
+  const selfSamples = existsSync(cpuSelfPath)
+    ? readFileSync(cpuSelfPath, 'utf8').split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line))
+    : [];
+  const { rows, stats } = summarizeBenchCpu({
+    totalSamples,
+    selfSamples,
+    startedAtMs: cpuStartedAtMs ?? startup.startedAtMs,
+    endedAtMs: cpuEndedAtMs,
+  });
+  writeFileSync(cpuPath, rows.map((row) => JSON.stringify(row)).join('\n') + (rows.length ? '\n' : ''), 'utf8');
+  const fmt = (value) => value.toFixed(2);
+  console.log(`BENCH_CPU run=${runId} samples=${stats.samples} total(avg/max)=${fmt(stats.totalAvg)}/${fmt(stats.totalMax)} bench(avg/max)=${fmt(stats.benchAvg)}/${fmt(stats.benchMax)} other(avg/p95/max)=${fmt(stats.otherAvg)}/${fmt(stats.otherP95)}/${fmt(stats.otherMax)} noisyStreakMaxSec=${stats.noisyStreakMaxSec} verdict=${stats.verdict}`);
 }
 
-console.log(`BENCH_ARTIFACTS run=${runId} serverLog=${serverLogPath} stallsLog=${stallsLogPath} cpuProfile=${cpuProfilePath || '(disabled)'}`);
+console.log(`BENCH_ARTIFACTS run=${runId} serverLog=${serverLogPath} stallsLog=${stallsLogPath} cpuProfile=${cpuProfilePath || '(disabled)'} cpuSelf=${cpuSelfPath} cpu=${cpuPath}`);
 process.exitCode = exitCode;
 
 async function reservePort() {
@@ -156,6 +193,13 @@ async function waitForServer(child, origin, logPath, startup, logStartup) {
   }
   const listenElapsedMs = startup.serverListenAtMs === null ? 'not-logged' : startup.serverListenAtMs - startup.startedAtMs;
   throw new Error(`Health ${origin}/health chưa trả 200 trong ${timeoutMs / 1_000} giây; serverListenElapsedMs=${listenElapsedMs}; xem ${logPath}.`);
+}
+
+function cpuTimes() {
+  return cpus().reduce((sum, cpu) => {
+    const total = Object.values(cpu.times).reduce((subtotal, value) => subtotal + value, 0);
+    return { idle: sum.idle + cpu.times.idle, total: sum.total + total };
+  }, { idle: 0, total: 0 });
 }
 
 async function waitForExit(child) {
