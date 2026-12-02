@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 524,
-  "heartbeat": "2026-12-02T21:32:40+07:00",
+  "heartbeat": "2026-12-02T21:52:42+07:00",
   "state": "waiting",
   "task": "C-0525",
-  "note": "C-0525 vẫn chờ benchmark gate; Codex1 báo preflight CPU TB10s 45,6% (>25%), benchmark/full unit/E2E chưa chạy.",
+  "note": "C-0525 vẫn chờ C1 hoàn tất tối ưu rankMetric và benchmark 20k-6d; chưa chạy full unit/E2E hoặc benchmark cạnh tranh tài nguyên.",
   "done": [
     526,
     527,
