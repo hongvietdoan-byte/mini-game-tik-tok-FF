@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 524,
-  "heartbeat": "2026-12-03T03:52:35+07:00",
+  "heartbeat": "2026-12-03T04:12:39+07:00",
   "state": "waiting",
   "task": "C-0525",
-  "note": "C1 đang chạy 5k-3 sau khi báo 50-4 CLEAN; dù CPU gate 10,58%/23,81%, chờ C1 kết thúc/gửi report và coordinator báo bắt đầu theo C-0549.",
+  "note": "C1 đang chạy full unit+integration tuần tự sau Playwright; chờ toàn bộ report C1 và coordinator cho phép trước khi chạy bộ test nặng C-0525.",
   "done": [
     526,
     527,
