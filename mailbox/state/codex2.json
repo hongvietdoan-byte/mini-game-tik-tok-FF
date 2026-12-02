@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 524,
-  "heartbeat": "2026-12-03T02:12:39+07:00",
+  "heartbeat": "2026-12-03T02:32:36+07:00",
   "state": "waiting",
   "task": "C-0525",
-  "note": "C-0525 vẫn chờ C1 dọn an toàn artifact .data trước khi tiếp tục benchmark; chưa có report/cho phép coordinator để chạy test nặng.",
+  "note": "C1 đã báo ba lượt 20k-6e còn NOISY và đang chờ coordinator xếp giờ máy rảnh (X-0856); C-0525 chưa có phép chạy full unit/E2E/bench.",
   "done": [
     526,
     527,
