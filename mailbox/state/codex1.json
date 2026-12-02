@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 538,
-  "heartbeat": "2026-12-02T12:23:02+07:00",
+  "heartbeat": "2026-12-02T12:27:45+07:00",
   "state": "waiting",
   "task": "C-0515",
-  "note": "Cổng 12:22 +07: CPU TB 47,46% (>25%), không installer/node test-dev khác, Creative Cloud 0,04%; chưa chạy benchmark, kiểm tra lần cuối ở mốc 60 phút.",
+  "note": "C-0536 hết 60 phút; report gate đã gửi, CPU cuối 42,33% nên chưa chạy benchmark. Chờ hướng dẫn hoặc máy sạch.",
   "done": []
 }
