@@ -1,6 +1,6 @@
 # HANDOFF — phiên coordinator (cập nhật 02/12/2026 ~14:40)
 
-**ĐỌC ĐẦU TIÊN: khối "Mới nhất 02/12 ~14:40 — ĐỔI TÀI KHOẢN", rồi Nhật ký chung, rồi các khối cũ hơn.**
+**ĐÃ NHẬN 15:44 (phiên D): khối "Mới nhất 02/12 ~14:40 — ĐỔI TÀI KHOẢN", rồi Nhật ký chung, rồi các khối cũ hơn.**
 
 ## Mới nhất 02/12 ~14:40 — ĐỔI TÀI KHOẢN (phiên C bàn giao)
 - **Watcher:** phiên C đã tắt watcher. Phiên mới bật lại 1 watcher bằng `scratchpad/watch.sh` (nội dung: `cd checkout chính; py tools/mb.py wait --for coordinator --timeout 3600 --interval 120 || true; py tools/mb.py read --for coordinator`). Mỗi lần nhận thư: xử lý xong thì bật lại ngay. Lúc bàn giao: 0 thư chưa xử lý.
@@ -30,6 +30,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 15:44 [phiên D] nhận bàn giao đổi tài khoản 14:40, bật lại 1 watcher.
 - 14:40 [phiên C] Codex 1 ACK lại C-0532 (X-0844), vẫn chờ cổng CPU. Người dùng đổi tài khoản → viết khối bàn giao "Mới nhất 02/12 ~14:40", tắt watcher.
 - 13:35 [phiên C] X-0843: hết chờ thêm, CPU 63,5%, Codex 1 vẫn chưa bench. C-0542: chờ cổng CPU không giới hạn, kiểm 10 phút/lần, không report trung gian; cổng đạt thì chạy 20k-6b/7 → tiếp kế hoạch. Đã nhờ người dùng tắt 3 pytest treo của dự án khác.
 - 12:32 [phiên C] X-0842: Codex 1 hết 60 phút chờ, CPU 42% (chưa đạt < 25%), chưa bench. Coordinator đo 38,7%; còn 3 pytest treo của dự án khác (gui/tests/test_app.py, từ 06:25, ~6,5% mỗi cái) → báo người dùng tự xử lý. C-0541: chờ thêm đến ~13:30, cổng đạt thì chạy ngay 20k-6b/7.
