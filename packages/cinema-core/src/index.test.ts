@@ -193,18 +193,14 @@ describe('Cinema 50-seat layout and like ranking', () => {
     expect(atFiveMinutes! - 300_000).toBeLessThanOrEqual(210_000);
 
     const atTenMinutes = race(6, 600_000, 2, null, 1_200_000);
-    expect(atTenMinutes).not.toBeNull();
-    // C-0528 lets an over-ten-minute VIP be challenged at score parity, without +10%/+2.
-    expect(atTenMinutes! - 600_000).toBeGreaterThanOrEqual(120_000);
-    expect(atTenMinutes! - 600_000).toBeLessThanOrEqual(300_000);
+    // C-0539 chooses the longest-serving VIP after ten minutes; these incumbents
+    // score far above the newcomer, so the parity challenge must not replace them.
+    expect(atTenMinutes).toBeNull();
 
     expect(race(6, 300_000, 6, null, 3_600_000)).toBeNull();
 
     const stopped = race(2, 600_000, 2, 600_000, 900_000);
-    expect(stopped).not.toBeNull();
-    // The later long-tenure rule can admit on parity before the original +10%/+2 gate.
-    expect(stopped! - 600_000).toBeGreaterThanOrEqual(110_000);
-    expect(stopped! - 600_000).toBeLessThanOrEqual(180_000);
+    expect(stopped).toBeNull();
   });
 
   it('uses score and first threshold time to sort equal-score candidates', () => {
@@ -253,16 +249,17 @@ describe('Cinema 50-seat layout and like ranking', () => {
     expect(result.seats.filter((seat) => [4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row)).map((seat) => seat.playerId)).toEqual(['qualified']);
   });
 
-  it('queues never-seated viewers by qualification time before viewers who already sat', () => {
+  it('queues never-seated viewers by score, then qualification time, before viewers who already sat', () => {
     const vip = Array.from({ length: 15 }, (_, index) => player(`vip-${index}`, 200 - index, index));
     const alreadySat = player('already-sat', 20, 1, { everSeated: true, lastSeatEndAtMs: -10_000 });
-    const laterQualification = player('later-qualification', 10, 2, { qualifiedAtMs: 2_000 });
-    const earlierQualification = player('earlier-qualification', 1, 3, { qualifiedAtMs: 1_000 });
-    const result = updateCinemaLikeSeats([...vip, alreadySat, laterQualification, earlierQualification], [], 0, 'A');
+    const higherScoreLater = player('higher-score-later', 10, 2, { qualifiedAtMs: 2_000 });
+    const sameScoreEarlier = player('same-score-earlier', 10, 3, { qualifiedAtMs: 1_500 });
+    const lowerScoreEarlier = player('lower-score-earlier', 1, 4, { qualifiedAtMs: 1_000 });
+    const result = updateCinemaLikeSeats([...vip, alreadySat, higherScoreLater, sameScoreEarlier, lowerScoreEarlier], [], 0, 'A');
     const audienceIds = result.seats
       .filter((seat) => ![4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row))
       .map((seat) => seat.playerId);
-    expect(audienceIds.slice(0, 3)).toEqual(['earlier-qualification', 'later-qualification', 'already-sat']);
+    expect(audienceIds.slice(0, 4)).toEqual(['same-score-earlier', 'higher-score-later', 'lower-score-earlier', 'already-sat']);
   });
 
   it('holds VIP incumbents until 60 seconds and then accepts a challenger only at both thresholds', () => {
@@ -339,14 +336,24 @@ describe('Cinema 50-seat layout and like ranking', () => {
     expect(next.seats.some((seat) => aged.some((item) => item.playerId === seat.playerId && item.everSeated === false))).toBe(false);
   });
 
-  it('prefers the longest-serving VIP after ten minutes when a challenger ties its score', () => {
+  it('replaces the longest-serving VIP first after ten minutes when a challenger ties its score', () => {
     const players = Array.from({ length: 16 }, (_, index) => player(`p${String(index).padStart(2, '0')}`, 10, index));
     const first = updateCinemaLikeSeats(players, [], 0, 'A');
     const now = CINEMA_LIKE_RULES.vipLongTenureMs + 5_000;
     const atTenMinutes = players.map((item) => ({ ...item, heatAtMs: now, lastLikeAtMs: now }));
-    const rotation = updateCinemaLikeSeats(atTenMinutes, first.seats, now, 'A', first.state);
+    const tenureMsById = new Map([['p00', 12 * 60_000], ['p01', 15 * 60_000], ['p02', 20 * 60_000]]);
+    const seats = first.seats.map((seat) => {
+      const tenureMs = tenureMsById.get(seat.playerId) ?? 2 * 60_000;
+      return { ...seat, vipSinceMs: now - tenureMs };
+    });
+    const rotation = updateCinemaLikeSeats(atTenMinutes, seats, now, 'A', first.state);
     expect(rotation.state.vipChangeTimesMs).toHaveLength(1);
     expect(rotation.seats.filter((seat) => [4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row))).toHaveLength(15);
+    const bumpedSeat = rotation.seats.find((seat) => seat.playerId === 'p02');
+    expect(bumpedSeat).toBeDefined();
+    expect([4, 5]).not.toContain(CINEMA_LAYOUT.seats[bumpedSeat!.seatIndex]!.row);
+    expect(rotation.seats.some((seat) => seat.playerId === 'p15'
+      && [4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row))).toBe(true);
   });
 
   it('uses tier-independent seat priorities for A/B/C and never duplicates a player', () => {

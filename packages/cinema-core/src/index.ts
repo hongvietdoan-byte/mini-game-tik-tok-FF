@@ -402,12 +402,12 @@ function betterSeatedCandidate(a: ScoredCinemaLikePlayer, b: ScoredCinemaLikePla
 
 type ScoreOrder = 'score' | 'seated' | 'qualified';
 function betterScoreValues(a: CinemaLikePlayer, aScore: number, b: CinemaLikePlayer, bScore: number, order: ScoreOrder = 'score') {
+  if (aScore !== bScore) return aScore > bScore;
   if (order === 'qualified') {
     const aQualified = a.qualifiedAtMs ?? a.firstReachedAtMs ?? Number.MAX_SAFE_INTEGER;
     const bQualified = b.qualifiedAtMs ?? b.firstReachedAtMs ?? Number.MAX_SAFE_INTEGER;
     if (aQualified !== bQualified) return aQualified < bQualified;
   }
-  if (aScore !== bScore) return aScore > bScore;
   if (order === 'seated') {
     const aSeated = a.lastSeatEndAtMs ?? Number.NEGATIVE_INFINITY;
     const bSeated = b.lastSeatEndAtMs ?? Number.NEGATIVE_INFINITY;
@@ -656,7 +656,7 @@ export function updateCinemaLikeSeats(
       .filter((item): item is { seat: CinemaLikeSeat; ranked: ScoredCinemaLikePlayer } => item.ranked !== undefined)
       .filter(({ seat }) => nowMs - (seat.vipSinceMs ?? seat.assignedAtMs) >= CINEMA_LIKE_RULES.vipHoldMs);
     const longTenure = incumbents.filter(({ seat }) => nowMs - (seat.vipSinceMs ?? seat.assignedAtMs) > CINEMA_LIKE_RULES.vipLongTenureMs)
-      .sort((a, b) => (b.seat.vipSinceMs ?? b.seat.assignedAtMs) - (a.seat.vipSinceMs ?? a.seat.assignedAtMs));
+      .sort((a, b) => (a.seat.vipSinceMs ?? a.seat.assignedAtMs) - (b.seat.vipSinceMs ?? b.seat.assignedAtMs));
     const weakest = longTenure[0] ?? incumbents.sort((a, b) => a.ranked.score - b.ranked.score
       || (b.ranked.player.firstReachedAtMs ?? Number.MAX_SAFE_INTEGER) - (a.ranked.player.firstReachedAtMs ?? Number.MAX_SAFE_INTEGER))[0];
     const challenger = vipTop.find(({ player }) => !vipOccupants.has(player.playerId));
