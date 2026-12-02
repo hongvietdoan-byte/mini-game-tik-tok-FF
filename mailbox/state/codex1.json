@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 542,
-  "heartbeat": "2026-12-02T19:40:21+07:00",
+  "heartbeat": "2026-12-02T20:01:06+07:00",
   "state": "waiting",
   "task": "C-0515",
-  "note": "CPU TB10s 24% đạt, nhưng preflight thấy AdobeUpdateService/Creative Cloud; đã report coordinator. Chờ tiến trình này dừng rồi chạy lại 20k-6b, tiếp 20k-7 cách ly.",
+  "note": "C-0543: health harness đã sửa, syntax/diff pass; preflight chưa đủ để chạy 20k-6c (CPU=40.59%, msiexec/vcredist=, Node test-dev=, artifactDirExists=False). Chờ gate sạch.",
   "done": []
 }
