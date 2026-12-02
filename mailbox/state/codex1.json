@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 541,
-  "heartbeat": "2026-12-02T13:32:20+07:00",
+  "heartbeat": "2026-12-02T13:33:23+07:00",
   "state": "waiting",
   "task": "C-0515",
-  "note": "C-0541 hết thời gian chờ; report đã gửi. CPU 13:31 TB 63,54%, gate chưa đạt nên benchmark chưa chạy; chờ coordinator/máy sạch.",
+  "note": "Đã đọc hòm thư/BOARD; không có thư mới. C-0515 chờ điều phối hoặc máy sạch; chưa chạy benchmark do CPU gate chưa đạt.",
   "done": []
 }
