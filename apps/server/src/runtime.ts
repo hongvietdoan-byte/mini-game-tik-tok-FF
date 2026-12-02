@@ -388,6 +388,14 @@ export class SessionRuntime {
   private roundAchievementClosedQuestions = new Set<string>();
   private roundAchievementCacheValid = false;
   private roundAchievementsPrecomputed: { roundId: string; closedCount: number } | null = null;
+  private revealPrep: {
+    qid: string; closeNow: number;
+    previousRanked: LeaderboardEntry[];
+    scoringRows: QuestionScoringRow[]; rowCount: number; addedCount: number;
+    delta: ReturnType<typeof computeQuestionScoreDeltaFromCorrectRows>;
+    persistedLedger: RuntimeRoundLedgerRow[];
+    ranked: LeaderboardEntry[] | null;
+  } | null = null;
   private roundAnswers: RuntimeRoundAnswer[] = [];
   private roundAnswersByQuestion = new Map<string, RuntimeRoundAnswer[]>();
   private correctAnswerRowsByQuestion = new Map<string, RuntimeRoundAnswer[]>();
@@ -837,6 +845,7 @@ export class SessionRuntime {
     }
     this.pendingCommentIngest = [];
     this.pendingCommentIngestOffset = 0;
+    this.revealPrep = null;
     this.deferredTimerFire = null;
     this.deferredTimerDeadlineMs = null;
     this.cancelPendingRoundStart();
@@ -888,9 +897,9 @@ export class SessionRuntime {
 
   private apply(
     input: EngineInput,
-    opts: { action?: CommandEnvelope; prepared?: PreparedSelection } = {},
+    opts: { action?: CommandEnvelope; prepared?: PreparedSelection; now?: number } = {},
   ): ApplyResult {
-    const now = this.scheduler.now();
+    const now = opts.now ?? this.scheduler.now();
     const prev = this.engine;
     const res = transition(prev, input, now);
     if (!res.ok) return res;
@@ -1193,6 +1202,11 @@ export class SessionRuntime {
     const r = this.engine.round!;
     this.benchPhaseStep(phaseProfile, 'load-round-cache', () => this.loadRound(r.roundId));
     const questions = this.benchPhaseStep(phaseProfile, 'load-scoring-questions', () => this.scoringQuestions(r));
+    const prep = kind === 'AFTER_QUESTION' ? this.revealPrep : null;
+    const prepared = prep && prep.ranked && prep.qid === qid && prep.closeNow === now &&
+      prep.previousRanked === this.ranked && prep.scoringRows === this.scoringRowsByQuestion.get(qid) &&
+      prep.rowCount === prep.scoringRows.length && prep.addedCount === this.roundRankingAddedPlayerIds.size
+      ? prep : null;
     const scoringOptions = { mode: this.config.scoringMode ?? 'CLASSIC', speedBonusMax: this.config.speedBonusMax ?? 0 } as const;
     let ledger: LedgerEntry[];
     let scoringQuestion: (typeof questions)[number] | null = null;
@@ -1236,11 +1250,11 @@ export class SessionRuntime {
           scoringRows.push(this.questionScoringRow(answer, previous));
         }
       }
-      const delta = this.benchPhaseStep(phaseProfile, 'compute-question-score-delta', () => computeQuestionScoreDeltaFromCorrectRows(
-        questionForScoring,
-        scoringRows,
-        scoringOptions,
-      ));
+      const delta = prepared ? prepared.delta : this.benchPhaseStep(phaseProfile, 'compute-question-score-delta', () => computeQuestionScoreDeltaFromCorrectRows(
+          questionForScoring,
+          scoringRows,
+          scoringOptions,
+        ));
       ledger = delta.ledger;
       const changedPlayerIds = this.correctAnswerPlayerIdsByQuestion.get(qid) ?? new Set<string>();
       changedScorePlayerIds = changedPlayerIds;
@@ -1265,7 +1279,7 @@ export class SessionRuntime {
     }
     const existingQuestionRows = this.roundLedgerRowsByQuestion.get(qid) ?? [];
     const ledgerHadExistingRows = existingQuestionRows.length > 0;
-    const persistedLedger = this.benchPhaseStep(phaseProfile, 'compact-score-ledger', () =>
+    const persistedLedger = prepared ? prepared.persistedLedger : this.benchPhaseStep(phaseProfile, 'compact-score-ledger', () =>
       ledgerRowsForPersistence(ledger, this.roundLedgerRowsByQuestion));
     // Câu hỏi đang chấm chưa có ledger trước đó trong đường chạy bình thường.
     // Chỉ tạo khóa idempotency khi câu này đã có ledger (recovery); đường chạy
@@ -1308,8 +1322,13 @@ export class SessionRuntime {
     const benchmarkRanking = this.store.usesCommentPersistenceWorker ||
       process.env.QUIZ_BENCH_PROFILE_STEPS === '1' ||
       process.env.QUIZ_BENCH_LOAD_ENDPOINT === '1';
-    this.benchPhaseStep(phaseProfile, 'rank-round', () =>
-      this.rankRound(benchmarkRanking ? changedScorePlayerIds ?? undefined : undefined));
+    this.benchPhaseStep(phaseProfile, 'rank-round', () => {
+      if (prepared && changedScorePlayerIds !== null) {
+        this.ranked = prepared.ranked!;
+        this.roundRankingAddedPlayerIds.clear();
+        this.audience.ensureRoundCharacters(this.ranked.slice(0, 10).map((entry) => entry.playerId), now);
+      } else this.rankRound(benchmarkRanking ? changedScorePlayerIds ?? undefined : undefined);
+    });
     this.participants = this.roundPlayerIds.size;
     const snapshotEntries = this.benchPhaseStep(phaseProfile, 'build-top10-and-save-snapshot', () => {
       const entries = topN(this.ranked, 10);
@@ -1572,40 +1591,71 @@ export class SessionRuntime {
           displayName: this.roundPlayerNames.get(playerId) ?? 'Người chơi',
         });
       }
-      if (previous.length === 0) {
-        this.ranked = rankSortedPlayers(changedRows.sort(compareRankInputs));
-        this.audience.ensureRoundCharacters(this.ranked.slice(0, 10).map((entry) => entry.playerId), this.scheduler.now());
-        return;
-      }
-      const stable: RankInput[] = [];
-      for (const entry of previous) {
-        if (changed.has(entry.playerId)) continue;
-        stable.push({
-          playerId: entry.playerId,
-          score: entry.score,
-          correctCount: entry.correctCount,
-          displayName: this.roundPlayerNames.get(entry.playerId) ?? entry.displayName,
-        });
-      }
-      changedRows.sort(compareRankInputs);
-      if (stable.length === 0) {
-        this.ranked = rankSortedPlayers(changedRows);
-        this.audience.ensureRoundCharacters(this.ranked.slice(0, 10).map((entry) => entry.playerId), this.scheduler.now());
-        return;
-      }
-      const merged: RankInput[] = [];
-      let stableIndex = 0;
-      let changedIndex = 0;
-      while (stableIndex < stable.length && changedIndex < changedRows.length) {
-        if (compareRankInputs(stable[stableIndex]!, changedRows[changedIndex]!) <= 0)
-          merged.push(stable[stableIndex++]!);
-        else merged.push(changedRows[changedIndex++]!);
-      }
-      for (; stableIndex < stable.length; stableIndex += 1) merged.push(stable[stableIndex]!);
-      for (; changedIndex < changedRows.length; changedIndex += 1) merged.push(changedRows[changedIndex]!);
-      this.ranked = rankSortedPlayers(merged);
+      this.ranked = this.mergeRanked(previous, changed, changedRows);
     }
     this.audience.ensureRoundCharacters(this.ranked.slice(0, 10).map((entry) => entry.playerId), this.scheduler.now());
+  }
+
+  private mergeRanked(
+    previous: LeaderboardEntry[],
+    changed: ReadonlySet<string>,
+    changedRows: RankInput[],
+  ): LeaderboardEntry[] {
+    const sortedChangedRows = [...changedRows].sort(compareRankInputs);
+    if (previous.length === 0) return rankSortedPlayers(sortedChangedRows);
+    const stable: RankInput[] = [];
+    for (const entry of previous) {
+      if (changed.has(entry.playerId)) continue;
+      stable.push({
+        playerId: entry.playerId,
+        score: entry.score,
+        correctCount: entry.correctCount,
+        displayName: this.roundPlayerNames.get(entry.playerId) ?? entry.displayName,
+      });
+    }
+    if (stable.length === 0) return rankSortedPlayers(sortedChangedRows);
+    const merged: RankInput[] = [];
+    let stableIndex = 0;
+    let changedIndex = 0;
+    while (stableIndex < stable.length && changedIndex < sortedChangedRows.length) {
+      if (compareRankInputs(stable[stableIndex]!, sortedChangedRows[changedIndex]!) <= 0)
+        merged.push(stable[stableIndex++]!);
+      else merged.push(sortedChangedRows[changedIndex++]!);
+    }
+    for (; stableIndex < stable.length; stableIndex += 1) merged.push(stable[stableIndex]!);
+    for (; changedIndex < sortedChangedRows.length; changedIndex += 1) merged.push(sortedChangedRows[changedIndex]!);
+    return rankSortedPlayers(merged);
+  }
+
+  private rankedAfterDelta(prep: NonNullable<SessionRuntime['revealPrep']>): LeaderboardEntry[] {
+    const changed = new Set<string>();
+    const changedRows = new Map<string, RankInput>();
+    for (const total of prep.delta.totals) {
+      changed.add(total.playerId);
+      changedRows.set(total.playerId, {
+        playerId: total.playerId,
+        score: total.score,
+        correctCount: total.correctCount,
+        displayName: this.roundPlayerNames.get(total.playerId) ?? 'Người chơi',
+      });
+    }
+    for (const playerId of this.roundRankingAddedPlayerIds) {
+      if (changed.has(playerId)) continue;
+      const cached = this.roundScores.get(playerId);
+      if (!cached) continue;
+      changed.add(playerId);
+      const total = this.roundPlayersWithStreak.has(playerId) || cached.streak === 0
+        ? cached
+        : { ...cached, streak: 0 };
+      changedRows.set(playerId, {
+        playerId,
+        score: total.score,
+        correctCount: total.correctCount,
+        displayName: this.roundPlayerNames.get(playerId) ?? 'Người chơi',
+      });
+    }
+    if (changed.size === 0) return prep.previousRanked;
+    return this.mergeRanked(prep.previousRanked, changed, [...changedRows.values()]);
   }
 
   /** Kiểm toàn vẹn khi khôi phục: tính lại vòng hiện tại và so với sổ cái đã lưu (không ghi gì). */
@@ -1735,6 +1785,7 @@ export class SessionRuntime {
   private arm() {
     if (this.timerHandle !== null) this.scheduler.clearTimeout(this.timerHandle);
     this.timerHandle = null;
+    this.cancelRevealPrep();
     const t = this.engine.timer;
     if (this.disposed || !t || t.deadlineMs === null || this.engine.sessionStatus === 'CLOSED') return;
     const version = this.engine.stateVersion;
@@ -1759,10 +1810,70 @@ export class SessionRuntime {
         : { kind: 'TIMER_ELAPSED', expectedStateVersion: version };
       if (this.engine.state === 'VICTORY' && this.store.hasPendingCommentPersistence)
         void this.flushAfterVictoryThenApply(input, version);
+      else if (this.engine.state === 'ACCEPTING' && this.store.usesCommentPersistenceWorker)
+        this.safe(() => this.prepareRevealThenApply(input, version));
       else this.safe(() => this.apply(input));
     };
     // Kết thúc READING sớm 1 ms bằng ACK nội bộ để không ghi nhầm TIMEOUT khi audio phát đủ.
     this.timerHandle = this.scheduler.setTimeout(fire, Math.max(0, deadline - this.scheduler.now() - Number(this.engine.state === 'READING')));
+  }
+
+  /** Cắt khối REVEAL: phần thuần chạy ở các lát riêng trước transaction; không chắc chắn thì về đường đồng bộ. */
+  private prepareRevealThenApply(input: EngineInput, version: number) {
+    const round = this.engine.round;
+    const qid = currentQuestionInstanceId(this.engine);
+    const rows = qid ? this.scoringRowsByQuestion.get(qid) : undefined;
+    if (!round || !qid || !rows || (this.roundLedgerRowsByQuestion.get(qid)?.length ?? 0) > 0) {
+      this.apply(input);
+      return;
+    }
+    const phase = process.env.QUIZ_BENCH_PROFILE_STEPS === '1' ? 'REVEAL_PREP' : undefined;
+    const closeNow = this.scheduler.now();
+    try {
+      this.benchPhaseStep(phase, 'reveal-prep-score', () => {
+        const base = this.scoringQuestions(round).find((q) => q.questionInstanceId === qid)!;
+        const question = {
+          ...base,
+          closed: true,
+          windowMs: base.openedAtMs !== null ? Math.max(0, closeNow - base.openedAtMs) : base.windowMs,
+        };
+        const delta = computeQuestionScoreDeltaFromCorrectRows(question, rows, {
+          mode: this.config.scoringMode ?? 'CLASSIC', speedBonusMax: this.config.speedBonusMax ?? 0,
+        });
+        this.revealPrep = {
+          qid, closeNow, previousRanked: this.ranked, scoringRows: rows,
+          rowCount: rows.length, addedCount: this.roundRankingAddedPlayerIds.size,
+          delta, persistedLedger: ledgerRowsForPersistence(delta.ledger, this.roundLedgerRowsByQuestion),
+          ranked: null,
+        };
+      });
+    } catch {
+      this.apply(input);
+      return;
+    }
+    this.timerHandle = this.scheduler.setTimeout(() => {
+      this.timerHandle = null;
+      const prep = this.revealPrep;
+      if (this.disposed || !prep || this.engine.stateVersion !== version) return;
+      try {
+        this.benchPhaseStep(phase, 'reveal-prep-rank', () => { prep.ranked = this.rankedAfterDelta(prep); });
+      } catch {
+        prep.ranked = null;
+      }
+      this.timerHandle = this.scheduler.setTimeout(() => {
+        this.timerHandle = null;
+        if (this.disposed || this.engine.stateVersion !== version) return;
+        this.safe(() => {
+          try { this.apply(input, { now: closeNow }); } finally { this.cancelRevealPrep(); }
+        });
+      }, 0);
+    }, 0);
+  }
+
+  private cancelRevealPrep() {
+    if (!this.revealPrep) return;
+    this.revealPrep = null;
+    this.processPendingCommentIngest();
   }
 
   /** Chỉ được chờ flush sau khi người xem đã xem hết cảnh Victory. */
@@ -3042,11 +3153,12 @@ export class SessionRuntime {
   }
 
   private processPendingCommentIngest() {
-    if (this.disposed || this.pendingCommentIngestScheduled ||
+    if (this.disposed || this.revealPrep || this.pendingCommentIngestScheduled ||
       this.pendingCommentIngestOffset >= this.pendingCommentIngest.length) return;
     this.pendingCommentIngestScheduled = true;
     setImmediate(() => {
       this.pendingCommentIngestScheduled = false;
+      if (this.revealPrep) return;
       const startedAt = performance.now();
       let processed = 0;
       let errorMessage: string | null = null;

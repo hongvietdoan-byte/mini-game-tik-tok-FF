@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CreateSessionRequestSchema, type CommandBody } from '@quiz/contracts';
 import { ManualScheduler, MockAdapter } from '@quiz/live-adapters';
 import { Store } from '@quiz/persistence';
-import { evaluateRoundAchievementSummary } from '@quiz/quiz-core';
+import { evaluateRoundAchievementSummary, type EngineInput } from '@quiz/quiz-core';
 import { DEMO_PACK, DEMO_QUESTIONS } from '../../../fixtures/questions';
 import { NameFilterStore } from './name-filter-store';
 import { SessionRuntime } from './runtime';
@@ -22,28 +22,40 @@ type RuntimeFixture = {
   runtime: SessionRuntime;
 };
 
-async function createFinalReveal(options: { stopAtFirstAccepting?: boolean } = {}): Promise<RuntimeFixture> {
+async function createFinalReveal(options: {
+  stopAtFirstAccepting?: boolean;
+  commentPersistenceMode?: 'sync' | 'worker';
+  initialPlayers?: number;
+  questionsPerRound?: number;
+  scoringMode?: 'KAHOOT' | 'CLASSIC';
+  speedBonusMax?: number;
+  withNameFilter?: boolean;
+} = {}): Promise<RuntimeFixture> {
   vi.stubEnv('QUIZ_BENCH_LOAD_ENDPOINT', '1');
   vi.stubEnv('QUIZ_BENCH_PROFILE_STEPS', '1');
   const dataDir = await mkdtemp(join(tmpdir(), 'quiz-runtime-round-end-'));
   const scheduler = new ManualScheduler();
-  const store = new Store(join(dataDir, 'quiz.db'));
+  const store = new Store(join(dataDir, 'quiz.db'), { commentPersistenceMode: options.commentPersistenceMode });
   const adapter = new MockAdapter();
+  const nameFilter = options.withNameFilter ? new NameFilterStore(dataDir, { now: () => scheduler.now() }) : undefined;
   store.seedQuestions(DEMO_PACK, DEMO_QUESTIONS, scheduler.now());
   const runtime = await SessionRuntime.create({
     store,
     scheduler,
     adapter,
     preflight: () => ({ checks: [{ id: 'runtime-test', status: 'PASS', reason: 'mock' }] }),
+    ...(nameFilter ? { nameFilter } : {}),
   }, CreateSessionRequestSchema.parse({
     name: 'Runtime ROUND_END test',
     config: {
       mode: 'MOCK',
       packId: DEMO_PACK.id,
-      questionsPerRound: 10,
+      questionsPerRound: options.questionsPerRound ?? 10,
       allowDemoQuestions: true,
       seed: 7,
       leaderboardInterval: 5,
+      ...(options.scoringMode ? { scoringMode: options.scoringMode } : {}),
+      ...(options.speedBonusMax === undefined ? {} : { speedBonusMax: options.speedBonusMax }),
       timings: {
         prepareMs: 500,
         answerMs: 3_000,
@@ -66,14 +78,15 @@ async function createFinalReveal(options: { stopAtFirstAccepting?: boolean } = {
   });
   expect(sendCommand({ type: 'OPEN_LOBBY' }).result.ok).toBe(true);
   await Promise.resolve();
-  for (let index = 0; index < 10; index += 1) {
+  for (let index = 0; index < (options.initialPlayers ?? 10); index += 1) {
     runtime.ingest({ source: 'MOCK', userId: `viewer-${index}`, displayName: `Viewer ${index}`, text: 'FF FREE FIRE!!!' });
   }
   expect(sendCommand({ type: 'START_ROUND' }).result.ok).toBe(true);
 
   const answeredQuestions = new Set<string>();
   let advancedMs = 0;
-  const finalReveal = () => runtime.engine.state === 'REVEAL' && runtime.engine.round?.closed.length === 10;
+  const questionsPerRound = options.questionsPerRound ?? 10;
+  const finalReveal = () => runtime.engine.state === 'REVEAL' && runtime.engine.round?.closed.length === questionsPerRound;
   while (!finalReveal()) {
     if (options.stopAtFirstAccepting && runtime.engine.state === 'ACCEPTING')
       return { dataDir, scheduler, store, adapter, runtime };
@@ -105,6 +118,165 @@ async function advanceToRoundEnd(fixture: RuntimeFixture) {
   expect(fixture.runtime.engine.state).toBe('ROUND_END');
 }
 
+async function advanceToAcceptingQuestion(fixture: RuntimeFixture, questionIndex: number) {
+  for (let step = 0; step < 30; step += 1) {
+    if (fixture.runtime.engine.state === 'ACCEPTING' && fixture.runtime.engine.round?.questionIndex === questionIndex) return;
+    fixture.scheduler.advance(1_000);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    if (fixture.runtime.engine.state === 'ERROR') throw new Error(`Runtime entered ERROR: ${JSON.stringify(fixture.runtime.engine.error)}`);
+  }
+  throw new Error(`Timeout waiting for question ${questionIndex} (state=${fixture.runtime.engine.state}, index=${fixture.runtime.engine.round?.questionIndex})`);
+}
+
+function holdZeroDelayTimers(scheduler: ManualScheduler) {
+  type Held = { handle: number; fn: () => void; cancelled: boolean };
+  const held: Held[] = [];
+  let holding = false;
+  let nextHeldHandle = 0;
+  const setTimeout = scheduler.setTimeout.bind(scheduler);
+  const clearTimeout = scheduler.clearTimeout.bind(scheduler);
+  const setSpy = vi.spyOn(scheduler, 'setTimeout').mockImplementation((fn, delayMs) => {
+    if (holding && delayMs === 0) {
+      const timer = { handle: ++nextHeldHandle, fn, cancelled: false };
+      held.push(timer);
+      return timer.handle;
+    }
+    return setTimeout(fn, delayMs);
+  });
+  const clearSpy = vi.spyOn(scheduler, 'clearTimeout').mockImplementation((handle) => {
+    const timer = held.find((candidate) => candidate.handle === handle);
+    if (timer) timer.cancelled = true;
+    else clearTimeout(handle);
+  });
+  return {
+    setHolding(value: boolean) { holding = value; },
+    get pending() { return held.length; },
+    runNext() {
+      const timer = held.shift();
+      if (!timer) throw new Error('No staged zero-delay timer');
+      if (!timer.cancelled) timer.fn();
+      return !timer.cancelled;
+    },
+    restore() { setSpy.mockRestore(); clearSpy.mockRestore(); },
+  };
+}
+
+function roundStateForComparison(fixture: RuntimeFixture) {
+  const internal = fixture.runtime as unknown as {
+    ranked: unknown[];
+    roundScores: Map<string, { playerId: string; score: number; correctCount: number; streak: number }>;
+    roundPlayersWithStreak: Set<string>;
+    roundLedgerRows: { playerId: string; reason: string; points: number }[];
+    roundLeaderboardHistory: { entries: unknown[] }[];
+  };
+  return {
+    ranked: internal.ranked,
+    roundScores: [...internal.roundScores.values()].sort((a, b) => a.playerId.localeCompare(b.playerId)),
+    roundPlayersWithStreak: [...internal.roundPlayersWithStreak].sort(),
+    ledger: internal.roundLedgerRows.map(({ playerId, reason, points }) => ({ playerId, reason, points }))
+      .sort((a, b) => a.playerId.localeCompare(b.playerId) || a.reason.localeCompare(b.reason) || a.points - b.points),
+    history: internal.roundLeaderboardHistory.map((snapshot) => snapshot.entries),
+    throne: (() => {
+      const throne = fixture.runtime.publicSnapshot().throne;
+      const holder = 'holder' in throne ? throne.holder : undefined;
+      return {
+        state: throne.state,
+        holder: holder && {
+          safeDisplayName: holder.safeDisplayName,
+          score: holder.score,
+          streak: holder.streak,
+        },
+      };
+    })(),
+  };
+}
+
+async function playRandomizedRound(fixture: RuntimeFixture, seed: number, forceSynchronousReveal: boolean) {
+  const { runtime, scheduler, store } = fixture;
+  if (store.usesCommentPersistenceWorker) expect(await store.flushCommentPersistence(30_000)).toBe(true);
+  if (forceSynchronousReveal) {
+    const internal = runtime as unknown as {
+      prepareRevealThenApply(input: EngineInput, version: number): void;
+      apply(input: EngineInput): unknown;
+    };
+    vi.spyOn(internal, 'prepareRevealThenApply').mockImplementation((input) => { internal.apply(input); });
+  }
+  let random = seed >>> 0;
+  const next = () => {
+    random = (Math.imul(random, 1_664_525) + 1_013_904_223) >>> 0;
+    return random / 0x1_0000_0000;
+  };
+  const questionCount = runtime.engine.round!.questionInstanceIds.length;
+  const questionRows = (runtime as unknown as {
+    questionRows: Map<string, { snapshot: { correctOptionId: string; options: { id: string }[] } }>;
+  }).questionRows;
+  for (let questionIndex = 0; questionIndex < questionCount; questionIndex += 1) {
+    await advanceToAcceptingQuestion(fixture, questionIndex);
+    const questionId = runtime.engine.round!.questionInstanceIds[questionIndex]!;
+    const question = questionRows.get(questionId);
+    if (!question) throw new Error(`Missing round question ${questionId}`);
+    const correct = question.snapshot.correctOptionId;
+    const wrong = question.snapshot.options.find((option) => option.id !== correct)?.id;
+    if (!wrong) throw new Error(`Missing wrong option for ${questionId}`);
+    for (let player = 0; player < 300; player += 1) {
+      if (player >= 240 && questionIndex < 3) continue;
+      const roll = next();
+      const optionId = questionIndex === 3 && player >= 240 ? correct
+        : roll < 0.58 ? correct
+          : roll < 0.84 ? wrong
+            : null;
+      if (optionId) runtime.ingest({
+        source: 'MOCK',
+        userId: `viewer-${player}`,
+        displayName: `Viewer ${player}`,
+        text: optionId,
+        eventId: `parity-${seed}-${questionIndex}-${player}`,
+      });
+      if (player > 0 && player % 75 === 0) scheduler.advance(25);
+    }
+    const deadline = runtime.engine.timer?.deadlineMs;
+    if (deadline === null || deadline === undefined) throw new Error(`Missing deadline for ${questionId}`);
+    scheduler.advance(Math.max(0, deadline - scheduler.now()));
+    if (runtime.engine.state !== 'REVEAL' || !runtime.engine.round?.closed.includes(questionId))
+      throw new Error(`Question ${questionIndex} did not close (state=${runtime.engine.state})`);
+  }
+  expect(await store.flushCommentPersistence(30_000)).toBe(true);
+  return roundStateForComparison(fixture);
+}
+
+function dispatchRuntimeCommand(fixture: RuntimeFixture, command: CommandBody) {
+  return fixture.runtime.dispatch({
+    commandId: `runtime-test-reveal-${randomUUID()}`,
+    expectedStateVersion: fixture.runtime.engine.stateVersion,
+    operatorId: 'runtime-test',
+    requestedAtMs: fixture.scheduler.now(),
+    command,
+  });
+}
+
+async function stageWorkerRevealAtSecondSlice(fixture: RuntimeFixture, timers: ReturnType<typeof holdZeroDelayTimers>) {
+  const { runtime, scheduler, store } = fixture;
+  expect(runtime.engine.state).toBe('ACCEPTING');
+  const questionId = runtime.engine.round!.questionInstanceIds[runtime.engine.round!.questionIndex]!;
+  const question = (runtime as unknown as {
+    questionRows: Map<string, { snapshot: { correctOptionId: string } }>;
+  }).questionRows.get(questionId);
+  expect(question).toBeDefined();
+  if (store.usesCommentPersistenceWorker) expect(await store.flushCommentPersistence(30_000)).toBe(true);
+  expect(runtime.ingest({
+    source: 'MOCK', userId: 'viewer-0', displayName: 'Viewer 0',
+    text: question!.snapshot.correctOptionId, eventId: `reveal-${randomUUID()}`,
+  })).toEqual({ accepted: true });
+  const deadline = runtime.engine.timer!.deadlineMs!;
+  timers.setHolding(true);
+  scheduler.advance(Math.max(0, deadline - scheduler.now()));
+  expect(runtime.engine.state).toBe('ACCEPTING');
+  expect(timers.pending).toBe(1);
+  expect(timers.runNext()).toBe(true);
+  expect(timers.pending).toBe(1);
+  return questionId;
+}
+
 function capturePublicSnapshots(runtime: SessionRuntime) {
   const snapshots: CapturedPublicSnapshot[] = [];
   runtime.subscribe((batch) => {
@@ -115,6 +287,256 @@ function capturePublicSnapshots(runtime: SessionRuntime) {
   });
   return snapshots;
 }
+
+describe('worker-backed REVEAL preparation', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    { mode: 'KAHOOT' as const, speedBonusMax: 100 },
+    { mode: 'CLASSIC' as const, speedBonusMax: 50 },
+  ])('matches the synchronous path for 300 players and 15 questions with $mode scoring', async ({ mode, speedBonusMax }) => {
+    let prepared: RuntimeFixture | undefined;
+    let synchronous: RuntimeFixture | undefined;
+    try {
+      prepared = await createFinalReveal({
+        stopAtFirstAccepting: true,
+        commentPersistenceMode: 'worker',
+        initialPlayers: 240,
+        questionsPerRound: 15,
+        scoringMode: mode,
+        speedBonusMax,
+      });
+      synchronous = await createFinalReveal({
+        stopAtFirstAccepting: true,
+        commentPersistenceMode: 'worker',
+        initialPlayers: 240,
+        questionsPerRound: 15,
+        scoringMode: mode,
+        speedBonusMax,
+      });
+      const preparedState = await playRandomizedRound(prepared, 0x0515, false);
+      const synchronousState = await playRandomizedRound(synchronous, 0x0515, true);
+      expect(preparedState).toEqual(synchronousState);
+    } finally {
+      for (const fixture of [prepared, synchronous]) {
+        if (!fixture) continue;
+        fixture.runtime.dispose();
+        await fixture.store.closeAsync().catch(() => {});
+        await rm(fixture.dataDir, { recursive: true, force: true });
+      }
+    }
+  }, 120_000);
+
+  it('cancels the prepared timer on PAUSE and reveals exactly once after RESUME', async () => {
+    const fixture = await createFinalReveal({ stopAtFirstAccepting: true, commentPersistenceMode: 'worker' });
+    const timers = holdZeroDelayTimers(fixture.scheduler);
+    try {
+      const questionId = await stageWorkerRevealAtSecondSlice(fixture, timers);
+      expect(dispatchRuntimeCommand(fixture, { type: 'PAUSE', reason: 'test between reveal slices' }).result.ok).toBe(true);
+      expect(fixture.runtime.engine.state).toBe('PAUSED');
+      expect(timers.runNext()).toBe(false);
+
+      timers.setHolding(false);
+      expect(dispatchRuntimeCommand(fixture, { type: 'RESUME', reason: 'test resume' }).result.ok).toBe(true);
+      for (let step = 0; step < 10 && fixture.runtime.engine.state !== 'REVEAL'; step += 1) {
+        const deadline = fixture.runtime.engine.timer?.deadlineMs;
+        fixture.scheduler.advance(deadline === null || deadline === undefined ? 1_000 : Math.max(0, deadline - fixture.scheduler.now()));
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      expect(fixture.runtime.engine.state).toBe('REVEAL');
+      const internal = fixture.runtime as unknown as {
+        roundLeaderboardHistory: { questionInstanceId: string | null }[];
+        roundLedgerRowsByQuestion: Map<string, { playerId: string; reason: string }[]>;
+      };
+      expect(internal.roundLeaderboardHistory.filter((entry) => entry.questionInstanceId === questionId)).toHaveLength(1);
+      const ledger = internal.roundLedgerRowsByQuestion.get(questionId) ?? [];
+      expect(ledger.length).toBeGreaterThan(0);
+      expect(new Set(ledger.map((row) => `${row.playerId}:${row.reason}`)).size).toBe(ledger.length);
+    } finally {
+      timers.restore();
+      fixture.runtime.dispose();
+      await fixture.store.closeAsync().catch(() => {});
+      await rm(fixture.dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not score a question voided between the two worker-preparation slices', async () => {
+    const fixture = await createFinalReveal({ stopAtFirstAccepting: true, commentPersistenceMode: 'worker' });
+    const timers = holdZeroDelayTimers(fixture.scheduler);
+    try {
+      const questionId = await stageWorkerRevealAtSecondSlice(fixture, timers);
+      expect(dispatchRuntimeCommand(fixture, { type: 'VOID_QUESTION', reason: 'test void between reveal slices' }).result.ok).toBe(true);
+      expect(fixture.runtime.engine.round?.voided).toContain(questionId);
+      expect(timers.runNext()).toBe(false);
+      const internal = fixture.runtime as unknown as {
+        roundScores: Map<string, { score: number }>;
+        roundLedgerRowsByQuestion: Map<string, { points: number }[]>;
+      };
+      const playerId = (fixture.runtime as unknown as { roundAnswers: { playerId: string }[] }).roundAnswers[0]?.playerId;
+      expect(playerId).toBeTruthy();
+      expect(internal.roundScores.get(playerId!)?.score ?? 0).toBe(0);
+      expect((internal.roundLedgerRowsByQuestion.get(questionId) ?? []).some((row) => row.points > 0)).toBe(false);
+    } finally {
+      timers.restore();
+      fixture.runtime.dispose();
+      await fixture.store.closeAsync().catch(() => {});
+      await rm(fixture.dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('freezes without REVEAL when the source connection is lost between slices', async () => {
+    const fixture = await createFinalReveal({ stopAtFirstAccepting: true, commentPersistenceMode: 'worker' });
+    const timers = holdZeroDelayTimers(fixture.scheduler);
+    try {
+      const questionId = await stageWorkerRevealAtSecondSlice(fixture, timers);
+      fixture.adapter.simulateConnectionLoss();
+      expect(fixture.runtime.engine.state).toBe('CONNECTION_INTERRUPTED');
+      expect(timers.runNext()).toBe(false);
+      expect(fixture.runtime.engine.round?.closed).not.toContain(questionId);
+      expect((fixture.runtime as unknown as { roundLeaderboardHistory: { questionInstanceId: string | null }[] })
+        .roundLeaderboardHistory.filter((entry) => entry.questionInstanceId === questionId)).toHaveLength(0);
+    } finally {
+      timers.restore();
+      fixture.runtime.dispose();
+      await fixture.store.closeAsync().catch(() => {});
+      await rm(fixture.dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('queues a comment received at the deadline until prep ends, then rejects it as NOT_ACCEPTING', async () => {
+    const fixture = await createFinalReveal({ stopAtFirstAccepting: true, commentPersistenceMode: 'worker' });
+    const timers = holdZeroDelayTimers(fixture.scheduler);
+    try {
+      await fixture.adapter.connect();
+      const questionId = await stageWorkerRevealAtSecondSlice(fixture, timers);
+      const before = fixture.runtime.metrics.accepted;
+      const question = (fixture.runtime as unknown as {
+        questionRows: Map<string, { snapshot: { correctOptionId: string } }>;
+      }).questionRows.get(questionId)!;
+      const late = {
+        userId: 'late-at-deadline', displayName: 'Late viewer', text: question.snapshot.correctOptionId,
+        eventId: `late-${randomUUID()}`,
+      };
+      expect(fixture.adapter.emit(late)).toBe(true);
+      const internal = fixture.runtime as unknown as {
+        revealPrep: unknown;
+        pendingCommentIngest: { comment: { userId: string } }[];
+        roundAnswersByQuestion: Map<string, { playerId: string }[]>;
+      };
+      expect(internal.revealPrep).toBeTruthy();
+      expect(internal.pendingCommentIngest.some((item) => item.comment.userId === late.userId)).toBe(true);
+      expect(timers.runNext()).toBe(true);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(fixture.runtime.engine.state).toBe('REVEAL');
+      expect(fixture.runtime.metrics.accepted).toBe(before);
+      expect((internal.roundAnswersByQuestion.get(questionId) ?? []).some((answer) => answer.playerId.includes(late.userId))).toBe(false);
+      expect(fixture.runtime.ingest({ source: 'MOCK', ...late })).toEqual({ accepted: false, reason: 'NOT_ACCEPTING' });
+    } finally {
+      timers.restore();
+      fixture.runtime.dispose();
+      await fixture.store.closeAsync().catch(() => {});
+      await rm(fixture.dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('falls back to the filtered rank when name rules change between slices', async () => {
+    const fixture = await createFinalReveal({ stopAtFirstAccepting: true, commentPersistenceMode: 'worker', withNameFilter: true });
+    const timers = holdZeroDelayTimers(fixture.scheduler);
+    try {
+      const questionId = await stageWorkerRevealAtSecondSlice(fixture, timers);
+      const internal = fixture.runtime as unknown as {
+        deps: { nameFilter?: NameFilterStore };
+        roundAnswers: { playerId: string }[];
+        roundPlayerNames: Map<string, string>;
+        ranked: { playerId: string; displayName: string }[];
+      };
+      const filter = internal.deps.nameFilter;
+      expect(filter).toBeDefined();
+      filter!.addRule({ term: 'Viewer', match: 'word', group: 'PROFANITY', severity: 'HIGH' });
+      fixture.runtime.refreshNameFilter(false);
+      expect(timers.runNext()).toBe(true);
+      expect(fixture.runtime.engine.state).toBe('REVEAL');
+      const playerId = internal.roundAnswers[0]!.playerId;
+      const safeName = internal.roundPlayerNames.get(playerId);
+      expect(safeName).toBeTruthy();
+      expect(safeName).not.toBe('Viewer 0');
+      expect(internal.ranked.find((entry) => entry.playerId === playerId)?.displayName).toBe(safeName);
+      expect(fixture.runtime.engine.round?.closed).toContain(questionId);
+    } finally {
+      timers.restore();
+      fixture.runtime.dispose();
+      await fixture.store.closeAsync().catch(() => {});
+      await rm(fixture.dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not apply either preparation slice after runtime disposal', async () => {
+    const fixture = await createFinalReveal({ stopAtFirstAccepting: true, commentPersistenceMode: 'worker' });
+    const timers = holdZeroDelayTimers(fixture.scheduler);
+    try {
+      const questionId = await stageWorkerRevealAtSecondSlice(fixture, timers);
+      fixture.runtime.dispose();
+      expect(timers.runNext()).toBe(false);
+      expect(fixture.runtime.engine.state).toBe('ACCEPTING');
+      expect(fixture.runtime.engine.round?.closed).not.toContain(questionId);
+    } finally {
+      timers.restore();
+      fixture.runtime.dispose();
+      await fixture.store.closeAsync().catch(() => {});
+      await rm(fixture.dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('recovers an ACCEPTING question from the database and scores the persisted answer once', async () => {
+    let fixture = await createFinalReveal({ stopAtFirstAccepting: true, commentPersistenceMode: 'worker' });
+    try {
+      const { runtime, scheduler } = fixture;
+      expect(await fixture.store.flushCommentPersistence(30_000)).toBe(true);
+      const internal = runtime as unknown as { questionRows: Map<string, { snapshot: { correctOptionId: string } }> };
+      const questionId = runtime.engine.round!.questionInstanceIds[runtime.engine.round!.questionIndex]!;
+      const question = internal.questionRows.get(questionId)!;
+      expect(runtime.ingest({
+        source: 'MOCK', userId: 'viewer-0', displayName: 'Viewer 0',
+        text: question.snapshot.correctOptionId, eventId: `recovery-${randomUUID()}`,
+      })).toEqual({ accepted: true });
+      expect(await fixture.store.flushCommentPersistence(30_000)).toBe(true);
+      const sessionId = runtime.session.id;
+      const databasePath = fixture.store.path;
+      runtime.dispose();
+      await fixture.store.closeAsync();
+
+      const store = new Store(databasePath, { commentPersistenceMode: 'worker' });
+      const adapter = new MockAdapter();
+      const recoveredRow = store.getSession(sessionId);
+      expect(recoveredRow).toBeTruthy();
+      const recovered = await SessionRuntime.recover({ store, scheduler, adapter }, recoveredRow!);
+      fixture = { ...fixture, runtime: recovered, store, adapter };
+      expect(recovered.engine.state).toBe('PAUSED');
+      await adapter.connect();
+      expect(dispatchRuntimeCommand(fixture, { type: 'RESOLVE_RECOVERY', decision: 'RESUME', reason: 'resume accepting test' }).result.ok).toBe(true);
+      const deadline = recovered.engine.timer?.deadlineMs;
+      expect(deadline).toBeDefined();
+      scheduler.advance(Math.max(0, deadline! - scheduler.now()));
+      expect(recovered.engine.state).toBe('REVEAL');
+      const recoveredInternal = recovered as unknown as {
+        roundScores: Map<string, { score: number }>;
+        roundAnswers: { playerId: string }[];
+        roundLedgerRowsByQuestion: Map<string, { playerId: string; reason: string }[]>;
+        roundLeaderboardHistory: { questionInstanceId: string | null }[];
+      };
+      const playerId = recoveredInternal.roundAnswers[0]!.playerId;
+      expect(recoveredInternal.roundScores.get(playerId)?.score).toBeGreaterThan(0);
+      const ledger = recoveredInternal.roundLedgerRowsByQuestion.get(questionId) ?? [];
+      expect(ledger.length).toBeGreaterThan(0);
+      expect(new Set(ledger.map((row) => `${row.playerId}:${row.reason}`)).size).toBe(ledger.length);
+      expect(recoveredInternal.roundLeaderboardHistory.filter((entry) => entry.questionInstanceId === questionId)).toHaveLength(1);
+    } finally {
+      fixture.runtime.dispose();
+      await fixture.store.closeAsync().catch(() => {});
+      await rm(fixture.dataDir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('ROUND_END benchmark achievement persistence', () => {
   afterEach(() => vi.unstubAllEnvs());
