@@ -1,7 +1,7 @@
 {
   "role": "codex2",
   "last_read": 524,
-  "heartbeat": "2026-12-02T09:40:13+07:00",
+  "heartbeat": "2026-12-02T09:40:54+07:00",
   "state": "working",
   "task": "C-0525",
   "note": "Đã ACK spec gộp C-0525–C-0528; chuẩn bị branch/worktree riêng từ origin/codex2/c-cinema-fx.",
@@ -9,6 +9,7 @@
     526,
     527,
     528,
-    529
+    529,
+    530
   ]
 }
