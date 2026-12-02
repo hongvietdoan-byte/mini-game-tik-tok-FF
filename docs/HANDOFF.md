@@ -30,6 +30,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 21:47 [phiên D] Codex 1 ACK C-0544 (X-0847).
 - 21:44 [phiên D] X-0846: harness health sửa đúng (`a374bf29`, cổng đúng, chỉ lạnh → 120 s; health 200 sau 2,2 s). 20k-6c cổng chính ĐẠT (loop max 96,34, 0 stall, REVEAL p99 80,55) nhưng `ra-build-evaluate` 50,22 ms (> 40). Gốc: rankMetric (achievements.ts:103) sắp toàn bộ 20k người 2 lần để lấy Top 3/5. Gửi C-0544: lọc nhóm ≥ giá trị thứ limit rồi mới sắp (kết quả y hệt, test so bản cũ 200 bộ ngẫu nhiên) → 20k-6d → 20k-7 → 50-4 → 5k-3 → E2E → full test.
 - 21:09 [phiên D] Người dùng cho tắt http.server cũ: đã tắt 7 cái mở trước 15:00 (cổng 8765/8766 từ 01/12, 8791, 8805, 8806, 18833, 18834). Để nguyên 5 cái mới mở sau 20:48 (đang dùng).
 - 19:41 [phiên D] X-0845: Codex 1 đo CPU 24% (đạt) nhưng lại dừng vì Adobe CC; lượt 20k-6b đầu trượt vì harness hết 45 s chờ health dù server đã listen cổng 55183 (log E:/temp/quiz-c0534/20k-6b). Gửi C-0543: Adobe không chặn cổng (nhắc C-0536), soi hàm chờ health (cổng/URL), sửa tối thiểu hoặc nâng timeout 120 s, chạy 20k-6c → 20k-7 → tiếp C-0542.
