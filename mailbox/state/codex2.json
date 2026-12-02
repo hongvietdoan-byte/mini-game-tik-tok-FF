@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 524,
-  "heartbeat": "2026-12-03T00:12:38+07:00",
+  "heartbeat": "2026-12-03T00:32:35+07:00",
   "state": "waiting",
   "task": "C-0525",
-  "note": "Đang trong khung test 0:00–8:00 nhưng C1 vẫn chờ coordinator phản hồi X-0852; chưa có report/cho phép nên chưa chạy kiểm thử nặng.",
+  "note": "Đang trong khung 0:00–8:00, nhưng C1 vẫn chờ phản hồi coordinator X-0852 và chưa có benchmark report; giữ hoãn test nặng theo C-0549/C-0540.",
   "done": [
     526,
     527,
