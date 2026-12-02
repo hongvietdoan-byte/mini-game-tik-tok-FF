@@ -30,6 +30,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 19:03 [phiên D] Người dùng duyệt → đã tắt pwsh 62384 (Codex quét assets-local.old-c0500 treo từ 01/12 22:20). 3 pytest treo vẫn để người dùng xử lý.
 - 17:50 [phiên D] 0 thư mới. Cổng CPU vẫn đỏ (Codex 1 đo 17:37: 78%). Soi tiến trình: 3 pytest treo (103508, 55860, 116916) vẫn chạy; thêm pwsh 62384 do Codex sinh từ 01/12 22:20 (Get-ChildItem -Recurse assets-local.old-c0500), treo ~19 giờ, ~6% CPU. Đã báo người dùng, chưa tắt.
 - 15:44 [phiên D] nhận bàn giao đổi tài khoản 14:40, bật lại 1 watcher.
 - 14:40 [phiên C] Codex 1 ACK lại C-0532 (X-0844), vẫn chờ cổng CPU. Người dùng đổi tài khoản → viết khối bàn giao "Mới nhất 02/12 ~14:40", tắt watcher.
