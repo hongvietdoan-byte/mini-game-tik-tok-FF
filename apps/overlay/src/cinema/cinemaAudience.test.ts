@@ -10,6 +10,7 @@ function slots(count: number, name = 'Nguyễn Thị Minh Anh vô địch giải
     safeDisplayName: name,
     likeCount: (count - index) * 17,
     rank: index + 1,
+    tier: 'audience' as const,
   }));
 }
 
@@ -71,10 +72,12 @@ describe('Cinema Seated 50 audience geometry', () => {
     const padding = seat.labelHeight * 0.35;
     const measuredText = Array.from('An').length * seat.labelFontSize * 0.56;
 
-    expect(item.nameplateWidth).toBe(Math.ceil(padding * 2 + seat.labelFontSize + 3 + measuredText) + 1);
+    expect(item.nameplateWidth).toBe(Math.ceil(padding * 2 + measuredText) + 1);
     expect(item.nameplateWidth).not.toBe(seat.labelBox[2] - seat.labelBox[0]);
     expect(Math.abs(item.nameplateLeft + item.nameplateWidth / 2 - seat.x)).toBeLessThanOrEqual(0.5);
     expect(item.nameplatePadding).toBeCloseTo(padding - 2);
+    expect(item.nameplateCrownWidth).toBe(0);
+    expect(item.nameplateTier).toBe('audience');
     expect(item.nameplateTop).toBe(seat.labelBox[1]);
     expect(item.nameplateBottom).toBe(seat.labelBox[3]);
   });
@@ -87,6 +90,17 @@ describe('Cinema Seated 50 audience geometry', () => {
     expect(item.nameplateWidth).toBeLessThanOrEqual(seat.horizontalStep - 8);
     expect(item.nameplateText).toMatch(/…$/u);
     expect(item.nameplatePadding).toBeCloseTo(seat.labelHeight * 0.35 - 1);
+  });
+
+  it('reclaims crown width for audience names and preserves each nameplate center', () => {
+    const seat = CINEMA_LAYOUT.seats.find((candidate) => candidate.seatId === 'R4-01')!;
+    const audience = cinemaAudienceLayout([{ ...slots(1)[0]!, slotId: seat.seatId, tier: 'audience' }]).find((item) => item.seat.seatId === seat.seatId)!;
+    const vip = cinemaAudienceLayout([{ ...slots(1)[0]!, slotId: seat.seatId, tier: 'vip' }]).find((item) => item.seat.seatId === seat.seatId)!;
+    const top = cinemaAudienceLayout([{ ...slots(1)[0]!, slotId: seat.seatId, tier: 'top' }]).find((item) => item.seat.seatId === seat.seatId)!;
+    expect(audience.nameplateCrownWidth).toBe(0);
+    expect(vip.nameplateCrownWidth).toBe(seat.labelFontSize + 3);
+    expect(top.nameplateCrownWidth).toBe(seat.labelFontSize + 3);
+    for (const item of [audience, vip, top]) expect(item.nameplateLeft + item.nameplateWidth / 2).toBeCloseTo(seat.x, 0);
   });
 
   it('measures the real rendered name width and adds an ellipsis without reducing font size', () => {

@@ -1,7 +1,7 @@
 import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { ChangeAppModeSchema, CinemaAudienceSettingsSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema } from '@quiz/contracts';
+import { ChangeAppModeSchema, CinemaAudienceSettingsSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema, CinemaSeatPaceCommandSchema } from '@quiz/contracts';
 import type { CinemaSnapshot } from '@quiz/contracts';
 import type { CinemaRuntime } from './cinema-runtime';
 import { CinemaMediaError, CinemaMediaLibrary, MAX_CINEMA_MEDIA_BYTES, parseByteRange } from './media-library';
@@ -30,6 +30,7 @@ export async function registerCinemaRoutes(options: {
       revision: runtime.revision,
       modeSwitchDisabledReason: runtime.modeLockReason(runtime.mode === 'QUIZ' ? 'CINEMA' : 'QUIZ'),
       cinema: decorateSnapshot ? decorateSnapshot(snapshot, now()) : snapshot,
+      seatPace: runtime.getSeatPace(),
       serverTimeMs: now(),
     };
   });
@@ -37,6 +38,15 @@ export async function registerCinemaRoutes(options: {
   app.get('/api/cinema/likes/top', async (request, reply) => {
     if (!guard(request, reply, false)) return reply;
     return { leaders: runtime.topLikes(20), approximate: true, refreshedEveryMs: 5_000 };
+  });
+
+  app.patch('/api/cinema/seat-pace', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    const parsed = CinemaSeatPaceCommandSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Nhịp đổi ghế không hợp lệ.' });
+    const ack = runtime.setSeatPace(parsed.data);
+    if (ack.ok) broadcast();
+    return reply.code(ack.ok ? 200 : 409).send(ack);
   });
 
   app.get('/api/cinema/media', async (request, reply) => {

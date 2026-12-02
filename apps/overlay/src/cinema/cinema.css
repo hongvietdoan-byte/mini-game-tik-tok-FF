@@ -203,7 +203,15 @@
   background: rgba(0, 0, 0, .92);
   white-space: nowrap;
   line-height: 1;
+  transition: color 400ms ease, background 400ms ease, border-color 400ms ease, box-shadow 400ms ease;
 }
+.cinema-nameplate[data-tier="top"] {
+  color: #2d1605;
+  border-color: #fff0be;
+  background: linear-gradient(to bottom, rgb(255, 214, 110), rgb(225, 154, 40));
+  box-shadow: 0 0 7px 4px rgba(255, 190, 60, .6);
+}
+.cinema-nameplate[data-tier="top"] > b { color: #2d1605; }
 .cinema-nameplate-crown {
   flex: 0 0 auto;
   width: calc(1em + 3px);
@@ -211,6 +219,7 @@
   color: #f0c350;
   text-align: center;
 }
+.cinema-nameplate[data-tier="top"] .cinema-nameplate-crown { color: rgb(200, 20, 45); }
 .cinema-seat-fallback { position: absolute; inset: 20% 10% 0; display: block; border: 1px solid #9b6337; border-radius: 10px 10px 4px 4px; background: linear-gradient(90deg, #26100e, #712b22 48%, #34120f); box-shadow: inset 0 4px 0 #a44a32, inset 0 -6px 8px #080605; }
 .cinema-head-fallback { position: absolute; inset: 0 7% 4%; display: block; border: 1px solid #f4c76c; border-radius: 46% 46% 42% 42%; background: radial-gradient(ellipse at 34% 25%, #87c4ed, #255d87 54%, #131b2a); box-shadow: inset 0 -5px 8px #0b1019; }
 .cinema-nameplate > b { display: block; min-width: 0; overflow: hidden; color: #faf0dc; font-size: 1em; font-weight: 700; font-family: "Segoe UI", sans-serif; text-overflow: clip; }
@@ -252,7 +261,7 @@
 .cinema-idle-screen { position: absolute; left: 28px; top: 352px; width: 1024px; height: 576px; background: rgb(6, 7, 14); }
 .cinema-idle-title { position: absolute; left: 189px; top: 583px; width: 702px; height: 58px; color: #f0c86e; font-size: 48px; font-weight: 700; line-height: 58px; text-align: center; white-space: nowrap; }
 .cinema-idle-divider { position: absolute; left: 400px; top: 659px; width: 280px; height: 2px; background: rgba(240, 200, 110, .63); }
-.cinema-idle-subtitle { position: absolute; left: 296.82px; top: 689px; width: 485.36px; height: 34px; color: #c8c8d7; font-size: 28px; font-weight: 600; line-height: 34px; text-align: center; white-space: nowrap; }
+.cinema-idle-subtitle { position: absolute; left: 90px; top: 689px; width: 900px; height: 68px; display: grid; align-content: center; color: #c8c8d7; font-size: 28px; font-weight: 600; line-height: 34px; text-align: center; white-space: nowrap; }
 .cinema-screen-poll { background: transparent; }
 .cinema-poll-card { position: absolute; box-sizing: border-box; left: 150px; top: 452px; width: 780px; height: 376px; border: 2px solid #f0c86e; border-radius: 18px; background: rgba(8, 10, 22, .8824); box-shadow: 0 0 10px rgba(255, 170, 60, .78); }
 .cinema-poll-heading { position: absolute; left: 257px; top: 44px; width: 265px; color: #f0c86e; font-size: 26px; font-weight: 700; line-height: 31px; text-align: center; }

@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { performance } from 'node:perf_hooks';
 import { describe, expect, it } from 'vitest';
-import { applyCinemaLikeEvent, CinemaLikeTopIndex, CINEMA_COMMENT_REGION, CINEMA_CROWD_VARIANTS, CINEMA_LAYOUT, CINEMA_LIKE_CHALLENGE_RATIO, CINEMA_LIKE_HOLD_MS, CINEMA_NAMEPLATE_FONT_SIZES, CINEMA_NAMEPLATE_HEIGHTS, CINEMA_ROW_COUNTS, CINEMA_ROW_GEOMETRY, CINEMA_SLOT_PRIORITY, emptyMediaState, isMediaEpochCurrent, mediaPositionAt, topCinemaLikePlayers, transitionMedia, updateCinemaLikeSeats, validateCinemaLayout } from './index';
+import { applyCinemaLikeEvent, cinemaLikeScore, CINEMA_COMMENT_REGION, CINEMA_CROWD_VARIANTS, CINEMA_LAYOUT, CINEMA_LIKE_RULES, CINEMA_NAMEPLATE_FONT_SIZES, CINEMA_NAMEPLATE_HEIGHTS, CINEMA_ROW_COUNTS, CINEMA_ROW_GEOMETRY, CINEMA_SLOT_PRIORITY, emptyCinemaLikeSeatState, emptyMediaState, isMediaEpochCurrent, mediaPositionAt, topCinemaLikePlayers, transitionMedia, updateCinemaLikeSeats, validateCinemaLayout, type CinemaLikePlayer, type CinemaLikeSeat } from './index';
 
 function localGoldenLayoutPath() {
   let folder = dirname(fileURLToPath(import.meta.url));
@@ -63,7 +64,18 @@ describe('cinema media state machine', () => {
 });
 
 describe('Cinema 50-seat layout and like ranking', () => {
-  const player = (playerId: string, likeCount: number, firstReachedAtMs: number) => ({ playerId, safeDisplayName: playerId, likeCount, firstReachedAtMs });
+  const player = (playerId: string, score = 10, firstReachedAtMs = 0, options: Partial<CinemaLikePlayer> = {}): CinemaLikePlayer => ({
+    playerId, safeDisplayName: playerId, bucketTokens: 0, bucketAtMs: 0, heat: score * score, heatAtMs: 0,
+    persist: 0, persistAtMs: 0, countedLikes: 100, firstLikeAtMs: 0, persistMinuteIndex: 0,
+    persistMinuteLikes: 100, lastPersistMinuteAwarded: null, firstReachedAtMs, lastLikeAtMs: 0,
+    everQualified: true, qualifiedAtMs: firstReachedAtMs, everSeated: false, lastSeatEndAtMs: null, ...options,
+  });
+
+  function seededSeats(count: number, nowMs = 0) {
+    return Array.from({ length: count }, (_, index) => player(`p${String(index).padStart(3, '0')}`, 20 - index / 100, nowMs - count + index, {
+      lastLikeAtMs: nowMs, heatAtMs: nowMs,
+    }));
+  }
 
   it('loads the approved geometry and validates exact row counts, unique IDs, and video rectangle', () => {
     expect(validateCinemaLayout(CINEMA_LAYOUT)).toBe(true);
@@ -111,67 +123,279 @@ describe('Cinema 50-seat layout and like ranking', () => {
     ]);
   });
 
-  it.each([0, 1, 50, 51])('assigns at most 50 unique seats for %i players', (count) => {
-    const players = Array.from({ length: count }, (_, index) => player(`p${index + 1}`, count - index, index));
-    const seats = updateCinemaLikeSeats(players, [], 1_000, 'A');
-    expect(seats).toHaveLength(Math.min(count, 50));
-    expect(new Set(seats.map((seat) => seat.playerId)).size).toBe(seats.length);
-    expect(new Set(seats.map((seat) => seat.seatIndex)).size).toBe(seats.length);
+  it('caps the token bucket at 60 and refills 60 after ten seconds', () => {
+    const capped = applyCinemaLikeEvent(undefined, { playerId: 'p', safeDisplayName: 'P', likeCount: 500, receivedAtMs: 0 })!;
+    expect(capped.countedLikes).toBe(60);
+    const refilled = applyCinemaLikeEvent(capped, { playerId: 'p', safeDisplayName: 'P', likeCount: 60, receivedAtMs: 10_000 })!;
+    expect(refilled.countedLikes).toBe(120);
   });
 
-  it('does not assign two seats to a duplicated playerId', () => {
-    const seats = updateCinemaLikeSeats([player('repeat', 20, 1), player('repeat', 99, 2)], [], 1_000, 'A');
-    expect(seats.filter((seat) => seat.playerId === 'repeat')).toHaveLength(1);
+  it('computes the 10-minute heat/persistence examples and rate-limits tool likes', () => {
+    const simulate = (rate: number, durationMs: number, startMs = 0) => {
+      let current: CinemaLikePlayer | undefined;
+      const stepMs = rate === 2 ? 500 : 100;
+      for (let at = startMs; at < startMs + durationMs; at += stepMs) current = applyCinemaLikeEvent(current, {
+        playerId: 'sim', safeDisplayName: 'sim', likeCount: Math.max(1, Math.round(rate * stepMs / 1000)), receivedAtMs: at,
+      }) ?? current;
+      return current!;
+    };
+    const fast = simulate(6, 600_000);
+    const slow = simulate(2, 600_000);
+    const late = simulate(6, 120_000, 480_000);
+    const tool = simulate(1000, 600_000);
+    expect(cinemaLikeScore(fast, 600_000)).toBeCloseTo(33, 0);
+    expect(cinemaLikeScore(slow, 600_000)).toBeCloseTo(23.5, 0);
+    expect(cinemaLikeScore(late, 600_000)).toBeCloseTo(23, 0);
+    expect(cinemaLikeScore(tool, 600_000)).toBeCloseTo(32.9, 0);
+    expect(cinemaLikeScore(fast, 600_000)).toBeGreaterThan(cinemaLikeScore(late, 600_000));
+    expect(cinemaLikeScore(slow, 600_000)).toBeGreaterThan(cinemaLikeScore(late, 600_000));
   });
 
-  it('keeps assignments stable when only the display state changes', () => {
-    const players = Array.from({ length: 50 }, (_, index) => player(`p${index + 1}`, 500 - index, index));
-    const playing = updateCinemaLikeSeats(players, [], 1_000, 'A');
-    for (const state of ['PLAYING', 'POLL', 'RESULT'] as const) {
-      expect(['PLAYING', 'POLL', 'RESULT']).toContain(state);
-      expect(updateCinemaLikeSeats(players, playing, 2_000, 'A')).toEqual(playing);
-    }
-  });
-
-  it('retains occupied seats for 30 seconds and challenges only at 10 percent or more', () => {
-    const initial = [player('a', 100, 0), player('b', 90, 1)];
-    const first = updateCinemaLikeSeats(initial, [], 0, 'A');
-    expect(first.slice(0, 2).map((seat) => seat.playerId)).toEqual(['a', 'b']);
-    const below = [player('a', 100, 0), player('b', 109, 1)];
-    expect(updateCinemaLikeSeats(below, first, CINEMA_LIKE_HOLD_MS - 1, 'A').slice(0, 2).map((seat) => seat.playerId)).toEqual(['a', 'b']);
-    const atThreshold = [player('a', 100, 0), player('b', Math.ceil(100 * CINEMA_LIKE_CHALLENGE_RATIO), 1)];
-    expect(updateCinemaLikeSeats(atThreshold, first, CINEMA_LIKE_HOLD_MS, 'A').slice(0, 2).map((seat) => seat.playerId)).toEqual(['b', 'a']);
-  });
-
-  it('uses first reached as the stable tie-breaker and clears state on reset', () => {
-    const tied = topCinemaLikePlayers([player('later', 20, 200), player('first', 20, 100)], 2);
-    expect(tied.map((item) => item.playerId)).toEqual(['first', 'later']);
-    expect(applyCinemaLikeEvent(undefined, { playerId: 'p', safeDisplayName: 'Nguyễn Ánh', likeCount: 3, receivedAtMs: 10 }))
-      .toMatchObject({ likeCount: 3, firstReachedAtMs: 10, safeDisplayName: 'Nguyễn Ánh' });
-    expect(applyCinemaLikeEvent(player('p', 3, 10), { playerId: 'p', safeDisplayName: 'new alias ignored by caller', likeCount: 2, receivedAtMs: 20 }))
-      .toMatchObject({ likeCount: 5, firstReachedAtMs: 10 });
-    expect(applyCinemaLikeEvent(undefined, { playerId: '', safeDisplayName: 'x', likeCount: 1, receivedAtMs: 1 })).toBeNull();
-  });
-
-  it('keeps the incremental bounded heap equal to a full top-N ranking and clears it on reset', () => {
-    const index = new CinemaLikeTopIndex(3);
-    const players = new Map<string, ReturnType<typeof player>>();
-    for (let value = 0; value < 200; value += 1) {
-      const id = `viewer-${value}`;
-      const next = player(id, (value * 17) % 41, value);
-      players.set(id, next);
-      index.update(next);
-      if (value % 13 === 0) {
-        const current = players.get('viewer-7');
-        if (current) {
-          const updated = player(current.playerId, current.likeCount + 100 + value, current.firstReachedAtMs);
-          players.set(current.playerId, updated);
-          index.update(updated);
+  it('keeps VIP fair when newcomers arrive late or the incumbent stops liking', () => {
+    const race = (newRate: number, newcomerAtMs: number, incumbentRate: number, incumbentStopsAtMs: number | null, runForMs: number) => {
+      let incumbent: CinemaLikePlayer | undefined;
+      let newcomer: CinemaLikePlayer | undefined;
+      let seats: CinemaLikeSeat[] = [];
+      let state = emptyCinemaLikeSeatState();
+      let keepers = Array.from({ length: 14 }, (_, index) => player(`keeper-${index}`, 1_000, index, {
+        countedLikes: 1_000, heat: 1_000_000, lastLikeAtMs: 0, heatAtMs: 0,
+      }));
+      let firstVipAtMs: number | null = null;
+      for (let nowMs = 0; nowMs <= runForMs; nowMs += 500) {
+        if (incumbentStopsAtMs === null || nowMs < incumbentStopsAtMs) {
+          incumbent = applyCinemaLikeEvent(incumbent, {
+            playerId: 'incumbent', safeDisplayName: 'incumbent', likeCount: Math.floor(incumbentRate / 2), receivedAtMs: nowMs,
+          }) ?? incumbent;
+        }
+        if (nowMs >= newcomerAtMs) newcomer = applyCinemaLikeEvent(newcomer, {
+          playerId: 'newcomer', safeDisplayName: 'newcomer', likeCount: Math.floor(newRate / 2), receivedAtMs: nowMs,
+        }) ?? newcomer;
+        if (nowMs % CINEMA_LIKE_RULES.tickMs !== 0) continue;
+        keepers = keepers.map((keeper) => ({ ...keeper, lastLikeAtMs: nowMs, heatAtMs: nowMs }));
+        const players = [...keepers, ...(incumbent ? [incumbent] : []), ...(newcomer ? [newcomer] : [])];
+        const result = updateCinemaLikeSeats(players, seats, nowMs, 'A', state);
+        seats = result.seats;
+        state = result.state;
+        incumbent = result.players.find((item) => item.playerId === 'incumbent');
+        newcomer = result.players.find((item) => item.playerId === 'newcomer');
+        keepers = keepers.map((keeper) => result.players.find((item) => item.playerId === keeper.playerId) ?? keeper);
+        if (seats.some((seat) => seat.playerId === 'newcomer' && [4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row))) {
+          firstVipAtMs ??= nowMs;
+          break;
         }
       }
-      expect(index.values()).toEqual(topCinemaLikePlayers(players.values(), 3));
+      return firstVipAtMs;
+    };
+
+    const atFiveMinutes = race(6, 300_000, 2, null, 900_000);
+    expect(atFiveMinutes).not.toBeNull();
+    expect(atFiveMinutes! - 300_000).toBeGreaterThanOrEqual(120_000);
+    expect(atFiveMinutes! - 300_000).toBeLessThanOrEqual(210_000);
+
+    const atTenMinutes = race(6, 600_000, 2, null, 1_200_000);
+    expect(atTenMinutes).not.toBeNull();
+    // C-0528 lets an over-ten-minute VIP be challenged at score parity, without +10%/+2.
+    expect(atTenMinutes! - 600_000).toBeGreaterThanOrEqual(120_000);
+    expect(atTenMinutes! - 600_000).toBeLessThanOrEqual(300_000);
+
+    expect(race(6, 300_000, 6, null, 3_600_000)).toBeNull();
+
+    const stopped = race(2, 600_000, 2, 600_000, 900_000);
+    expect(stopped).not.toBeNull();
+    // The later long-tenure rule can admit on parity before the original +10%/+2 gate.
+    expect(stopped! - 600_000).toBeGreaterThanOrEqual(110_000);
+    expect(stopped! - 600_000).toBeLessThanOrEqual(180_000);
+  });
+
+  it('uses score and first threshold time to sort equal-score candidates', () => {
+    const scored = topCinemaLikePlayers([player('later', 10, 200), player('first', 10, 100)], 2, 0);
+    expect(scored.map(({ player: item }) => item.playerId)).toEqual(['first', 'later']);
+  });
+
+  it('does not seat people below the audience qualification threshold', () => {
+    const fiveLikes = Array.from({ length: 50 }, (_, index) => player(`p${index}`, 10 - index / 100, index, {
+      countedLikes: 5, everQualified: false, qualifiedAtMs: null, lastLikeAtMs: 0,
+    }));
+    const result = updateCinemaLikeSeats(fiveLikes, [], 0, 'A');
+    expect(result.seats).toHaveLength(0);
+    expect(result.seats.every((seat) => ![4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row))).toBe(true);
+  });
+
+  it('debounces automatic audience thresholds and keeps people already in queue', () => {
+    expect(CINEMA_LIKE_RULES.audienceThresholds).toEqual([[0, 100], [300, 200], [600, 500], [1200, 1000]]);
+    const players = seededSeats(350);
+    const first = updateCinemaLikeSeats(players, [], 0, 'A');
+    expect(first.state).toMatchObject({ audienceThreshold: 100, pendingAudienceThreshold: 200, pendingThresholdSinceMs: 0 });
+    const early = updateCinemaLikeSeats(first.players, first.seats, 20_000, 'A', first.state);
+    expect(early.state.audienceThreshold).toBe(100);
+    const changed = updateCinemaLikeSeats(early.players, early.seats, 30_000, 'A', early.state);
+    expect(changed.state.audienceThreshold).toBe(200);
+    expect(changed.seats.filter((seat) => ![4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row)).length).toBe(35);
+  });
+
+  it('keeps a never-sat viewer out during inactivity and admits them again on a new like', () => {
+    const waiting = Array.from({ length: 52 }, (_, index) => player(`p${index}`, 20 - index / 100, index, { everSeated: index < 50 }));
+    const initial = updateCinemaLikeSeats(waiting, [], 0, 'A');
+    const target = initial.players.find((item) => item.playerId === 'p50')!;
+    const quiet = initial.players.map((item) => item.playerId === 'p50' ? { ...item, lastLikeAtMs: 0 } : { ...item, lastLikeAtMs: 61_000 });
+    const absent = updateCinemaLikeSeats(quiet, initial.seats, 61_000, 'A', initial.state);
+    expect(absent.seats.some((seat) => seat.playerId === target.playerId)).toBe(false);
+    const returned = absent.players.map((item) => item.playerId === 'p50' ? { ...item, lastLikeAtMs: 62_000 } : item);
+    const rejoined = updateCinemaLikeSeats(returned, absent.seats, 62_000, 'A', absent.state);
+    expect(rejoined.seats.some((seat) => seat.playerId === target.playerId)).toBe(true);
+    expect(rejoined.players.find((item) => item.playerId === target.playerId)?.everSeated).toBe(true);
+  });
+
+  it('requires a qualified threshold for VIP while allowing immediate vacant VIP fill', () => {
+    const below = player('below', 99, 0, { countedLikes: 99, everQualified: false, qualifiedAtMs: null });
+    const qualified = player('qualified', 10, 1);
+    const result = updateCinemaLikeSeats([below, qualified], [], 0, 'A');
+    expect(result.seats.filter((seat) => [4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row)).map((seat) => seat.playerId)).toEqual(['qualified']);
+  });
+
+  it('queues never-seated viewers by qualification time before viewers who already sat', () => {
+    const vip = Array.from({ length: 15 }, (_, index) => player(`vip-${index}`, 200 - index, index));
+    const alreadySat = player('already-sat', 20, 1, { everSeated: true, lastSeatEndAtMs: -10_000 });
+    const laterQualification = player('later-qualification', 10, 2, { qualifiedAtMs: 2_000 });
+    const earlierQualification = player('earlier-qualification', 1, 3, { qualifiedAtMs: 1_000 });
+    const result = updateCinemaLikeSeats([...vip, alreadySat, laterQualification, earlierQualification], [], 0, 'A');
+    const audienceIds = result.seats
+      .filter((seat) => ![4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row))
+      .map((seat) => seat.playerId);
+    expect(audienceIds.slice(0, 3)).toEqual(['earlier-qualification', 'later-qualification', 'already-sat']);
+  });
+
+  it('holds VIP incumbents until 60 seconds and then accepts a challenger only at both thresholds', () => {
+    const original = Array.from({ length: 15 }, (_, index) => player(`p${String(index).padStart(2, '0')}`, 10, index, { lastLikeAtMs: 0 }));
+    original.push(player('z-new', 10, 15, { lastLikeAtMs: 0 }));
+    const first = updateCinemaLikeSeats(original, [], 0, 'A');
+    const candidate = original.map((item) => item.playerId === 'z-new' ? { ...item, heat: 144 } : item);
+    const at40 = candidate.map((item) => ({ ...item, heatAtMs: 40_000, lastLikeAtMs: 40_000 }));
+    const early = updateCinemaLikeSeats(at40, first.seats, 40_000, 'A', first.state);
+    expect(early.seats.some((seat) => seat.playerId === 'z-new' && [4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row))).toBe(false);
+    const at60 = candidate.map((item) => ({ ...item, heatAtMs: 60_000, lastLikeAtMs: 60_000 }));
+    const atHold = updateCinemaLikeSeats(at60, early.seats, 60_000, 'A', early.state);
+    expect(atHold.seats.some((seat) => seat.playerId === 'z-new' && [4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row))).toBe(true);
+  });
+
+  it('applies VIP three swaps per rolling twenty seconds while filling vacancies for free', () => {
+    let players = [...Array.from({ length: 15 }, (_, index) => player(`p${String(index).padStart(2, '0')}`, 10, index)), ...Array.from({ length: 4 }, (_, index) => player(`z${index}`, 10, 20 + index))];
+    let result = updateCinemaLikeSeats(players, [], 0, 'A');
+    let lastSeat = result.seats;
+    let state = result.state;
+    for (let tick = 1; tick <= 3; tick += 1) {
+      const now = 60_000 + tick * 5_000;
+      players = players.map((item) => item.playerId.startsWith('z') ? { ...item, heat: 400 + tick * 100, heatAtMs: now, lastLikeAtMs: now } : { ...item, heatAtMs: now, lastLikeAtMs: now });
+      result = updateCinemaLikeSeats(players, lastSeat, now, 'A', state);
+      lastSeat = result.seats;
+      state = result.state;
     }
-    index.clear();
-    expect(index.values()).toEqual([]);
+    expect(state.vipChangeTimesMs).toHaveLength(3);
+    const fourthTime = 80_000;
+    players = players.map((item) => item.playerId === 'z3' ? { ...item, heat: 10_000, heatAtMs: fourthTime, lastLikeAtMs: fourthTime } : { ...item, heatAtMs: fourthTime, lastLikeAtMs: fourthTime });
+    const blocked = updateCinemaLikeSeats(players, lastSeat, fourthTime, 'A', state);
+    expect(blocked.state.vipChangeTimesMs).toHaveLength(3);
+    expect(blocked.seats.filter((seat) => [4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row))).toHaveLength(15);
+  });
+
+  it('gives a VIP-bumped player first place in the audience queue and fills the freed seat in one tick', () => {
+    const incumbents = Array.from({ length: 16 }, (_, index) => player(`p${String(index).padStart(2, '0')}`, 10, index));
+    const first = updateCinemaLikeSeats(incumbents, [], 0, 'A');
+    const challenger = incumbents.map((item) => item.playerId === 'p15' ? { ...item, heat: 144, heatAtMs: 60_000, lastLikeAtMs: 60_000 } : { ...item, heatAtMs: 60_000, lastLikeAtMs: 60_000 });
+    const next = updateCinemaLikeSeats(challenger, first.seats, 60_000, 'A', first.state);
+    const vipIds = new Set(next.seats.filter((seat) => [4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row)).map((seat) => seat.playerId));
+    const oldWeakest = [...first.seats].find((seat) => [4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row) && !vipIds.has(seat.playerId));
+    expect(oldWeakest).toBeDefined();
+    expect(next.seats.some((seat) => seat.playerId === oldWeakest?.playerId && ![4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row))).toBe(true);
+  });
+
+  it('limits audience changes to five per rolling ten seconds and sorts waiting candidates by score', () => {
+    const players = seededSeats(80);
+    const first = updateCinemaLikeSeats(players, [], 0, 'A');
+    const active = first.players.map((item) => ({ ...item, lastLikeAtMs: 70_000, heatAtMs: 70_000 }));
+    const rotated = updateCinemaLikeSeats(active, first.seats, 70_000, 'A', first.state);
+    expect(rotated.state.audienceChangeTimesMs).toHaveLength(5);
+    const next = updateCinemaLikeSeats(active.map((item) => item.playerId === 'p79' ? { ...item, heat: 10_000 } : item), rotated.seats, 75_000, 'A', rotated.state);
+    expect(next.state.audienceChangeTimesMs).toHaveLength(5);
+  });
+
+  it('moves an audience viewer promoted to VIP and fills that audience vacancy immediately', () => {
+    const players = Array.from({ length: 51 }, (_, index) => player(`p${String(index).padStart(2, '0')}`, index === 50 ? 8 : 10, index));
+    const first = updateCinemaLikeSeats(players, [], 0, 'A');
+    const promoted = players.map((item) => item.playerId === 'p50' ? { ...item, heat: 40_000, heatAtMs: 60_000, lastLikeAtMs: 60_000 } : { ...item, heatAtMs: 60_000, lastLikeAtMs: 60_000 });
+    const next = updateCinemaLikeSeats(promoted, first.seats, 60_000, 'A', first.state);
+    const vipIds = new Set(next.seats.filter((seat) => [4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row)).map((seat) => seat.playerId));
+    expect(vipIds.has('p50')).toBe(true);
+    expect(next.seats.filter((seat) => ![4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row))).toHaveLength(35);
+  });
+
+  it('does not admit sub-threshold users and expires waiting users after 61 seconds', () => {
+    const players = seededSeats(70);
+    const initial = updateCinemaLikeSeats(players, [], 0, 'A');
+    const low = player('low', 20, 1, { countedLikes: 99, everQualified: false, qualifiedAtMs: null });
+    const aged = initial.players.map((item) => ({ ...item, lastLikeAtMs: 0 }));
+    const next = updateCinemaLikeSeats([...aged, low], initial.seats, 61_000, 'A', initial.state);
+    expect(next.seats.some((seat) => seat.playerId === 'low')).toBe(false);
+    expect(next.seats.some((seat) => aged.some((item) => item.playerId === seat.playerId && item.everSeated === false))).toBe(false);
+  });
+
+  it('prefers the longest-serving VIP after ten minutes when a challenger ties its score', () => {
+    const players = Array.from({ length: 16 }, (_, index) => player(`p${String(index).padStart(2, '0')}`, 10, index));
+    const first = updateCinemaLikeSeats(players, [], 0, 'A');
+    const now = CINEMA_LIKE_RULES.vipLongTenureMs + 5_000;
+    const atTenMinutes = players.map((item) => ({ ...item, heatAtMs: now, lastLikeAtMs: now }));
+    const rotation = updateCinemaLikeSeats(atTenMinutes, first.seats, now, 'A', first.state);
+    expect(rotation.state.vipChangeTimesMs).toHaveLength(1);
+    expect(rotation.seats.filter((seat) => [4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row))).toHaveLength(15);
+  });
+
+  it('uses tier-independent seat priorities for A/B/C and never duplicates a player', () => {
+    const result = updateCinemaLikeSeats(seededSeats(51), [], 0, 'A');
+    expect(result.seats).toHaveLength(50);
+    expect(new Set(result.seats.map((seat) => seat.playerId)).size).toBe(result.seats.length);
+    expect(new Set(result.seats.map((seat) => seat.seatIndex)).size).toBe(result.seats.length);
+    expect(updateCinemaLikeSeats(result.players, result.seats, 5_000, 'B', result.state).seats.length).toBe(50);
+  });
+
+  it('benchmarks 20,000 eligible players for 50 ticks and 50,000 ingest events', () => {
+    let players = Array.from({ length: 20_000 }, (_, index) => player(`viewer-${index}`, (index % 500) / 10 + 1, index, { lastLikeAtMs: 1_000, heatAtMs: 1_000 }));
+    let seats: CinemaLikeSeat[] = [];
+    let state = emptyCinemaLikeSeatState();
+    for (let tick = 0; tick < 5; tick += 1) {
+      const warmup = updateCinemaLikeSeats(players, seats, 1_000, 'A', state);
+      players = warmup.players;
+      seats = warmup.seats;
+      state = warmup.state;
+    }
+    const tickTimes: number[] = [];
+    for (let tick = 0; tick < 50; tick += 1) {
+      const now = 1_000;
+      const start = performance.now();
+      const result = updateCinemaLikeSeats(players, seats, now, 'A', state);
+      tickTimes.push(performance.now() - start);
+      players = result.players;
+      seats = result.seats;
+      state = result.state;
+    }
+    const sortedTickTimes = [...tickTimes].sort((a, b) => a - b);
+    const p50 = sortedTickTimes[Math.floor(tickTimes.length * .5)]!;
+    const p99 = sortedTickTimes[Math.ceil(tickTimes.length * .99) - 1]!;
+    const ingestWarmup = new Map<string, CinemaLikePlayer>();
+    for (let index = 0; index < 5_000; index += 1) {
+      const id = `warmup-${index % 2_000}`;
+      const updated = applyCinemaLikeEvent(ingestWarmup.get(id), { playerId: id, safeDisplayName: id, likeCount: 1, receivedAtMs: index });
+      if (updated) ingestWarmup.set(id, updated);
+    }
+    const ingestPlayers = new Map<string, CinemaLikePlayer>();
+    const ingestStart = performance.now();
+    for (let index = 0; index < 50_000; index += 1) {
+      const id = `ingest-${index % 20_000}`;
+      const updated = applyCinemaLikeEvent(ingestPlayers.get(id), { playerId: id, safeDisplayName: id, likeCount: 1, receivedAtMs: index });
+      if (updated) ingestPlayers.set(id, updated);
+    }
+    const ingestMs = performance.now() - ingestStart;
+    console.info(`cinema-likes perf tickP50=${p50.toFixed(2)}ms tickP99=${p99.toFixed(2)}ms ingest50k=${ingestMs.toFixed(2)}ms`);
+    expect(p99).toBeLessThan(5);
+    expect(ingestMs).toBeLessThan(50);
   });
 });

@@ -1212,8 +1212,10 @@ export const CinemaSnapshotSchema = z.object({
       playerId: z.string().min(1).max(128).optional(),
       likeCount: z.number().int().nonnegative().optional(),
       rank: z.number().int().positive().optional(),
+      tier: z.enum(['top', 'vip', 'audience']).default('audience'),
     }).strict()),
   }).strict(),
+  likeRules: z.object({ audienceThreshold: z.number().int().min(100).max(1000) }).strict().default({ audienceThreshold: 100 }),
   mc: z.object({ visible: z.boolean(), text: z.string().nullable() }).strict(),
   lighting: CinemaLightingSchema,
   fx: CinemaFxSettingsSchema,
@@ -1253,6 +1255,19 @@ export const CinemaLikeResetSchema = z.object({
   expectedRevision: z.number().int().nonnegative(),
 }).strict();
 export type CinemaLikeReset = z.infer<typeof CinemaLikeResetSchema>;
+
+export const CinemaSeatPaceSchema = z.object({
+  vipMaxSwaps: z.number().int().min(1).max(10),
+  vipSwapWindowMs: z.number().int().min(5_000).max(60_000),
+  audienceMaxChanges: z.number().int().min(1).max(10),
+  audienceChangeWindowMs: z.number().int().min(5_000).max(60_000),
+}).strict();
+export type CinemaSeatPaceSettings = z.infer<typeof CinemaSeatPaceSchema>;
+export const CinemaSeatPaceCommandSchema = CinemaSeatPaceSchema.extend({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+}).strict();
+export type CinemaSeatPaceCommand = z.infer<typeof CinemaSeatPaceCommandSchema>;
 
 export const CinemaMediaRecordSchema = z.object({
   id: z.string().trim().min(1).max(128),

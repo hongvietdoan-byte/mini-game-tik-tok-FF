@@ -5,7 +5,8 @@ import { Readable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import { Store } from '@quiz/persistence';
 import { DEFAULT_CINEMA_FX } from '@quiz/contracts';
-import { CinemaRuntime } from './cinema-runtime';
+import { CINEMA_LAYOUT, DEFAULT_CINEMA_SEAT_PACE, type CinemaLikePlayer, type CinemaLikeSeat } from '@quiz/cinema-core';
+import { CinemaRuntime, updateCinemaTopTiers } from './cinema-runtime';
 import { CinemaMediaLibrary } from './media-library';
 
 describe('Cinema runtime mode epochs and media ACKs', () => {
@@ -131,7 +132,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       expect(cinema.topLikes()).toEqual([]);
       expect(scheduled).toBeDefined();
       scheduled?.();
-      expect(cinema.topLikes()).toEqual([{ rank: 1, safeDisplayName: 'Nguyễn Ánh', likeCount: 4 }]);
+      expect(cinema.topLikes()).toEqual([{ rank: 1, safeDisplayName: 'Nguyễn Ánh', likeCount: 4, score: 2, countedLikes: 4, seatLabel: 'Chờ' }]);
 
       const video = await library.addFromStream('next.mp4', Readable.from([Buffer.from('fake-video')]), 'Video mới');
       await cinema.changeMedia({ commandId: 'select-new-video', expectedRevision: cinema.revision, type: 'SELECT', mediaId: video.id });
@@ -141,13 +142,49 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       cinema.changeMode({ commandId: 'to-quiz', expectedRevision: cinema.modeEpoch, appMode: 'QUIZ' });
       cinema.changeMode({ commandId: 'back-to-cinema', expectedRevision: cinema.modeEpoch, appMode: 'CINEMA' });
       expect(cinema.topLikes()).toEqual([]);
-      expect(scheduled).toBeUndefined();
+      expect(scheduled).toBeDefined();
       expect(cancelled).toContain('like-refresh');
     } finally {
       cinema.dispose();
       store.close();
       await rm(directory, { recursive: true, force: true });
     }
+  });
+
+  it('persists live seat pace settings and reloads them on a new runtime', () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused');
+    let now = 1000;
+    const cinema = new CinemaRuntime(store, library, () => now, () => null);
+    try {
+      expect(cinema.getSeatPace()).toEqual(DEFAULT_CINEMA_SEAT_PACE);
+      const ack = cinema.setSeatPace({ commandId: 'pace-1', expectedRevision: cinema.revision, vipMaxSwaps: 4, vipSwapWindowMs: 25_000, audienceMaxChanges: 2, audienceChangeWindowMs: 15_000 });
+      expect(ack).toMatchObject({ ok: true, revision: 1 });
+      expect(cinema.getSeatPace()).toEqual({ vipMaxSwaps: 4, vipSwapWindowMs: 25_000, audienceMaxChanges: 2, audienceChangeWindowMs: 15_000 });
+      const reloaded = new CinemaRuntime(store, library, () => now, () => null);
+      expect(reloaded.getSeatPace()).toEqual(cinema.getSeatPace());
+      reloaded.dispose();
+    } finally { cinema.dispose(); store.close(); }
+  });
+
+  it('assigns exactly three top tiers to VIPs and applies hysteresis for 30 seconds', () => {
+    const players: CinemaLikePlayer[] = Array.from({ length: 16 }, (_, index) => ({
+      playerId: `p${String(index).padStart(2, '0')}`, safeDisplayName: `P${index}`, bucketTokens: 0, bucketAtMs: 1000,
+      heat: index < 15 ? 400 - index : 100, heatAtMs: 0, persist: 0, persistAtMs: 1000, countedLikes: 100,
+      firstLikeAtMs: 0, persistMinuteIndex: 0, persistMinuteLikes: 100, lastPersistMinuteAwarded: null,
+      firstReachedAtMs: index, lastLikeAtMs: 1000, everQualified: true, qualifiedAtMs: 0, everSeated: false, lastSeatEndAtMs: null,
+    }));
+    const vipSeats: CinemaLikeSeat[] = CINEMA_LAYOUT.seats.map((seat, seatIndex) => ({ seat, seatIndex }))
+      .filter(({ seat }) => seat.row === 4 || seat.row === 5).slice(0, 15)
+      .map(({ seatIndex }, index) => ({ seatIndex, playerId: `p${String(index).padStart(2, '0')}`, assignedAtMs: 0, vipSinceMs: 0 }));
+    let tiers = updateCinemaTopTiers(players, vipSeats, {}, 0);
+    expect(Object.keys(tiers)).toEqual(['p00', 'p01', 'p02']);
+    const challenger = players.map((player) => player.playerId === 'p14' ? { ...player, heat: 625, heatAtMs: 20_000 } : { ...player, heatAtMs: 20_000 });
+    for (const now of [20_000, 25_000, 29_999]) tiers = updateCinemaTopTiers(challenger, vipSeats, tiers, now);
+    expect(Object.keys(tiers)).toEqual(['p00', 'p01', 'p02']);
+    const afterHold = challenger.map((player) => ({ ...player, heatAtMs: 30_000 }));
+    tiers = updateCinemaTopTiers(afterHold, vipSeats, tiers, 30_000);
+    expect(Object.keys(tiers)).toEqual(['p00', 'p01', 'p14']);
   });
 
 });

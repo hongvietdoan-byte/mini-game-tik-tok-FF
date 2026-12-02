@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CinemaFxSettings, CinemaMediaRecord } from '@quiz/contracts';
+import type { CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceSettings } from '@quiz/contracts';
 import { ApiError } from './api/client';
-import { cinemaApi, type CinemaMediaCommandInput, type CinemaStateResponse } from './cinemaApi';
+import { cinemaApi, type CinemaLikeLeader, type CinemaMediaCommandInput, type CinemaStateResponse } from './cinemaApi';
 import './cinema.css';
 
 function dateTimeLocal(value: number) {
@@ -44,7 +44,8 @@ export function CinemaPage({ token }: { token: string }) {
   const [message, setMessage] = useState('');
   const [dimDraft, setDimDraft] = useState<number | null>(null);
   const lastSentDim = useRef<number | null>(null);
-  const [likeLeaders, setLikeLeaders] = useState<Array<{ rank: number; safeDisplayName: string; likeCount: number }>>([]);
+  const [likeLeaders, setLikeLeaders] = useState<CinemaLikeLeader[]>([]);
+  const [seatPaceDraft, setSeatPaceDraft] = useState<CinemaSeatPaceSettings | null>(null);
   const [likeCountsApproximate, setLikeCountsApproximate] = useState(true);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -79,6 +80,7 @@ export function CinemaPage({ token }: { token: string }) {
   useEffect(() => {
     setDimDraft(null);
     lastSentDim.current = null;
+    setSeatPaceDraft(state?.seatPace ?? { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 });
   }, [state?.revision]);
 
   async function runCommand(command: CinemaMediaCommandInput) {
@@ -125,6 +127,20 @@ export function CinemaPage({ token }: { token: string }) {
       setMessage('Đã cập nhật đèn phòng và hiệu ứng.');
       await refresh();
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Không cập nhật được đèn và hiệu ứng Cinema.'); }
+    finally { setBusy(false); }
+  }
+
+  async function updateSeatPace(nextPace: CinemaSeatPaceSettings) {
+    if (!state || !token) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const ack = await cinemaApi.setSeatPace(token, nextPace, state.revision);
+      if (!ack.ok) throw new Error(ack.message ?? 'Không lưu được nhịp đổi ghế.');
+      setSeatPaceDraft(nextPace);
+      setMessage('Nhịp đổi ghế đã được áp dụng từ tick kế tiếp.');
+      await refresh();
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Không lưu được nhịp đổi ghế.'); }
     finally { setBusy(false); }
   }
 
@@ -237,10 +253,22 @@ export function CinemaPage({ token }: { token: string }) {
           <p>A · 30 người · mặc định vận hành</p>
           <small>B và C vẫn dùng được qua cờ cấu hình overlay khi cần kiểm thử.</small>
         </div>
+        <section className="cinema-seat-pace" data-testid="cinema-seat-pace" aria-labelledby="cinema-seat-pace-title">
+          <div className="cinema-seat-pace-heading"><div><span className="eyebrow">VẬN HÀNH</span><h3 id="cinema-seat-pace-title">Nhịp đổi ghế</h3></div>
+            <div><button type="button" disabled={!canControl || !seatPaceDraft} onClick={() => seatPaceDraft && void updateSeatPace(seatPaceDraft)}>Lưu</button>
+              <button type="button" disabled={!canControl} onClick={() => void updateSeatPace({ vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 })}>Mặc định</button></div>
+          </div>
+          <div className="cinema-seat-pace-fields">
+            <label>VIP · ghế mỗi cửa sổ<input aria-label="Số ghế VIP tối đa" type="number" min="1" max="10" step="1" value={seatPaceDraft?.vipMaxSwaps ?? 3} disabled={!canControl} onChange={(event) => setSeatPaceDraft((current) => ({ ...(current ?? { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 }), vipMaxSwaps: Number(event.currentTarget.value) }))} /></label>
+            <label>VIP · cửa sổ (ms)<input aria-label="Cửa sổ đổi VIP" type="number" min="5000" max="60000" step="1000" value={seatPaceDraft?.vipSwapWindowMs ?? 20_000} disabled={!canControl} onChange={(event) => setSeatPaceDraft((current) => ({ ...(current ?? { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 }), vipSwapWindowMs: Number(event.currentTarget.value) }))} /></label>
+            <label>Khán giả · ghế mỗi cửa sổ<input aria-label="Số ghế khán giả tối đa" type="number" min="1" max="10" step="1" value={seatPaceDraft?.audienceMaxChanges ?? 5} disabled={!canControl} onChange={(event) => setSeatPaceDraft((current) => ({ ...(current ?? { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 }), audienceMaxChanges: Number(event.currentTarget.value) }))} /></label>
+            <label>Khán giả · cửa sổ (ms)<input aria-label="Cửa sổ đổi khán giả" type="number" min="5000" max="60000" step="1000" value={seatPaceDraft?.audienceChangeWindowMs ?? 10_000} disabled={!canControl} onChange={(event) => setSeatPaceDraft((current) => ({ ...(current ?? { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 }), audienceChangeWindowMs: Number(event.currentTarget.value) }))} /></label>
+          </div>
+        </section>
         <section className="cinema-like-leaderboard" data-testid="cinema-like-leaderboard" aria-label="Top 20 thả tim">
           <div className="cinema-card-title"><div><span className="eyebrow">BUỔI XEM HIỆN TẠI</span><h3>Top 20 thả tim</h3></div><button type="button" disabled={!canControl} onClick={() => void resetLikes()}>Đặt lại buổi xem</button></div>
           <p className="cinema-hint">Số tim gần đúng vì TikTok gộp và lấy mẫu sự kiện khi phòng đông.</p>
-          <ol>{likeLeaders.map((leader) => <li key={`${leader.rank}-${leader.safeDisplayName}`}><b>{leader.safeDisplayName}</b><span>♥ {leader.likeCount.toLocaleString('vi-VN')}</span></li>)}</ol>
+          <ol>{likeLeaders.map((leader) => <li key={`${leader.rank}-${leader.safeDisplayName}`}><b>{leader.safeDisplayName}</b><span className="cinema-like-score">Điểm {leader.score.toFixed(1)}</span><span>♥ {leader.countedLikes.toLocaleString('vi-VN')}</span><small>{leader.seatLabel}</small></li>)}</ol>
           {!likeLeaders.length && <p className="cinema-empty">Chưa nhận được lượt tim trong buổi xem này.</p>}
           <small>{likeCountsApproximate ? 'Làm mới theo nhịp 5 giây · điểm đang giữ trong RAM.' : ''}</small>
         </section>

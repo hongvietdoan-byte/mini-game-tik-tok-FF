@@ -17,10 +17,10 @@ function snapshot(playerIds: string[]): CinemaSnapshot {
       variant: 'A',
       slots: playerIds.map((playerId, index) => ({
         slotId: `seat-${index + 1}`, playerId, spriteId: `front-placeholder-${index + 1}`,
-        safeDisplayName: `Player ${index + 1}`, likeCount: 10, rank: index + 1,
+        safeDisplayName: `Player ${index + 1}`, likeCount: 10, rank: index + 1, tier: 'audience' as const,
       })),
     },
-    mc: { visible: false, text: null }, lighting: 'WAITING', fx: DEFAULT_CINEMA_FX,
+    likeRules: { audienceThreshold: 100 }, mc: { visible: false, text: null }, lighting: 'WAITING', fx: DEFAULT_CINEMA_FX,
   };
 }
 

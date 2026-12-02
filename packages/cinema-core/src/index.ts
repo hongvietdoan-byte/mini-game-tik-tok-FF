@@ -232,181 +232,522 @@ export const CINEMA_SLOT_PRIORITY: Record<CinemaCrowdVariant, number[]> = {
   C: [...baseCinemaSeatPriority],
 };
 
-export type CinemaLikePlayer = { playerId: string; safeDisplayName: string; likeCount: number; firstReachedAtMs: number };
-export type CinemaLikeSeat = { seatIndex: number; playerId: string; assignedAtMs: number };
+export type CinemaLikePlayer = {
+  playerId: string;
+  safeDisplayName: string;
+  bucketTokens: number;
+  bucketAtMs: number;
+  heat: number;
+  heatAtMs: number;
+  persist: number;
+  persistAtMs: number;
+  countedLikes: number;
+  firstLikeAtMs: number;
+  persistMinuteIndex: number;
+  persistMinuteLikes: number;
+  lastPersistMinuteAwarded: number | null;
+  firstReachedAtMs: number | null;
+  lastLikeAtMs: number;
+  everQualified: boolean;
+  qualifiedAtMs: number | null;
+  everSeated: boolean;
+  lastSeatEndAtMs: number | null;
+};
+export type CinemaLikeSeat = { seatIndex: number; playerId: string; assignedAtMs: number; vipSinceMs?: number };
 export type CinemaLikeEvent = { playerId: string; safeDisplayName: string; likeCount: number; receivedAtMs: number };
-export const CINEMA_LIKE_REFRESH_MS = 5_000;
-export const CINEMA_LIKE_HOLD_MS = 30_000;
-export const CINEMA_LIKE_CHALLENGE_RATIO = 1.1;
+export type CinemaSeatPace = { vipMaxSwaps: number; vipSwapWindowMs: number; audienceMaxChanges: number; audienceChangeWindowMs: number };
+export const DEFAULT_CINEMA_SEAT_PACE: CinemaSeatPace = Object.freeze({
+  vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000,
+});
+export const CINEMA_LIKE_RULES = Object.freeze({
+  capPer10s: 60,
+  bucketRefillPerSecond: 6,
+  heatHalfLifeMs: 60_000,
+  activeMinuteMinLikes: 20,
+  persistPerMinute: 2,
+  persistHalfLifeMs: 300_000,
+  audienceThresholds: [[0, 100], [300, 200], [600, 500], [1200, 1000]] as const,
+  thresholdDebounceMs: 30_000,
+  audienceTurnMs: 60_000,
+  audienceMaxChanges: 5,
+  audienceChangeWindowMs: 10_000,
+  vipHoldMs: 60_000,
+  vipChallengeRatio: 1.1,
+  vipChallengeMinDelta: 2,
+  vipLongTenureMs: 600_000,
+  tickMs: 5_000,
+  activeWindowMs: 60_000,
+  candidatePruneMs: 600_000,
+  saveIntervalMs: 30_000,
+  restoreMaxAgeMs: 600_000,
+  restoreLikeWindowMs: 900_000,
+  maxPersistedPlayers: 20_000,
+});
+export const CINEMA_LIKE_REFRESH_MS = CINEMA_LIKE_RULES.tickMs;
+export const CINEMA_LIKE_HOLD_MS = CINEMA_LIKE_RULES.audienceTurnMs;
+export const CINEMA_LIKE_CHALLENGE_RATIO = CINEMA_LIKE_RULES.vipChallengeRatio;
 
-/** Pure per-user update; callers keep the map in RAM and never persist individual events. */
+export type CinemaLikeSeatState = {
+  audienceThreshold: number;
+  pendingAudienceThreshold: number | null;
+  pendingThresholdSinceMs: number | null;
+  audienceChangeTimesMs: number[];
+  vipChangeTimesMs: number[];
+  vipBumpedPlayerIds: string[];
+  topTierSinceMs: Record<string, number>;
+};
+export type ScoredCinemaLikePlayer = { player: CinemaLikePlayer; score: number; sourceIndex?: number };
+export type CinemaLikeSeatUpdate = {
+  players: CinemaLikePlayer[];
+  seats: CinemaLikeSeat[];
+  state: CinemaLikeSeatState;
+  topPlayers: ScoredCinemaLikePlayer[];
+};
+
+export function emptyCinemaLikeSeatState(): CinemaLikeSeatState {
+  return { audienceThreshold: 100, pendingAudienceThreshold: null, pendingThresholdSinceMs: null, audienceChangeTimesMs: [], vipChangeTimesMs: [], vipBumpedPlayerIds: [], topTierSinceMs: {} };
+}
+
+function finiteNonNegative(value: number) { return Number.isFinite(value) && value >= 0 ? value : 0; }
+
+const decayFactorCache = new Map<number, Map<number, number>>();
+function decayFactor(halfLifeMs: number, elapsedMs: number) {
+  let byElapsed = decayFactorCache.get(halfLifeMs);
+  if (!byElapsed) decayFactorCache.set(halfLifeMs, byElapsed = new Map());
+  const cached = byElapsed.get(elapsedMs);
+  if (cached !== undefined) return cached;
+  const factor = 2 ** (-elapsedMs / halfLifeMs);
+  if (byElapsed.size >= 1024) byElapsed.clear();
+  byElapsed.set(elapsedMs, factor);
+  return factor;
+}
+
+function decay(value: number, atMs: number, nowMs: number, halfLifeMs: number) {
+  if (nowMs <= atMs || value <= 0) return value;
+  return value * decayFactor(halfLifeMs, nowMs - atMs);
+}
+
+export function cinemaLikeScore(player: CinemaLikePlayer, nowMs: number) {
+  return Math.sqrt(Math.max(0, decay(player.heat, player.heatAtMs, nowMs, CINEMA_LIKE_RULES.heatHalfLifeMs)))
+    + Math.max(0, decay(player.persist, player.persistAtMs, nowMs, CINEMA_LIKE_RULES.persistHalfLifeMs));
+}
+
+function emptyCinemaLikePlayer(playerId: string, safeDisplayName: string, nowMs: number): CinemaLikePlayer {
+  return {
+    playerId, safeDisplayName, bucketTokens: CINEMA_LIKE_RULES.capPer10s, bucketAtMs: nowMs,
+    heat: 0, heatAtMs: nowMs, persist: 0, persistAtMs: nowMs, countedLikes: 0,
+    firstLikeAtMs: nowMs, persistMinuteIndex: 0, persistMinuteLikes: 0, lastPersistMinuteAwarded: null,
+    firstReachedAtMs: null, lastLikeAtMs: nowMs, everQualified: false, qualifiedAtMs: null,
+    everSeated: false, lastSeatEndAtMs: null,
+  };
+}
+
+/** O(1) token-bucket + heat/persist update for one incoming TikTok like event. */
 export function applyCinemaLikeEvent(current: CinemaLikePlayer | undefined, event: CinemaLikeEvent): CinemaLikePlayer | null {
   const playerId = event.playerId.trim().slice(0, 128);
   const amount = Math.floor(event.likeCount);
-  if (!playerId || !Number.isFinite(amount) || amount <= 0 || !Number.isFinite(event.receivedAtMs)) return null;
+  const atMs = event.receivedAtMs;
+  if (!playerId || !Number.isFinite(amount) || amount <= 0 || !Number.isFinite(atMs) || atMs < 0) return null;
+  const name = current?.safeDisplayName ?? ((event.safeDisplayName || 'Người xem').normalize('NFC').trim().slice(0, 80) || 'Người xem');
+  const base = current ?? emptyCinemaLikePlayer(playerId, name, atMs);
+  const elapsedMs = Math.max(0, atMs - base.bucketAtMs);
+  const tokens = Math.min(CINEMA_LIKE_RULES.capPer10s, base.bucketTokens + elapsedMs * CINEMA_LIKE_RULES.bucketRefillPerSecond / 1000);
+  const counted = Math.min(amount, Math.floor(tokens + 1e-9));
+  const countedLikes = Math.min(Number.MAX_SAFE_INTEGER, base.countedLikes + counted);
+  const heat = decay(base.heat, base.heatAtMs, atMs, CINEMA_LIKE_RULES.heatHalfLifeMs) + counted;
+  let persist = decay(base.persist, base.persistAtMs, atMs, CINEMA_LIKE_RULES.persistHalfLifeMs);
+  const elapsedMinute = Math.max(0, Math.floor((atMs - base.firstLikeAtMs) / 60_000));
+  const minuteIndex = Math.max(base.persistMinuteIndex, elapsedMinute);
+  const minuteLikes = minuteIndex === base.persistMinuteIndex ? base.persistMinuteLikes + counted : counted;
+  const lastPersistMinuteAwarded = base.lastPersistMinuteAwarded;
+  const awardedMinute = minuteLikes >= CINEMA_LIKE_RULES.activeMinuteMinLikes && lastPersistMinuteAwarded !== minuteIndex
+    ? minuteIndex : lastPersistMinuteAwarded;
+  if (awardedMinute !== lastPersistMinuteAwarded) persist += CINEMA_LIKE_RULES.persistPerMinute;
+  const firstReachedAtMs = base.firstReachedAtMs ?? (base.countedLikes < 100 && countedLikes >= 100 ? atMs : null);
   return {
+    ...base,
     playerId,
-    safeDisplayName: (event.safeDisplayName || 'Người xem').normalize('NFC').trim().slice(0, 80) || 'Người xem',
-    likeCount: Math.min(Number.MAX_SAFE_INTEGER, (current?.likeCount ?? 0) + amount),
-    firstReachedAtMs: current?.firstReachedAtMs ?? event.receivedAtMs,
+    safeDisplayName: current?.safeDisplayName ?? name,
+    bucketTokens: tokens - counted,
+    bucketAtMs: Math.max(base.bucketAtMs, atMs),
+    heat,
+    heatAtMs: atMs,
+    persist,
+    persistAtMs: atMs,
+    countedLikes,
+    persistMinuteIndex: minuteIndex,
+    persistMinuteLikes: minuteLikes,
+    lastPersistMinuteAwarded: awardedMinute,
+    firstReachedAtMs,
+    lastLikeAtMs: Math.max(base.lastLikeAtMs, atMs),
   };
 }
 
-function betterLikePlayer(a: CinemaLikePlayer, b: CinemaLikePlayer) {
-  return a.likeCount > b.likeCount || (a.likeCount === b.likeCount && (a.firstReachedAtMs < b.firstReachedAtMs
-    || (a.firstReachedAtMs === b.firstReachedAtMs && a.playerId.localeCompare(b.playerId) < 0)));
+function betterScoredPlayer(a: ScoredCinemaLikePlayer, b: ScoredCinemaLikePlayer) {
+  if (a.score !== b.score) return a.score > b.score;
+  const aReached = a.player.firstReachedAtMs ?? Number.MAX_SAFE_INTEGER;
+  const bReached = b.player.firstReachedAtMs ?? Number.MAX_SAFE_INTEGER;
+  return aReached !== bReached ? aReached < bReached : a.player.playerId.localeCompare(b.player.playerId) < 0;
 }
 
-/** Bounded min-heap selection: O(players log seats), never sorts the entire 20k room. */
-function topLikeCandidates(players: Iterable<CinemaLikePlayer>, limit: number) {
-  const heap: CinemaLikePlayer[] = [];
-  const worse = (a: CinemaLikePlayer, b: CinemaLikePlayer) => betterLikePlayer(b, a);
-  const siftDown = (start: number) => {
-    let index = start;
-    for (;;) {
-      const left = index * 2 + 1;
-      const right = left + 1;
-      let worst = index;
-      if (left < heap.length && worse(heap[left]!, heap[worst]!)) worst = left;
-      if (right < heap.length && worse(heap[right]!, heap[worst]!)) worst = right;
-      if (worst === index) break;
-      [heap[index], heap[worst]] = [heap[worst]!, heap[index]!];
-      index = worst;
-    }
-  };
-  for (const player of players) {
-    if (heap.length < limit) {
-      heap.push(player);
-      let index = heap.length - 1;
-      while (index > 0) {
-        const parent = Math.floor((index - 1) / 2);
-        if (!worse(heap[index]!, heap[parent]!)) break;
-        [heap[index], heap[parent]] = [heap[parent]!, heap[index]!];
-        index = parent;
-      }
-    } else if (betterLikePlayer(player, heap[0]!)) {
-      heap[0] = player;
-      siftDown(0);
-    }
+type BetterScoredPlayer = (a: ScoredCinemaLikePlayer, b: ScoredCinemaLikePlayer) => boolean;
+
+function betterSeatedCandidate(a: ScoredCinemaLikePlayer, b: ScoredCinemaLikePlayer) {
+  if (a.score !== b.score) return a.score > b.score;
+  const aSeated = a.player.lastSeatEndAtMs ?? Number.NEGATIVE_INFINITY;
+  const bSeated = b.player.lastSeatEndAtMs ?? Number.NEGATIVE_INFINITY;
+  if (aSeated !== bSeated) return aSeated < bSeated;
+  return betterScoredPlayer(a, b);
+}
+
+type ScoreOrder = 'score' | 'seated' | 'qualified';
+function betterScoreValues(a: CinemaLikePlayer, aScore: number, b: CinemaLikePlayer, bScore: number, order: ScoreOrder = 'score') {
+  if (order === 'qualified') {
+    const aQualified = a.qualifiedAtMs ?? a.firstReachedAtMs ?? Number.MAX_SAFE_INTEGER;
+    const bQualified = b.qualifiedAtMs ?? b.firstReachedAtMs ?? Number.MAX_SAFE_INTEGER;
+    if (aQualified !== bQualified) return aQualified < bQualified;
   }
+  if (aScore !== bScore) return aScore > bScore;
+  if (order === 'seated') {
+    const aSeated = a.lastSeatEndAtMs ?? Number.NEGATIVE_INFINITY;
+    const bSeated = b.lastSeatEndAtMs ?? Number.NEGATIVE_INFINITY;
+    if (aSeated !== bSeated) return aSeated < bSeated;
+  }
+  const aReached = a.firstReachedAtMs ?? Number.MAX_SAFE_INTEGER;
+  const bReached = b.firstReachedAtMs ?? Number.MAX_SAFE_INTEGER;
+  return aReached !== bReached ? aReached < bReached : a.playerId < b.playerId;
+}
+
+function siftDownScoredPlayer(heap: ScoredCinemaLikePlayer[], start: number, order: ScoreOrder) {
+  let index = start;
+  for (;;) {
+    const left = index * 2 + 1;
+    const right = left + 1;
+    let worst = index;
+    if (left < heap.length && betterScoreValues(heap[worst]!.player, heap[worst]!.score, heap[left]!.player, heap[left]!.score, order)) worst = left;
+    if (right < heap.length && betterScoreValues(heap[worst]!.player, heap[worst]!.score, heap[right]!.player, heap[right]!.score, order)) worst = right;
+    if (worst === index) break;
+    [heap[index], heap[worst]] = [heap[worst]!, heap[index]!];
+    index = worst;
+  }
+}
+
+function pushScoredPlayer(heap: ScoredCinemaLikePlayer[], player: CinemaLikePlayer, score: number, limit: number, order: ScoreOrder = 'score', sourceIndex?: number) {
+  if (limit <= 0) return;
+  if (heap.length < limit) {
+    heap.push({ player, score, ...(sourceIndex === undefined ? {} : { sourceIndex }) });
+    let index = heap.length - 1;
+    while (index > 0) {
+      const parent = Math.floor((index - 1) / 2);
+      if (!betterScoreValues(heap[parent]!.player, heap[parent]!.score, player, score, order)) break;
+      [heap[index], heap[parent]] = [heap[parent]!, heap[index]!];
+      index = parent;
+    }
+  } else if (betterScoreValues(player, score, heap[0]!.player, heap[0]!.score, order)) {
+    heap[0] = { player, score, ...(sourceIndex === undefined ? {} : { sourceIndex }) };
+    siftDownScoredPlayer(heap, 0, order);
+  }
+}
+
+function siftDownTopScored(heap: ScoredCinemaLikePlayer[], start: number, better: BetterScoredPlayer) {
+  let index = start;
+  for (;;) {
+    const left = index * 2 + 1;
+    const right = left + 1;
+    let worst = index;
+    if (left < heap.length && better(heap[worst]!, heap[left]!)) worst = left;
+    if (right < heap.length && better(heap[worst]!, heap[right]!)) worst = right;
+    if (worst === index) break;
+    [heap[index], heap[worst]] = [heap[worst]!, heap[index]!];
+    index = worst;
+  }
+}
+
+function pushTopScoredCandidate(heap: ScoredCinemaLikePlayer[], item: ScoredCinemaLikePlayer, bounded: number, better: BetterScoredPlayer = betterScoredPlayer) {
+  if (bounded <= 0) return;
+  if (heap.length < bounded) {
+    heap.push(item);
+    let index = heap.length - 1;
+    while (index > 0) {
+      const parent = Math.floor((index - 1) / 2);
+      if (!better(heap[parent]!, heap[index]!)) break;
+      [heap[index], heap[parent]] = [heap[parent]!, heap[index]!];
+      index = parent;
+    }
+  } else if (better(item, heap[0]!)) {
+    heap[0] = item;
+    siftDownTopScored(heap, 0, better);
+  };
+}
+
+function topScoredCandidates(players: Iterable<ScoredCinemaLikePlayer>, limit: number, better: BetterScoredPlayer = betterScoredPlayer) {
+  const bounded = Math.max(0, Math.floor(limit));
+  const heap: ScoredCinemaLikePlayer[] = [];
+  for (const item of players) pushTopScoredCandidate(heap, item, bounded, better);
   return heap;
 }
 
-export function topCinemaLikePlayers(players: Iterable<CinemaLikePlayer>, limit = 100) {
+export function topCinemaLikePlayers(players: Iterable<CinemaLikePlayer>, limit = 100, nowMs = 0) {
   const boundedLimit = Math.max(0, Math.min(100, Math.floor(limit)));
-  return topLikeCandidates(players, boundedLimit).sort((a, b) => betterLikePlayer(a, b) ? -1 : betterLikePlayer(b, a) ? 1 : 0);
+  const ranked = topScoredCandidates(Array.from(players, (player) => ({ player, score: cinemaLikeScore(player, nowMs) })), boundedLimit);
+  return ranked.sort((a, b) => betterScoredPlayer(a, b) ? -1 : betterScoredPlayer(b, a) ? 1 : 0);
 }
 
-/** Incremental bounded min-heap for monotonic like totals; avoids scanning 20k users on each refresh. */
-export class CinemaLikeTopIndex {
-  private readonly heap: CinemaLikePlayer[] = [];
-  private readonly indexByPlayer = new Map<string, number>();
-  private readonly limit: number;
-
-  constructor(limit = 100) {
-    this.limit = Math.max(0, Math.min(100, Math.floor(limit)));
-  }
-
-  update(player: CinemaLikePlayer) {
-    if (this.limit === 0) return;
-    const existing = this.indexByPlayer.get(player.playerId);
-    if (existing !== undefined) {
-      const previous = this.heap[existing]!;
-      this.heap[existing] = player;
-      if (betterLikePlayer(player, previous)) this.siftDown(existing);
-      else this.siftUp(existing);
-      return;
-    }
-    if (this.heap.length < this.limit) {
-      const index = this.heap.length;
-      this.heap.push(player);
-      this.indexByPlayer.set(player.playerId, index);
-      this.siftUp(index);
-      return;
-    }
-    if (betterLikePlayer(player, this.heap[0]!)) {
-      this.indexByPlayer.delete(this.heap[0]!.playerId);
-      this.heap[0] = player;
-      this.indexByPlayer.set(player.playerId, 0);
-      this.siftDown(0);
-    }
-  }
-
-  values() {
-    return [...this.heap].sort((a, b) => betterLikePlayer(a, b) ? -1 : betterLikePlayer(b, a) ? 1 : 0);
-  }
-
-  clear() {
-    this.heap.length = 0;
-    this.indexByPlayer.clear();
-  }
-
-  private isWorse(a: CinemaLikePlayer, b: CinemaLikePlayer) {
-    return betterLikePlayer(b, a);
-  }
-
-  private swap(left: number, right: number) {
-    [this.heap[left], this.heap[right]] = [this.heap[right]!, this.heap[left]!];
-    this.indexByPlayer.set(this.heap[left]!.playerId, left);
-    this.indexByPlayer.set(this.heap[right]!.playerId, right);
-  }
-
-  private siftUp(start: number) {
-    let index = start;
-    while (index > 0) {
-      const parent = Math.floor((index - 1) / 2);
-      if (!this.isWorse(this.heap[index]!, this.heap[parent]!)) break;
-      this.swap(index, parent);
-      index = parent;
-    }
-  }
-
-  private siftDown(start: number) {
-    let index = start;
-    for (;;) {
-      const left = index * 2 + 1;
-      const right = left + 1;
-      let worst = index;
-      if (left < this.heap.length && this.isWorse(this.heap[left]!, this.heap[worst]!)) worst = left;
-      if (right < this.heap.length && this.isWorse(this.heap[right]!, this.heap[worst]!)) worst = right;
-      if (worst === index) break;
-      this.swap(index, worst);
-      index = worst;
-    }
-  }
+function audienceThresholdFor(queueLength: number) {
+  let threshold = 100;
+  for (const [minimum, value] of CINEMA_LIKE_RULES.audienceThresholds) if (queueLength >= minimum) threshold = value;
+  return threshold;
 }
 
-/** Ranking is recalculated only on the 5s tick; active occupants keep seats through the lock/challenge rule. */
+function seatIsVip(seatIndex: number) {
+  const row = CINEMA_LAYOUT.seats[seatIndex]?.row;
+  return row === 4 || row === 5;
+}
+
+function stableRank(items: ScoredCinemaLikePlayer[], better: BetterScoredPlayer = betterScoredPlayer) {
+  return items.sort((a, b) => better(a, b) ? -1 : better(b, a) ? 1 : 0);
+}
+
+/** Re-ranks 5-second snapshots using decaying scores and bounded heaps; no full sort of the room. */
 export function updateCinemaLikeSeats(
-  players: Iterable<CinemaLikePlayer>, current: readonly CinemaLikeSeat[], nowMs: number, variant: CinemaCrowdVariant,
-) {
-  const priority = CINEMA_SLOT_PRIORITY[variant];
-  const candidateCount = priority.length;
-  const playerMap = new Map<string, CinemaLikePlayer>();
-  for (const player of players) playerMap.set(player.playerId, player);
-  const oldBySeat = new Map(current.map((seat) => [seat.seatIndex, seat]));
-  const top = topLikeCandidates(playerMap.values(), candidateCount);
-  const candidates = new Map(top.map((player) => [player.playerId, player]));
-  for (const seat of current) {
-    const incumbent = playerMap.get(seat.playerId);
-    if (incumbent) candidates.set(incumbent.playerId, incumbent);
+  sourcePlayers: Iterable<CinemaLikePlayer>, current: readonly CinemaLikeSeat[], nowMs: number, variant: CinemaCrowdVariant,
+  previousState: CinemaLikeSeatState = emptyCinemaLikeSeatState(),
+  pace: CinemaSeatPace = DEFAULT_CINEMA_SEAT_PACE,
+): CinemaLikeSeatUpdate {
+  const sourceArray = Array.isArray(sourcePlayers) ? sourcePlayers as CinemaLikePlayer[] : Array.from(sourcePlayers);
+  let players = sourceArray;
+  let copiedPlayers = false;
+  const ensureWritablePlayers = () => {
+    if (!copiedPlayers) {
+      players = [...players];
+      copiedPlayers = true;
+    }
+  };
+  const oldSeatById = new Map(current.map((seat) => [seat.playerId, seat]));
+  const seatedBefore = new Set(oldSeatById.keys());
+  const oldAudienceSeats = current.filter((seat) => !seatIsVip(seat.seatIndex));
+  const oldVipSeats = current.filter((seat) => seatIsVip(seat.seatIndex));
+  const oldAudienceIds = new Set(oldAudienceSeats.map((seat) => seat.playerId));
+  const oldVipIds = new Set(oldVipSeats.map((seat) => seat.playerId));
+  const priorBumpedIds = new Set(previousState.vipBumpedPlayerIds);
+  const knownPlayerIds = new Set([...seatedBefore, ...priorBumpedIds]);
+  const knownPlayerIndexes = new Map<string, number>();
+  let queueLength = 0;
+  for (let sourceIndex = 0; sourceIndex < sourceArray.length; sourceIndex += 1) {
+    const player = sourceArray[sourceIndex]!;
+    if (knownPlayerIds.has(player.playerId)) knownPlayerIndexes.set(player.playerId, sourceIndex);
+    if (!seatedBefore.has(player.playerId) && priorBumpedIds.has(player.playerId)) continue;
+    if ((player.everQualified || player.countedLikes >= previousState.audienceThreshold)
+      && !seatedBefore.has(player.playerId) && nowMs - player.lastLikeAtMs <= CINEMA_LIKE_RULES.activeWindowMs) queueLength += 1;
   }
-  const ordered = [...candidates.values()].sort((a, b) => betterLikePlayer(a, b) ? -1 : betterLikePlayer(b, a) ? 1 : 0);
-  const seated = new Set<string>();
-  const result: CinemaLikeSeat[] = [];
-  for (const index of priority) {
-    const old = oldBySeat.get(index);
-    const incumbent = old && !seated.has(old.playerId) ? playerMap.get(old.playerId) : undefined;
-    const challenger = ordered.find((player) => !seated.has(player.playerId));
-    let chosen = challenger;
-    if (incumbent && old && challenger && challenger.playerId !== incumbent.playerId) {
-      const held = nowMs - old.assignedAtMs < CINEMA_LIKE_HOLD_MS;
-      const enough = challenger.likeCount >= incumbent.likeCount * CINEMA_LIKE_CHALLENGE_RATIO;
-      if (held || !enough) chosen = incumbent;
-    } else if (incumbent && old && !challenger) chosen = incumbent;
-    if (!chosen || seated.has(chosen.playerId)) continue;
-    seated.add(chosen.playerId);
-    result.push({ seatIndex: index, playerId: chosen.playerId, assignedAtMs: chosen.playerId === old?.playerId ? old.assignedAtMs : nowMs });
+  const currentBumped = previousState.vipBumpedPlayerIds.filter((id) => knownPlayerIndexes.has(id) && !seatedBefore.has(id));
+  const currentBumpedIds = new Set(currentBumped);
+  const playerById = (id: string) => {
+    const index = knownPlayerIndexes.get(id);
+    return index === undefined ? undefined : players[index];
+  };
+  queueLength += currentBumped.length;
+  const desiredThreshold = audienceThresholdFor(queueLength);
+  let state: CinemaLikeSeatState = {
+    ...previousState,
+    audienceChangeTimesMs: previousState.audienceChangeTimesMs.filter((atMs) => nowMs - atMs < pace.audienceChangeWindowMs),
+    vipChangeTimesMs: previousState.vipChangeTimesMs.filter((atMs) => nowMs - atMs < pace.vipSwapWindowMs),
+    vipBumpedPlayerIds: currentBumped,
+  };
+  if (desiredThreshold === state.audienceThreshold) {
+    state.pendingAudienceThreshold = null;
+    state.pendingThresholdSinceMs = null;
+  } else if (desiredThreshold !== state.pendingAudienceThreshold) {
+    state.pendingAudienceThreshold = desiredThreshold;
+    state.pendingThresholdSinceMs = nowMs;
+  } else if (state.pendingThresholdSinceMs !== null && nowMs - state.pendingThresholdSinceMs >= CINEMA_LIKE_RULES.thresholdDebounceMs) {
+    state.audienceThreshold = desiredThreshold;
+    state.pendingAudienceThreshold = null;
+    state.pendingThresholdSinceMs = null;
   }
-  return result;
+
+  const globalHeap: ScoredCinemaLikePlayer[] = [];
+  const neverSatHeap: ScoredCinemaLikePlayer[] = [];
+  const satHeap: ScoredCinemaLikePlayer[] = [];
+  const incumbentScores = new Map<string, ScoredCinemaLikePlayer>();
+  const bumpedScores = new Map<string, ScoredCinemaLikePlayer>();
+  const queueLimit = Math.min(55, players.length);
+  const maxVipCandidates = Math.min(50, players.length);
+  const globalLimit = Math.min(players.length, queueLimit + 65);
+  const audienceThreshold = state.audienceThreshold;
+  let vipCandidateCount = 0;
+  let allAudienceCandidatesActive = true;
+  let allPreviouslySeatedAreCurrent = true;
+  for (let playerIndex = 0; playerIndex < players.length; playerIndex += 1) {
+    const currentPlayer = players[playerIndex]!;
+    const isActive = nowMs - currentPlayer.lastLikeAtMs <= CINEMA_LIKE_RULES.activeWindowMs;
+    let player = currentPlayer;
+    if (!currentPlayer.everQualified && currentPlayer.countedLikes >= state.audienceThreshold && isActive) {
+      player = { ...currentPlayer, everQualified: true, qualifiedAtMs: nowMs };
+      ensureWritablePlayers();
+      players[playerIndex] = player;
+    }
+
+    const score = cinemaLikeScore(player, nowMs);
+    pushScoredPlayer(globalHeap, player, score, globalLimit, 'score', playerIndex);
+    const vipEligible = player.everQualified && player.countedLikes >= audienceThreshold && isActive;
+    if (vipEligible) vipCandidateCount += 1;
+    else allAudienceCandidatesActive = false;
+    if (!(player.everQualified && player.countedLikes >= 100 && (isActive || currentBumpedIds.has(player.playerId))))
+      allAudienceCandidatesActive = false;
+    if (player.everQualified && player.countedLikes >= 100 && (isActive || currentBumpedIds.has(player.playerId))
+      && !oldAudienceIds.has(player.playerId) && !oldVipIds.has(player.playerId) && !currentBumpedIds.has(player.playerId)) {
+      pushScoredPlayer(player.everSeated ? satHeap : neverSatHeap, player, score, queueLimit,
+        player.everSeated ? 'seated' : 'qualified', playerIndex);
+    }
+    if (player.everSeated && !seatedBefore.has(player.playerId)) allPreviouslySeatedAreCurrent = false;
+    if (oldVipIds.has(player.playerId) || currentBumpedIds.has(player.playerId)) {
+      const item = { player, score, sourceIndex: playerIndex };
+      if (oldVipIds.has(player.playerId)) incumbentScores.set(player.playerId, item);
+      if (currentBumpedIds.has(player.playerId)) bumpedScores.set(player.playerId, item);
+    }
+  }
+  const rankedGlobal = stableRank(globalHeap);
+  const globalTop = rankedGlobal.slice(0, 100);
+  const fastQueuePath = vipCandidateCount === players.length && allAudienceCandidatesActive && allPreviouslySeatedAreCurrent;
+  let vipTop: ScoredCinemaLikePlayer[];
+  let neverSat: ScoredCinemaLikePlayer[];
+  let sat: ScoredCinemaLikePlayer[];
+  if (fastQueuePath) {
+    vipTop = rankedGlobal.slice(0, maxVipCandidates);
+    neverSat = stableRank(neverSatHeap, (a, b) => betterScoreValues(a.player, a.score, b.player, b.score, 'qualified')
+      || (!betterScoreValues(b.player, b.score, a.player, a.score, 'qualified') && betterScoredPlayer(a, b)));
+    sat = stableRank(satHeap, betterSeatedCandidate);
+  } else {
+    const vipHeap: ScoredCinemaLikePlayer[] = [];
+    for (let sourceIndex = 0; sourceIndex < players.length; sourceIndex += 1) {
+      const player = players[sourceIndex]!;
+      const isActive = nowMs - player.lastLikeAtMs <= CINEMA_LIKE_RULES.activeWindowMs;
+      const score = cinemaLikeScore(player, nowMs);
+      if (player.everQualified && player.countedLikes >= audienceThreshold && isActive)
+        pushScoredPlayer(vipHeap, player, score, maxVipCandidates, 'score', sourceIndex);
+    }
+    vipTop = stableRank(vipHeap);
+    neverSat = stableRank(neverSatHeap, (a, b) => betterScoreValues(a.player, a.score, b.player, b.score, 'qualified')
+      || (!betterScoreValues(b.player, b.score, a.player, a.score, 'qualified') && betterScoredPlayer(a, b)));
+    sat = stableRank(satHeap, betterSeatedCandidate);
+  }
+  const vipIndices = CINEMA_SLOT_PRIORITY[variant].filter(seatIsVip);
+  const audienceIndices = CINEMA_SLOT_PRIORITY[variant].filter((seatIndex) => !seatIsVip(seatIndex));
+  const selectedIndexById = new Map(knownPlayerIndexes);
+  const vipOccupants = new Map<string, CinemaLikeSeat>();
+  for (const seat of oldVipSeats) {
+    const player = playerById(seat.playerId);
+    if (player?.everQualified && player.countedLikes >= state.audienceThreshold && !vipOccupants.has(seat.playerId)) vipOccupants.set(seat.playerId, seat);
+  }
+  const occupiedVipIndices = new Set([...vipOccupants.values()].map((seat) => seat.seatIndex));
+  for (const player of vipTop) {
+    if (vipOccupants.size >= vipIndices.length) break;
+    if (vipOccupants.has(player.player.playerId)) continue;
+    const freeSeat = vipIndices.find((seatIndex) => !occupiedVipIndices.has(seatIndex));
+    if (freeSeat === undefined) break;
+    vipOccupants.set(player.player.playerId, { seatIndex: freeSeat, playerId: player.player.playerId, assignedAtMs: nowMs, vipSinceMs: nowMs });
+    if (player.sourceIndex !== undefined) selectedIndexById.set(player.player.playerId, player.sourceIndex);
+    occupiedVipIndices.add(freeSeat);
+  }
+
+  if (vipOccupants.size === vipIndices.length && state.vipChangeTimesMs.length < pace.vipMaxSwaps) {
+    const incumbents = [...vipOccupants.values()].map((seat) => ({ seat, ranked: incumbentScores.get(seat.playerId) }))
+      .filter((item): item is { seat: CinemaLikeSeat; ranked: ScoredCinemaLikePlayer } => item.ranked !== undefined)
+      .filter(({ seat }) => nowMs - (seat.vipSinceMs ?? seat.assignedAtMs) >= CINEMA_LIKE_RULES.vipHoldMs);
+    const longTenure = incumbents.filter(({ seat }) => nowMs - (seat.vipSinceMs ?? seat.assignedAtMs) > CINEMA_LIKE_RULES.vipLongTenureMs)
+      .sort((a, b) => (b.seat.vipSinceMs ?? b.seat.assignedAtMs) - (a.seat.vipSinceMs ?? a.seat.assignedAtMs));
+    const weakest = longTenure[0] ?? incumbents.sort((a, b) => a.ranked.score - b.ranked.score
+      || (b.ranked.player.firstReachedAtMs ?? Number.MAX_SAFE_INTEGER) - (a.ranked.player.firstReachedAtMs ?? Number.MAX_SAFE_INTEGER))[0];
+    const challenger = vipTop.find(({ player }) => !vipOccupants.has(player.playerId));
+    if (weakest && challenger) {
+      const long = longTenure.length > 0;
+      const qualifies = long
+        ? challenger.score >= weakest.ranked.score
+        : challenger.score >= weakest.ranked.score * CINEMA_LIKE_RULES.vipChallengeRatio
+          && challenger.score >= weakest.ranked.score + CINEMA_LIKE_RULES.vipChallengeMinDelta;
+      if (qualifies) {
+        vipOccupants.delete(weakest.seat.playerId);
+        const freeSeat = weakest.seat.seatIndex;
+        vipOccupants.set(challenger.player.playerId, { seatIndex: freeSeat, playerId: challenger.player.playerId, assignedAtMs: nowMs, vipSinceMs: nowMs });
+        if (challenger.sourceIndex !== undefined) selectedIndexById.set(challenger.player.playerId, challenger.sourceIndex);
+        state.vipChangeTimesMs.push(nowMs);
+        state.vipBumpedPlayerIds = [weakest.seat.playerId, ...state.vipBumpedPlayerIds.filter((id) => id !== weakest.seat.playerId)];
+      }
+    }
+  }
+  const vipSeats = [...vipOccupants.values()].sort((a, b) => vipIndices.indexOf(a.seatIndex) - vipIndices.indexOf(b.seatIndex));
+  const vipNow = new Set(vipSeats.map((seat) => seat.playerId));
+  neverSat = neverSat.filter(({ player }) => !vipNow.has(player.playerId));
+  sat = sat.filter(({ player }) => !vipNow.has(player.playerId));
+  const bumped = state.vipBumpedPlayerIds.map((id) => incumbentScores.get(id) ?? bumpedScores.get(id))
+    .filter((item): item is ScoredCinemaLikePlayer => item !== undefined && !vipNow.has(item.player.playerId) && !oldAudienceIds.has(item.player.playerId));
+  const queueOrder: ScoredCinemaLikePlayer[] = [];
+  const orderedQueueIds = new Set<string>();
+  for (const candidates of [bumped, neverSat, sat]) for (const item of candidates) {
+    if (!orderedQueueIds.has(item.player.playerId)) {
+      orderedQueueIds.add(item.player.playerId);
+      queueOrder.push(item);
+    }
+  }
+  const audienceBySeat = new Map<number, CinemaLikeSeat>();
+  const seatedNow = new Set(vipNow);
+  for (const seat of oldAudienceSeats) {
+    if (seatedNow.has(seat.playerId) || !knownPlayerIndexes.has(seat.playerId)) continue;
+    audienceBySeat.set(seat.seatIndex, seat);
+    seatedNow.add(seat.playerId);
+  }
+  const recordSeatEnd = new Set<string>();
+  for (const seat of oldAudienceSeats) if (!seatedNow.has(seat.playerId) || vipNow.has(seat.playerId)) recordSeatEnd.add(seat.playerId);
+  const takeFromQueue = () => queueOrder.find(({ player }) => !seatedNow.has(player.playerId));
+  for (const seatIndex of audienceIndices) {
+    if (audienceBySeat.has(seatIndex)) continue;
+    const next = takeFromQueue();
+    if (!next) break;
+    audienceBySeat.set(seatIndex, { seatIndex, playerId: next.player.playerId, assignedAtMs: nowMs });
+    if (next.sourceIndex !== undefined) selectedIndexById.set(next.player.playerId, next.sourceIndex);
+    seatedNow.add(next.player.playerId);
+    state.vipBumpedPlayerIds = state.vipBumpedPlayerIds.filter((id) => id !== next.player.playerId);
+  }
+  state.audienceChangeTimesMs = state.audienceChangeTimesMs.filter((atMs) => nowMs - atMs < pace.audienceChangeWindowMs);
+  let audienceChanges = 0;
+  const maxChanges = Math.max(0, pace.audienceMaxChanges - state.audienceChangeTimesMs.length);
+  while (audienceChanges < maxChanges) {
+    const next = takeFromQueue();
+    if (!next) break;
+    let replaceable: CinemaLikeSeat | undefined;
+    for (const seat of audienceBySeat.values()) if (nowMs - seat.assignedAtMs >= CINEMA_LIKE_RULES.audienceTurnMs
+      && (!replaceable || seat.assignedAtMs < replaceable.assignedAtMs
+        || seat.assignedAtMs === replaceable.assignedAtMs && audienceIndices.indexOf(seat.seatIndex) < audienceIndices.indexOf(replaceable.seatIndex))) {
+      replaceable = seat;
+    }
+    if (!replaceable) break;
+    seatedNow.delete(replaceable.playerId);
+    recordSeatEnd.add(replaceable.playerId);
+    audienceBySeat.set(replaceable.seatIndex, { seatIndex: replaceable.seatIndex, playerId: next.player.playerId, assignedAtMs: nowMs });
+    seatedNow.add(next.player.playerId);
+    state.vipBumpedPlayerIds = state.vipBumpedPlayerIds.filter((id) => id !== next.player.playerId);
+    state.audienceChangeTimesMs.push(nowMs);
+    audienceChanges += 1;
+  }
+  const finalSeats = [...vipSeats, ...audienceBySeat.values()].sort((a, b) => CINEMA_SLOT_PRIORITY[variant].indexOf(a.seatIndex) - CINEMA_SLOT_PRIORITY[variant].indexOf(b.seatIndex));
+  const finalAssigned = new Map(finalSeats.map((seat) => [seat.playerId, seat]));
+  for (const seat of finalSeats) {
+    const index = selectedIndexById.get(seat.playerId);
+    const player = index === undefined ? undefined : players[index];
+    if (player && !player.everSeated) {
+      ensureWritablePlayers();
+      players[index!] = { ...player, everSeated: true };
+    }
+  }
+  for (const oldSeat of current) {
+    const nextSeat = finalAssigned.get(oldSeat.playerId);
+    const changedZone = nextSeat && seatIsVip(nextSeat.seatIndex) !== seatIsVip(oldSeat.seatIndex);
+    const index = selectedIndexById.get(oldSeat.playerId);
+    if ((!nextSeat || recordSeatEnd.has(oldSeat.playerId) || changedZone) && index !== undefined) {
+      ensureWritablePlayers();
+      players[index] = { ...players[index]!, lastSeatEndAtMs: nowMs };
+    }
+  }
+  return { players, seats: finalSeats, state, topPlayers: globalTop };
 }

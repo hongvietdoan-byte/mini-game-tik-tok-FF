@@ -1,4 +1,4 @@
-import type { AppMode, CinemaCrowdVariant, CinemaFxSettings, CinemaMediaRecord, CinemaSnapshot } from '@quiz/contracts';
+import type { AppMode, CinemaCrowdVariant, CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot } from '@quiz/contracts';
 import { ApiError } from './api/client';
 
 export type CinemaStateResponse = {
@@ -7,7 +7,17 @@ export type CinemaStateResponse = {
   revision: number;
   modeSwitchDisabledReason: string | null;
   cinema: CinemaSnapshot;
+  seatPace?: CinemaSeatPaceSettings;
   serverTimeMs: number;
+};
+
+export type CinemaLikeLeader = {
+  rank: number;
+  safeDisplayName: string;
+  likeCount: number;
+  score: number;
+  countedLikes: number;
+  seatLabel: 'VIP' | 'Khán giả' | 'Chờ';
 };
 export type CinemaAck = {
   ok: boolean;
@@ -68,8 +78,13 @@ export const cinemaApi = {
       method: 'PATCH', body: JSON.stringify({ ...patch, commandId: crypto.randomUUID(), expectedRevision: revision }),
     });
   },
+  setSeatPace(token: string, patch: CinemaSeatPaceSettings, revision: number) {
+    return request<CinemaAck>('/api/cinema/seat-pace', token, {
+      method: 'PATCH', body: JSON.stringify({ ...patch, commandId: crypto.randomUUID(), expectedRevision: revision } satisfies Omit<CinemaSeatPaceCommand, 'commandId' | 'expectedRevision'> & Pick<CinemaSeatPaceCommand, 'commandId' | 'expectedRevision'>),
+    });
+  },
   getTopLikes() {
-    return request<{ leaders: Array<{ rank: number; safeDisplayName: string; likeCount: number }>; approximate: boolean; refreshedEveryMs: number }>('/api/cinema/likes/top', null);
+    return request<{ leaders: CinemaLikeLeader[]; approximate: boolean; refreshedEveryMs: number }>('/api/cinema/likes/top', null);
   },
   resetLikes(token: string, revision: number) {
     return request<CinemaAck>('/api/cinema/likes/reset', token, {

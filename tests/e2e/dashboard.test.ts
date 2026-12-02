@@ -1152,3 +1152,44 @@ test('C-0505 renders and controls house-light FX without submitting slider movem
   await mkdir(outputDirectory, { recursive: true });
   await panel.screenshot({ path: join(outputDirectory, 'dashboard-cinema-fx.png') });
 });
+
+test('C-0525 shows the score, counted likes, and seat label in the Cinema Top likes card', async ({ page }) => {
+  await launchDashboard(page);
+  let topLikesRequests = 0;
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/cinema/likes/top') topLikesRequests += 1;
+  });
+  await page.route('**/api/cinema/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/cinema/state') return route.fulfill({ json: {
+      appMode: 'CINEMA', modeEpoch: 1, revision: 1, modeSwitchDisabledReason: null, serverTimeMs: Date.now(),
+      seatPace: { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 },
+      cinema: { revision: 1, media: { state: 'READY', mediaId: null, kind: null, positionMs: 0, durationMs: null, paused: false, startsAtServerMs: null, error: null },
+        poll: { state: 'IDLE' }, audience: { variant: 'A', slots: [] }, mc: { visible: false, text: null }, lighting: 'WAITING', fx: { ...DEFAULT_CINEMA_FX } },
+    } });
+    if (path === '/api/cinema/media') return route.fulfill({ json: { media: [] } });
+    if (path === '/api/cinema/likes/top') {
+      return route.fulfill({ json: {
+    leaders: [
+      // Static UI fixture from the C-0526 score examples; these are not live scores.
+      { rank: 1, safeDisplayName: 'Ánh Sao', likeCount: 1_240, score: 33.0, countedLikes: 1_240, seatLabel: 'VIP' },
+      { rank: 2, safeDisplayName: 'Mây Hồng', likeCount: 840, score: 23.5, countedLikes: 840, seatLabel: 'Khán giả' },
+      { rank: 3, safeDisplayName: 'Sóng Đêm', likeCount: 200, score: 23.0, countedLikes: 200, seatLabel: 'Chờ' },
+    ], approximate: true, refreshedEveryMs: 5_000,
+      } });
+    }
+    return route.continue();
+  });
+  await page.getByRole('button', { name: 'Cinema', exact: true }).click();
+  const leaderboard = page.getByTestId('cinema-like-leaderboard');
+  await expect(leaderboard.getByRole('heading', { name: 'Top 20 thả tim' })).toBeVisible();
+  await expect.poll(() => topLikesRequests).toBeGreaterThan(0);
+  await expect(leaderboard).toContainText('Điểm 33.0');
+  await expect(leaderboard).toContainText('♥ 1.240');
+  await expect(leaderboard).toContainText('VIP');
+  await expect(leaderboard).toContainText('Khán giả');
+  await expect(leaderboard).toContainText('Chờ');
+  const outputDirectory = process.env.CINEMA_LIKES_OUTPUT_DIR?.trim() || 'E:\\Temp\\C-cinema-like';
+  await mkdir(outputDirectory, { recursive: true });
+  await leaderboard.screenshot({ path: join(outputDirectory, 'dashboard-top-likes.png'), animations: 'disabled' });
+});

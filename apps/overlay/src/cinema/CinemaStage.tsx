@@ -127,10 +127,10 @@ function SeatHead({ item, reflection = false }: { item: CinemaAudiencePosition; 
 function SeatNameplate({ item, reflection = false }: { item: CinemaAudiencePosition; reflection?: boolean }) {
   if (!item.occupant || !item.safeName) return null;
   return <span className="cinema-nameplate" data-testid={reflection ? undefined : 'cinema-nameplate'} data-seat-id={reflection ? undefined : item.seat.seatId}
-    data-player-id={reflection ? undefined : item.playerId ?? ''} data-rank={reflection ? undefined : item.rank ?? ''} data-row={reflection ? undefined : item.seat.row} data-column={reflection ? undefined : item.seat.column}
+    data-player-id={reflection ? undefined : item.playerId ?? ''} data-rank={reflection ? undefined : item.rank ?? ''} data-row={reflection ? undefined : item.seat.row} data-column={reflection ? undefined : item.seat.column} data-tier={item.nameplateTier}
     title={item.safeName}
     style={{ left: `${item.nameplateLeft}px`, top: `${item.nameplateTop}px`, width: `${item.nameplateWidth}px`, height: `${item.nameplateHeight}px`, fontSize: `${item.nameplateFontSize}px`, paddingInline: `${item.nameplatePadding}px`, '--cinema-nameplate-border': item.seat.row >= 5 ? '2px' : '1px' } as CSSProperties}>
-    <span className="cinema-nameplate-crown" aria-hidden="true">♛</span>
+    {item.nameplateTier !== 'audience' && <span className="cinema-nameplate-crown" aria-hidden="true">{item.nameplateTier === 'top' ? '♥' : '♛'}</span>}
     <b>{normalizeCinemaText(item.nameplateText ?? '')}</b>
   </span>;
 }
@@ -303,7 +303,10 @@ function CinemaScreen({ state, viewState, clockOffsetMs, spillRef }: { state: Ci
     <i className="cinema-idle-screen" data-testid="cinema-idle-screen" aria-hidden="true" />
     <b className="cinema-idle-title" data-testid="cinema-idle-title">{normalizeCinemaText(measuredCinemaNameplateText(CINEMA_COPY.idleHeading, 900, 48))}</b>
     <i className="cinema-idle-divider" aria-hidden="true" />
-    <span className="cinema-idle-subtitle" data-testid="cinema-idle-subtitle">{normalizeCinemaText(measuredCinemaNameplateText(CINEMA_COPY.idleSubheading, 900, 28))}</span>
+    <span className="cinema-idle-subtitle" data-testid="cinema-idle-subtitle">
+      <span data-testid="cinema-idle-threshold">{normalizeCinemaText(`Thả tim để lên rạp · Từ ${state.cinema.likeRules.audienceThreshold} tim vào hàng chờ`)}</span>
+      <span>{normalizeCinemaText('Thả nhiều nhất ngồi ghế VIP')}</span>
+    </span>
   </div>;
   if (viewState === 'RESULT') return <div className="cinema-screen-result" data-layer="9" data-testid="cinema-screen-result">
     <i className="cinema-screen-dim" data-testid="cinema-screen-dim" aria-hidden="true" />

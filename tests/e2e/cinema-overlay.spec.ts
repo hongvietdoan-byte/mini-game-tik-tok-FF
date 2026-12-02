@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { cpus } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { DEFAULT_CINEMA_FX, THEME_DEFAULT_TEXTS } from '@quiz/contracts';
 import { CINEMA_SLOT_PRIORITY, GLINT_ANCHORS } from '@quiz/cinema-core';
@@ -29,7 +29,7 @@ function setCurrentMode(mode: Mode) {
   playbackStartedAtServerMs = mode === 'PLAYING' || mode === 'MISSING' ? Date.now() - 500 : null;
 }
 
-function stateFor(mode: Mode) {
+function stateFor(mode: Mode, tier3Sample = false) {
   const now = Date.now();
   const isPlaying = mode === 'PLAYING' || mode === 'MISSING';
   const mediaState = isPlaying ? 'PLAYING' : mode === 'ENDED' ? 'ENDED' : mode === 'ERROR' ? 'ERROR' : 'READY';
@@ -47,9 +47,14 @@ function stateFor(mode: Mode) {
       poll: { state: 'IDLE' },
       audience: { variant: 'A', slots: cinemaGoldenLayout.seats.slice(0, audienceCount).map((goldenSeat, index) => {
         const seatIndex = CINEMA_SLOT_PRIORITY.A[index % 50]!;
+        const vip = goldenSeat.row === 4 || goldenSeat.row === 5;
+        const top = ['R4-04', 'R4-05', 'R5-04'].includes(goldenSeat.seatId);
         return {
           slotId: goldenSeat.seatId, playerId: `opaque-${seatIndex + 1}`,
-          spriteId: '', safeDisplayName: goldenSeat.name, likeCount: 500 - index, rank: index + 1,
+          spriteId: '', safeDisplayName: tier3Sample && goldenSeat.seatId === 'R3-01' ? 'QuanSniper'
+            : tier3Sample && goldenSeat.seatId === 'R3-06' ? 'DungRong' : goldenSeat.name,
+          likeCount: 500 - index, rank: index + 1,
+          tier: !vip ? 'audience' : top ? 'top' : 'vip',
         };
       }) },
       mc: { visible: false, text: null },
@@ -59,8 +64,8 @@ function stateFor(mode: Mode) {
   };
 }
 
-async function intercept(page: Page) {
-  await page.route('**/api/cinema/state*', (route) => route.fulfill({ json: stateFor(currentMode) }));
+async function intercept(page: Page, tier3Sample = false) {
+  await page.route('**/api/cinema/state*', (route) => route.fulfill({ json: stateFor(currentMode, tier3Sample) }));
   await page.route('**/api/theme*', (route) => route.fulfill({ json: {
     id: 'default', name: 'Giao diện mặc định', version: 1, tokens: {}, fonts: [], assets: {}, texts: THEME_DEFAULT_TEXTS,
     cinemaTokens: {}, cinemaAssets: {}, cinemaSprites: [],
@@ -219,6 +224,10 @@ test('keeps P1 local video behavior and renders the seated audience without geom
   expect(floorLine.mean).toBeGreaterThanOrEqual(180);
   await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
   await expect(page.getByTestId('cinema-nameplate')).toHaveCount(50);
+  await expect(page.locator('.cinema-nameplate[data-tier="top"]')).toHaveCount(3);
+  await expect(page.locator('.cinema-nameplate[data-tier="vip"]')).toHaveCount(12);
+  await expect(page.locator('.cinema-nameplate[data-tier="audience"]')).toHaveCount(35);
+  await expect(page.locator('.cinema-nameplate[data-tier="audience"] .cinema-nameplate-crown')).toHaveCount(0);
   const geometry = await page.getByTestId('cinema-seat').evaluateAll((nodes) => nodes.map((node) => {
     const box = node.getBoundingClientRect();
     return [node.getAttribute('data-seat-id'), box.x, box.y, box.width, box.height];
@@ -310,6 +319,38 @@ test('keeps P1 local video behavior and renders the seated audience without geom
   await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
   await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(0);
   await expect(page.getByTestId('cinema-nameplate')).toHaveCount(0);
+});
+
+test('C-0525 preserves seat centers and displays the 3-tier audience sample', async ({ page }) => {
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  activeFx = DEFAULT_CINEMA_FX;
+  audienceCount = 50;
+  await intercept(page, true);
+  await openMode(page, 'PLAYING');
+  await waitForCinemaVisuals(page);
+  await expect(page.getByTestId('cinema-nameplate')).toHaveCount(50);
+  await expect(page.locator('.cinema-nameplate[data-tier="top"]')).toHaveCount(3);
+  await expect(page.locator('.cinema-nameplate[data-tier="vip"]')).toHaveCount(12);
+  await expect(page.locator('.cinema-nameplate[data-tier="audience"]')).toHaveCount(35);
+  await expect(page.locator('.cinema-nameplate[data-tier="audience"] .cinema-nameplate-crown')).toHaveCount(0);
+  await expect(page.locator('.cinema-nameplate[data-seat-id="R4-04"] > b')).toHaveText('HieuTH');
+  await expect(page.locator('.cinema-nameplate[data-seat-id="R4-05"] > b')).toHaveText('PhatLoc');
+  await expect(page.locator('.cinema-nameplate[data-seat-id="R5-04"] > b')).toHaveText('ChiPu');
+  await expect(page.locator('.cinema-nameplate[data-seat-id="R3-01"] > b')).toHaveText('QuanSniper');
+  await expect(page.locator('.cinema-nameplate[data-seat-id="R3-06"] > b')).toHaveText('DungRong');
+  const boxes = await page.getByTestId('cinema-nameplate').evaluateAll((nodes) => nodes.map((node) => {
+    const box = node.getBoundingClientRect();
+    return { seatId: node.getAttribute('data-seat-id')!, x: box.x, y: box.y, width: box.width, height: box.height };
+  }));
+  for (const box of boxes) {
+    const [x, y, width, height] = cinemaGoldenLayout.seats.find((seat) => seat.seatId === box.seatId)!.plate;
+    expect(Math.abs(box.x + box.width / 2 - (x + width / 2)), `${box.seatId} center`).toBeLessThanOrEqual(2);
+    expect(Math.abs(box.y - y), `${box.seatId} top`).toBeLessThanOrEqual(2);
+    expect(Math.abs(box.y + box.height - (y + height)), `${box.seatId} bottom`).toBeLessThanOrEqual(2);
+  }
+  const outputPath = process.env.CINEMA_TIER3_OUTPUT_PATH?.trim() || 'E:\\Temp\\C-cinema-like\\tier3-render.png';
+  mkdirSync(dirname(outputPath), { recursive: true });
+  await page.screenshot({ path: outputPath, animations: 'disabled' });
 });
 
 test('uses CSS fallbacks when Cinema chair and character assets are missing', async ({ page }) => {

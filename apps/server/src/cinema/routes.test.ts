@@ -52,6 +52,36 @@ describe('Cinema routes', () => {
     }
   });
 
+  it('validates and persists seat pace changes through the admin API', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-seat-pace-'));
+    directories.push(directory);
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory);
+    const runtime = new CinemaRuntime(store, library, () => 1000, () => null);
+    const app = Fastify();
+    const broadcast = vi.fn();
+    await registerCinemaRoutes({ app, runtime, library, now: () => 1000, guard: () => true, broadcast });
+    try {
+      const invalid = await app.inject({ method: 'PATCH', url: '/api/cinema/seat-pace', payload: {
+        commandId: 'pace-invalid', expectedRevision: 0, vipMaxSwaps: 11, vipSwapWindowMs: 20_000,
+        audienceMaxChanges: 5, audienceChangeWindowMs: 10_000,
+      } });
+      expect(invalid.statusCode).toBe(422);
+      const valid = await app.inject({ method: 'PATCH', url: '/api/cinema/seat-pace', payload: {
+        commandId: 'pace-valid', expectedRevision: 0, vipMaxSwaps: 4, vipSwapWindowMs: 25_000,
+        audienceMaxChanges: 2, audienceChangeWindowMs: 15_000,
+      } });
+      expect(valid.statusCode).toBe(200);
+      expect((await app.inject({ url: '/api/cinema/state' })).json().seatPace).toEqual({
+        vipMaxSwaps: 4, vipSwapWindowMs: 25_000, audienceMaxChanges: 2, audienceChangeWindowMs: 15_000,
+      });
+      const reloaded = new CinemaRuntime(store, library, () => 1000, () => null);
+      expect(reloaded.getSeatPace()).toEqual(runtime.getSeatPace());
+      expect(broadcast).toHaveBeenCalledTimes(1);
+      reloaded.dispose();
+    } finally { await app.close(); runtime.dispose(); store.close(); }
+  });
+
   it('serves full and partial bytes, rejects ranges beyond EOF, and ACKs mode changes idempotently', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-routes-'));
     directories.push(directory);

@@ -37,6 +37,7 @@ export type CinemaAudiencePosition = {
   nameplateHeight: number;
   nameplatePadding: number;
   nameplateCrownWidth: number;
+  nameplateTier: 'top' | 'vip' | 'audience';
   chairLeft: number;
   chairTop: number;
   chairWidth: number;
@@ -95,13 +96,15 @@ function normalizePublicName(value: string | null | undefined) {
   return filtered || 'Khán giả';
 }
 
-function nameplateFor(seat: SeatSlot, name: string) {
+function nameplateFor(seat: SeatSlot, name: string, tier: 'top' | 'vip' | 'audience') {
   const [, top, , bottom] = seat.labelBox;
   const height = bottom - top;
   const fontSize = seat.labelFontSize;
   const border = seat.row >= 5 ? 2 : 1;
   const padding = height * 0.35;
-  const crownWidth = fontSize + 3;
+  // Audience labels have no crown and reclaim its space; VIP/Top retain the
+  // badge width. Both measurement and truncation use the same tier width.
+  const crownWidth = tier === 'audience' ? 0 : fontSize + 3;
   const maxWidth = seat.horizontalStep - 8;
   const measure = (value: string) => measureName(value, fontSize);
   const text = truncateCinemaName(name, maxWidth - padding * 2 - crownWidth, measure) || '…';
@@ -193,7 +196,8 @@ export function cinemaAudienceLayout(inputSlots: readonly CinemaAudienceSlot[]):
     const headTop = rounded(chairTop - 0.60 * chairWidth);
     const rank = occupant?.rank ?? null;
     const safeName = occupant ? normalizePublicName(occupant.slot.safeDisplayName) : null;
-    const plate = safeName ? nameplateFor(seat, safeName) : null;
+    const tier = occupant?.slot.tier ?? 'audience';
+    const plate = safeName ? nameplateFor(seat, safeName, tier) : null;
     const spriteId = occupant ? normalizedSpriteId(occupant.slot, seat) : null;
     return {
       seat,
@@ -212,6 +216,7 @@ export function cinemaAudienceLayout(inputSlots: readonly CinemaAudienceSlot[]):
       nameplateHeight: plate?.height ?? seat.labelHeight,
       nameplatePadding: plate?.padding ?? seat.labelHeight * 0.35,
       nameplateCrownWidth: plate?.crownWidth ?? seat.labelFontSize + 3,
+      nameplateTier: tier,
       chairLeft: seat.x - chairWidth / 2,
       chairTop,
       chairWidth,
