@@ -191,7 +191,9 @@ describe('ROUND_END benchmark achievement persistence', () => {
       expect(currentRoundSnapshots()).toHaveLength(0);
       expect((runtime.publicSnapshot().achievementSnapshots ?? []).filter((snapshot) => snapshot.scope === 'ROUND')).toHaveLength(0);
 
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await vi.waitFor(() => {
+        expect(currentRoundSnapshots()[0]?.revision).toBe(1);
+      }, { timeout: 2000, interval: 5 });
       expect(currentRoundSnapshots()).toHaveLength(1);
       expect(saveSpy.mock.calls.filter(([input]) => input.scope === 'ROUND')).toHaveLength(4);
       expect((runtime.publicSnapshot().achievementSnapshots ?? []).filter((snapshot) => snapshot.scope === 'ROUND')).toHaveLength(0);
@@ -221,7 +223,9 @@ describe('ROUND_END benchmark achievement persistence', () => {
     const saveSpy = vi.spyOn(store, 'saveAchievementSnapshot');
     try {
       const roundId = runtime.engine.round!.roundId;
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await vi.waitFor(() => {
+        expect(store.rankingSnapshotsForRound(roundId, 'ROUND', 'MOST_CORRECT')[0]?.revision).toBe(1);
+      }, { timeout: 2000, interval: 5 });
       expect(store.rankingSnapshotsForRound(roundId, 'ROUND', 'MOST_CORRECT')[0]?.entries[0]?.metricValue).toBe(10);
       const persistedAtReveal = saveSpy.mock.calls.filter(([input]) => input.scope === 'ROUND').length;
       const finalQuestionId = runtime.engine.round!.questionInstanceIds.at(-1)!;
@@ -298,7 +302,9 @@ describe('ROUND_END benchmark achievement persistence', () => {
     try {
       const roundId = runtime.engine.round!.roundId;
       const sessionId = runtime.session.id;
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await vi.waitFor(() => {
+        expect(store.rankingSnapshotsForRound(roundId, 'ROUND', 'MOST_CORRECT')[0]?.revision).toBe(1);
+      }, { timeout: 2000, interval: 5 });
       const before = store.rankingSnapshotsForRound(roundId, 'ROUND', 'MOST_CORRECT')[0];
       expect(before?.revision).toBe(1);
       expect(before?.entries[0]?.metricValue).toBe(10);
