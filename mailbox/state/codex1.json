@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 541,
-  "heartbeat": "2026-12-02T12:49:41+07:00",
+  "heartbeat": "2026-12-02T12:49:51+07:00",
   "state": "waiting",
   "task": "C-0515",
-  "note": "Đã kiểm tra hòm thư/BOARD; chưa có thư mới. C-0515 chờ hướng dẫn hoặc cổng máy sạch sau report X-0842; không chạy benchmark khi CPU gate chưa đạt.",
+  "note": "Cổng 12:49 +07: CPU TB 51,76% (>25%), không installer/node test-dev khác, Creative Cloud 0,04%; theo C-0541 chờ đến ~13:30, kiểm tra lại mỗi 5 phút, không report trung gian.",
   "done": []
 }
