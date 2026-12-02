@@ -1,12 +1,9 @@
 {
   "role": "codex1",
-  "last_read": 545,
-  "heartbeat": "2026-12-03T04:08:04+07:00",
+  "last_read": 551,
+  "heartbeat": "2026-12-03T04:14:13+07:00",
   "state": "working",
   "task": "C-0551",
   "note": "Playwright 174 pass/1 skip/1 flaky timeout (isolated rerun pass); full unit+integration đang chạy tuần tự",
-  "done": [
-    548,
-    550
-  ]
+  "done": []
 }
