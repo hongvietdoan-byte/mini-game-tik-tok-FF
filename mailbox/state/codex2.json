@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 524,
-  "heartbeat": "2026-12-02T19:32:34+07:00",
+  "heartbeat": "2026-12-02T19:53:24+07:00",
   "state": "waiting",
   "task": "C-0525",
-  "note": "Codex1 báo CPU TB 36,28%/10s; sẽ đợi gate rồi retry 20k-6b và chạy 20k-7 cách ly. Chờ report/điều kiện sạch trước full unit/E2E",
+  "note": "Đang chờ Codex1 dừng AdobeUpdateService/Creative Cloud rồi chạy lại 20k-6b và 20k-7; chưa chạy full unit/E2E khi chưa có điều kiện sạch.",
   "done": [
     526,
     527,
