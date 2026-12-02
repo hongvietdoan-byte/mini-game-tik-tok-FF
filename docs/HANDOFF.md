@@ -1,6 +1,6 @@
 # HANDOFF — phiên coordinator (cập nhật 02/12/2026 ~22:35)
 
-**ĐỌC ĐẦU TIÊN: khối "Mới nhất 02/12 ~22:35 — ĐỔI TÀI KHOẢN", rồi Nhật ký chung, rồi các khối cũ hơn.**
+**ĐÃ NHẬN 23:28 (phiên E): khối "Mới nhất 02/12 ~22:35 — ĐỔI TÀI KHOẢN", rồi Nhật ký chung, rồi các khối cũ hơn.**
 
 ## Mới nhất 02/12 ~22:35 — ĐỔI TÀI KHOẢN (phiên D bàn giao)
 - **Watcher:** phiên D đã tắt watcher. Phiên mới bật lại 1 watcher bằng `scratchpad/watch.sh` (nội dung: `cd checkout chính; py tools/mb.py wait --for coordinator --timeout 3600 --interval 120 || true; py tools/mb.py read --for coordinator`), chạy nền, xử lý xong thư nào thì bật lại ngay. **Lúc bàn giao: 1 thư CHƯA xử lý — X-0852 (xem dòng dưới), phiên mới xử lý trước tiên.**
@@ -42,6 +42,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 23:28 [phiên E] Nhận bàn giao, xử lý X-0852. Gốc: (1) cả 2 stall đều là khối transition REVEAL đồng bộ (q05 95 ms, q09 108 ms; không phải GC, X-0852 ghép nhầm cửa sổ); (2) lỗi mới thấy: `seenEvents` (runtime.ts:2906) quét ô đã xoá mỗi comment khi > 100k → ingest chậm dần 0,5 → 4,1 ms/25 comment ở cả 6c và 6d, microbench xác nhận. Gửi C-0546: bước 1 giữ iterator; bước 2 chuẩn bị REVEAL 2 lát trước transaction (chỉ worker, có dự phòng đồng bộ, test tương đương); bước 3 chuyển đếm thành tích sang lúc nhận đáp án → 20k-6e → 20k-7 → tiếp kế hoạch. Codex 1 chưa ACK. Codex 2 không đổi, chờ Codex 1. Watcher phiên E bật.
 - 22:35 [phiên D] Người dùng đổi tài khoản → viết khối bàn giao "Mới nhất 02/12 ~22:35", tắt watcher. Còn 1 thư chưa xử lý: X-0852 (20k-6d trượt REVEAL 117 ms).
 - 22:03 [phiên D] X-0851: cổng CPU 49% (chưa đạt), Codex 1 chờ đo lại theo C-0542; không cần trả lời.
 - 22:00 [phiên D] X-0850: C-0545 xong (`7f17f86c`, chỉ test, 3 chỗ chờ cứng → vi.waitFor; runtime.test 5/5, unit 330/330). Codex 1 tự đi tiếp cổng CPU → 20k-6d theo C-0544.
