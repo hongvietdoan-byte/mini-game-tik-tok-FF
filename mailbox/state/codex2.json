@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 524,
-  "heartbeat": "2026-12-02T14:12:33+07:00",
+  "heartbeat": "2026-12-02T14:32:42+07:00",
   "state": "waiting",
   "task": "C-0525",
-  "note": "Codex1 đang chờ và đo lại sau 10 phút; CPU TB 34,44% lúc 14:04, chưa đạt <25%/10s. Chờ máy sạch theo C-0537/C-0540",
+  "note": "Codex1 đang xác minh CPU profile/runtime và cổng máy trước benchmark; chờ báo cáo/cổng sạch rồi chạy full unit/E2E và benchmark 2 lần theo C-0540",
   "done": [
     526,
     527,
