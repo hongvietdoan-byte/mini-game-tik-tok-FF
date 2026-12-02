@@ -42,6 +42,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 02:35 [phiên E] X-0856: 20k-6e 3 lượt đều NOISY (không tính). Chẩn đoán: transaction REVEAL 95–108 → trung vị 27 ms, ingest phẳng; còn ra-build-evaluate 41–48 (cổng 40) do 20k người đồng hạng + JIT lạnh. Đã gửi C-0551: chia 4 timer, rồi 20k-6f tối đa 6 lần tới 06:30, luật NOISY giữ nguyên. Coordinator ghi tiến trình toàn máy tìm nguồn nhiễu (scratchpad/noise.log).
 - 02:13 [phiên E] X-0855: Codex 1 ACK C-0550, 20k-6e chạy từ 02:10 (cổng CPU 10,68% PASS), artifact E:/temp/quiz-c0546.
 - 02:02 [phiên E] Codex 1 kẹt từ 00:57 vì smoke NOISY + automatic review chặn xoá thư mục .data smoke. Đã gửi C-0550: không xoá, smoke không chặn, chạy 20k-6e ngay (CPU ~15%). Harness 9f25c118 đã soát, đạt.
 - 00:56 [phiên E] Không có thư mới. Codex 1 đã commit đủ 3 bước C-0546 (16d36e8d, b0b64624, fcfaf21b) + C-0547 (9f25c118), chưa có report bench. Watcher bật lại.
