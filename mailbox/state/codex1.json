@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 542,
-  "heartbeat": "2026-12-02T20:01:06+07:00",
+  "heartbeat": "2026-12-02T20:03:37+07:00",
   "state": "waiting",
   "task": "C-0515",
-  "note": "C-0543: health harness đã sửa, syntax/diff pass; preflight chưa đủ để chạy 20k-6c (CPU=40.59%, msiexec/vcredist=, Node test-dev=, artifactDirExists=False). Chờ gate sạch.",
+  "note": "C-0543 đã sửa waitForServer: timeout deadline 120s, ghi mốc server-listen và health 200; node --check + diff --check PASS. Preflight lần này CPU TB10s 40,59% (>25%), msiexec/vcredist=0, Node test-dev=0; chưa chạy 20k-6c/7, chờ kiểm tra lại sau 10 phút.",
   "done": []
 }
