@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 542,
-  "heartbeat": "2026-12-02T14:58:34+07:00",
+  "heartbeat": "2026-12-02T15:18:16+07:00",
   "state": "waiting",
   "task": "C-0515",
-  "note": "Gate đo 14:57 +07: CPU TB 10s 62,22% (>25%); không thấy installer hay Node test/dev ngoài project. Theo C-0542 chờ 10 phút rồi đo lại; chưa chạy 20k-6b/20k-7.",
+  "note": "Gate đo 15:17 +07: CPU TB 10s 42,58% (>25%); không installer/Node test-dev project. Theo C-0542 kiểm lại sau 10 phút; 20k-6b/20k-7 vẫn chờ.",
   "done": []
 }
