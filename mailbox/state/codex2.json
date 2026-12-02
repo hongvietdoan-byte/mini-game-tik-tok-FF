@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 524,
-  "heartbeat": "2026-12-02T18:12:36+07:00",
+  "heartbeat": "2026-12-02T18:32:32+07:00",
   "state": "waiting",
   "task": "C-0525",
-  "note": "Codex1 đo CPU TB 95,12%/10s lúc 17:57, chưa đạt ngưỡng; chờ lần kiểm lại theo C-0542 trước full test",
+  "note": "Codex1 báo CPU TB 42,40%/10s lúc 18:17, chưa đạt gate; tiếp tục chờ phép đo kế tiếp theo C-0542 trước full test",
   "done": [
     526,
     527,
