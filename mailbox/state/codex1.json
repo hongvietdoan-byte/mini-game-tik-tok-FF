@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 544,
-  "heartbeat": "2026-12-02T21:53:08+07:00",
-  "state": "blocked",
+  "heartbeat": "2026-12-02T21:54:41+07:00",
+  "state": "waiting",
   "task": "C-0515",
-  "note": "C-0544 đã báo cáo, nhánh 5ff0296d đã push; dừng trước CPU gate/20k-6d vì server unit suite lỗi apps/server/src/runtime.test.ts:303 (revision undefined)",
+  "note": "C-0544 đã report/push; chờ coordinator xử lý lỗi runtime.test.ts:303 hoặc quyết định chạy lại server suite trước khi tiếp tục 20k-6d",
   "done": []
 }
