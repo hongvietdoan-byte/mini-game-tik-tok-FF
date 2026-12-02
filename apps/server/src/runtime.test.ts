@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +8,7 @@ import { CreateSessionRequestSchema, type CommandBody } from '@quiz/contracts';
 import { ManualScheduler, MockAdapter } from '@quiz/live-adapters';
 import { Store } from '@quiz/persistence';
 import { DEMO_PACK, DEMO_QUESTIONS } from '../../../fixtures/questions';
+import { NameFilterStore } from './name-filter-store';
 import { SessionRuntime } from './runtime';
 
 type CapturedPublicSnapshot = { state: string; achievementSnapshots?: { scope: string; achievementId: string; entries: { metricValue: number }[]; aggregateCount?: number }[] };
@@ -218,6 +220,78 @@ describe('ROUND_END benchmark achievement persistence', () => {
       runtime.dispose();
       await store.closeAsync().catch(() => {});
       await rm(fixture.dataDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('ingest path warmup', () => {
+  it('warms only pure helpers once without creating players/comments, mutating audience, or emitting events', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'quiz-runtime-ingest-warmup-'));
+    const scheduler = new ManualScheduler();
+    const store = new Store(join(dataDir, 'quiz.db'));
+    const adapter = new MockAdapter();
+    const nameFilter = new NameFilterStore(dataDir, { now: () => scheduler.now() });
+    store.seedQuestions(DEMO_PACK, DEMO_QUESTIONS, scheduler.now());
+
+    const createPlayerSpy = vi.spyOn(store, 'createPlayerIfAbsent');
+    const beginCommentBatchSpy = vi.spyOn(store, 'beginCommentBatch');
+    const saveAudienceStateSpy = vi.spyOn(store, 'saveAudienceState');
+    const transactionSpy = vi.spyOn(store, 'transaction');
+    const evaluateTransientSpy = vi.spyOn(nameFilter, 'evaluateTransient');
+    let runtime: SessionRuntime | undefined;
+    let unsubscribe: (() => void) | undefined;
+    try {
+      runtime = await SessionRuntime.create({ store, scheduler, adapter, nameFilter }, CreateSessionRequestSchema.parse({
+        name: 'Runtime ingest warmup test',
+        config: {
+          mode: 'MOCK',
+          packId: DEMO_PACK.id,
+          questionsPerRound: 10,
+          allowDemoQuestions: true,
+          seed: 7,
+          leaderboardInterval: 5,
+          timings: {
+            prepareMs: 500,
+            answerMs: 3_000,
+            revealMs: 500,
+            leaderboardMs: 500,
+            bigLeaderboardMs: 500,
+            roundEndMs: 500,
+            victoryMs: 1_000,
+            intermissionMs: 1_000,
+          },
+        },
+      }));
+
+      expect(evaluateTransientSpy).toHaveBeenCalledTimes(1);
+      expect(runtime.metrics.received).toBe(0);
+      const internal = runtime as unknown as {
+        warmIngestPath(): void;
+        audience: { active: boolean; totalPlayers: number; occupiedSeats: number };
+      };
+      const emitted: unknown[] = [];
+      unsubscribe = runtime.subscribe((batch) => emitted.push(...batch));
+      const transactionsBeforeRepeat = transactionSpy.mock.calls.length;
+
+      internal.warmIngestPath();
+      internal.warmIngestPath();
+
+      expect(evaluateTransientSpy).toHaveBeenCalledTimes(1);
+      expect(transactionSpy).toHaveBeenCalledTimes(transactionsBeforeRepeat);
+      expect(createPlayerSpy).not.toHaveBeenCalled();
+      expect(beginCommentBatchSpy).not.toHaveBeenCalled();
+      expect(saveAudienceStateSpy).not.toHaveBeenCalled();
+      expect(internal.audience.active).toBe(false);
+      expect(internal.audience.totalPlayers).toBe(0);
+      expect(internal.audience.occupiedSeats).toBe(0);
+      expect(runtime.metrics.received).toBe(0);
+      expect(emitted).toEqual([]);
+      expect(existsSync(nameFilter.aliasPath)).toBe(false);
+    } finally {
+      unsubscribe?.();
+      runtime?.dispose();
+      await store.closeAsync().catch(() => {});
+      await rm(dataDir, { recursive: true, force: true });
     }
   });
 });

@@ -98,6 +98,7 @@ import { MockAdapter, MockSimulator, type LiveAdapter, type Scheduler, type SimP
 import type { FilteredPlayerName } from '@quiz/name-filter';
 import type { QuestionScoringRow, RoundQuestionRow, SessionRow, Store } from '@quiz/persistence';
 import { withSqlProfilePhase } from '@quiz/persistence';
+import { createAudienceState, createSlots, onPlayerJoined } from '@quiz/audience-engine';
 import { AudienceManager, DEFAULT_CHARACTER_POOL } from './audience';
 import { benchNowMs, reportBenchStall, traceBenchOperation } from './bench-profiler';
 import { serverCpuProfiler } from './bench-cpu-profiler';
@@ -427,6 +428,7 @@ export class SessionRuntime {
   private poolCache: AdminSnapshot['pool'] | null = null;
   private unsubs: (() => void)[] = [];
   private disposed = false;
+  private ingestPathWarmed = false;
   private seq = 0;
   private health: LiveSourceHealth;
   private readonly commentRateBuckets: CommentRateBucket[] = Array.from({ length: COMMENT_RATE_WINDOW_SECONDS }, () => ({
@@ -623,6 +625,7 @@ export class SessionRuntime {
   }
 
   private async attach() {
+    this.warmIngestPath();
     const phase = effectiveState(this.engine);
     this.store.setCommentPersistenceCheckpointWindow(phase === 'LEADERBOARD' || phase === 'PREPARE');
     this.store.primeCommentIngestCache(this.scheduler.now());
@@ -646,6 +649,34 @@ export class SessionRuntime {
         this.store.recordConnectionEvent(this.id, this.adapter.source, 'BLOCKED', this.health.detail, this.scheduler.now());
       }
     }
+  }
+
+  /** Warm pure ingest helpers before connecting a source; never touch player, DB, audience, or emit state. */
+  private warmIngestPath() {
+    if (this.ingestPathWarmed) return;
+
+    const now = this.scheduler.now();
+    const parsed = CommentEventSchema.safeParse({
+      source: this.adapter.source,
+      userId: 'ingest-warmup',
+      displayName: 'Warm-up viewer',
+      text: this.config.lobbySeatKeyword ?? 'free fire',
+      receivedAtMs: now,
+    });
+    if (!parsed.success) return;
+
+    const displayName = sanitizeDisplayName(parsed.data.displayName);
+    this.lobbyKeywordMatches(parsed.data.text);
+    this.deps.nameFilter?.evaluateTransient(displayName, null, now);
+
+    // Exercise the same immutable audience transition used by lobby joins, but
+    // discard the synthetic state and events instead of mutating AudienceManager.
+    let dryState = createAudienceState(createSlots(6, 5));
+    dryState = onPlayerJoined(dryState, 'ingest-warmup-1', now).state;
+    dryState = onPlayerJoined(dryState, 'ingest-warmup-2', now).state;
+    void dryState;
+
+    this.ingestPathWarmed = true;
   }
 
   private rebuildCaches() {
