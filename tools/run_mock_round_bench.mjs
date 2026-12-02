@@ -51,6 +51,13 @@ else writeFileSync(stallsLogPath, runHeader, 'utf8');
 console.log(`BENCH_START run=${runId} persistMode=${persistMode} players=${players} questions=${questions}`);
 
 const serverLog = createWriteStream(serverLogPath, { flags: 'a' });
+const startup = { startedAtMs: Date.now(), serverListenAtMs: null, outputTail: '' };
+const logStartup = (message) => {
+  const elapsedMs = Date.now() - startup.startedAtMs;
+  const line = `[bench-startup] run=${runId} ${message} at=${new Date().toISOString()} elapsedMs=${elapsedMs}\n`;
+  serverLog.write(line);
+  process.stdout.write(line);
+};
 const port = await reservePort();
 const base = `http://127.0.0.1:${port}`;
 const server = spawn(process.execPath, [tsxCli, resolve(root, 'apps/server/src/main.ts')], {
@@ -78,6 +85,15 @@ const server = spawn(process.execPath, [tsxCli, resolve(root, 'apps/server/src/m
 const relayServer = (chunk) => {
   serverLog.write(chunk);
   process.stdout.write(chunk);
+  if (startup.serverListenAtMs === null) {
+    const output = startup.outputTail + chunk.toString('utf8');
+    const listenMatch = output.match(/\[quiz\] server http:\/\/[^:\s]+:(\d+)\b/);
+    if (listenMatch) {
+      startup.serverListenAtMs = Date.now();
+      logStartup(`server-listen port=${listenMatch[1]}`);
+    }
+    startup.outputTail = output.slice(-256);
+  }
 };
 server.stdout.on('data', relayServer);
 server.stderr.on('data', relayServer);
@@ -85,7 +101,7 @@ server.stderr.on('data', relayServer);
 let checker;
 let exitCode = 1;
 try {
-  await waitForServer(server, base, serverLogPath);
+  await waitForServer(server, base, serverLogPath, startup, logStartup);
   checker = spawn(process.execPath, [
     tsxCli,
     resolve(root, 'tools/mock_round_check.ts'),
@@ -123,16 +139,23 @@ async function reservePort() {
   return address.port;
 }
 
-async function waitForServer(child, origin, logPath) {
-  for (let attempt = 0; attempt < 180; attempt += 1) {
+async function waitForServer(child, origin, logPath, startup, logStartup) {
+  const timeoutMs = 120_000;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error(`Server thoát sớm (exit=${child.exitCode}); xem ${logPath}.`);
     try {
       const response = await fetch(`${origin}/health`, { signal: AbortSignal.timeout(1_000) });
-      if (response.ok) return;
+      if (response.ok) {
+        const listenToHealthMs = startup.serverListenAtMs === null ? 'unknown' : Date.now() - startup.serverListenAtMs;
+        logStartup(`health-first-200 url=${origin}/health status=${response.status} listenToHealthMs=${listenToHealthMs}`);
+        return;
+      }
     } catch { /* Server đang nạp module/DB; thử lại. */ }
-    await new Promise((resolveDelay) => setTimeout(resolveDelay, 250));
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, Math.min(250, Math.max(0, deadline - Date.now()))));
   }
-  throw new Error(`Server không mở cổng trong 45 giây; xem ${logPath}.`);
+  const listenElapsedMs = startup.serverListenAtMs === null ? 'not-logged' : startup.serverListenAtMs - startup.startedAtMs;
+  throw new Error(`Health ${origin}/health chưa trả 200 trong ${timeoutMs / 1_000} giây; serverListenElapsedMs=${listenElapsedMs}; xem ${logPath}.`);
 }
 
 async function waitForExit(child) {
