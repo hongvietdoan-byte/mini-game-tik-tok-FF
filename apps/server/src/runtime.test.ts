@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CreateSessionRequestSchema, type CommandBody } from '@quiz/contracts';
 import { ManualScheduler, MockAdapter } from '@quiz/live-adapters';
 import { Store } from '@quiz/persistence';
+import { evaluateRoundAchievementSummary } from '@quiz/quiz-core';
 import { DEMO_PACK, DEMO_QUESTIONS } from '../../../fixtures/questions';
 import { NameFilterStore } from './name-filter-store';
 import { SessionRuntime } from './runtime';
@@ -116,6 +117,69 @@ function capturePublicSnapshots(runtime: SessionRuntime) {
 describe('ROUND_END benchmark achievement persistence', () => {
   afterEach(() => vi.unstubAllEnvs());
 
+  it('resolves names only for selected ROUND entries while preserving the full 20k summary', async () => {
+    const fixture = await createFinalReveal();
+    const { runtime, scheduler, store } = fixture;
+    const roundId = runtime.engine.round!.roundId;
+    const evaluateName = vi.fn((_fallback: string, playerId: string | null) => ({
+      safeDisplayName: `Safe ${playerId}`,
+    }));
+    const internal = runtime as unknown as {
+      deps: { nameFilter?: NameFilterStore };
+      roundPlayerNames: Map<string, string>;
+      roundScores: Map<string, { playerId: string; score: number; correctCount: number; streak: number }>;
+      roundAchievementAnsweredCounts: Map<string, number>;
+      roundAchievementLongestStreak: Map<string, number>;
+      roundAchievementClosedQuestions: Set<string>;
+      roundAchievementCacheValid: boolean;
+      evaluateCachedRoundAchievements(id: string, now: number): ReturnType<typeof evaluateRoundAchievementSummary>;
+    };
+    internal.deps.nameFilter = { evaluate: evaluateName } as unknown as NameFilterStore;
+    internal.roundPlayerNames.clear();
+    internal.roundScores.clear();
+    internal.roundAchievementAnsweredCounts.clear();
+    internal.roundAchievementLongestStreak.clear();
+    internal.roundAchievementClosedQuestions = new Set(Array.from({ length: 10 }, (_, index) => `closed-${index}`));
+    internal.roundAchievementCacheValid = true;
+
+    const expectedPlayers = Array.from({ length: 20_000 }, (_, index) => {
+      const playerId = `synthetic-${String(index).padStart(5, '0')}`;
+      const metric = 20_000 - index;
+      internal.roundAchievementAnsweredCounts.set(playerId, 10);
+      internal.roundAchievementLongestStreak.set(playerId, metric);
+      internal.roundScores.set(playerId, { playerId, score: metric, correctCount: metric, streak: metric });
+      return {
+        playerId,
+        safeDisplayName: `Safe ${playerId}`,
+        correctCount: metric,
+        answeredCount: 10,
+        longestStreak: metric,
+      };
+    });
+    const expected = evaluateRoundAchievementSummary(roundId, 10, expectedPlayers);
+    const selectedIds = new Set(expected.flatMap((result) =>
+      [...result.entries, ...result.awardEntries].map((entry) => entry.playerId)));
+    try {
+      const actual = internal.evaluateCachedRoundAchievements(roundId, scheduler.now());
+
+      expect(evaluateName).toHaveBeenCalledTimes(selectedIds.size);
+      expect(evaluateName.mock.calls.length).toBeLessThan(20_000);
+      const snapshotView = (results: typeof expected) => results.map((result) => ({
+        achievementId: result.achievementId,
+        entries: result.entries.map(({ playerId, safeDisplayName, rank, metricValue, tied }) => ({
+          playerId, safeDisplayName, rank, metricValue, tied,
+        })),
+        totalQualified: result.totalQualified,
+        tiedOverflowCount: result.tiedOverflowCount,
+      }));
+      expect(snapshotView(actual)).toEqual(snapshotView(expected));
+    } finally {
+      runtime.dispose();
+      await store.closeAsync().catch(() => {});
+      await rm(fixture.dataDir, { recursive: true, force: true });
+    }
+  });
+
   it('precomputes at the final REVEAL without exposing ROUND achievements or writing them again at ROUND_END', async () => {
     const fixture = await createFinalReveal();
     const { runtime, scheduler, store } = fixture;
@@ -178,6 +242,53 @@ describe('ROUND_END benchmark achievement persistence', () => {
       runtime.dispose();
       await store.closeAsync().catch(() => {});
       await rm(fixture.dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('drops a stale second-stage precompute after a void and recomputes synchronously at ROUND_END', async () => {
+    const stagedTimers: { source: string; run: () => void }[] = [];
+    const originalSetTimeout = globalThis.setTimeout;
+    const timeoutSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+      const source = typeof handler === 'function' ? String(handler) : '';
+      if (source.includes('ra-build-evaluate') || source.includes('ra-persist')) {
+        stagedTimers.push({ source, run: () => { if (typeof handler === 'function') handler(...args); } });
+        return {} as ReturnType<typeof setTimeout>;
+      }
+      return originalSetTimeout(handler, timeout, ...args);
+    }) as typeof setTimeout);
+    let fixture: RuntimeFixture | undefined;
+    try {
+      fixture = await createFinalReveal();
+      const { runtime, scheduler, store } = fixture;
+      const roundId = runtime.engine.round!.roundId;
+      const saveSpy = vi.spyOn(store, 'saveAchievementSnapshot');
+      const buildTimer = stagedTimers.find((timer) => timer.source.includes('ra-build-evaluate'));
+      expect(buildTimer).toBeDefined();
+      buildTimer!.run();
+      const persistTimer = stagedTimers.find((timer) => timer.source.includes('ra-persist'));
+      expect(persistTimer).toBeDefined();
+
+      expect(runtime.dispatch({
+        commandId: `runtime-test-void-between-timers-${randomUUID()}`,
+        expectedStateVersion: runtime.engine.stateVersion,
+        operatorId: 'runtime-test',
+        requestedAtMs: scheduler.now(),
+        command: { type: 'VOID_QUESTION', reason: 'Hủy giữa hai timer' },
+      }).result.ok).toBe(true);
+      const beforePersist = saveSpy.mock.calls.filter(([input]) => input.scope === 'ROUND').length;
+      persistTimer!.run();
+      expect(saveSpy.mock.calls.filter(([input]) => input.scope === 'ROUND')).toHaveLength(beforePersist);
+
+      await advanceToRoundEnd(fixture);
+      expect(saveSpy.mock.calls.filter(([input]) => input.scope === 'ROUND').length).toBeGreaterThan(beforePersist);
+      expect(store.rankingSnapshotsForRound(roundId, 'ROUND', 'MOST_CORRECT')[0]?.entries[0]?.metricValue).toBe(9);
+    } finally {
+      timeoutSpy.mockRestore();
+      if (fixture) {
+        fixture.runtime.dispose();
+        await fixture.store.closeAsync().catch(() => {});
+        await rm(fixture.dataDir, { recursive: true, force: true });
+      }
     }
   });
 

@@ -986,11 +986,7 @@ export class SessionRuntime {
     const roundId = res.state.round?.roundId;
     if (benchmarkRoute && roundId && closedFinalQuestion && res.events.some((event) =>
       event.type === 'QUESTION_CLOSED' && event.questionInstanceId === closedFinalQuestion)) {
-      setTimeout(() => this.safe(() => this.benchPhaseStep(phaseProfile, 'precompute-round-achievements', () => {
-        if (!this.roundAchievementCacheValid || this.engine.round?.roundId !== roundId) return;
-        this.persistRoundAchievements(roundId, this.scheduler.now());
-        this.roundAchievementsPrecomputed = { roundId, closedCount: this.roundAchievementClosedQuestions.size };
-      })), 0);
+      this.scheduleRoundAchievementPrecompute(roundId, phaseProfile);
     }
     this.benchPhaseStep(phaseProfile, 'arm-next-timer', () => this.arm());
     this.benchPhaseStep(phaseProfile, 'after-commit-effects', () => this.afterCommit(res.events, input));
@@ -3787,6 +3783,50 @@ export class SessionRuntime {
     };
   }
 
+  private evaluateCachedRoundAchievements(roundId: string, now: number): AchievementSnapshotResult[] {
+    const players: RoundAchievementPlayerSummary[] = [];
+    for (const [playerId, answeredCount] of this.roundAchievementAnsweredCounts) {
+      players.push({
+        playerId,
+        safeDisplayName: '',
+        correctCount: this.roundScores.get(playerId)?.correctCount ?? 0,
+        answeredCount,
+        longestStreak: this.roundAchievementLongestStreak.get(playerId) ?? 0,
+      });
+    }
+    const results = evaluateRoundAchievementSummary(
+      roundId,
+      this.roundAchievementClosedQuestions.size,
+      players,
+    );
+    const resolveSafeDisplayName = this.cachedSafeDisplayNameResolver(now);
+    for (const result of results) {
+      for (const entry of [...result.entries, ...result.awardEntries]) {
+        entry.safeDisplayName = resolveSafeDisplayName(
+          entry.playerId,
+          this.roundPlayerNames.get(entry.playerId) ?? 'Người chơi',
+        );
+      }
+    }
+    return results;
+  }
+
+  private scheduleRoundAchievementPrecompute(roundId: string, phaseProfile?: string) {
+    setTimeout(() => this.safe(() => {
+      const results = this.benchPhaseStep(phaseProfile, 'ra-build-evaluate', () => {
+        if (!this.roundAchievementCacheValid || this.engine.round?.roundId !== roundId) return null;
+        return this.evaluateCachedRoundAchievements(roundId, this.scheduler.now());
+      });
+      if (!results) return;
+      const persistedAt = this.scheduler.now();
+      setTimeout(() => this.safe(() => this.benchPhaseStep(phaseProfile, 'ra-persist', () => {
+        if (!this.roundAchievementCacheValid || this.engine.round?.roundId !== roundId) return;
+        this.persistAchievementResults(roundId, results, persistedAt);
+        this.roundAchievementsPrecomputed = { roundId, closedCount: this.roundAchievementClosedQuestions.size };
+      })), 0);
+    }), 0);
+  }
+
   private fastestCorrectAnswerFor(
     roundId: string,
     questionInstanceId: string,
@@ -3956,21 +3996,7 @@ export class SessionRuntime {
 
   private persistRoundAchievements(roundId: string, now: number) {
     if (this.roundAchievementCacheValid) {
-      const players: RoundAchievementPlayerSummary[] = [];
-      for (const [playerId, answeredCount] of this.roundAchievementAnsweredCounts) {
-        players.push({
-          playerId,
-          safeDisplayName: this.safeDisplayNameFor(playerId, this.roundPlayerNames.get(playerId) ?? 'Người chơi', now),
-          correctCount: this.roundScores.get(playerId)?.correctCount ?? 0,
-          answeredCount,
-          longestStreak: this.roundAchievementLongestStreak.get(playerId) ?? 0,
-        });
-      }
-      this.persistAchievementResults(roundId, evaluateRoundAchievementSummary(
-        roundId,
-        this.roundAchievementClosedQuestions.size,
-        players,
-      ), now);
+      this.persistAchievementResults(roundId, this.evaluateCachedRoundAchievements(roundId, now), now);
       return;
     }
     const input = this.achievementEvaluationInput(roundId);
