@@ -3,12 +3,13 @@
 **ĐỌC ĐẦU TIÊN: khối "Mới nhất 02/12 ~22:35 — ĐỔI TÀI KHOẢN", rồi Nhật ký chung, rồi các khối cũ hơn.**
 
 ## Mới nhất 02/12 ~22:35 — ĐỔI TÀI KHOẢN (phiên D bàn giao)
-- **Watcher:** phiên D đã tắt watcher. Phiên mới bật lại 1 watcher bằng `scratchpad/watch.sh` (nội dung: `cd checkout chính; py tools/mb.py wait --for coordinator --timeout 3600 --interval 120 || true; py tools/mb.py read --for coordinator`), chạy nền, xử lý xong thư nào thì bật lại ngay. Lúc bàn giao: 0 thư chưa xử lý.
+- **Watcher:** phiên D đã tắt watcher. Phiên mới bật lại 1 watcher bằng `scratchpad/watch.sh` (nội dung: `cd checkout chính; py tools/mb.py wait --for coordinator --timeout 3600 --interval 120 || true; py tools/mb.py read --for coordinator`), chạy nền, xử lý xong thư nào thì bật lại ngay. **Lúc bàn giao: 1 thư CHƯA xử lý — X-0852 (xem dòng dưới), phiên mới xử lý trước tiên.**
 - **Push:** `git push` trơn bị từ chối (main có nhiều upstream) → dùng `git push origin main`.
 - **Codex 1, C-0515 (nhánh `codex1/c-0508-reveal-post-limit`, đỉnh `7f17f86c`):**
   - Đã có: health timeout harness 120 s (`35100a18`, cherry-pick từ `a374bf29`), rankMetric chỉ sắp nhóm top (`5ff0296d`, 20k 1,08 ms, test so bản cũ 200 bộ), test chờ cứng 5 ms → vi.waitFor (`7f17f86c`). Unit server + quiz-core 330/330 PASS.
   - 20k-6c (trước sửa rankMetric): cổng chính ĐẠT (loop max 96,34, 0 stall, REVEAL p99 80,55), chỉ trượt `ra-build-evaluate` 50,22 ms (giờ đã sửa).
   - Đang: chờ cổng CPU < 25% TB 10 s (22:02 đo 49%), rồi 20k-6d (kỳ vọng ra-build-evaluate < 40 ms + ghi thời gian ra-persist) → 20k-7 → 50-4 → 5k-3 → E2E (+2 vòng + harness tắt/mở server) → full test → report 1 lần (C-0544/C-0545). Adobe KHÔNG chặn cổng (C-0543).
+  - **X-0852 (22:35, CHƯA xử lý):** 20k-6d (CPU 17%) TRƯỢT cổng chính: REVEAL p99/max 117 ms, loop max 137 ms, 2 stall > 100 ms. Stall 1 (109 ms): timer `SessionRuntime.arm` (runtime.ts:1763) → `transition-transaction` 107,7 ms ⊃ `apply-effects` 103,5 ⊃ `score-round` 100,4 ms (runtime.ts:1092) — trước đây scoreRound ~50 ms → soi xem vì sao gấp đôi (câu nào, bao nhiêu đáp án, so 20k-6c). Stall 2 (117 ms): chỉ trace được 7,8 ms publish, còn lại không rõ (GC?). ra-build-evaluate/ra-persist không có log vì benchPhaseStep chỉ log > 50 ms (runtime.ts:1004) → bảo Codex chạy với QUIZ_BENCH_PROFILE_MIN_MS thấp. Log `E:	emp\quiz-c0534k-6d\`. Cần gửi plan sửa cụ thể file:dòng (mẫu C-0498/C-0438), không gợi ý lẻ.
   - Sau report: xin người dùng duyệt gộp nhánh (chỉ lúc không live; gộp xong build:web + kiểm liên kết @quiz).
 - **Codex 2, C-0525 (nhánh `codex2/c-cinema-like-rules`, `978071c1`):** không đổi — chờ Codex 1 xong bench, rồi full unit/E2E + đo lại bench tick 20k (< 5 ms, còn ≥ 5 ms thì gửi cpuprofile top 5). Report cuối → soát rồi gửi người dùng ảnh tier3 + kết quả. KHÔNG gộp nhánh cinema vào main.
 - **Máy:** người dùng đã cho tắt tiến trình treo/server cũ; phiên D đã tắt pwsh 62384, 3 pytest test_app.py, pytest overlay + node, python + node --check, 7 http.server mở trước 15:00. CPU tổng vẫn 37–66% (phần lớn không thấy trong danh sách tiến trình). Còn tiến trình treo rõ ràng → được tắt (người dùng 02/12 ~19:00).
@@ -41,7 +42,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
-- 22:35 [phiên D] Người dùng đổi tài khoản → viết khối bàn giao "Mới nhất 02/12 ~22:35", tắt watcher. 0 thư chưa xử lý.
+- 22:35 [phiên D] Người dùng đổi tài khoản → viết khối bàn giao "Mới nhất 02/12 ~22:35", tắt watcher. Còn 1 thư chưa xử lý: X-0852 (20k-6d trượt REVEAL 117 ms).
 - 22:03 [phiên D] X-0851: cổng CPU 49% (chưa đạt), Codex 1 chờ đo lại theo C-0542; không cần trả lời.
 - 22:00 [phiên D] X-0850: C-0545 xong (`7f17f86c`, chỉ test, 3 chỗ chờ cứng → vi.waitFor; runtime.test 5/5, unit 330/330). Codex 1 tự đi tiếp cổng CPU → 20k-6d theo C-0544.
 - 21:57 [phiên D] Codex 1 ACK C-0545 (X-0849).
