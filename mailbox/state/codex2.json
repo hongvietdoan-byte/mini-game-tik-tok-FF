@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 524,
-  "heartbeat": "2026-12-02T22:53:59+07:00",
+  "heartbeat": "2026-12-02T23:12:39+07:00",
   "state": "waiting",
   "task": "C-0525",
-  "note": "C-0525 chờ C1; C1 đang chờ coordinator phản hồi X-0852 về gate 20k-6d, chưa có điều kiện chạy kiểm thử nặng.",
+  "note": "C-0525 vẫn chờ; C1 đang chờ coordinator phản hồi X-0852 về gate benchmark 20k-6d. Chưa có điều kiện chạy kiểm thử nặng.",
   "done": [
     526,
     527,
