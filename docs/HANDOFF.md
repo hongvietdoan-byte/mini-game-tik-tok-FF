@@ -30,6 +30,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 22:00 [phiên D] X-0850: C-0545 xong (`7f17f86c`, chỉ test, 3 chỗ chờ cứng → vi.waitFor; runtime.test 5/5, unit 330/330). Codex 1 tự đi tiếp cổng CPU → 20k-6d theo C-0544.
 - 21:57 [phiên D] Codex 1 ACK C-0545 (X-0849).
 - 21:54 [phiên D] X-0848: rankMetric `5ff0296d` ĐẠT (20k 1,08 ms). Unit server trượt runtime.test.ts:303 (revision undefined) do test chờ cứng 5 ms mà precompute giờ qua 2 timer, máy bận. Gửi C-0545: đổi sang vi.waitFor 2 s, chạy 5 lần, rồi tiếp C-0544.
 - 21:47 [phiên D] Codex 1 ACK C-0544 (X-0847).
