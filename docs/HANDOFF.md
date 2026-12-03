@@ -42,6 +42,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 09:27 [phiên E] Y-0885 ACK C-0559. Người dùng hỏi âm thanh Cinema: CHƯA có nhạc nền/SFX riêng (A12 trong audit). Phát hiện khi đọc code: `main.tsx:310` nhánh cinema dựng `AudioFxLayer` cả khi appMode=CINEMA nên nhạc Quiz có thể đè tiếng video, phải sửa trong brief âm thanh. Chờ người dùng chọn nguồn nhạc.
 - 09:21 [phiên E] X-0882 C-0557 xong (gỡ 7 junction, checkout chính nguyên). Y-0883 C-0556 ĐẠT (`4b2c2639`, hết vạch y1738). X-0884 ACK C-0558. Gửi Codex 2 C-0559: merge main vào nhánh Cinema + kiểm bundle + full test. Chờ người dùng: duyệt giao diện Cinema để làm P1; thay token giọng MC.
 - 09:18 [phiên E] Giọng MC: dịch vụ từ chối đăng nhập (LoginErr), preflight vẫn PASS sai. Cần NGƯỜI DÙNG thay token rồi mở lại game. Gửi Codex 1 C-0558: báo lỗi đăng nhập rõ, preflight kiểm thật (WARN, không chặn game).
 - 09:17 [phiên E] X-0881: Codex 1 ACK C-0557, đang gỡ junction.
