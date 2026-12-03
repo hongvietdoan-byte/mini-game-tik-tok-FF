@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 553,
-  "heartbeat": "2026-12-03T07:53:39+07:00",
+  "heartbeat": "2026-12-03T07:54:39+07:00",
   "state": "working",
   "task": "C-0553",
-  "note": "Đang trong cửa sổ 0–8; chạy lại CPU preflight 30 mẫu trước 3 lượt bench.",
+  "note": "CPU gate đạt 30 mẫu (mean 13.75%, max 30.51%); đang chạy ba lượt bench liên tiếp.",
   "done": []
 }
