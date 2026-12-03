@@ -26,6 +26,7 @@ const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.sv
 const AUDIO_EXTENSIONS = new Set(['.mp3', '.ogg', '.wav']);
 const VIDEO_EXTENSIONS = new Set(['.webm', '.mp4']);
 const STATE_FILE = 'theme-settings.json';
+const CINEMA_FRONT_ROW_FILES = Array.from({ length: 12 }, (_, index) => `front-${String(index + 1).padStart(2, '0')}.png`);
 
 type ThemeState = { activeThemeId: string | null; version: number };
 type LoadedTheme = { id: string; name: string; manifest: ThemeManifest; directory: string; skinSlots?: ThemeSlotRegistry };
@@ -137,6 +138,27 @@ export class ThemeStore {
       const slot = rawSlot as ThemeAssetSlot;
       if (DIRECTORY_SLOTS.has(slot)) validatePath(rawPath, `assets.${slot}`, true);
       else validatePath(rawPath, `assets.${slot}`, false, expectedExtensions(slot));
+    }
+    for (const [slot, rawPath] of Object.entries(manifest.cinemaAssets ?? {})) {
+      const directoryPath = slot === 'cinema.chibiBank' || slot === 'cinema.frontRowBank';
+      if (directoryPath) validatePath(rawPath, `cinemaAssets.${slot}`, true);
+      else validatePath(rawPath, `cinemaAssets.${slot}`, false, IMAGE_EXTENSIONS);
+    }
+    const chibiBank = manifest.cinemaAssets?.['cinema.chibiBank'];
+    if ((manifest.cinemaSprites?.length ?? 0) > 0 && !chibiBank)
+      throw new Error('cinemaSprites: cần khai báo cinemaAssets.cinema.chibiBank.');
+    for (const spriteId of manifest.cinemaSprites ?? [])
+      validatePath(`${chibiBank}/${spriteId}.png`, `cinemaSprites.${spriteId}`, false, new Set(['.png']));
+    const frontRowBank = manifest.cinemaAssets?.['cinema.frontRowBank'];
+    if (frontRowBank) for (const filename of CINEMA_FRONT_ROW_FILES) {
+      const relativeFile = validatePath(`${frontRowBank}/${filename}`, `cinema.frontRowBank.${filename}`, false, new Set(['.png']));
+      const image = readFileSync(join(directory, ...relativeFile.split('/')));
+      if (image.byteLength < 26 || image.toString('ascii', 1, 4) !== 'PNG')
+        throw new Error(`cinema.frontRowBank.${filename}: PNG hỏng hoặc thiếu IHDR.`);
+      const width = image.readUInt32BE(16);
+      const height = image.readUInt32BE(20);
+      if (width < 1 || height < 1 || Math.max(width, height) < 600)
+        throw new Error(`cinema.frontRowBank.${filename}: cạnh ảnh dài nhất phải từ 600 px.`);
     }
     const skinAssets = manifest.skinAssets ?? {};
     for (const [slotId, directoryPath] of Object.entries(skinAssets)) {
@@ -405,8 +427,12 @@ export class ThemeStore {
     const assets: Partial<Record<ThemeAssetSlot, string>> = {};
     for (const [slot, path] of Object.entries(theme.manifest.assets)) if (path) assets[slot as ThemeAssetSlot] = url(path);
     const skinAssets = Object.fromEntries(Object.entries(theme.manifest.skinAssets ?? {}).map(([slot, path]) => [slot, url(path)]));
+    const cinemaAssets = Object.fromEntries(Object.entries(theme.manifest.cinemaAssets ?? {}).map(([slot, path]) => [slot, url(path)]));
     return {
       id: theme.id, name: theme.name, version: this.state.version, tokens: theme.manifest.tokens,
+      cinemaTokens: theme.manifest.cinemaTokens,
+      cinemaAssets,
+      cinemaSprites: theme.manifest.cinemaSprites,
       fonts: theme.manifest.fonts.map((font) => ({ family: font.family, url: url(font.file), weight: font.weight, style: font.style })), assets,
       skinAssets, ...(theme.skinSlots ? { skinSlots: theme.skinSlots } : {}),
       texts: { ...THEME_DEFAULT_TEXTS, ...(theme.manifest.texts ?? {}) },

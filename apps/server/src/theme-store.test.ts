@@ -320,6 +320,37 @@ describe('ThemeStore', () => {
     expect(store.resolveFile('halloween', 'assets/sequence/extra.json')).toBeNull();
   });
 
+  it('xác thực asset Cinema bên trong theme và trả URL cinema.* sau khi giải manifest', () => {
+    const root = temp();
+    const themes = join(root, 'themes');
+    const directory = writeTheme(themes, 'ffa-awards', {
+      cinemaTokens: { 'cinema.background': '#080706', 'cinema.frame': 'linear-gradient(90deg, #a77d2d, #ffe6a1)' },
+      cinemaAssets: { 'cinema.logo': 'assets/cinema-logo.png', 'cinema.waitingBackground': 'assets/waiting.jpg', 'cinema.chibiBank': 'assets/chibi' },
+      cinemaSprites: ['chibi-002-a124', 'chibi-004-alvaro'],
+    });
+    writeFileSync(join(directory, 'assets', 'cinema-logo.png'), Buffer.from([137, 80, 78, 71]));
+    writeFileSync(join(directory, 'assets', 'waiting.jpg'), Buffer.from([255, 216, 255]));
+    mkdirSync(join(directory, 'assets', 'chibi'), { recursive: true });
+    writeFileSync(join(directory, 'assets', 'chibi', 'chibi-002-a124.png'), Buffer.from([137, 80, 78, 71]));
+    writeFileSync(join(directory, 'assets', 'chibi', 'chibi-004-alvaro.png'), Buffer.from([137, 80, 78, 71]));
+    const store = new ThemeStore(themes, root);
+    expect(store.list()).toContainEqual(expect.objectContaining({ id: 'ffa-awards', valid: true }));
+    expect(store.resolve('ffa-awards')).toMatchObject({
+      cinemaTokens: { 'cinema.background': '#080706' },
+      cinemaAssets: {
+        'cinema.logo': '/themes/ffa-awards/assets/cinema-logo.png?v=1',
+        'cinema.waitingBackground': '/themes/ffa-awards/assets/waiting.jpg?v=1',
+        'cinema.chibiBank': '/themes/ffa-awards/assets/chibi?v=1',
+      },
+      cinemaSprites: ['chibi-002-a124', 'chibi-004-alvaro'],
+    });
+    const missingSpriteDirectory = writeTheme(themes, 'missing-sprite', {
+      cinemaAssets: { 'cinema.chibiBank': 'assets/chibi' }, cinemaSprites: ['chibi-not-copied'],
+    });
+    mkdirSync(join(missingSpriteDirectory, 'assets', 'chibi'), { recursive: true });
+    expect(new ThemeStore(themes, root).list()).toContainEqual(expect.objectContaining({ id: 'missing-sprite', valid: false }));
+  });
+
   it('phục vụ slots.json và chỉ công bố skin slot đã được khai báo trong registry', () => {
     const root = temp();
     const themes = join(root, 'themes');

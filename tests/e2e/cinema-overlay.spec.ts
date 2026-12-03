@@ -1,0 +1,790 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { cpus } from 'node:os';
+import { dirname, join } from 'node:path';
+import { expect, test, type Browser, type Page } from '@playwright/test';
+import { DEFAULT_CINEMA_FX, THEME_DEFAULT_TEXTS } from '@quiz/contracts';
+import { CINEMA_SLOT_PRIORITY, GLINT_ANCHORS } from '@quiz/cinema-core';
+import { getE2eTempDirectory } from './assets';
+
+const mediaPath = `${getE2eTempDirectory()}\\cinema-overlay-p1.mp4`;
+const longFxMediaPath = `${getE2eTempDirectory()}\\cinema-overlay-fx-70s.mp4`;
+const cinemaGoldenLayout = JSON.parse(readFileSync(new URL('./fixtures/cinema-layout-v2.json', import.meta.url), 'utf8')) as {
+  seats: Array<{ seatId: string; row: number; name: string; plate: [number, number, number, number] }>;
+};
+const cinemaTier3Layout = JSON.parse(readFileSync(new URL('./fixtures/cinema-layout-tier3.json', import.meta.url), 'utf8')) as typeof cinemaGoldenLayout;
+const cinemaStateLayouts = JSON.parse(readFileSync(new URL('./fixtures/cinema-state-layouts.json', import.meta.url), 'utf8')) as {
+  idle: { idleTitle: [number, number, number, number, number]; idleSub: [number, number, number, number, number] };
+};
+type Mode = 'PLAYING' | 'WAITING' | 'RESULT' | 'ENDED' | 'ERROR' | 'MISSING';
+let currentMode: Mode = 'WAITING';
+let audienceCount = 50;
+let activeFx = DEFAULT_CINEMA_FX;
+let media = Buffer.alloc(0);
+let mediaDurationMs = 10_000;
+let longFxMedia = Buffer.alloc(0);
+let playbackStartedAtServerMs: number | null = null;
+
+function setCurrentMode(mode: Mode) {
+  currentMode = mode;
+  playbackStartedAtServerMs = mode === 'PLAYING' || mode === 'MISSING' ? Date.now() - 500 : null;
+}
+
+function stateFor(mode: Mode, tier3Sample = false, audienceThreshold: number | null = 100) {
+  const now = Date.now();
+  const isPlaying = mode === 'PLAYING' || mode === 'MISSING';
+  const mediaState = isPlaying ? 'PLAYING' : mode === 'ENDED' ? 'ENDED' : mode === 'ERROR' ? 'ERROR' : 'READY';
+  return {
+    appMode: 'CINEMA', modeEpoch: 1, revision: 1, modeSwitchDisabledReason: null, serverTimeMs: now,
+    cinema: {
+      revision: 1,
+      media: {
+        state: mediaState,
+        mediaId: isPlaying || mode === 'ERROR' ? 'cinema-p1-test' : null,
+        kind: isPlaying || mode === 'ERROR' ? 'LOCAL' : null,
+        positionMs: 0, durationMs: mediaDurationMs, paused: !isPlaying,
+        startsAtServerMs: isPlaying ? playbackStartedAtServerMs : null, error: mode === 'ERROR' ? 'Video bị thiếu.' : null,
+      },
+      poll: { state: 'IDLE' },
+      audience: { variant: 'A', slots: cinemaGoldenLayout.seats.slice(0, audienceCount).map((goldenSeat, index) => {
+        const seatIndex = CINEMA_SLOT_PRIORITY.A[index % 50]!;
+        const vip = goldenSeat.row === 4 || goldenSeat.row === 5;
+        const top = ['R4-04', 'R4-05', 'R5-04'].includes(goldenSeat.seatId);
+        return {
+          slotId: goldenSeat.seatId, playerId: `opaque-${seatIndex + 1}`,
+          spriteId: '', safeDisplayName: tier3Sample && goldenSeat.seatId === 'R3-01' ? 'QuanSniper'
+            : tier3Sample && goldenSeat.seatId === 'R3-06' ? 'DungRong' : goldenSeat.name,
+          likeCount: 500 - index, rank: index + 1,
+          tier: !vip ? 'audience' : top ? 'top' : 'vip',
+        };
+      }) },
+      mc: { visible: false, text: null },
+      lighting: mode === 'PLAYING' || mode === 'MISSING' ? 'PLAYING' : mode === 'RESULT' ? 'RESULT' : 'WAITING',
+      fx: activeFx,
+      ...(audienceThreshold === null ? {} : { likeRules: { audienceThreshold } }),
+    },
+  };
+}
+
+async function intercept(page: Page, tier3Sample = false, audienceThreshold: number | null = 100) {
+  await page.route('**/api/cinema/state*', (route) => route.fulfill({ json: stateFor(currentMode, tier3Sample, audienceThreshold) }));
+  await page.route('**/api/theme*', (route) => route.fulfill({ json: {
+    id: 'default', name: 'Giao diện mặc định', version: 1, tokens: {}, fonts: [], assets: {}, texts: THEME_DEFAULT_TEXTS,
+    cinemaTokens: {}, cinemaAssets: {}, cinemaSprites: [],
+  } }));
+  await page.route('**/cinema/media/cinema-p1-test', async (route) => {
+    if (currentMode === 'MISSING') return route.fulfill({ status: 404, contentType: 'text/plain', body: 'missing' });
+    const range = route.request().headers().range;
+    if (!range) return route.fulfill({ status: 200, contentType: 'video/mp4', headers: { 'Accept-Ranges': 'bytes' }, body: media });
+    const match = /^bytes=(\d*)-(\d*)$/u.exec(range);
+    if (!match) return route.fulfill({ status: 416, headers: { 'Content-Range': `bytes */${media.length}` } });
+    const start = match[1] ? Number(match[1]) : Math.max(0, media.length - Number(match[2]));
+    const end = match[1] && match[2] ? Math.min(media.length - 1, Number(match[2])) : media.length - 1;
+    return route.fulfill({ status: 206, contentType: 'video/mp4', headers: {
+      'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${media.length}`,
+    }, body: media.subarray(start, end + 1) });
+  });
+}
+
+async function openMode(page: Page, mode: Mode) {
+  setCurrentMode(mode);
+  const phase = mode === 'WAITING' ? 'IDLE' : mode === 'RESULT' ? 'RESULT' : 'PLAYING';
+  await page.goto(`/?phase=${phase}`);
+  if (mode === 'PLAYING') await expect(page.getByTestId('cinema-screen-video')).toBeVisible();
+  else if (mode === 'RESULT') await expect(page.getByTestId('cinema-screen-result')).toBeVisible();
+  else if (mode === 'ENDED') await expect(page.getByTestId('cinema-screen-ended')).toBeVisible();
+  else if (mode === 'WAITING') await expect(page.getByTestId('cinema-screen-idle')).toBeVisible();
+  else await expect(page.getByTestId('cinema-screen-waiting')).toBeVisible();
+}
+
+async function waitForCinemaVisuals(page: Page) {
+  await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
+  await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(50);
+  const audience = page.getByTestId('cinema-audience');
+  await expect(audience.locator('.cinema-seat img')).toHaveCount(50);
+  await expect(audience.locator('.cinema-occupant')).toHaveCount(50);
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    const stage = document.querySelector<HTMLElement>('.cinema-audience:not(.cinema-audience-reflection-source)');
+    if (!stage) throw new Error('Không thấy lớp ghế Cinema chính.');
+    const images = Array.from(stage.querySelectorAll('img'));
+    await Promise.all(images.map((image) => image.decode().catch(() => undefined)));
+    const runningAnimations = document.getAnimations().filter((animation) => animation.playState === 'running');
+    await Promise.all(runningAnimations.map((animation) => animation.finished.catch(() => undefined)));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  });
+  const visuals = await audience.evaluate((stage) => {
+    const seats = Array.from(stage.querySelectorAll('.cinema-seat'));
+    const seatImages = Array.from(stage.querySelectorAll<HTMLImageElement>('.cinema-seat img'));
+    const chibis = Array.from(stage.querySelectorAll<HTMLImageElement>('.cinema-occupant'));
+    return {
+      seats: seats.length,
+      chibis: chibis.length,
+      seatImagesReady: seatImages.every((image) => image.complete && image.naturalWidth > 0),
+      chibisReady: chibis.every((image) => image.complete && image.naturalWidth > 0),
+      opacityOne: [...seats, ...chibis].every((node) => getComputedStyle(node).opacity === '1'),
+    };
+  });
+  expect(visuals).toEqual({ seats: 50, chibis: 50, seatImagesReady: true, chibisReady: true, opacityOne: true });
+}
+
+async function captureCinemaComparison(page: Page, name: string) {
+  await waitForCinemaVisuals(page);
+  const outputDirectory = process.env.CINEMA_COMPARE_OUTPUT_DIR?.trim();
+  if (name === 'idle') {
+    const title = page.getByTestId('cinema-idle-title');
+    await expect(title).toBeVisible();
+    await expect(title).toHaveText('CHƯƠNG TRÌNH SẮP BẮT ĐẦU');
+    const box = await title.boundingBox();
+    expect(box).not.toBeNull();
+    const [x, y, width, height, fontSize] = cinemaStateLayouts.idle.idleTitle;
+    expect(Math.abs(box!.x - x)).toBeLessThanOrEqual(2);
+    expect(Math.abs(box!.y - y)).toBeLessThanOrEqual(2);
+    expect(Math.abs(box!.width - width)).toBeLessThanOrEqual(2);
+    expect(Math.abs(box!.height - height)).toBeLessThanOrEqual(2);
+    expect(Math.abs(Number.parseFloat(await title.evaluate((node) => getComputedStyle(node).fontSize)) - fontSize)).toBeLessThanOrEqual(0.5);
+    const subtitle = page.getByTestId('cinema-idle-subtitle');
+    await expect(subtitle).toBeVisible();
+    const subtitleBox = await subtitle.boundingBox();
+    expect(subtitleBox).not.toBeNull();
+    const [subX, subY, subWidth, subHeight, subFontSize] = cinemaStateLayouts.idle.idleSub;
+    expect(Math.abs(subtitleBox!.x - subX)).toBeLessThanOrEqual(2);
+    expect(Math.abs(subtitleBox!.y - subY)).toBeLessThanOrEqual(2);
+    expect(Math.abs(subtitleBox!.width - subWidth)).toBeLessThanOrEqual(2);
+    expect(Math.abs(subtitleBox!.height - subHeight)).toBeLessThanOrEqual(2);
+    expect(Math.abs(Number.parseFloat(await subtitle.evaluate((node) => getComputedStyle(node).fontSize)) - subFontSize)).toBeLessThanOrEqual(0.5);
+  }
+  if (!outputDirectory) return page.screenshot();
+  mkdirSync(outputDirectory, { recursive: true });
+  return page.screenshot({ path: join(outputDirectory, `cmp-${name}.png`) });
+}
+
+test('defaults the idle audience threshold when like rules are missing', async ({ page }) => {
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  await intercept(page, false, null);
+  await openMode(page, 'WAITING');
+
+  await expect(page.getByTestId('cinema-screen-idle')).toBeVisible();
+  await expect(page.getByTestId('cinema-idle-threshold')).toContainText('Từ 100 tim');
+});
+
+test('renders the configured idle audience threshold without overflowing its subtitle', async ({ page }) => {
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  await intercept(page, false, 1_000);
+  await openMode(page, 'WAITING');
+
+  await expect(page.getByTestId('cinema-idle-threshold')).toContainText('Từ 1000 tim');
+  const subtitle = page.getByTestId('cinema-idle-subtitle');
+  const dimensions = await subtitle.evaluate((element) => ({
+    scrollWidth: element.scrollWidth,
+    clientWidth: element.clientWidth,
+  }));
+  expect(dimensions.scrollWidth).toBeLessThanOrEqual(dimensions.clientWidth);
+});
+
+async function measureFloorLine(page: Page, screenshot: Buffer) {
+  return page.evaluate(async (base64) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${base64}`;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Không tạo được canvas để đo vạch sàn.');
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(300, 1690, 480, 71).data;
+    let bestY = 1690;
+    let bestMean = -1;
+    for (let y = 0; y < 71; y += 1) {
+      let sum = 0;
+      for (let x = 0; x < 480; x += 1) {
+        const index = (y * 480 + x) * 4;
+        sum += (pixels[index]! + pixels[index + 1]! + pixels[index + 2]!) / 3;
+      }
+      const mean = sum / 480;
+      if (mean > bestMean) { bestMean = mean; bestY = 1690 + y; }
+    }
+    return { y: bestY, mean: bestMean };
+  }, screenshot.toString('base64'));
+}
+
+async function measureUnusedFloorEdge(page: Page, screenshot: Buffer) {
+  return page.evaluate(async (base64) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${base64}`;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Không tạo được canvas để đo mép sàn thừa.');
+    context.drawImage(image, 0, 0);
+
+    const silk = document.querySelector<HTMLImageElement>('[data-testid="cinema-silk-image"]');
+    const silkMask = document.createElement('canvas');
+    silkMask.width = image.width;
+    silkMask.height = image.height;
+    const silkContext = silkMask.getContext('2d');
+    if (!silkContext) throw new Error('Không tạo được mask để bỏ qua vùng lụa.');
+    if (silk) {
+      await silk.decode().catch(() => undefined);
+      if (silk.naturalWidth > 0) {
+        const bounds = silk.getBoundingClientRect();
+        silkContext.drawImage(silk, bounds.x, bounds.y, bounds.width, bounds.height);
+      }
+    }
+
+    const region = { x: 0, y: 1735, width: 1080, height: 8 };
+    const pixels = context.getImageData(region.x, region.y, region.width, region.height).data;
+    const silkPixels = silkContext.getImageData(region.x, region.y, region.width, region.height).data;
+    let sum = 0;
+    let count = 0;
+    for (let index = 0; index < pixels.length; index += 4) {
+      if (silkPixels[index + 3]! > 0) continue;
+      sum += (pixels[index]! + pixels[index + 1]! + pixels[index + 2]!) / 3;
+      count += 1;
+    }
+    return { mean: count > 0 ? sum / count : 0, count };
+  }, screenshot.toString('base64'));
+}
+
+test.beforeAll(() => {
+  mkdirSync(getE2eTempDirectory(), { recursive: true });
+  execFileSync('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=10',
+    '-an', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', mediaPath,
+  ], { stdio: 'pipe' });
+  media = readFileSync(mediaPath);
+  execFileSync('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=70',
+    '-an', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', longFxMediaPath,
+  ], { stdio: 'pipe' });
+  longFxMedia = readFileSync(longFxMediaPath);
+});
+
+test.afterAll(() => { rmSync(mediaPath, { force: true }); rmSync(longFxMediaPath, { force: true }); });
+
+test('keeps P1 local video behavior and renders the seated audience without geometry drift', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true };
+  await intercept(page, true);
+
+  audienceCount = 50;
+  await openMode(page, 'PLAYING');
+  const video = page.getByTestId('cinema-screen-video');
+  const videoBox = await video.boundingBox();
+  expect(videoBox).toMatchObject({ x: 28, y: 352, width: 1024, height: 576 });
+  await video.evaluate(async (node: HTMLVideoElement) => {
+    await node.play().catch(() => undefined);
+    if (node.readyState < 2) await new Promise<void>((resolve) => node.addEventListener('loadeddata', () => resolve(), { once: true }));
+  });
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => !node.paused && node.currentTime > 0), { timeout: 5_000 }).toBe(true);
+  const videoScreenshot = await captureCinemaComparison(page, 'video');
+  expect(videoScreenshot).toBeDefined();
+  const floorLine = await measureFloorLine(page, videoScreenshot!);
+  console.log(`C-0518 floor line brightest y=${floorLine.y}, mean=${floorLine.mean.toFixed(1)}`);
+  expect(Math.abs(floorLine.y - 1714)).toBeLessThanOrEqual(1);
+  expect(floorLine.mean).toBeGreaterThanOrEqual(180);
+  const unusedFloorEdge = await measureUnusedFloorEdge(page, videoScreenshot!);
+  console.log(`C-0556 unused floor edge y=1735-1742 mean=${unusedFloorEdge.mean.toFixed(1)} samples=${unusedFloorEdge.count}`);
+  expect(unusedFloorEdge.count).toBeGreaterThan(0);
+  expect(unusedFloorEdge.mean).toBeLessThan(25);
+  await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
+  await expect(page.getByTestId('cinema-nameplate')).toHaveCount(50);
+  await expect(page.locator('.cinema-nameplate[data-tier="top"]')).toHaveCount(3);
+  await expect(page.locator('.cinema-nameplate[data-tier="vip"]')).toHaveCount(12);
+  await expect(page.locator('.cinema-nameplate[data-tier="audience"]')).toHaveCount(35);
+  await expect(page.locator('.cinema-nameplate[data-tier="audience"] .cinema-nameplate-crown')).toHaveCount(0);
+  const geometry = await page.getByTestId('cinema-seat').evaluateAll((nodes) => nodes.map((node) => {
+    const box = node.getBoundingClientRect();
+    return [node.getAttribute('data-seat-id'), box.x, box.y, box.width, box.height];
+  }));
+  const plates = await page.getByTestId('cinema-nameplate').evaluateAll((nodes) => nodes.map((node) => {
+    const box = node.getBoundingClientRect();
+    const text = node.querySelector('b')!;
+    return {
+      seatId: node.getAttribute('data-seat-id')!,
+      row: Number(node.getAttribute('data-row')),
+      text: text.textContent,
+      x: box.x,
+      y: box.y,
+      width: box.width,
+      height: box.height,
+      scrollWidth: text.scrollWidth,
+      clientWidth: text.clientWidth,
+      scrollHeight: text.scrollHeight,
+      clientHeight: text.clientHeight,
+    };
+  }));
+  expect(plates.map(({ seatId, text }) => ({ seatId, text }))).toEqual(cinemaTier3Layout.seats.map(({ seatId, name }) => ({ seatId, text: name })));
+  for (const plate of plates) {
+    const golden = cinemaTier3Layout.seats.find((seat) => seat.seatId === plate.seatId)!;
+    const [x, y, width, height] = golden.plate;
+    expect(plate.scrollWidth, `${plate.seatId} text should fit`).toBeLessThanOrEqual(plate.clientWidth);
+    expect(plate.scrollHeight, `${plate.seatId} descenders should not be clipped`).toBeLessThanOrEqual(plate.clientHeight);
+    expect(Math.abs(plate.x - x), `${plate.seatId} left`).toBeLessThanOrEqual(2);
+    expect(Math.abs(plate.x + plate.width - (x + width)), `${plate.seatId} right`).toBeLessThanOrEqual(2);
+    expect(Math.abs(plate.y - y), `${plate.seatId} top`).toBeLessThanOrEqual(2);
+    expect(Math.abs(plate.y + plate.height - (y + height)), `${plate.seatId} bottom`).toBeLessThanOrEqual(2);
+  }
+  for (let first = 0; first < plates.length; first += 1) {
+    const a = plates[first]!;
+    for (let second = first + 1; second < plates.length; second += 1) {
+      const b = plates[second]!;
+      const intersects = a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+      expect(intersects, `${a.seatId} and ${b.seatId} must not overlap`).toBe(false);
+      if (a.row === b.row && a.x < b.x) expect(b.x - (a.x + a.width), `${a.seatId} to ${b.seatId} gap`).toBeGreaterThanOrEqual(6);
+      if (a.row === b.row && b.x < a.x) expect(a.x - (b.x + b.width), `${b.seatId} to ${a.seatId} gap`).toBeGreaterThanOrEqual(6);
+    }
+  }
+  expect(plates.some((plate) => plate.x < videoBox!.x + videoBox!.width && plate.x + plate.width > videoBox!.x
+    && plate.y < videoBox!.y + videoBox!.height && plate.y + plate.height > videoBox!.y)).toBe(false);
+  const silk = page.getByTestId('cinema-silk-image');
+  await expect(silk).toHaveAttribute('src', '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-a01.png');
+  const silkBox = await silk.boundingBox();
+  expect(silkBox).not.toBeNull();
+  expect(Math.abs(silkBox!.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(silkBox!.y - 1672)).toBeLessThanOrEqual(1);
+  expect(Math.abs(silkBox!.width - 1080)).toBeLessThanOrEqual(1);
+  expect(Math.abs(silkBox!.height - 248)).toBeLessThanOrEqual(1);
+
+  for (const mode of ['WAITING', 'RESULT', 'ENDED'] as const) {
+    await openMode(page, mode);
+    await waitForCinemaVisuals(page);
+    expect(await page.getByTestId('cinema-seat').evaluateAll((nodes) => nodes.map((node) => {
+      const box = node.getBoundingClientRect();
+      return [node.getAttribute('data-seat-id'), box.x, box.y, box.width, box.height];
+    }))).toEqual(geometry);
+    if (mode === 'WAITING') await captureCinemaComparison(page, 'idle');
+    if (mode === 'RESULT') await captureCinemaComparison(page, 'result');
+  }
+
+  setCurrentMode('WAITING');
+  await page.goto('/?phase=POLL');
+  await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+  await captureCinemaComparison(page, 'poll');
+  setCurrentMode('PLAYING');
+  await page.goto('/?phase=POLLC');
+  await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+  await expect(page.getByTestId('cinema-screen-video')).toBeVisible();
+  await captureCinemaComparison(page, 'pollc');
+
+  await openMode(page, 'ERROR');
+  await expect(page.getByTestId('cinema-screen-waiting')).toContainText('ĐANG CHUẨN BỊ LẠI MÀN CHIẾU');
+  await openMode(page, 'MISSING');
+  await expect(page.getByTestId('cinema-screen-waiting')).toContainText('ĐANG CHUẨN BỊ LẠI MÀN CHIẾU');
+
+  audienceCount = 100;
+  await openMode(page, 'PLAYING');
+  await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
+  await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(50);
+
+  audienceCount = 20;
+  await openMode(page, 'WAITING');
+  await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
+  await expect(page.getByTestId('cinema-nameplate')).toHaveCount(20);
+
+  audienceCount = 0;
+  await openMode(page, 'WAITING');
+  await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
+  await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(0);
+  await expect(page.getByTestId('cinema-nameplate')).toHaveCount(0);
+});
+
+test('C-0525 preserves seat centers and displays the 3-tier audience sample', async ({ page }) => {
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  activeFx = DEFAULT_CINEMA_FX;
+  audienceCount = 50;
+  await intercept(page, true);
+  await openMode(page, 'PLAYING');
+  await waitForCinemaVisuals(page);
+  await expect(page.getByTestId('cinema-nameplate')).toHaveCount(50);
+  await expect(page.locator('.cinema-nameplate[data-tier="top"]')).toHaveCount(3);
+  await expect(page.locator('.cinema-nameplate[data-tier="vip"]')).toHaveCount(12);
+  await expect(page.locator('.cinema-nameplate[data-tier="audience"]')).toHaveCount(35);
+  await expect(page.locator('.cinema-nameplate[data-tier="audience"] .cinema-nameplate-crown')).toHaveCount(0);
+  await expect(page.locator('.cinema-nameplate[data-seat-id="R4-04"] > b')).toHaveText('HieuTH');
+  await expect(page.locator('.cinema-nameplate[data-seat-id="R4-05"] > b')).toHaveText('PhatLoc');
+  await expect(page.locator('.cinema-nameplate[data-seat-id="R5-04"] > b')).toHaveText('ChiPu');
+  await expect(page.locator('.cinema-nameplate[data-seat-id="R3-01"] > b')).toHaveText('QuanSniper');
+  await expect(page.locator('.cinema-nameplate[data-seat-id="R3-06"] > b')).toHaveText('DungRong');
+  const boxes = await page.getByTestId('cinema-nameplate').evaluateAll((nodes) => nodes.map((node) => {
+    const box = node.getBoundingClientRect();
+    return { seatId: node.getAttribute('data-seat-id')!, x: box.x, y: box.y, width: box.width, height: box.height };
+  }));
+  for (const box of boxes) {
+    const [x, y, width, height] = cinemaGoldenLayout.seats.find((seat) => seat.seatId === box.seatId)!.plate;
+    expect(Math.abs(box.x + box.width / 2 - (x + width / 2)), `${box.seatId} center`).toBeLessThanOrEqual(2);
+    expect(Math.abs(box.y - y), `${box.seatId} top`).toBeLessThanOrEqual(2);
+    expect(Math.abs(box.y + box.height - (y + height)), `${box.seatId} bottom`).toBeLessThanOrEqual(2);
+  }
+  const outputPath = process.env.CINEMA_TIER3_OUTPUT_PATH?.trim() || 'E:\\Temp\\C-cinema-like\\tier3-render.png';
+  mkdirSync(dirname(outputPath), { recursive: true });
+  await page.screenshot({ path: outputPath, animations: 'disabled' });
+});
+
+test('uses CSS fallbacks when Cinema chair and character assets are missing', async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  setCurrentMode('WAITING');
+  audienceCount = 2;
+  await intercept(page);
+  await page.route('**/assets/cinema-ffa/v2-seated50/**', (route) => route.fulfill({ status: 404, body: 'asset pending' }));
+  await page.route('**/assets/cinema-ffa/v2-seated50/fx/silk-bottom-a01.png', (route) => route.fulfill({ status: 404, body: 'silk asset pending' }));
+  await page.route('**/assets/cinema-ffa/front-row/**', (route) => route.fulfill({ status: 404, body: 'asset pending' }));
+  await page.route('**/assets/chibi-clean-back/**', (route) => route.fulfill({ status: 404, body: 'asset pending' }));
+  await page.route('**/cinema-static/seated50-dev-placeholder/**', (route) => route.fulfill({ status: 404, body: 'temporary crop not committed' }));
+  await page.goto('/');
+  await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
+  await expect(page.getByTestId('cinema-seat-fallback')).toHaveCount(50);
+  await expect(page.getByTestId('cinema-head-fallback')).toHaveCount(2);
+  await expect(page.getByTestId('cinema-silk-image')).toHaveAttribute('src', '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-a01.png');
+  await expect(page.locator('.cinema-seat img, .cinema-occupant img')).toHaveCount(0);
+});
+
+test('C-0505 samples video color into the spill layer and only shows it with lights off', async ({ page }) => {
+  test.setTimeout(45_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  setCurrentMode('PLAYING');
+  audienceCount = 1;
+  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, videoSpillEnabled: true };
+  await intercept(page);
+  await page.goto('/?phase=PLAYING');
+  const video = page.getByTestId('cinema-screen-video');
+  await video.evaluate(async (node: HTMLVideoElement) => {
+    node.muted = true;
+    await node.play().catch(() => undefined);
+    if (node.readyState < 2) await new Promise<void>((resolve) => node.addEventListener('loadeddata', () => resolve(), { once: true }));
+  });
+  const spill = page.getByTestId('cinema-video-spill');
+  await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-spill', 'on');
+  await expect.poll(() => spill.getAttribute('style'), { timeout: 5_000 }).toMatch(/--spill:\s*rgb\(/u);
+  await expect.poll(() => spill.evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)), { timeout: 5_000 }).toBeCloseTo(1, 2);
+  await expect(spill).not.toHaveAttribute('data-disabled', 'true');
+
+  activeFx = { ...activeFx, manualLightsOn: true };
+  await page.goto('/?phase=PLAYING');
+  await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'on');
+  await expect.poll(() => spill.evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)), { timeout: 3_000 }).toBeCloseTo(0, 2);
+});
+
+test('C-0505 applies a 60% dim update within one second and finishes the transition', async ({ page }) => {
+  test.setTimeout(20_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  setCurrentMode('PLAYING');
+  audienceCount = 50;
+  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, dimPercent: 35 };
+  await intercept(page);
+  await page.goto('/?phase=PLAYING');
+  const dimLayer = page.getByTestId('cinema-house-dim');
+  await expect.poll(() => dimLayer.evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)), { timeout: 5_000 }).toBeCloseTo(0.35, 2);
+  await dimLayer.evaluate((node) => {
+    node.removeAttribute('data-opacity-transition-started-at');
+    node.addEventListener('transitionrun', (event) => {
+      if ((event as TransitionEvent).propertyName === 'opacity') node.dataset.opacityTransitionStartedAt = String(Date.now());
+    });
+  });
+
+  const acknowledgedAt = Date.now();
+  activeFx = { ...activeFx, dimPercent: 60 };
+  await expect.poll(() => dimLayer.getAttribute('data-opacity-transition-started-at'), {
+    timeout: 1_000,
+    intervals: [20, 40, 60, 100],
+  }).not.toBeNull();
+  const opacityStartedMs = Number(await dimLayer.getAttribute('data-opacity-transition-started-at')) - acknowledgedAt;
+  console.log(`C-0505 dim update acknowledged-to-opacity-start=${opacityStartedMs}ms (limit 1000ms)`);
+  expect(opacityStartedMs).toBeLessThanOrEqual(1_000);
+  await expect.poll(() => dimLayer.evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)), {
+    timeout: 4_000,
+    intervals: [50, 100, 200],
+  }).toBeCloseTo(0.6, 2);
+  console.log('C-0505 dim transition settled at opacity=0.60');
+});
+
+test('C-0505 applies independent house lights and keeps FX away from all 50 nameplates and the screen', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  audienceCount = 50;
+  setCurrentMode('PLAYING');
+  activeFx = { ...DEFAULT_CINEMA_FX, dimPercent: 35 };
+  await intercept(page);
+  await page.goto('/?phase=PLAYING');
+  await expect(page.getByTestId('cinema-house-dim')).toBeAttached();
+  await page.waitForTimeout(2_600);
+  const autoPlayingOpacity = await page.getByTestId('cinema-house-dim').evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity));
+  console.log(`C-0505 AUTO PLAYING opacity=${autoPlayingOpacity.toFixed(2)} after=2600ms`);
+  expect(autoPlayingOpacity).toBeCloseTo(0.35, 2);
+  const outputDirectory = process.env.CINEMA_FX_OUTPUT_DIR?.trim() || 'E:\\Temp\\C-cinema-fx\\nop';
+  mkdirSync(outputDirectory, { recursive: true });
+  await page.screenshot({ path: join(outputDirectory, 'playing-auto-dark-35.png') });
+
+  await page.goto('/?phase=POLL');
+  const autoPollStartedAt = Date.now();
+  await page.waitForTimeout(1_600);
+  const autoPollOpacity = await page.getByTestId('cinema-house-dim').evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity));
+  const autoPollElapsedMs = Date.now() - autoPollStartedAt;
+  console.log(`C-0505 AUTO POLL opacity=${autoPollOpacity.toFixed(2)} after=${autoPollElapsedMs}ms`);
+  expect(autoPollOpacity).toBeCloseTo(0, 2);
+  expect(autoPollElapsedMs).toBeLessThanOrEqual(1_700);
+  await expect(page.getByTestId('cinema-nameplate')).toHaveCount(50);
+  const brightNameplates = await page.getByTestId('cinema-nameplate').evaluateAll((nodes) => nodes.map((node) => {
+    const box = node.getBoundingClientRect();
+    const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    return { center, color: getComputedStyle(node.querySelector('b')!).color };
+  }));
+  const brightHitTargets = await page.evaluate((centers) => centers.map(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest('.cinema-nameplate'))), brightNameplates.map(({ center }) => center));
+  expect(brightHitTargets.every(Boolean)).toBe(true);
+  const brightSeatGeometry = await page.getByTestId('cinema-seat').evaluateAll((nodes) => nodes.map((node) => {
+    const box = node.getBoundingClientRect();
+    return [node.getAttribute('data-seat-id'), box.x, box.y, box.width, box.height];
+  }));
+
+  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, dimPercent: 35 };
+  for (const phase of ['PLAYING', 'POLL', 'RESULT', 'PLAYING'] as const) {
+    await page.goto(`/?phase=${phase}`);
+    await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'off');
+    await page.waitForTimeout(3_000);
+    const opacity = await page.getByTestId('cinema-house-dim').evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity));
+    console.log(`C-0505 MANUAL dim=35 phase=${phase} opacity=${opacity.toFixed(2)} after=3000ms`);
+    expect(opacity).toBeCloseTo(0.35, 2);
+  }
+
+  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, dimPercent: 35 };
+  await page.goto('/?phase=PLAYING');
+  await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'on');
+  await expect.poll(() => page.getByTestId('cinema-house-dim').evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)), { timeout: 3_000 }).toBeCloseTo(0, 2);
+  await page.screenshot({ path: join(outputDirectory, 'playing-manual-lights-on.png') });
+
+  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, dimPercent: 60 };
+  let darkScreenshotTaken = false;
+  for (const phase of ['PLAYING', 'POLL', 'RESULT', 'PLAYING'] as const) {
+    await page.goto(`/?phase=${phase}`);
+    await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'off');
+    await expect.poll(() => page.getByTestId('cinema-house-dim').evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)), { timeout: 4_000 }).toBeCloseTo(0.6, 2);
+    if (phase === 'PLAYING' && !darkScreenshotTaken) {
+      await page.screenshot({ path: join(outputDirectory, 'playing-manual-dark-60.png') });
+      darkScreenshotTaken = true;
+    }
+    if (phase === 'POLL') await page.screenshot({ path: join(outputDirectory, 'poll-manual-dark.png') });
+  }
+  await page.reload();
+  await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'off');
+  await expect.poll(() => page.getByTestId('cinema-house-dim').evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)), { timeout: 4_000 }).toBeCloseTo(0.6, 2);
+  const darkNameplates = await page.getByTestId('cinema-nameplate').evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node.querySelector('b')!).color));
+  expect(darkNameplates).toHaveLength(brightNameplates.length);
+  expect(darkNameplates.every((color, index) => color === brightNameplates[index]?.color)).toBe(true);
+  const darkHitTargets = await page.evaluate((centers) => centers.map(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest('.cinema-nameplate'))), brightNameplates.map(({ center }) => center));
+  expect(darkHitTargets.every(Boolean)).toBe(true);
+  expect(await page.getByTestId('cinema-seat').evaluateAll((nodes) => nodes.map((node) => {
+    const box = node.getBoundingClientRect();
+    return [node.getAttribute('data-seat-id'), box.x, box.y, box.width, box.height];
+  }))).toEqual(brightSeatGeometry);
+
+  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: true };
+  await page.goto('/?phase=PLAYING&fxSeed=1&fxFast=1');
+  await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'on');
+  for (let sample = 0; sample < 300; sample += 1) {
+    const current = await page.getByTestId('cinema-fx-layer').evaluate((layer) => {
+      const glints = Array.from(layer.querySelectorAll<HTMLElement>('.cinema-glint'));
+      const screen = document.querySelector('.cinema-screen-surface')!.getBoundingClientRect();
+      const nameplates = Array.from(document.querySelectorAll<HTMLElement>('.cinema-nameplate')).map((node) => node.getBoundingClientRect());
+      return {
+        glints: glints.map((node) => {
+          const box = node.getBoundingClientRect();
+          return { id: node.dataset.anchorId, box: { x: box.x, y: box.y, width: box.width, height: box.height } };
+        }), screen: { x: screen.x, y: screen.y, width: screen.width, height: screen.height }, nameplates: nameplates.map(({ x, y, width, height }) => ({ x, y, width, height })),
+      };
+    });
+    expect(current.glints.length).toBeLessThanOrEqual(1);
+    for (const glint of current.glints) {
+      const anchor = GLINT_ANCHORS.find((candidate) => candidate.id === glint.id);
+      expect(anchor).toBeDefined();
+      expect(Math.abs(glint.box.x + glint.box.width / 2 - anchor!.x)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(glint.box.y + glint.box.height / 2 - anchor!.y)).toBeLessThanOrEqual(0.5);
+      const core = { x: anchor!.x - anchor!.size / 2, y: anchor!.y - anchor!.size / 2, width: anchor!.size, height: anchor!.size };
+      const intersects = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+      expect(intersects(core, current.screen), `glint ${glint.id} core overlaps the cinema screen`).toBe(false);
+      expect(current.nameplates.some((plate) => intersects(core, plate)), `glint ${glint.id} core overlaps a nameplate`).toBe(false);
+    }
+    await page.waitForTimeout(100);
+  }
+
+  const assertSparklesDisabled = async (query: string, reducedMotion = false) => {
+    activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: true };
+    if (reducedMotion) await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(`/?phase=PLAYING&fxFast=1${query}`);
+    await page.waitForTimeout(6_500);
+    await expect(page.getByTestId('cinema-glint')).toHaveCount(0);
+    await expect(page.getByTestId('cinema-sweep')).toHaveCount(0);
+  };
+  await assertSparklesDisabled('&effects=0');
+  await assertSparklesDisabled('', true);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, sparkleEnabled: true };
+  await page.goto('/?phase=PLAYING&fxFast=1');
+  await page.waitForTimeout(6_500);
+  await expect(page.getByTestId('cinema-glint')).toHaveCount(0);
+  await expect(page.getByTestId('cinema-sweep')).toHaveCount(0);
+  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: false };
+  await page.goto('/?phase=PLAYING&fxFast=1');
+  await page.waitForTimeout(6_500);
+  await expect(page.getByTestId('cinema-glint')).toHaveCount(0);
+  await expect(page.getByTestId('cinema-sweep')).toHaveCount(0);
+});
+
+async function recordCinemaFxClip(browser: Browser, options: { filename: string; phase: 'PLAYING' | 'IDLE'; fx: typeof DEFAULT_CINEMA_FX; query?: string }) {
+  const outputDirectory = process.env.CINEMA_FX_OUTPUT_DIR?.trim() || 'E:\\Temp\\C-cinema-fx\\nop';
+  mkdirSync(outputDirectory, { recursive: true });
+  setCurrentMode(options.phase === 'PLAYING' ? 'PLAYING' : 'WAITING');
+  audienceCount = 50;
+  activeFx = options.fx;
+  if (options.phase === 'PLAYING') { media = longFxMedia; mediaDurationMs = 70_000; }
+  const overlayPort = Number(process.env.PLAYWRIGHT_OVERLAY_PORT ?? 15176);
+  const context = await browser.newContext({
+    baseURL: `http://127.0.0.1:${overlayPort}`,
+    viewport: { width: 1080, height: 1920 },
+    deviceScaleFactor: 1,
+    reducedMotion: 'no-preference',
+    recordVideo: { dir: outputDirectory, size: { width: 1080, height: 1920 } },
+  });
+  const page = await context.newPage();
+  const recording = page.video();
+  await intercept(page);
+  await page.goto(`/?phase=${options.phase}${options.query ?? ''}`);
+  if (options.phase === 'PLAYING') {
+    const video = page.getByTestId('cinema-screen-video');
+    await expect(video).toBeVisible();
+    await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.readyState), { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+    await video.evaluate((node: HTMLVideoElement) => { node.muted = true; void node.play().catch(() => undefined); });
+    await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'off');
+    await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-spill', 'on');
+    await expect.poll(() => page.getByTestId('cinema-video-spill').getAttribute('style'), { timeout: 5_000 }).toMatch(/--spill:\s*rgb\(/u);
+  } else {
+    await expect(page.getByTestId('cinema-screen-idle')).toBeVisible();
+    await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'on');
+    await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-sparkle', 'on');
+  }
+  if (options.phase === 'PLAYING') await page.waitForTimeout(60_000);
+  else {
+    let previousGlint = false;
+    let previousSweep = false;
+    let glintEvents = 0;
+    let sweepEvents = 0;
+    for (let sample = 0; sample < 600; sample += 1) {
+      const visible = await page.evaluate(() => ({
+        glint: document.querySelectorAll('.cinema-glint').length > 0,
+        sweep: document.querySelectorAll('.cinema-sweep').length > 0,
+      }));
+      if (visible.glint && !previousGlint) glintEvents += 1;
+      if (visible.sweep && !previousSweep) sweepEvents += 1;
+      previousGlint = visible.glint;
+      previousSweep = visible.sweep;
+      await page.waitForTimeout(100);
+    }
+    console.log(`C-0505 waiting clip events: glints=${glintEvents}, sweeps=${sweepEvents}`);
+    expect(glintEvents).toBeGreaterThan(0);
+    expect(sweepEvents).toBeGreaterThan(0);
+  }
+  await context.close();
+  if (!recording) throw new Error('Playwright không bật ghi hình cho page Cinema FX.');
+  await recording.saveAs(join(outputDirectory, options.filename));
+}
+
+test('C-0505 records 60-second examples for video spill and sparse glints/sweeps', async ({ browser }) => {
+  test.setTimeout(180_000);
+  await recordCinemaFxClip(browser, {
+    filename: 'auto-playing-video-spill-60s.webm', phase: 'PLAYING',
+    fx: { ...DEFAULT_CINEMA_FX, videoSpillEnabled: true },
+  });
+  await recordCinemaFxClip(browser, {
+    filename: 'waiting-glints-sweeps-60s.webm', phase: 'IDLE',
+    fx: { ...DEFAULT_CINEMA_FX, sparkleEnabled: true }, query: '&fxSeed=5',
+  });
+});
+
+test('C-0505 keeps Edge CPU delta below 3pp and late frames at or below 1% during PLAYING', async ({ browser }) => {
+  test.setTimeout(150_000);
+  const overlayPort = Number(process.env.PLAYWRIGHT_OVERLAY_PORT ?? 15176);
+  const measure = async (fx: typeof DEFAULT_CINEMA_FX, toggleLights = false) => {
+    setCurrentMode('PLAYING');
+    audienceCount = 50;
+    media = longFxMedia;
+    mediaDurationMs = 70_000;
+    activeFx = fx;
+    const context = await browser.newContext({
+      baseURL: `http://127.0.0.1:${overlayPort}`,
+      viewport: { width: 1080, height: 1920 },
+      deviceScaleFactor: 1,
+      reducedMotion: 'no-preference',
+    });
+    try {
+      const page = await context.newPage();
+      await intercept(page);
+      await page.goto('/?phase=PLAYING');
+      const video = page.getByTestId('cinema-screen-video');
+      await expect(video).toBeVisible();
+      await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.readyState), { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+      await video.evaluate((node: HTMLVideoElement) => { node.muted = true; void node.play().catch(() => undefined); });
+      await waitForCinemaVisuals(page);
+      await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lights', fx.manualLightsOn ? 'on' : 'off');
+
+      const cdp = await browser.newBrowserCDPSession();
+      try {
+        const readCpu = async () => {
+          const { processInfo } = await cdp.send('SystemInfo.getProcessInfo') as {
+            processInfo: Array<{ id: number; type: string; cpuTime: number }>;
+          };
+          return new Map(processInfo.map((process) => [process.id, process.cpuTime]));
+        };
+        const beforeCpu = await readCpu();
+        await page.evaluate(() => {
+          const target = window as typeof window & { __cinemaFxFrameTimes?: number[]; __cinemaFxLastFrame?: number; __cinemaFxFrameMonitor?: number };
+          target.__cinemaFxFrameTimes = [];
+          target.__cinemaFxLastFrame = undefined;
+          const record = (timestamp: number) => {
+            const previous = target.__cinemaFxLastFrame;
+            if (previous !== undefined) target.__cinemaFxFrameTimes?.push(timestamp - previous);
+            target.__cinemaFxLastFrame = timestamp;
+            target.__cinemaFxFrameMonitor = requestAnimationFrame(record);
+          };
+          target.__cinemaFxFrameMonitor = requestAnimationFrame(record);
+        });
+        const startedAt = Date.now();
+        const changes: ReturnType<typeof setTimeout>[] = [];
+        if (toggleLights) {
+          changes.push(setTimeout(() => { activeFx = { ...fx, manualLightsOn: true }; }, 20_000));
+          changes.push(setTimeout(() => { activeFx = { ...fx, manualLightsOn: false }; }, 40_000));
+        }
+        await page.waitForTimeout(60_000);
+        changes.forEach(clearTimeout);
+        const elapsedMs = Date.now() - startedAt;
+        const frameTimes = await page.evaluate(() => {
+          const target = window as typeof window & { __cinemaFxFrameTimes?: number[]; __cinemaFxFrameMonitor?: number };
+          if (target.__cinemaFxFrameMonitor !== undefined) cancelAnimationFrame(target.__cinemaFxFrameMonitor);
+          return target.__cinemaFxFrameTimes ?? [];
+        });
+        const afterCpu = await readCpu();
+        const cpuSeconds = [...afterCpu].reduce((sum, [id, after]) => sum + Math.max(0, after - (beforeCpu.get(id) ?? after)), 0);
+        const logicalProcessors = cpus().length;
+        const cpuPercent = cpuSeconds / (elapsedMs / 1000) / logicalProcessors * 100;
+        const lateFrames = frameTimes.filter((delta) => delta > 50).length;
+        const lateFramePercent = frameTimes.length === 0 ? 100 : lateFrames / frameTimes.length * 100;
+        return { cpuPercent, lateFramePercent, lateFrames, frameCount: frameTimes.length, elapsedMs, processCount: afterCpu.size };
+      } finally {
+        await cdp.detach();
+      }
+    } finally {
+      await context.close();
+    }
+  };
+
+  const off = await measure({ ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: false, videoSpillEnabled: false });
+  const on = await measure({ ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, sparkleEnabled: true, videoSpillEnabled: true }, true);
+  const cpuDelta = Math.abs(on.cpuPercent - off.cpuPercent);
+  console.log(`C-0505 Edge process tree / 60s PLAYING: off=${off.cpuPercent.toFixed(2)}% on=${on.cpuPercent.toFixed(2)}% absDelta=${cpuDelta.toFixed(2)}pp; lateFrames=${off.lateFrames}/${off.frameCount} (${off.lateFramePercent.toFixed(3)}%) vs ${on.lateFrames}/${on.frameCount} (${on.lateFramePercent.toFixed(3)}%); processCounts=${off.processCount}/${on.processCount}; elapsedMs=${off.elapsedMs}/${on.elapsedMs}`);
+  expect(cpuDelta, 'Edge CPU utilization difference, normalized across logical processors').toBeLessThan(3);
+  expect(off.lateFramePercent, 'FX-off frames delayed over 50ms').toBeLessThanOrEqual(1);
+  expect(on.lateFramePercent, 'FX-on frames delayed over 50ms').toBeLessThanOrEqual(1);
+});

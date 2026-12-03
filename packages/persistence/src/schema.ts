@@ -387,6 +387,21 @@ export const settings = sqliteTable('settings', {
   updatedAtMs: integer('updated_at_ms').notNull(),
 });
 
+/** Cinema media metadata only; the file content remains under data/cinema/media outside Git. */
+export const cinemaMedia = sqliteTable('cinema_media', {
+  id: text('id').primaryKey(),
+  kind: text('kind').notNull().default('LOCAL'),
+  label: text('label').notNull(),
+  fileRelPath: text('file_rel_path').notNull().unique(),
+  durationMs: integer('duration_ms'),
+  codecOk: integer('codec_ok').notNull().default(0),
+  videoCodec: text('video_codec'),
+  audioCodec: text('audio_codec'),
+  sizeBytes: integer('size_bytes').notNull(),
+  createdAtMs: integer('created_at_ms').notNull(),
+  updatedAtMs: integer('updated_at_ms').notNull(),
+});
+
 export const connectionEvents = sqliteTable(
   'connection_events',
   {

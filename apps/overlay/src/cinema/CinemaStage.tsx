@@ -1,0 +1,397 @@
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import type { CinemaSnapshot } from '@quiz/contracts';
+import { resolveHouseLights, type CinemaState } from '@quiz/cinema-core';
+import { useTheme } from '../theme';
+import {
+  cinemaAudienceLayout,
+  measuredCinemaNameplateText,
+  renderCinemaChair,
+  renderCinemaChibi,
+  type CinemaAudiencePosition,
+} from './cinemaAudience';
+import { calculateCinemaResult, CINEMA_COPY, normalizeCinemaText } from './cinemaText';
+import { CinemaFxLayer } from './CinemaFxLayer';
+import './cinema.css';
+
+export type CinemaStateResponse = {
+  appMode: 'QUIZ' | 'CINEMA';
+  modeEpoch: number;
+  revision: number;
+  cinema: CinemaSnapshot;
+  serverTimeMs: number;
+};
+
+export function useCinemaState() {
+  const [state, setState] = useState<CinemaStateResponse | null>(null);
+  const [clockOffsetMs, setClockOffsetMs] = useState(0);
+  useEffect(() => {
+    let active = true;
+    const refresh = async () => {
+      try {
+        const response = await fetch('/api/cinema/state', { cache: 'no-store' });
+        if (!response.ok) return;
+        const next = await response.json() as CinemaStateResponse;
+        if (!next || !['QUIZ', 'CINEMA'].includes(next.appMode) || !Number.isFinite(next.serverTimeMs)
+          || !next.cinema || !next.cinema.media) return;
+        if (active) {
+          setState(next);
+          setClockOffsetMs(next.serverTimeMs - Date.now());
+        }
+      } catch { /* Overlay giữ trạng thái gần nhất khi API tạm mất kết nối. */ }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 500);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
+  return { state, clockOffsetMs };
+}
+
+const CINEMA_LOGO_ASSET = '/assets/cinema-ffa/logo-ffa-tach-nen.png';
+const CINEMA_A01_ASSET = '/assets/cinema-ffa/v2-seated50/background/master-hall-fit-2160.png';
+const CINEMA_SILK_ASSET = '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-a01.png';
+
+type CinemaViewState = CinemaState | 'POLLC';
+
+function CinemaFloor() {
+  return <div className="cinema-floor" data-layer="6" data-testid="cinema-floor" aria-hidden="true" />;
+}
+
+function CinemaFloorLine() {
+  return <i className="cinema-floor-line" data-testid="cinema-floor-line" aria-hidden="true" />;
+}
+
+function CinemaSilk() {
+  return <div className="cinema-silk" data-layer="8" aria-hidden="true">
+    <img src={CINEMA_SILK_ASSET} alt="" data-testid="cinema-silk-image" />
+  </div>;
+}
+
+function SeatChair({ item, reflection = false }: { item: CinemaAudiencePosition; reflection?: boolean }) {
+  const [image, setImage] = useState<string | null>(null);
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setImage(null);
+    setSettled(false);
+    void renderCinemaChair(item).then((next) => {
+      if (!active) return;
+      setImage(next);
+      setSettled(true);
+    });
+    return () => { active = false; };
+  }, [item]);
+  return <div className="cinema-seat" data-testid={reflection ? undefined : 'cinema-seat'} data-seat-id={reflection ? undefined : item.seat.seatId}
+    data-row={reflection ? undefined : item.seat.row} data-column={reflection ? undefined : item.seat.column}
+    style={{ left: `${item.chairLeft}px`, top: `${item.chairTop}px`, width: `${item.chairWidth}px`, height: `${item.chairHeight}px`, '--cinema-depth': item.depth } as CSSProperties}>
+    {image ? <img src={image} alt="" aria-hidden="true" /> : settled && <i className="cinema-seat-fallback" data-testid={reflection ? undefined : 'cinema-seat-fallback'} aria-hidden="true" />}
+  </div>;
+}
+
+function SeatHead({ item, reflection = false }: { item: CinemaAudiencePosition; reflection?: boolean }) {
+  const [rendered, setRendered] = useState<Awaited<ReturnType<typeof renderCinemaChibi>>>(null);
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setRendered(null);
+    setSettled(false);
+    void renderCinemaChibi(item).then((next) => {
+      if (!active) return;
+      setRendered(next);
+      setSettled(true);
+    });
+    return () => { active = false; };
+  }, [item]);
+  if (!item.occupant) return null;
+  const common = {
+    'data-testid': reflection ? undefined : 'cinema-audience-slot',
+    'data-player-id': reflection ? undefined : item.playerId ?? '',
+    'data-seat-id': reflection ? undefined : item.seat.seatId,
+    'data-sprite-id': reflection ? undefined : item.spriteId ?? '',
+    'data-rank': reflection ? undefined : item.rank ?? '',
+    'data-row': reflection ? undefined : item.seat.row,
+    'data-column': reflection ? undefined : item.seat.column,
+    'aria-hidden': true as const,
+  };
+  if (rendered) return <img className="cinema-occupant" {...common}
+    style={{ left: `${rendered.left}px`, top: `${rendered.top}px`, width: `${rendered.width}px`, height: `${rendered.height}px` }}
+    src={rendered.dataUrl} alt="" />;
+  if (!settled) return null;
+  const fallbackWidth = item.headWidth ?? item.chairWidth * 0.68;
+  const fallbackHeight = Math.round(item.chairWidth * 0.72);
+  return <div className="cinema-occupant" {...common}
+    style={{ left: `${item.seat.x - fallbackWidth / 2}px`, top: `${item.headTop ?? item.chairTop - fallbackHeight}px`, width: `${fallbackWidth}px`, height: `${fallbackHeight}px` }}>
+    <i className="cinema-head-fallback" data-testid={reflection ? undefined : 'cinema-head-fallback'} aria-hidden="true" />
+  </div>;
+}
+
+function SeatNameplate({ item, reflection = false }: { item: CinemaAudiencePosition; reflection?: boolean }) {
+  if (!item.occupant || !item.safeName) return null;
+  return <span className="cinema-nameplate" data-testid={reflection ? undefined : 'cinema-nameplate'} data-seat-id={reflection ? undefined : item.seat.seatId}
+    data-player-id={reflection ? undefined : item.playerId ?? ''} data-rank={reflection ? undefined : item.rank ?? ''} data-row={reflection ? undefined : item.seat.row} data-column={reflection ? undefined : item.seat.column} data-tier={item.nameplateTier}
+    title={item.safeName}
+    style={{ left: `${item.nameplateLeft}px`, top: `${item.nameplateTop}px`, width: `${item.nameplateWidth}px`, height: `${item.nameplateHeight}px`, fontSize: `${item.nameplateFontSize}px`, paddingInline: `${item.nameplatePadding}px`, '--cinema-nameplate-border': item.seat.row >= 5 ? '2px' : '1px' } as CSSProperties}>
+    {item.nameplateTier !== 'audience' && <span className="cinema-nameplate-crown" aria-hidden="true">{item.nameplateTier === 'top' ? '♥' : '♛'}</span>}
+    <b>{normalizeCinemaText(item.nameplateText ?? '')}</b>
+  </span>;
+}
+
+function CinemaChairShadow({ item, reflection = false }: { item: CinemaAudiencePosition; reflection?: boolean }) {
+  const width = item.chairWidth * 2;
+  const height = Math.round(60 * item.seat.scale) + 20;
+  return <i className="cinema-chair-shadow" aria-hidden="true" data-seat-id={reflection ? undefined : item.seat.seatId}
+    style={{ left: `${item.seat.x - item.chairWidth}px`, top: `${item.seat.footY - Math.round(10 * item.seat.scale) - 4}px`, width: `${width}px`, height: `${height}px`, '--cinema-shadow-blur': `${Math.max(2, 4 * item.seat.scale)}px`, '--cinema-shadow-ellipse': `${Math.round(22 * item.seat.scale) + 6}px`, '--cinema-depth': item.depth } as CSSProperties} />;
+}
+
+function CinemaHeadShadow({ item, reflection = false }: { item: CinemaAudiencePosition; reflection?: boolean }) {
+  if (!item.occupant) return null;
+  return <i className="cinema-head-shadow" aria-hidden="true" data-seat-id={reflection ? undefined : item.seat.seatId}
+    style={{ left: `${item.chairLeft}px`, top: `${item.chairTop}px`, width: `${item.chairWidth}px`, height: `${Math.round(item.chairHeight * 0.5)}px`, '--cinema-head-shadow-blur': `${Math.max(2, 6 * item.seat.scale)}px` } as CSSProperties} />;
+}
+
+function AudienceView({ snapshot, reflection = false }: { snapshot: CinemaSnapshot; reflection?: boolean }) {
+  const layout = useMemo(() => cinemaAudienceLayout(snapshot.audience.slots), [snapshot.audience.slots]);
+  const rows = [...new Set(layout.map((item) => item.seat.row))];
+  return <section className={`cinema-audience ${reflection ? 'cinema-audience-reflection-source' : ''}`} data-layer="7" data-testid={reflection ? undefined : 'cinema-audience'} aria-label={reflection ? undefined : normalizeCinemaText(CINEMA_COPY.audienceLabel)} aria-hidden={reflection || undefined}>
+    {rows.map((row) => {
+      const items = layout.filter((item) => item.seat.row === row);
+      const footY = items[0]!.seat.footY;
+      const nextFootY = layout.find((item) => item.seat.row === row + 1)?.seat.footY ?? 1920;
+      const edgeHeight = items[0]!.seat.stepEdgeY - footY;
+      return <div className={`cinema-seat-row cinema-seat-row-${row}`} key={row} data-row={reflection ? undefined : row} data-testid={reflection ? undefined : 'cinema-seat-row'} style={{ zIndex: row, '--cinema-depth': items[0]!.depth } as CSSProperties}>
+        {row === 1 && <i className="cinema-row1-feather" data-testid={reflection ? undefined : 'cinema-row1-feather'} aria-hidden="true" />}
+        <i className="cinema-step" data-testid={reflection ? undefined : 'cinema-step'} data-row={reflection ? undefined : row} style={{ top: `${footY}px`, height: `${nextFootY - footY}px`, '--cinema-step-edge-height': `${edgeHeight}px`, '--cinema-step-line-width': `${Math.max(1, Math.round(2 * items[0]!.seat.scale))}px`, '--cinema-step-glow-alpha': `${0.6 + 0.4 * (row / 6)}` } as CSSProperties} aria-hidden="true" />
+        {items.filter((item) => item.occupant).map((item) => <SeatHead key={`head-${item.seat.seatId}`} item={item} reflection={reflection} />)}
+        {items.map((item) => <CinemaChairShadow key={`shadow-${item.seat.seatId}`} item={item} reflection={reflection} />)}
+        {items.map((item) => <SeatChair key={`seat-${item.seat.seatId}`} item={item} reflection={reflection} />)}
+        {items.filter((item) => item.occupant).map((item) => <CinemaHeadShadow key={`head-shadow-${item.seat.seatId}`} item={item} reflection={reflection} />)}
+      </div>;
+    })}
+  </section>;
+}
+
+const Audience = memo(AudienceView, (previous, next) => {
+  if (previous.reflection !== next.reflection) return false;
+  const left = previous.snapshot.audience;
+  const right = next.snapshot.audience;
+  return left.variant === right.variant && left.slots.length === right.slots.length
+    && left.slots.every((slot, index) => {
+      const other = right.slots[index];
+      return Boolean(other && slot.slotId === other.slotId && slot.playerId === other.playerId
+        && slot.spriteId === other.spriteId && slot.safeDisplayName === other.safeDisplayName
+        && slot.likeCount === other.likeCount && slot.rank === other.rank);
+    });
+});
+
+function CinemaNameplates({ snapshot }: { snapshot: CinemaSnapshot }) {
+  const layout = useMemo(() => cinemaAudienceLayout(snapshot.audience.slots), [snapshot.audience.slots]);
+  return <section className="cinema-nameplates" data-layer="10" data-testid="cinema-nameplates" aria-hidden="true">
+    {layout.map((item) => <SeatNameplate key={`name-${item.seat.seatId}`} item={item} />)}
+  </section>;
+}
+
+function CinemaScreen({ state, viewState, clockOffsetMs, spillRef }: { state: CinemaStateResponse; viewState: CinemaViewState; clockOffsetMs: number; spillRef: RefObject<HTMLDivElement> }) {
+  const video = useRef<HTMLVideoElement>(null);
+  const spillCanvas = useRef<HTMLCanvasElement | null>(null);
+  const warnedSpill = useRef(false);
+  const theme = useTheme();
+  const [videoError, setVideoError] = useState(false);
+  const [needsAudioGesture, setNeedsAudioGesture] = useState(false);
+  const media = state.cinema.media;
+  const videoSpillEnabled = state.cinema.fx.videoSpillEnabled;
+  const serverNow = Date.now() + clockOffsetMs;
+  const isScheduled = media.state === 'PLAYING' && (media.startsAtServerMs ?? 0) > serverNow;
+  const isPlaying = media.state === 'PLAYING' && !isScheduled && !videoError;
+  const isEnded = media.state === 'ENDED';
+  const hasWaitingImage = theme.cinemaAssets?.['cinema.waitingBackground'];
+  const source = media.mediaId ? `/cinema/media/${encodeURIComponent(media.mediaId)}` : '';
+  const result = calculateCinemaResult(CINEMA_COPY.resultRows, CINEMA_COPY.resultOtherVotes);
+  const resultRows = result.rows;
+  const resultFooter = result.footer;
+  const canShowVideo = viewState === 'PLAYING' || viewState === 'POLLC';
+
+  useEffect(() => { setVideoError(false); setNeedsAudioGesture(false); }, [media.mediaId]);
+  useEffect(() => {
+    const element = video.current;
+    if (!element || !source) return;
+    let active = true;
+    const sync = () => {
+      if (!active || !element.duration || !Number.isFinite(element.duration)) return;
+      const currentServerTime = Date.now() + clockOffsetMs;
+      const startsAt = media.startsAtServerMs ?? currentServerTime;
+      const elapsed = media.state === 'PLAYING' ? Math.max(0, currentServerTime - startsAt) : 0;
+      const targetMs = Math.min(media.durationMs ?? Number.MAX_SAFE_INTEGER, media.positionMs + elapsed);
+      if (Math.abs(element.currentTime * 1000 - targetMs) > 750) element.currentTime = targetMs / 1000;
+      if (isPlaying) {
+        if (element.paused) void element.play().catch(async () => {
+          if (!active) return;
+          element.muted = true;
+          try { await element.play(); if (active) setNeedsAudioGesture(true); }
+          catch { if (active) setVideoError(true); }
+        });
+      } else element.pause();
+    };
+    sync();
+    const timer = window.setInterval(sync, 250);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [source, media.mediaId, media.positionMs, media.durationMs, media.startsAtServerMs, media.state, isPlaying, clockOffsetMs]);
+
+  useEffect(() => {
+    const target = spillRef.current;
+    const element = video.current;
+    if (!target || !element || !videoSpillEnabled || !isPlaying) {
+      if (target) delete target.dataset.disabled;
+      return;
+    }
+    if (!spillCanvas.current) {
+      spillCanvas.current = document.createElement('canvas');
+      spillCanvas.current.width = 16;
+      spillCanvas.current.height = 4;
+    }
+    const context = spillCanvas.current.getContext('2d', { willReadFrequently: true });
+    if (!context) return;
+    delete target.dataset.disabled;
+    const sample = () => {
+      if (element.readyState < 2 || element.videoWidth <= 0 || element.videoHeight <= 0) return;
+      try {
+        context.drawImage(element, 0, element.videoHeight * 0.7, element.videoWidth, element.videoHeight * 0.3, 0, 0, 16, 4);
+        const pixels = context.getImageData(0, 0, 16, 4).data;
+        let red = 0;
+        let green = 0;
+        let blue = 0;
+        for (let index = 0; index < pixels.length; index += 4) {
+          red += pixels[index] ?? 0;
+          green += pixels[index + 1] ?? 0;
+          blue += pixels[index + 2] ?? 0;
+        }
+        const count = pixels.length / 4;
+        target.style.setProperty('--spill', `rgb(${Math.round(red / count)} ${Math.round(green / count)} ${Math.round(blue / count)})`);
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'SecurityError') {
+          target.dataset.disabled = 'true';
+          if (!warnedSpill.current) {
+            warnedSpill.current = true;
+            console.warn('cinema video spill disabled: SecurityError');
+          }
+        }
+      }
+    };
+    sample();
+    const timer = window.setInterval(sample, 500);
+    return () => window.clearInterval(timer);
+  }, [media.mediaId, media.state, isPlaying, videoSpillEnabled, spillRef]);
+
+  const videoElement = isPlaying && source && canShowVideo ? <video
+    ref={video}
+    key={media.mediaId}
+    className={`cinema-screen-video ${viewState === 'POLLC' ? 'is-global' : ''}`}
+    data-testid="cinema-screen-video"
+    src={source}
+    playsInline
+    autoPlay
+    preload="auto"
+    aria-label={normalizeCinemaText(CINEMA_COPY.videoLabel)}
+    onError={() => setVideoError(true)}
+  /> : null;
+  const audioButton = needsAudioGesture && <button className="cinema-audio-unlock" type="button" data-testid="cinema-audio-unlock" onClick={() => {
+    const element = video.current;
+    if (!element) return;
+    element.muted = false;
+    void element.play().then(() => setNeedsAudioGesture(false)).catch(() => setNeedsAudioGesture(true));
+  }}>{normalizeCinemaText(CINEMA_COPY.audioUnlock)}</button>;
+
+  if (viewState === 'IDLE') return <div className="cinema-screen-idle" data-layer="9" data-testid="cinema-screen-idle">
+    <i className="cinema-idle-screen" data-testid="cinema-idle-screen" aria-hidden="true" />
+    <b className="cinema-idle-title" data-testid="cinema-idle-title">{normalizeCinemaText(measuredCinemaNameplateText(CINEMA_COPY.idleHeading, 900, 48))}</b>
+    <i className="cinema-idle-divider" aria-hidden="true" />
+    <span className="cinema-idle-subtitle" data-testid="cinema-idle-subtitle">
+      <span data-testid="cinema-idle-threshold">{normalizeCinemaText(`Thả tim để lên rạp · Từ ${state.cinema.likeRules?.audienceThreshold ?? 100} tim vào hàng chờ`)}</span>
+      <span>{normalizeCinemaText('Thả nhiều nhất ngồi ghế VIP')}</span>
+    </span>
+  </div>;
+  if (viewState === 'RESULT') return <div className="cinema-screen-result" data-layer="9" data-testid="cinema-screen-result">
+    <i className="cinema-screen-dim" data-testid="cinema-screen-dim" aria-hidden="true" />
+    <div className="cinema-result-card" data-testid="cinema-result-card-shell">
+      <b className="cinema-result-heading" data-testid="cinema-result-heading">{normalizeCinemaText(CINEMA_COPY.resultHeading)}</b>
+      <span className="cinema-result-question" data-testid="cinema-result-question">{normalizeCinemaText(measuredCinemaNameplateText(CINEMA_COPY.resultQuestion, 820, 26))}</span>
+      <div className="cinema-result-rows" data-testid="cinema-result-cards">{resultRows.map((result, index) => {
+        return <article className="cinema-result-row" key={result.name} data-testid="cinema-result-card">
+        <b className="cinema-result-rank" aria-label={`Hạng ${index + 1}`}>{index + 1}</b>
+        <span className="cinema-result-name">{normalizeCinemaText(measuredCinemaNameplateText(result.name, 290, 30))}</span>
+        <div className="cinema-result-bar" data-testid="cinema-result-bar"><i style={{ width: `${result.barPercent}%` }} /></div>
+        <small>{result.votes.toLocaleString('vi-VN')} <b>({result.percent}%)</b></small>
+      </article>;
+      })}</div>
+      <footer className="cinema-result-footer" data-testid="cinema-result-footer">{normalizeCinemaText(resultFooter)}</footer>
+    </div>
+  </div>;
+  if (viewState === 'POLL' || viewState === 'POLLC') return <div className={`cinema-screen-poll ${viewState === 'POLLC' ? 'is-compact' : ''}`} data-layer="9" data-testid="cinema-screen-poll">
+    {viewState === 'POLL' && <i className="cinema-screen-dim" data-testid="cinema-screen-dim" aria-hidden="true" />}
+    {viewState === 'POLLC' && videoElement}
+    <div className={`cinema-poll-card ${viewState === 'POLLC' ? 'is-compact' : ''}`} data-testid="cinema-poll-card">
+      {viewState === 'POLL' ? <>
+        <b className="cinema-poll-heading" data-testid="cinema-poll-heading">{normalizeCinemaText(CINEMA_COPY.pollHeading)}</b>
+        <i className="cinema-poll-divider" aria-hidden="true" />
+        <span className="cinema-poll-question" data-testid="cinema-poll-question">{normalizeCinemaText(measuredCinemaNameplateText(CINEMA_COPY.pollQuestion, 700, 46))}</span>
+        <small className="cinema-poll-subheading" data-testid="cinema-poll-subheading">{normalizeCinemaText(CINEMA_COPY.pollSubheading)}</small>
+        <span className="cinema-poll-timer" data-testid="cinema-poll-timer">{normalizeCinemaText(CINEMA_COPY.pollTimer)}</span>
+      </> : <>
+        <b className="cinema-poll-heading" data-testid="cinema-poll-heading">BÌNH CHỌN</b>
+        <span className="cinema-poll-question" data-testid="cinema-poll-question">{normalizeCinemaText(measuredCinemaNameplateText(CINEMA_COPY.pollQuestion, 700, 30))}</span>
+        <span className="cinema-poll-timer" data-testid="cinema-poll-timer">{normalizeCinemaText(CINEMA_COPY.pollTimer)}</span>
+      </>}
+    </div>
+    {audioButton}
+  </div>;
+  if (isEnded) return <div className="cinema-screen-ended" data-layer="9" data-testid="cinema-screen-ended">
+    <span className="cinema-result-kicker">{normalizeCinemaText(CINEMA_COPY.endedKicker)}</span>
+    <b>{normalizeCinemaText(CINEMA_COPY.endedHeading)}</b>
+    <small>{normalizeCinemaText(CINEMA_COPY.endedThanks)}</small>
+  </div>;
+  return <div className={`cinema-screen-waiting ${hasWaitingImage ? 'has-waiting-image' : ''}`} data-layer="9" data-testid="cinema-screen-waiting">
+    {videoElement}
+    {hasWaitingImage && !videoElement && <img src={hasWaitingImage} alt="" aria-hidden="true" />}
+    <span className="cinema-screen-waiting-status">{normalizeCinemaText(videoError || media.state === 'ERROR' ? CINEMA_COPY.waitingRetry : isScheduled ? CINEMA_COPY.scheduled : CINEMA_COPY.waiting)}</span>
+    {audioButton}
+  </div>;
+}
+
+export function CinemaStage({ state, clockOffsetMs = 0 }: { state: CinemaStateResponse; clockOffsetMs?: number }) {
+  const lighting = state.cinema.lighting;
+  const phase = new URLSearchParams(window.location.search).get('phase');
+  const viewState: CinemaViewState = phase === 'PLAYING' || phase === 'POLL' || phase === 'POLLC' || phase === 'RESULT' || phase === 'IDLE'
+    ? phase
+    : lighting === 'PLAYING' ? 'PLAYING' : lighting === 'RESULT' ? 'RESULT' : 'IDLE';
+  const houseLights = resolveHouseLights(state.cinema.fx, viewState === 'POLLC' ? 'POLL' : viewState);
+  const spillRef = useRef<HTMLDivElement>(null);
+  const stageFxStyle = {
+    '--house-dim': houseLights.dimOpacity,
+    '--house-ms': `${houseLights.transitionMs}ms`,
+    '--cinema-logo-mask': 'url("/assets/cinema-ffa/logo-ffa-tach-nen.png")',
+  } as CSSProperties;
+  return <div
+    className="cinema-stage"
+    data-testid="cinema-stage"
+    data-lighting={lighting}
+    data-state={viewState}
+    data-media-state={state.cinema.media.state}
+    data-lights={houseLights.lightsOn ? 'on' : 'off'}
+    data-spill={state.cinema.fx.videoSpillEnabled && !houseLights.lightsOn ? 'on' : 'off'}
+    data-sparkle={state.cinema.fx.sparkleEnabled && houseLights.lightsOn ? 'on' : 'off'}
+    style={stageFxStyle}
+  >
+    <div className="cinema-theater-background" data-layer="0" data-testid="cinema-background" style={{ backgroundImage: `url(${CINEMA_A01_ASSET})` }} />
+    <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} viewState={viewState} clockOffsetMs={clockOffsetMs} spillRef={spillRef} /></div>
+    <i className="cinema-under-screen" data-layer="4" data-testid="cinema-under-screen" aria-hidden="true" />
+    <div className="cinema-logo" data-layer="3" data-testid="cinema-logo"><img src={CINEMA_LOGO_ASSET} alt="FREE FIRE AWARDS" /></div>
+    <CinemaFloor />
+    <div className="cinema-floor-reflection" aria-hidden="true"><Audience snapshot={state.cinema} reflection /></div>
+    <Audience snapshot={state.cinema} />
+    <div className="cinema-lighting" data-layer="7" data-testid="cinema-lighting" aria-hidden="true"><i /><i /><i /><i /></div>
+    <CinemaFloorLine />
+    <CinemaSilk />
+    <CinemaFxLayer dimOpacity={houseLights.dimOpacity} transitionMs={houseLights.transitionMs} lightsOn={houseLights.lightsOn}
+      sparkleEnabled={state.cinema.fx.sparkleEnabled} videoSpillEnabled={state.cinema.fx.videoSpillEnabled} spillRef={spillRef} />
+    <CinemaNameplates snapshot={state.cinema} />
+    <div className="cinema-cue-layer" data-layer="12" aria-hidden="true" />
+  </div>;
+}

@@ -11,6 +11,9 @@ importers:
       '@playwright/test':
         specifier: ^1.49.0
         version: 1.65.0
+      '@quiz/cinema-core':
+        specifier: workspace:*
+        version: link:packages/cinema-core
       '@quiz/contracts':
         specifier: workspace:*
         version: link:packages/contracts
@@ -94,6 +97,9 @@ importers:
       '@quiz/audience-engine':
         specifier: workspace:*
         version: link:../../packages/audience-engine
+      '@quiz/cinema-core':
+        specifier: workspace:*
+        version: link:../../packages/cinema-core
       '@quiz/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -125,6 +131,9 @@ importers:
       '@quiz/audience-engine':
         specifier: workspace:*
         version: link:../../packages/audience-engine
+      '@quiz/cinema-core':
+        specifier: workspace:*
+        version: link:../../packages/cinema-core
       '@quiz/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -154,6 +163,8 @@ importers:
         version: link:../contracts
 
   packages/audience-engine: {}
+
+  packages/cinema-core: {}
 
   packages/contracts:
     dependencies:

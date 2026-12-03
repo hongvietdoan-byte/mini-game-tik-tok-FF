@@ -215,6 +215,8 @@ class MockDashboardClient implements DashboardClient {
       tokens: theme.tokens,
       fonts: [],
       assets: {},
+      cinemaTokens: {},
+      cinemaAssets: {},
       achievements: structuredClone(this.themeAchievements.get(themeId) ?? {}),
     };
   }

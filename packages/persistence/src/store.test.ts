@@ -1,4 +1,5 @@
 import { existsSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
@@ -98,10 +99,10 @@ describe('Store: khởi tạo và câu hỏi', () => {
 
     const legacy = new Database(path);
     legacy.exec('ALTER TABLE players DROP COLUMN unique_id');
-    // Rewind to the DB version immediately before unique_id was added so both
-    // the compatibility migration and the following index cleanup are replayed.
-    legacy.prepare('DELETE FROM __drizzle_migrations WHERE created_at = (SELECT MAX(created_at) FROM __drizzle_migrations)').run();
-    legacy.prepare('DELETE FROM __drizzle_migrations WHERE created_at = (SELECT MAX(created_at) FROM __drizzle_migrations)').run();
+    legacy.exec('DROP TABLE cinema_media');
+    legacy.prepare("DELETE FROM settings WHERE key IN ('app_mode', 'mode_epoch')").run();
+    // Rewind unique_id compatibility (0007) plus the following index/Cinema migrations.
+    legacy.prepare('DELETE FROM __drizzle_migrations WHERE created_at IN (SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 3)').run();
     legacy.close();
 
     const migrated = openStore(path);
@@ -583,5 +584,21 @@ describe('Store: audit, outbox và rollback', () => {
       (store.raw.prepare(`PRAGMA table_info("${name.replaceAll('"', '""')}")`).all() as { name: string }[]).map((column) => `${name}.${column.name}`),
     );
     expect(columns.filter((name) => /email|phone|birth|dob|password|address/i.test(name))).toEqual([]);
+  });
+});
+
+describe('Store: Cinema player character lookup', () => {
+  it('maps privacy-safe live identities to the newest Quiz character assignment', () => {
+    const store = openStore();
+    addSession(store);
+    store.seedQuestions(DEMO_PACK, DEMO_QUESTIONS, 100);
+    addRound(store, 'session-1', 'round-character-old', 1, 1);
+    addRound(store, 'session-1', 'round-character-new', 2, 1);
+    const playerId = store.resolvePlayer('TIKTOK', 'tiktok-user-7123', 'Rồng Lửa', 300);
+    store.assignCharacter('round-character-old', playerId, 'chibi-old', 400);
+    store.assignCharacter('round-character-new', playerId, 'chibi-new', 900);
+
+    const hashedLiveId = createHash('sha256').update('tiktok-user-7123').digest('hex');
+    expect(store.latestCharacterOf([hashedLiveId, 'not-yet-a-player'])).toEqual(new Map([[hashedLiveId, 'chibi-new']]));
   });
 });

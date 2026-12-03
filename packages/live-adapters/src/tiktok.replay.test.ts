@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { decideComment, parseAnswer } from '@quiz/quiz-core';
 import type { ConnectionStatus, RawComment } from '@quiz/contracts';
 import { ManualScheduler } from './scheduler';
-import { TikTokLiveAdapter, type TikTokConnectionLike } from './tiktok';
+import { hashTikTokUserId, TikTokLiveAdapter, type TikTokConnectionLike } from './tiktok';
 
 type NormalizationReplay = {
   normalizationCases: {
@@ -81,13 +81,25 @@ function setup(
     reconnect,
   });
   const comments: RawComment[] = [];
+  const likes: Array<{ playerId: string; displayName: string; likeCount: number; receivedAtMs: number }> = [];
   const statuses: ConnectionStatus[] = [];
   adapter.onComment((comment) => comments.push(comment));
+  adapter.onLike((like) => likes.push(like));
   adapter.onStatus((status) => statuses.push(status));
-  return { adapter, scheduler, comments, statuses };
+  return { adapter, scheduler, comments, likes, statuses };
 }
 
 describe('TikTok connector replay', () => {
+  it('replays likeCount delta without disclosing provider user ID or totalLikeCount', async () => {
+    const connection = new ReplayConnection();
+    const { adapter, scheduler, likes } = setup([connection]);
+    await adapter.connect();
+    connection.emit('like', { user: { id: 'replay-user-42', nickname: 'Nguyễn Ánh' }, likeCount: 12, totalLikeCount: 98_765 });
+    expect(likes).toEqual([{ playerId: hashTikTokUserId('replay-user-42'), displayName: 'Nguyễn Ánh', likeCount: 12, receivedAtMs: scheduler.now() }]);
+    expect(JSON.stringify(likes)).not.toContain('replay-user-42');
+    await adapter.disconnect();
+  });
+
   it('ánh xạ payload proto/cũ và parse đúng luật chính xác hiện hành', async () => {
     const connection = new ReplayConnection();
     const { adapter, scheduler, comments } = setup([connection]);
