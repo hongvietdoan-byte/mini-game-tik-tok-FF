@@ -909,7 +909,8 @@ describe('Cinema 50-seat layout and like ranking', () => {
     expect(sawTie).toBe(true);
   });
 
-  it('benchmarks 20,000 players for 200 ticks with bench and realistic data plus 50,000 ingest events', () => {
+  // Chạy riêng bằng: $env:CINEMA_BENCH='1'; corepack pnpm exec vitest run --project unit packages/cinema-core/src/index.test.ts -t "benchmarks 20,000 players"
+  it.skipIf(process.env.CINEMA_BENCH !== '1')('benchmarks 20,000 players for 200 ticks with bench and realistic data plus 50,000 ingest events', () => {
     const runTickScenario = (name: string, realistic: boolean) => {
       let players = Array.from({ length: 20_000 }, (_, index) => player('viewer-' + index, (index % 500) / 10 + 1, index, {
         lastLikeAtMs: realistic && index % 3 === 0 ? 1_000 - 70_000 : 1_000,

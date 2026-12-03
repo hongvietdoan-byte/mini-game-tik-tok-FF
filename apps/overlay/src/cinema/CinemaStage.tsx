@@ -304,7 +304,7 @@ function CinemaScreen({ state, viewState, clockOffsetMs, spillRef }: { state: Ci
     <b className="cinema-idle-title" data-testid="cinema-idle-title">{normalizeCinemaText(measuredCinemaNameplateText(CINEMA_COPY.idleHeading, 900, 48))}</b>
     <i className="cinema-idle-divider" aria-hidden="true" />
     <span className="cinema-idle-subtitle" data-testid="cinema-idle-subtitle">
-      <span data-testid="cinema-idle-threshold">{normalizeCinemaText(`Thả tim để lên rạp · Từ ${state.cinema.likeRules.audienceThreshold} tim vào hàng chờ`)}</span>
+      <span data-testid="cinema-idle-threshold">{normalizeCinemaText(`Thả tim để lên rạp · Từ ${state.cinema.likeRules?.audienceThreshold ?? 100} tim vào hàng chờ`)}</span>
       <span>{normalizeCinemaText('Thả nhiều nhất ngồi ghế VIP')}</span>
     </span>
   </div>;

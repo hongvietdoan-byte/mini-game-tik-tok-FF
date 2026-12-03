@@ -12,6 +12,7 @@ const longFxMediaPath = `${getE2eTempDirectory()}\\cinema-overlay-fx-70s.mp4`;
 const cinemaGoldenLayout = JSON.parse(readFileSync(new URL('./fixtures/cinema-layout-v2.json', import.meta.url), 'utf8')) as {
   seats: Array<{ seatId: string; row: number; name: string; plate: [number, number, number, number] }>;
 };
+const cinemaTier3Layout = JSON.parse(readFileSync(new URL('./fixtures/cinema-layout-tier3.json', import.meta.url), 'utf8')) as typeof cinemaGoldenLayout;
 const cinemaStateLayouts = JSON.parse(readFileSync(new URL('./fixtures/cinema-state-layouts.json', import.meta.url), 'utf8')) as {
   idle: { idleTitle: [number, number, number, number, number]; idleSub: [number, number, number, number, number] };
 };
@@ -29,7 +30,7 @@ function setCurrentMode(mode: Mode) {
   playbackStartedAtServerMs = mode === 'PLAYING' || mode === 'MISSING' ? Date.now() - 500 : null;
 }
 
-function stateFor(mode: Mode, tier3Sample = false) {
+function stateFor(mode: Mode, tier3Sample = false, audienceThreshold: number | null = 100) {
   const now = Date.now();
   const isPlaying = mode === 'PLAYING' || mode === 'MISSING';
   const mediaState = isPlaying ? 'PLAYING' : mode === 'ENDED' ? 'ENDED' : mode === 'ERROR' ? 'ERROR' : 'READY';
@@ -60,12 +61,13 @@ function stateFor(mode: Mode, tier3Sample = false) {
       mc: { visible: false, text: null },
       lighting: mode === 'PLAYING' || mode === 'MISSING' ? 'PLAYING' : mode === 'RESULT' ? 'RESULT' : 'WAITING',
       fx: activeFx,
+      ...(audienceThreshold === null ? {} : { likeRules: { audienceThreshold } }),
     },
   };
 }
 
-async function intercept(page: Page, tier3Sample = false) {
-  await page.route('**/api/cinema/state*', (route) => route.fulfill({ json: stateFor(currentMode, tier3Sample) }));
+async function intercept(page: Page, tier3Sample = false, audienceThreshold: number | null = 100) {
+  await page.route('**/api/cinema/state*', (route) => route.fulfill({ json: stateFor(currentMode, tier3Sample, audienceThreshold) }));
   await page.route('**/api/theme*', (route) => route.fulfill({ json: {
     id: 'default', name: 'Giao diện mặc định', version: 1, tokens: {}, fonts: [], assets: {}, texts: THEME_DEFAULT_TEXTS,
     cinemaTokens: {}, cinemaAssets: {}, cinemaSprites: [],
@@ -157,6 +159,29 @@ async function captureCinemaComparison(page: Page, name: string) {
   return page.screenshot({ path: join(outputDirectory, `cmp-${name}.png`) });
 }
 
+test('defaults the idle audience threshold when like rules are missing', async ({ page }) => {
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  await intercept(page, false, null);
+  await openMode(page, 'WAITING');
+
+  await expect(page.getByTestId('cinema-screen-idle')).toBeVisible();
+  await expect(page.getByTestId('cinema-idle-threshold')).toContainText('Từ 100 tim');
+});
+
+test('renders the configured idle audience threshold without overflowing its subtitle', async ({ page }) => {
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  await intercept(page, false, 1_000);
+  await openMode(page, 'WAITING');
+
+  await expect(page.getByTestId('cinema-idle-threshold')).toContainText('Từ 1000 tim');
+  const subtitle = page.getByTestId('cinema-idle-subtitle');
+  const dimensions = await subtitle.evaluate((element) => ({
+    scrollWidth: element.scrollWidth,
+    clientWidth: element.clientWidth,
+  }));
+  expect(dimensions.scrollWidth).toBeLessThanOrEqual(dimensions.clientWidth);
+});
+
 async function measureFloorLine(page: Page, screenshot: Buffer) {
   return page.evaluate(async (base64) => {
     const image = new Image();
@@ -203,8 +228,8 @@ test.afterAll(() => { rmSync(mediaPath, { force: true }); rmSync(longFxMediaPath
 test('keeps P1 local video behavior and renders the seated audience without geometry drift', async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1080, height: 1920 });
-  activeFx = DEFAULT_CINEMA_FX;
-  await intercept(page);
+  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true };
+  await intercept(page, true);
 
   audienceCount = 50;
   await openMode(page, 'PLAYING');
@@ -245,13 +270,16 @@ test('keeps P1 local video behavior and renders the seated audience without geom
       height: box.height,
       scrollWidth: text.scrollWidth,
       clientWidth: text.clientWidth,
+      scrollHeight: text.scrollHeight,
+      clientHeight: text.clientHeight,
     };
   }));
-  expect(plates.map(({ seatId, text }) => ({ seatId, text }))).toEqual(cinemaGoldenLayout.seats.map(({ seatId, name }) => ({ seatId, text: name })));
+  expect(plates.map(({ seatId, text }) => ({ seatId, text }))).toEqual(cinemaTier3Layout.seats.map(({ seatId, name }) => ({ seatId, text: name })));
   for (const plate of plates) {
-    const golden = cinemaGoldenLayout.seats.find((seat) => seat.seatId === plate.seatId)!;
+    const golden = cinemaTier3Layout.seats.find((seat) => seat.seatId === plate.seatId)!;
     const [x, y, width, height] = golden.plate;
     expect(plate.scrollWidth, `${plate.seatId} text should fit`).toBeLessThanOrEqual(plate.clientWidth);
+    expect(plate.scrollHeight, `${plate.seatId} descenders should not be clipped`).toBeLessThanOrEqual(plate.clientHeight);
     expect(Math.abs(plate.x - x), `${plate.seatId} left`).toBeLessThanOrEqual(2);
     expect(Math.abs(plate.x + plate.width - (x + width)), `${plate.seatId} right`).toBeLessThanOrEqual(2);
     expect(Math.abs(plate.y - y), `${plate.seatId} top`).toBeLessThanOrEqual(2);

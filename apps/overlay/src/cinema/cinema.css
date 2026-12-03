@@ -222,7 +222,7 @@
 .cinema-nameplate[data-tier="top"] .cinema-nameplate-crown { color: rgb(200, 20, 45); }
 .cinema-seat-fallback { position: absolute; inset: 20% 10% 0; display: block; border: 1px solid #9b6337; border-radius: 10px 10px 4px 4px; background: linear-gradient(90deg, #26100e, #712b22 48%, #34120f); box-shadow: inset 0 4px 0 #a44a32, inset 0 -6px 8px #080605; }
 .cinema-head-fallback { position: absolute; inset: 0 7% 4%; display: block; border: 1px solid #f4c76c; border-radius: 46% 46% 42% 42%; background: radial-gradient(ellipse at 34% 25%, #87c4ed, #255d87 54%, #131b2a); box-shadow: inset 0 -5px 8px #0b1019; }
-.cinema-nameplate > b { display: block; min-width: 0; overflow: hidden; color: #faf0dc; font-size: 1em; font-weight: 700; font-family: "Segoe UI", sans-serif; text-overflow: clip; }
+.cinema-nameplate > b { display: block; min-width: 0; line-height: 1.4; overflow: hidden; color: #faf0dc; font-size: 1em; font-weight: 700; font-family: "Segoe UI", sans-serif; text-overflow: clip; }
 
 .cinema-nameplates { position: absolute; z-index: 10; inset: 0; pointer-events: none; }
 .cinema-nameplates .cinema-nameplate { pointer-events: auto; }
