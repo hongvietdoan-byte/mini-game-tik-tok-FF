@@ -1,6 +1,6 @@
 # BRIEF — Âm thanh màn chờ Cinema (Codex 2, giao SAU khi P1 đã vào main)
 
-Trạng thái: nháp của coordinator 03/12/2026, CHƯA giao. Người dùng chốt nhạc **Disco funk** (Freesound 572781, josefpres, CC0, 120 BPM, WAV 2:08), người dùng tự tải vào `assets-local/audio-src/cinema/`.
+Trạng thái: nháp của coordinator 03/12/2026, CHƯA giao. Người dùng chốt nhạc **Disco funk** (Freesound 572781, josefpres, CC0, 120 BPM, WAV 2:08) và muốn **thêm 2 bài để phát chéo**: Aurora Ride (841299, Venus17, CC0, 0:31) và 30-Second Upbeat Loop (725884, circlevalleysounds, CC0, 0:30). File gốc đặt ở `assets-local/audio-src/cinema/` (cần đăng nhập Freesound, CHƯA tải).
 
 ## 1. Mục tiêu
 Cinema có nhạc chờ trẻ trung; video chiếu thì không có tiếng nào khác đè; nhạc và cue của Quiz không kêu trong Cinema.
@@ -11,7 +11,8 @@ Cinema có nhạc chờ trẻ trung; video chiếu thì không có tiếng nào 
 ## 3. Làm
 1. `main.tsx:310`: chỉ dựng `AudioFxLayer` khi KHÔNG ở Cinema. Unmount đã gọi `engine.destroy()` (cleanup trong `AudioFxLayer.tsx`); chuyển về Quiz thì dựng lại. Không sửa `AudioFxLayer` và `audio-engine.ts` cho việc này.
 2. Component mới `apps/overlay/src/cinema/CinemaAudioLayer.tsx`, chỉ chạy ở role `program`:
-   - Màn chờ (view IDLE): phát lặp nhạc chờ, vào dần 1,5 s tới âm lượng 0,25.
+   - Màn chờ (view IDLE): phát xoay vòng danh sách bài, vào dần 1,5 s tới âm lượng 0,25. Mỗi bài phát khoảng 2 phút (bài ~30 s lặp 4 lần, bài 2:08 phát 1 lần) rồi chuyển chéo 2 s sang bài kế; không lặp cùng bài 2 lượt liền khi còn bài khác. Danh sách 1 bài thì lặp bài đó; bài lỗi thì bỏ qua.
+   - Về IDLE sau khi chiếu: bắt đầu từ bài KẾ, không phát lại bài vừa nghe.
    - Vào PLAYING/POLLC: nhạc tắt dần 1,0 s rồi dừng. Trong lúc chiếu: không nhạc, không hiệu ứng.
    - Về IDLE: phát tiếp, vào dần 1,5 s.
    - Dùng cùng cách lấy URL asset như BGM hiện có (`audio-engine.ts`, `transitionBgm`). Thiếu file → im lặng, 1 cảnh báo, không lỗi màn hình.
@@ -26,7 +27,7 @@ CHƯA làm: cue bình chọn/kết quả (server mới có `poll.state = 'IDLE'`
 Mở overlay khi đang PLAYING: không được loé nhạc. Tạm dừng video (PAUSED): không nhạc. Mất kết nối server: giữ trạng thái hiện tại. Hai overlay (program + preview): chỉ program kêu. Tắt nhạc giữa lúc vào dần: tắt ngay trong 0,3 s.
 
 ## 5. Test
-- Unit máy trạng thái nhạc: IDLE→PLAYING→PAUSED→IDLE, bật/tắt, đổi âm lượng, thiếu file.
+- Unit máy trạng thái nhạc: xoay 3 bài đúng thứ tự, 1 bài hỏng, chỉ còn 1 bài, về IDLE sang bài kế; IDLE→PLAYING→PAUSED→IDLE, bật/tắt, đổi âm lượng, thiếu file.
 - E2E: ở CINEMA không có `overlay-audio-runtime`; về QUIZ có lại đúng 1. Quiz E2E cũ 0 fail.
 - typecheck, full unit + integration, full E2E 2 lượt, `git diff --check`, bundle `server_build.py ensure` + `web_build.py ensure`.
 

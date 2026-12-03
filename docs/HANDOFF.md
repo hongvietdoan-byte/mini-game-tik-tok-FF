@@ -42,6 +42,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 11:01 [phiên E] Nhạc chờ Cinema: người dùng muốn 3 bài phát chéo và giao coordinator tự tải (572781, 841299, 725884). Freesound bắt đăng nhập, Chrome chưa có tài khoản → chờ người dùng đăng nhập. Brief âm thanh đã đổi sang xoay vòng.
 - 10:59 [phiên E] Người dùng chọn nhạc chờ Cinema: Disco funk (Freesound 572781). Chờ người dùng tải vào assets-local/audio-src/cinema/. Brief nháp: docs/briefs/BRIEF-cinema-am-thanh.md, giao Codex 2 sau P1.
 - 10:51 [phiên E] Người dùng chốt: BỎ C-0532 (C-0566); MC Cinema vị trí A, nhỏ, sát viền dưới màn chiếu (mẫu assets-local/cinema-ffa/v2-seated50/layout/mc-a-5-canh.png + layout-mc-a.json: khi MC hiện thì thẻ RESULT/POLL/POLLC dời theo cardsWhenMc) → đưa vào brief P3. Nhạc Cinema phải trẻ trung: ứng viên Freesound CC0 572781 (disco funk 120 BPM), 841299 (123 BPM), 725884; nhạc hiệu lấy từ kenney-music-jingles có sẵn. Cinema chưa có giả lập người xem trên dashboard (Quiz có).
 - 10:46 [phiên E] Đã soát C-0558 (3588dd24): đúng, trừ cảnh báo giọng MC nháy mỗi 60 s → C-0565. Codex 1 đang chạy full test.
