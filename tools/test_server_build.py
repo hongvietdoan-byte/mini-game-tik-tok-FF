@@ -16,12 +16,16 @@ class ServerBuildTests(unittest.TestCase):
         entry = root / "apps" / "server" / "src" / "main.ts"
         entry.parent.mkdir(parents=True)
         entry.write_text("export const version = 1;\n", encoding="utf-8")
+        worker = root / server_build.WORKER_ENTRY
+        worker.parent.mkdir(parents=True)
+        worker.write_text("export {};\n", encoding="utf-8")
         return root
 
     def _fake_build(self, root: Path) -> int:
         output = root / server_build.OUTPUT
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text("// server bundle\n", encoding="utf-8")
+        (root / server_build.WORKER_OUTPUT).write_text("// worker bundle\n", encoding="utf-8")
         return 0
 
     def test_ensure_builds_missing_bundle_and_check_passes(self) -> None:
@@ -82,9 +86,30 @@ class ServerBuildTests(unittest.TestCase):
             with patch.object(server_build.subprocess, "run", side_effect=fake_esbuild):
                 self.assertEqual(server_build.build_bundle(root), 0)
 
-            bundle = (root / server_build.OUTPUT).read_text(encoding="utf-8")
-            self.assertIn('"../../../packages/persistence/node_modules/better-sqlite3/lib/index.js"', bundle)
-            self.assertNotIn('"better-sqlite3"', bundle)
+            for relative in (server_build.OUTPUT, server_build.WORKER_OUTPUT):
+                bundle = (root / relative).read_text(encoding="utf-8")
+                self.assertIn('"../../../packages/persistence/node_modules/better-sqlite3/lib/index.js"', bundle)
+                self.assertNotIn('"better-sqlite3"', bundle)
+
+    def test_missing_or_corrupt_worker_forces_rebuild(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="quiz-server-worker-") as temp:
+            root = self._root(temp)
+            with patch.object(server_build, "current_git_head", return_value="commit-a"), \
+                    patch.object(server_build, "build_bundle", side_effect=self._fake_build):
+                self.assertEqual(server_build.ensure_build(root), 0)
+                worker = root / server_build.WORKER_OUTPUT
+                worker.write_text("// hong\n", encoding="utf-8")
+                self.assertTrue(any("worker" in reason for reason in server_build.build_state(root)[1]))
+                worker.unlink()
+                self.assertTrue(any("thiếu" in reason for reason in server_build.build_state(root)[1]))
+                self.assertEqual(server_build.ensure_build(root), 0)
+                self.assertEqual(server_build.build_state(root), (True, []))
+
+    def test_worker_output_matches_url_loaded_by_persistence(self) -> None:
+        root = Path(server_build.__file__).resolve().parents[1]
+        source = (root / "packages/persistence/src/comment-batch-writer.ts").read_text(encoding="utf-8")
+        self.assertIn(f"new URL('./{Path(server_build.WORKER_OUTPUT).name}', import.meta.url)", source)
+        self.assertEqual(Path(server_build.WORKER_OUTPUT).parent, Path(server_build.OUTPUT).parent)
 
     def test_no_git_rebuilds_every_time_but_remains_runnable(self) -> None:
         with tempfile.TemporaryDirectory(prefix="quiz-server-no-git-") as temp:

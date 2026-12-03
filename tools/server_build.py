@@ -41,6 +41,10 @@ CONFIG_FILES = (
 )
 ENTRY = "apps/server/src/main.ts"
 OUTPUT = "apps/server/dist/main.js"
+# The persistence worker is loaded with new URL(..., import.meta.url), so it must sit next to the bundle.
+WORKER_ENTRY = "packages/persistence/src/comment-persistence-worker.mjs"
+WORKER_OUTPUT = "apps/server/dist/comment-persistence-worker.mjs"
+BUNDLES = ((ENTRY, OUTPUT), (WORKER_ENTRY, WORKER_OUTPUT))
 MARKER = "apps/server/dist/.build-server.json"
 NATIVE_PACKAGE = "packages/persistence/node_modules/better-sqlite3/package.json"
 
@@ -99,8 +103,11 @@ def artifact_state(root: Path) -> tuple[bool, list[str]]:
     output = root / OUTPUT
     marker = root / MARKER
     stale: list[str] = []
-    if not output.is_file() or output.stat().st_size == 0:
-        stale.append(f"{OUTPUT} thiếu hoặc rỗng")
+    worker = root / WORKER_OUTPUT
+    for relative in (OUTPUT, WORKER_OUTPUT):
+        path = root / relative
+        if not path.is_file() or path.stat().st_size == 0:
+            stale.append(f"{relative} thiếu hoặc rỗng")
     try:
         metadata = json.loads(marker.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -113,6 +120,8 @@ def artifact_state(root: Path) -> tuple[bool, list[str]]:
                 stale.append("source server/workspace đã đổi sau lần bundle")
             if output.is_file() and metadata.get("bundleHash") != file_hash(output):
                 stale.append("hash bundle server không khớp; bundle có thể bị hỏng hoặc bị sửa")
+            if worker.is_file() and metadata.get("workerHash") != file_hash(worker):
+                stale.append("hash worker ghi DB không khớp; bundle có thể bị hỏng hoặc bị sửa")
         except (OSError, ValueError, TypeError) as error:
             stale.append(f"không thể xác minh hash source/bundle: {error}")
     return not stale, stale
@@ -148,16 +157,24 @@ def find_esbuild(root: Path) -> Path | None:
 
 
 def build_bundle(root: Path) -> int:
-    entry = root / ENTRY
+    for entry, output in BUNDLES:
+        result = bundle_entry(root, entry, output)
+        if result != 0:
+            return result
+    return 0
+
+
+def bundle_entry(root: Path, entry_relative: str, output_relative: str) -> int:
+    entry = root / entry_relative
     if not entry.is_file():
-        print(f"[server] không tìm thấy entry {ENTRY}.")
+        print(f"[server] không tìm thấy entry {entry_relative}.")
         return 1
     esbuild = find_esbuild(root)
     if esbuild is None:
         print("[server] node_modules không có esbuild đã cài; chạy corepack pnpm install --frozen-lockfile --offline.")
         return 1
 
-    output = root / OUTPUT
+    output = root / output_relative
     output.parent.mkdir(parents=True, exist_ok=True)
     command = [
         "node",
@@ -181,7 +198,7 @@ def build_bundle(root: Path) -> int:
         print(f"[server] bundle thất bại (mã {result.returncode}).")
         return result.returncode or 1
     if not output.is_file() or output.stat().st_size == 0:
-        print(f"[server] esbuild không tạo được {OUTPUT}.")
+        print(f"[server] esbuild không tạo được {output_relative}.")
         return 1
     try:
         bundle = output.read_text(encoding="utf-8")
@@ -207,13 +224,17 @@ def build_bundle(root: Path) -> int:
 
 def write_marker(root: Path) -> int:
     output = root / OUTPUT
-    if not output.is_file() or output.stat().st_size == 0:
-        print(f"[server] không ghi marker vì {OUTPUT} thiếu hoặc rỗng.")
-        return 1
+    worker = root / WORKER_OUTPUT
+    for relative in (OUTPUT, WORKER_OUTPUT):
+        path = root / relative
+        if not path.is_file() or path.stat().st_size == 0:
+            print(f"[server] không ghi marker vì {relative} thiếu hoặc rỗng.")
+            return 1
     metadata = {
-        "version": 2,
+        "version": 3,
         "sourceHash": source_hash(root),
         "bundleHash": file_hash(output),
+        "workerHash": file_hash(worker),
         "gitHead": current_git_head(root),
         "createdAtUtc": datetime.now(timezone.utc).isoformat(),
         "sizeBytes": output.stat().st_size,
