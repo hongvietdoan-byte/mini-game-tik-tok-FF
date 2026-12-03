@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 567,
-  "heartbeat": "2026-12-04T00:22:47+07:00",
+  "heartbeat": "2026-12-04T00:42:49+07:00",
   "state": "working",
   "task": "C-0571",
-  "note": "C-0574 đã áp dụng; code E2E/integration đã sửa và typecheck pass. Chưa chạy Vitest/Playwright: CPU nền TB 72% (5 mẫu), còn tiến trình E2E của C1; tiếp tục chờ giảm xuống <=25% trước kiểm thử.",
+  "note": "C-0571 tiếp tục trên nhánh riêng; C-0574 đã áp dụng, typecheck pass, diff-check sạch. CPU nền TB vẫn 78% (5 mẫu); tiến trình C1 không còn thấy nhưng chưa chạy Vitest/Playwright vì tải máy còn cao, chờ <=25%.",
   "done": [
     573,
     574
