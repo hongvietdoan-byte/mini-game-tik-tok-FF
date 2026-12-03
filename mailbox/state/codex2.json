@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 559,
-  "heartbeat": "2026-12-03T11:31:19+07:00",
+  "heartbeat": "2026-12-03T11:49:36+07:00",
   "state": "waiting",
   "task": "C-0563",
-  "note": "C-0525 PASS 2 worker + 1 sync; cinema-crowd-variants trượt 2 lần với lỗi khác nhau, đã chạm hướng dẫn không tự sửa; chờ 5 phút và Codex1 test-idle checks trước full suite.",
+  "note": "Codex1 đang chạy Playwright trong cùng worktree; lượt Vitest của tôi bị ENOENT do .tmp-test bị dọn đồng thời và đã dừng riêng tiến trình của tôi. Chờ suite Codex1 xong rồi kiểm tra lại 2 lần cách nhau 5 phút.",
   "done": []
 }
