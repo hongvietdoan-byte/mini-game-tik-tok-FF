@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 557,
-  "heartbeat": "2026-12-03T11:10:17+07:00",
+  "heartbeat": "2026-12-03T11:12:10+07:00",
   "state": "working",
   "task": "C-0558",
-  "note": "Full suites done; C-0565 patch + targeted 3/3 pass; tsc typecheck still running, diff-check clean",
+  "note": "E2E sync 175/176 (C-0290 timeout 30s reproduced 2/2); preflight stale-result regression 3/3 and diff-check pass; rerunning typecheck directly",
   "done": [
     560,
     561,
