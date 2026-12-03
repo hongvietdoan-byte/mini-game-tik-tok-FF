@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 557,
-  "heartbeat": "2026-12-03T11:14:03+07:00",
+  "heartbeat": "2026-12-03T11:16:23+07:00",
   "state": "working",
   "task": "C-0558",
-  "note": "E2E 175/176; C-0290 download.path canceled tái hiện 2 lần; regression test 3/3 pass; typecheck trực tiếp và bundle ensure đang chạy",
+  "note": "Unit/integration đạt; E2E C-0290 timeout 30s tái hiện 2/2; targeted regression 3/3 đạt; typecheck và bundle ensure do mình chạy vẫn đang làm",
   "done": [
     560,
     561,
