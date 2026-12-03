@@ -10,6 +10,7 @@ const db = new Database(workerData.path);
 const SQLITE_WRITE_CHUNK_ROWS = 2_000;
 const WAL_PASSIVE_THRESHOLD_BYTES = 128 * 1024;
 const WAL_TRUNCATE_PHYSICAL_THRESHOLD_BYTES = 256 * 1024;
+const WAL_EMERGENCY_PASSIVE_BYTES = 8 * 1024 * 1024;
 const WAL_PASSIVE_IDLE_MS = 5_000;
 const minimalBenchLogs = process.env.QUIZ_BENCH_LOG_MODE === 'minimal';
 let passiveCheckpointTimer = null;
@@ -199,10 +200,26 @@ const insertRowsTransaction = db.transaction((items) => {
   for (const item of items) applyRows(item);
 });
 
-function insertRows(items) {
+function insertRowsTransactionMeasured(items, timing) {
+  const startedAtMs = performance.now();
+  if (timing && timing.receiveToTransactionStartMs === null)
+    timing.receiveToTransactionStartMs = startedAtMs - timing.receivedAtPerformanceMs;
+  insertRowsTransaction(items);
+  if (timing) {
+    const durationMs = performance.now() - startedAtMs;
+    const rowsSubmitted = items.reduce((total, item) => total + item.rows.length, 0);
+    timing.transactions.push({
+      durationMs: Number(durationMs.toFixed(2)),
+      rowsSubmitted,
+      rowsPerSecond: Number((durationMs > 0 ? rowsSubmitted * 1_000 / durationMs : 0).toFixed(2)),
+    });
+  }
+}
+
+function insertRows(items, timing) {
   const ledgerItems = items.filter((item) => item.table === 'score_events');
   if (!ledgerItems.some((item) => item.rows.length > SQLITE_WRITE_CHUNK_ROWS)) {
-    insertRowsTransaction(items);
+    insertRowsTransactionMeasured(items, timing);
     return;
   }
 
@@ -210,11 +227,13 @@ function insertRows(items) {
   // idempotent score ledger. This keeps large rounds from building one huge WAL
   // transaction when their round/question parents arrive in the same payload.
   const otherItems = items.filter((item) => item.table !== 'score_events');
-  if (otherItems.length) insertRowsTransaction(otherItems);
+  if (otherItems.length) insertRowsTransactionMeasured(otherItems, timing);
 
   for (const item of ledgerItems) {
     for (let offset = 0; offset < item.rows.length; offset += SQLITE_WRITE_CHUNK_ROWS) {
-      insertRowsTransaction([{ table: item.table, rows: item.rows.slice(offset, offset + SQLITE_WRITE_CHUNK_ROWS) }]);
+      insertRowsTransactionMeasured(
+        [{ table: item.table, rows: item.rows.slice(offset, offset + SQLITE_WRITE_CHUNK_ROWS) }], timing,
+      );
       maybePassiveCheckpoint();
     }
   }
@@ -290,11 +309,13 @@ function physicalWalBytes() {
 
 function maybePassiveCheckpoint() {
   const pendingBytes = uncheckpointedWalBytes();
-  if (pendingBytes < WAL_PASSIVE_THRESHOLD_BYTES) return;
-  // Reset the worker-owned WAL in bounded row chunks so its high-water mark
-  // stays low. With busy_timeout=0, TRUNCATE falls back immediately to PASSIVE
-  // when another connection has a reader open.
-  checkpointWal('TRUNCATE');
+  if (checkpointSafeWindow) {
+    if (pendingBytes >= WAL_PASSIVE_THRESHOLD_BYTES) checkpointWal('TRUNCATE');
+    return;
+  }
+  // Keep checkpoint I/O out of live-answer phases. PASSIVE is the emergency
+  // guardrail when an unsafe window would otherwise let the WAL grow too far.
+  if (pendingBytes >= WAL_EMERGENCY_PASSIVE_BYTES) checkpointWal('PASSIVE');
 }
 
 function schedulePassiveCheckpoint() {
@@ -347,6 +368,7 @@ parentPort.on('message', (message) => {
     return;
   }
 
+  const receivedAtPerformanceMs = performance.now();
   const { items, ackSeq } = message ?? {};
   activeAckSeq = Number.isInteger(ackSeq) ? ackSeq : null;
   try {
@@ -359,7 +381,12 @@ parentPort.on('message', (message) => {
       else if (item.table === 'processed_events') lastQuestionInstanceId = String(row[2]);
       else if (item.table === 'score_events') lastQuestionInstanceId = String(row[1]);
     }
-    insertRows(items);
+    const timing = workerData.profilePragmas ? {
+      receivedAtPerformanceMs,
+      receiveToTransactionStartMs: null,
+      transactions: [],
+    } : null;
+    insertRows(items, timing);
     if (traceWalPayloads && !minimalBenchLogs) {
       let walBytesAfter = 0;
       try { walBytesAfter = statSync(`${workerData.path}-wal`).size; } catch { /* A checkpoint may remove an empty WAL. */ }
@@ -381,9 +408,18 @@ parentPort.on('message', (message) => {
         ` walBeforeBytes=${walBytesBefore} walAfterBytes=${walBytesAfter}` +
         ` walDeltaBytes=${Math.max(0, walBytesAfter - walBytesBefore)} tables=${JSON.stringify(tables)}`);
     }
+    const batchTiming = timing ? {
+      receiveToTransactionStartMs: Number((timing.receiveToTransactionStartMs ?? 0).toFixed(2)),
+      transactions: timing.transactions,
+    } : undefined;
+    parentPort.postMessage({
+      type: 'ack',
+      seq: ackSeq,
+      ...(batchTiming ? { timing: batchTiming } : {}),
+      ...(traceCheckpoints ? { ackSentAtMs: monotonicMs() } : {}),
+    });
     maybePassiveCheckpoint();
     schedulePassiveCheckpoint();
-    parentPort.postMessage({ type: 'ack', seq: ackSeq });
   } catch (error) {
     parentPort.postMessage({
       type: 'error',

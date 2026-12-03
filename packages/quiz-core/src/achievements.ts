@@ -84,6 +84,24 @@ export type RoundAchievementPlayerSummary = {
 
 type MetricPlayer = { playerId: string; safeDisplayName: string; metricValue: number };
 const compareText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+
+function topCandidates(players: readonly MetricPlayer[], limit: number): readonly MetricPlayer[] {
+  if (players.length <= limit) return players;
+  const counts = new Map<number, number>();
+  for (const player of players) counts.set(player.metricValue, (counts.get(player.metricValue) ?? 0) + 1);
+  const values = [...counts.keys()].sort((a, b) => b - a);
+  let seen = 0;
+  let threshold = values[values.length - 1]!;
+  for (const value of values) {
+    seen += counts.get(value)!;
+    if (seen >= limit) {
+      threshold = value;
+      break;
+    }
+  }
+  return players.filter((player) => player.metricValue >= threshold);
+}
+
 const answerName = (answer: AchievementAnswer) => answer.safeDisplayName || answer.displayName || 'Người chơi';
 const correctScoreEventSign = (reason: string): 1 | -1 | 0 => {
   if (reason === 'CORRECT' || reason === 'CORRECT_TOTAL') return 1;
@@ -100,7 +118,8 @@ function rankMetric(
   metricUnit: RankedEntry['metricUnit'],
   limit: number,
 ): AchievementSnapshotResult {
-  const ordered = [...players].sort((a, b) => b.metricValue - a.metricValue || compareText(a.playerId, b.playerId));
+  const candidates = topCandidates(players, limit);
+  const ordered = [...candidates].sort((a, b) => b.metricValue - a.metricValue || compareText(a.playerId, b.playerId));
   let rank = 0;
   const ranked = ordered.map((player, index) => {
     const previous = ordered[index - 1];
@@ -125,7 +144,7 @@ function rankMetric(
       tiedOverflowCount += 1;
   }
   const awardEntries = cutoff ? ranked.filter((entry) => entry.rank <= cutoff.rank) : ranked;
-  return { achievementId, scope, scopeId, metricKey, entries, awardEntries, totalQualified: ranked.length, tiedOverflowCount };
+  return { achievementId, scope, scopeId, metricKey, entries, awardEntries, totalQualified: players.length, tiedOverflowCount };
 }
 
 function countOnly(
@@ -229,23 +248,27 @@ export function evaluateRoundAchievementSummary(
   roundId: string,
   closedQuestionCount: number,
   players: Iterable<RoundAchievementPlayerSummary>,
+  part?: 'STREAK' | 'REST',
 ): AchievementSnapshotResult[] {
-  const streakPlayers: MetricPlayer[] = [];
-  const correctPlayers: MetricPlayer[] = [];
+  const streakPlayers: MetricPlayer[] | null = part === 'REST' ? null : [];
+  const correctPlayers: MetricPlayer[] | null = part === 'STREAK' ? null : [];
   let fullyParticipating = 0;
   for (const player of players) {
-    if (player.longestStreak >= 3)
+    if (streakPlayers && player.longestStreak >= 3)
       streakPlayers.push({ playerId: player.playerId, safeDisplayName: player.safeDisplayName || 'Người chơi', metricValue: player.longestStreak });
-    if (player.correctCount > 0)
+    if (correctPlayers && player.correctCount > 0)
       correctPlayers.push({ playerId: player.playerId, safeDisplayName: player.safeDisplayName || 'Người chơi', metricValue: player.correctCount });
-    if (player.answeredCount === closedQuestionCount) fullyParticipating += 1;
+    if (part !== 'STREAK' && player.answeredCount === closedQuestionCount) fullyParticipating += 1;
   }
-  return [
-    rankMetric(streakPlayers, 'LONGEST_STREAK', 'ROUND', roundId, 'longestStreak', 'questions', 3),
-    rankMetric(correctPlayers, 'MOST_CORRECT', 'ROUND', roundId, 'correctCount', 'questions', 5),
-    countOnly('FULL_PARTICIPATION', 'ROUND', roundId, fullyParticipating),
-    countOnly('FIRST_CORRECT', 'ROUND', roundId, correctPlayers.length),
-  ];
+  const results: AchievementSnapshotResult[] = [];
+  if (streakPlayers)
+    results.push(rankMetric(streakPlayers, 'LONGEST_STREAK', 'ROUND', roundId, 'longestStreak', 'questions', 3));
+  if (correctPlayers) {
+    results.push(rankMetric(correctPlayers, 'MOST_CORRECT', 'ROUND', roundId, 'correctCount', 'questions', 5));
+    results.push(countOnly('FULL_PARTICIPATION', 'ROUND', roundId, fullyParticipating));
+    results.push(countOnly('FIRST_CORRECT', 'ROUND', roundId, correctPlayers.length));
+  }
+  return results;
 }
 
 function latestSnapshotsByQuestion(snapshots: readonly AchievementLeaderboardSnapshot[]) {

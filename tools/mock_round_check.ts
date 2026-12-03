@@ -463,6 +463,7 @@ export async function runMockRoundCheck(
       const ranges = splitLoadProducerRanges(options.players);
       loadProducers = ranges.map(() => spawn(process.execPath, [producerPath], {
         cwd: dirname(fileURLToPath(import.meta.url)),
+        env: process.env,
         stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
         windowsHide: true,
       }));

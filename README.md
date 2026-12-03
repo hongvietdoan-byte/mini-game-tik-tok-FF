@@ -15,6 +15,7 @@ corepack pnpm dev          # server :8787 + overlay :5174 + dashboard :5173
 - Lần chạy đầu sinh `data/admin-token.txt` → dán vào ô "Mã quản trị" trên dashboard `http://127.0.0.1:5173`.
 - Overlay cho OBS (Browser Source 1080×1920): `http://127.0.0.1:5174/`. Thêm `?guides=1` để xem vùng an toàn (chỉ khi xem trước).
 - Server chỉ bind `127.0.0.1`. Dữ liệu ở `data/quiz.db` (WAL).
+- SQLite dùng worker theo mặc định. Khi cần chẩn đoán/khôi phục thủ công, ép sync trong PowerShell bằng `$env:QUIZ_PERSIST_MODE='sync'; corepack pnpm dev` (đóng PowerShell hoặc chạy `Remove-Item Env:QUIZ_PERSIST_MODE` để trở lại worker). Worker tự lui về sync nếu khởi động lỗi, chết hoặc không ACK quá 10 giây.
 
 ## Kiểm thử
 ```powershell

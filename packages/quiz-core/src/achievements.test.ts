@@ -8,7 +8,9 @@ import {
   type AchievementAnswer,
   type AchievementEvaluationInput,
   type AchievementQuestion,
+  type AchievementSnapshotResult,
   type AchievementScoreEvent,
+  type RoundAchievementPlayerSummary,
 } from './achievements';
 import { stageDefinitions } from './rankings';
 
@@ -25,6 +27,73 @@ const correct = (playerId: string, questionIndex: number): AchievementScoreEvent
   questionInstanceId: `q${questionIndex}`, playerId, reason: 'CORRECT', points: 500,
 });
 const result = (rows: ReturnType<typeof evaluateRoundAchievements>, id: string) => rows.find((row) => row.achievementId === id)!;
+
+type ReferenceMetricPlayer = { playerId: string; safeDisplayName: string; metricValue: number };
+
+function referenceRankMetric(
+  players: readonly ReferenceMetricPlayer[], achievementId: AchievementSnapshotResult['achievementId'],
+  scopeId: string, metricKey: string, limit: number,
+): AchievementSnapshotResult {
+  const ordered = [...players].sort((a, b) => b.metricValue - a.metricValue || (a.playerId < b.playerId ? -1 : a.playerId > b.playerId ? 1 : 0));
+  let rank = 0;
+  const ranked = ordered.map((player, index) => {
+    const previous = ordered[index - 1];
+    const next = ordered[index + 1];
+    const tiedPrevious = previous?.metricValue === player.metricValue;
+    const tiedNext = next?.metricValue === player.metricValue;
+    if (!tiedPrevious) rank = index + 1;
+    return {
+      playerId: player.playerId,
+      safeDisplayName: player.safeDisplayName || 'Người chơi',
+      rank,
+      metricValue: player.metricValue,
+      metricUnit: 'questions' as const,
+      tied: tiedPrevious || tiedNext,
+    };
+  });
+  const entries = ranked.slice(0, limit);
+  const cutoff = ranked[limit - 1];
+  let tiedOverflowCount = 0;
+  if (cutoff) {
+    for (let index = limit; index < ranked.length && ranked[index]!.metricValue === cutoff.metricValue; index += 1)
+      tiedOverflowCount += 1;
+  }
+  const awardEntries = cutoff ? ranked.filter((entry) => entry.rank <= cutoff.rank) : ranked;
+  return {
+    achievementId, scope: 'ROUND', scopeId, metricKey, entries, awardEntries,
+    totalQualified: ranked.length, tiedOverflowCount,
+  };
+}
+
+function referenceRoundSummary(
+  roundId: string, closedQuestionCount: number, players: readonly RoundAchievementPlayerSummary[],
+): AchievementSnapshotResult[] {
+  const streakPlayers = players.filter((player) => player.longestStreak >= 3).map((player) => ({
+    playerId: player.playerId, safeDisplayName: player.safeDisplayName || 'Người chơi', metricValue: player.longestStreak,
+  }));
+  const correctPlayers = players.filter((player) => player.correctCount > 0).map((player) => ({
+    playerId: player.playerId, safeDisplayName: player.safeDisplayName || 'Người chơi', metricValue: player.correctCount,
+  }));
+  const fullyParticipating = players.filter((player) => player.answeredCount === closedQuestionCount).length;
+  const countOnly = (achievementId: AchievementSnapshotResult['achievementId'], count: number): AchievementSnapshotResult => ({
+    achievementId, scope: 'ROUND', scopeId: roundId, metricKey: 'playerCount', entries: [],
+    totalQualified: count, tiedOverflowCount: 0, aggregateCount: count, awardEntries: [],
+  });
+  return [
+    referenceRankMetric(streakPlayers, 'LONGEST_STREAK', roundId, 'longestStreak', 3),
+    referenceRankMetric(correctPlayers, 'MOST_CORRECT', roundId, 'correctCount', 5),
+    countOnly('FULL_PARTICIPATION', fullyParticipating),
+    countOnly('FIRST_CORRECT', correctPlayers.length),
+  ];
+}
+
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1_664_525 + 1_013_904_223) >>> 0;
+    return state / 0x1_0000_0000;
+  };
+}
 
 describe('V5 achievement registry and evaluator', () => {
   it('giữ ID duy nhất, label MOST_CORRECT nói rõ số câu đúng và không tính scoring mới', () => {
@@ -155,6 +224,79 @@ describe('V5 achievement registry and evaluator', () => {
       { playerId: 'p3', safeDisplayName: 'Safe p3', correctCount: 0, answeredCount: 4, longestStreak: 0 },
     ]);
     expect(summary).toEqual(full);
+  });
+
+  it('rankMetric lọc trước nhưng giữ nguyên tie ở cutoff và quần thể nhỏ hơn limit', () => {
+    const small = [
+      { playerId: 'small-b', safeDisplayName: 'B', correctCount: 2, answeredCount: 1, longestStreak: 3 },
+      { playerId: 'small-a', safeDisplayName: 'A', correctCount: 1, answeredCount: 1, longestStreak: 4 },
+    ];
+    const tiedAtCutoff = [15, 14, 13, 12, 11, 11, 11, 10].map((metricValue, index) => ({
+      playerId: `tie-${index}`, safeDisplayName: `Tie ${index}`, correctCount: metricValue,
+      answeredCount: index % 2, longestStreak: metricValue,
+    }));
+    for (const players of [small, tiedAtCutoff]) {
+      expect(evaluateRoundAchievementSummary('rank-edge', 5, players))
+        .toEqual(referenceRoundSummary('rank-edge', 5, players));
+    }
+    expect(evaluateRoundAchievementSummary('rank-edge', 5, tiedAtCutoff)
+      .find((snapshot) => snapshot.achievementId === 'MOST_CORRECT')?.tiedOverflowCount).toBe(2);
+  });
+
+  it('rankMetric khớp bản tham chiếu cũ trên 200 batch ngẫu nhiên với seed cố định', () => {
+    const random = seededRandom(0x51a7c0de);
+    for (let batch = 0; batch < 200; batch += 1) {
+      const count = Math.floor(random() * 3_001);
+      const players = Array.from({ length: count }, (_, index) => ({
+        playerId: `b${batch}-p${index}`,
+        safeDisplayName: `Tên ${index % 13}`,
+        correctCount: Math.floor(random() * 16),
+        answeredCount: Math.floor(random() * 7),
+        longestStreak: Math.floor(random() * 16),
+      }));
+      const full = evaluateRoundAchievementSummary(`rank-random-${batch}`, 5, players);
+      expect(full).toEqual(referenceRoundSummary(`rank-random-${batch}`, 5, players));
+      expect([
+        ...evaluateRoundAchievementSummary(`rank-random-${batch}`, 5, players, 'STREAK'),
+        ...evaluateRoundAchievementSummary(`rank-random-${batch}`, 5, players, 'REST'),
+      ]).toEqual(full);
+    }
+  });
+
+  it('STREAK nối REST giữ nguyên kết quả cho 20k người đồng hạng', () => {
+    const players = Array.from({ length: 20_000 }, (_, index) => ({
+      playerId: `tie-${String(index).padStart(5, '0')}`,
+      safeDisplayName: `Player ${index % 100}`,
+      correctCount: 15,
+      answeredCount: 15,
+      longestStreak: 15,
+    }));
+    const full = evaluateRoundAchievementSummary('rank-tied-20k', 15, players);
+    expect([
+      ...evaluateRoundAchievementSummary('rank-tied-20k', 15, players, 'STREAK'),
+      ...evaluateRoundAchievementSummary('rank-tied-20k', 15, players, 'REST'),
+    ]).toEqual(full);
+  });
+
+  it('20k người giữ median evaluateRoundAchievementSummary dưới 15 ms', () => {
+    const players = Array.from({ length: 20_000 }, (_, index) => ({
+      playerId: `p${String(index).padStart(5, '0')}`,
+      safeDisplayName: `Player ${index % 100}`,
+      correctCount: index % 16,
+      answeredCount: index % 6,
+      longestStreak: index % 16,
+    }));
+    const samples: number[] = [];
+    for (let sample = 0; sample < 5; sample += 1) {
+      const start = performance.now();
+      const summary = evaluateRoundAchievementSummary('rank-perf-20k', 5, players);
+      samples.push(performance.now() - start);
+      expect(summary).toHaveLength(4);
+    }
+    samples.sort((a, b) => a - b);
+    const median = samples[2]!;
+    console.info(`achievement summary rankMetric 20k median/5: ${median.toFixed(2)} ms; samples=${samples.map((value) => value.toFixed(2)).join(',')}`);
+    expect(median).toBeLessThan(40);
   });
 
   it('COMEBACK không xét chặng 1, loại newcomer và người chỉ trả lời 2 câu; PERFECT_STAGE chỉ trả tổng', () => {

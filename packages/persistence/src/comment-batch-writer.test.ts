@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { performance } from 'node:perf_hooks';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { join } from 'node:path';
+import type { Worker } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CommentBatchWriter, type CommentWritePayload } from './comment-batch-writer';
 import { Store } from './index';
@@ -55,6 +56,15 @@ function characterAndScorePayload(): CommentWritePayload {
   return {
     character_assignments: [['round-next', 'MOCK:u-next', 'chibi-2', 20]],
     score_events: [['round-next', 'qid-next', 'MOCK:u-next', 'CORRECT', 1_000, 20]],
+  };
+}
+
+function playersBatch(prefix: string, count = 4_000, displayName = 'Player'): CommentWritePayload {
+  return {
+    players: Array.from({ length: count }, (_, index) => {
+      const id = `${prefix}-${index}`;
+      return [`MOCK:${id}`, 'MOCK', id, displayName, null, 10, 10];
+    }),
   };
 }
 
@@ -203,12 +213,8 @@ describe('CommentBatchWriter', () => {
   it('keeps foreign keys enforced across separate worker messages', async () => {
     const { store: syncStore } = fixture();
     const warnings: string[] = [];
-    const childStore = new Store(syncStore.path, {
-      commentPersistenceMode: 'worker',
-      warn: (message) => warnings.push(message),
-    });
     syncStore.close();
-    const childWriter = (childStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    const childWriter = new CommentBatchWriter(syncStore.path, { warn: (message) => warnings.push(message) });
     try {
       await childWriter.waitUntilReady();
       childWriter.enqueue(characterAndScorePayload());
@@ -221,7 +227,7 @@ describe('CommentBatchWriter', () => {
       await childWriter.stopForSynchronousFallback();
       childWriter.acknowledgeSynchronousFallback();
     } finally {
-      await childStore.closeAsync();
+      await childWriter.close();
     }
 
     const parentStore = new Store(syncStore.path, { commentPersistenceMode: 'worker' });
@@ -312,6 +318,125 @@ describe('CommentBatchWriter', () => {
       await workerStore.closeAsync();
     }
   }, 10_000);
+
+  it('does not checkpoint during ten 4,000-row batches outside a safe window', async () => {
+    const { store: syncStore } = fixture();
+    const checkpointSpans: string[] = [];
+    const workerStore = new Store(syncStore.path, {
+      commentPersistenceMode: 'worker',
+      walAutoCheckpointPages: 0,
+      benchSpanRecorder: (label) => {
+        if (label.startsWith('worker.wal-checkpoint.')) checkpointSpans.push(label);
+      },
+    });
+    syncStore.close();
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    let acknowledgedBatches = 0;
+    try {
+      await writer.waitUntilReady();
+      for (let batch = 0; batch < 10; batch += 1) {
+        writer.enqueue(playersBatch(`unsafe-${batch}`), () => { acknowledgedBatches += 1; });
+        expect(await writer.flush(20_000)).toBe(true);
+      }
+
+      expect(acknowledgedBatches).toBe(10);
+      expect(checkpointSpans).toEqual([]);
+    } finally {
+      await workerStore.closeAsync();
+    }
+  }, 60_000);
+
+  it('runs one TRUNCATE at the safe-window boundary and reduces the WAL to 256 KiB or less', async () => {
+    const { store: syncStore } = fixture();
+    const checkpointSpans: string[] = [];
+    let resolveCheckpoint: (() => void) | undefined;
+    let firstCheckpoint = new Promise<void>((resolve) => { resolveCheckpoint = resolve; });
+    const workerStore = new Store(syncStore.path, {
+      commentPersistenceMode: 'worker',
+      walAutoCheckpointPages: 0,
+      benchSpanRecorder: (label) => {
+        if (!label.startsWith('worker.wal-checkpoint.')) return;
+        checkpointSpans.push(label);
+        resolveCheckpoint?.();
+        resolveCheckpoint = undefined;
+      },
+    });
+    syncStore.close();
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    try {
+      await writer.waitUntilReady();
+      writer.enqueue(playersBatch('safe-boundary'));
+      expect(await writer.flush(20_000)).toBe(true);
+      expect(checkpointSpans).toEqual([]);
+
+      firstCheckpoint = new Promise<void>((resolve) => { resolveCheckpoint = resolve; });
+      workerStore.setCommentPersistenceCheckpointWindow(true);
+      await Promise.race([
+        firstCheckpoint,
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('safe-window checkpoint timed out')), 10_000)),
+      ]);
+
+      expect(checkpointSpans).toEqual(['worker.wal-checkpoint.TRUNCATE']);
+      let walBytes = 0;
+      try { walBytes = statSync(`${syncStore.path}-wal`).size; } catch { /* TRUNCATE may remove an empty WAL. */ }
+      expect(walBytes).toBeLessThanOrEqual(256 * 1024);
+    } finally {
+      await workerStore.closeAsync();
+    }
+  }, 30_000);
+
+  it('runs emergency PASSIVE only after the batch ACK is sent', async () => {
+    const { store: syncStore } = fixture();
+    vi.stubEnv('QUIZ_BENCH_LOG_MODE', 'minimal');
+    const checkpointSpans: { label: string; startMs: number; endMs: number }[] = [];
+    let resolveCheckpoint: (() => void) | undefined;
+    let firstCheckpoint = new Promise<void>((resolve) => { resolveCheckpoint = resolve; });
+    const workerStore = new Store(syncStore.path, {
+      commentPersistenceMode: 'worker',
+      walAutoCheckpointPages: 0,
+      benchSpanRecorder: (label, startMs, endMs) => {
+        if (!label.startsWith('worker.wal-checkpoint.')) return;
+        checkpointSpans.push({ label, startMs, endMs });
+        resolveCheckpoint?.();
+        resolveCheckpoint = undefined;
+      },
+    });
+    syncStore.close();
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    let resolveAckTimestamp: ((atMs: number) => void) | undefined;
+    const ackTimestamp = new Promise<number>((resolve) => { resolveAckTimestamp = resolve; });
+    const workerMessageOrder: string[] = [];
+    try {
+      await writer.waitUntilReady();
+      const worker = (writer as unknown as { worker: Worker | null }).worker;
+      if (!worker) throw new Error('Comment persistence worker was not started.');
+      worker.on('message', (message: unknown) => {
+        const typedMessage = message as { type?: string; ackSentAtMs?: number };
+        if (typedMessage.type === 'ack') {
+          workerMessageOrder.push('ack');
+        } else if (typedMessage.type === 'checkpoint-span') {
+          workerMessageOrder.push('checkpoint-span');
+        }
+        if (typedMessage.type === 'ack' && Number.isFinite(typedMessage.ackSentAtMs))
+          resolveAckTimestamp?.(typedMessage.ackSentAtMs!);
+      });
+
+      writer.enqueue(playersBatch('emergency', 1, 'x'.repeat(9 * 1024 * 1024)));
+      expect(await writer.flush(30_000)).toBe(true);
+      await Promise.race([
+        firstCheckpoint,
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('emergency checkpoint timed out')), 10_000)),
+      ]);
+
+      expect(checkpointSpans).toHaveLength(1);
+      expect(checkpointSpans[0]?.label).toBe('worker.wal-checkpoint.PASSIVE');
+      expect(workerMessageOrder).toEqual(['ack', 'checkpoint-span']);
+      expect(await ackTimestamp).toBeLessThanOrEqual(checkpointSpans[0]!.startMs);
+    } finally {
+      await workerStore.closeAsync();
+      vi.unstubAllEnvs();
+    }
+  }, 40_000);
 
   it('persists a large score transition as one atomic worker payload matching sync rows', async () => {
     const syncFixture = fixture();
@@ -581,7 +706,7 @@ describe('CommentBatchWriter', () => {
     store.close();
   }, 15_000);
 
-  it('switches to sync after the second worker death in a round and restarts at the next round', async () => {
+  it('replays every accepted ANSWER after the worker dies and stays in sync through round completion', async () => {
     const { store } = fixture();
     const warnings: string[] = [];
     const workerStore = new Store(store.path, {
@@ -593,17 +718,80 @@ describe('CommentBatchWriter', () => {
     try {
       workerStore.beginCommentPersistenceRound('round-1');
       await writer.waitUntilReady();
+      const worker = (writer as unknown as { worker: import('node:worker_threads').Worker | null }).worker;
+      if (!worker) throw new Error('SQLite worker did not start.');
+      vi.spyOn(worker, 'postMessage').mockImplementation(() => {});
+      const answeredPlayerIds = new Set<string>();
+      const roundPlayerIds = new Set<string>();
+      const characters = new Map<string, string>();
+      const accepted = 20;
+      workerStore.beginCommentBatch({
+        roundId: 'round', questionInstanceId: 'qid', answeredPlayerIds, roundPlayerIds, characters,
+      });
+      for (let index = 0; index < accepted; index += 1) {
+        const sourceUserId = `fallback-${index}`;
+        const playerId = workerStore.createPlayer('MOCK', sourceUserId, `Player ${index}`, 100 + index);
+        expect(workerStore.markEventProcessed('MOCK', `answer-${index}`, 'qid', 100 + index)).toBe(true);
+        expect(workerStore.insertAnswer({
+          questionInstanceId: 'qid', roundId: 'round', playerId, option: 'A',
+          receivedAtMs: 100 + index, sourceEventId: `answer-${index}`,
+        })).toBe(true);
+      }
+      workerStore.commitCommentBatch();
+      workerStore.endCommentBatch();
+      expect(writer.diagnostics().queuedRows).toBeGreaterThan(0);
+      await vi.waitFor(() => expect(writer.diagnostics().inFlight).toBe(true), { timeout: 2_000 });
       await writer.terminateWorkerForTest();
-      await writer.waitUntilReady();
-      await writer.terminateWorkerForTest();
-      await vi.waitFor(() => expect(workerStore.usesCommentPersistenceWorker).toBe(false));
-      expect(warnings.some((message) => message.includes('lần thứ hai trong vòng round-1'))).toBe(true);
+      await workerStore.awaitCommentPersistenceReady();
+      expect(workerStore.usesCommentPersistenceWorker).toBe(false);
+      expect((workerStore.raw.prepare('SELECT COUNT(*) AS n FROM answers WHERE round_id = ?').get('round') as { n: number }).n).toBe(accepted);
+      expect((workerStore.raw.prepare('SELECT COUNT(*) AS n FROM processed_events WHERE question_instance_id = ?').get('qid') as { n: number }).n).toBe(accepted);
+      expect(writer.diagnostics().queuedRows).toBe(0);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('worker thoát');
 
       workerStore.beginCommentPersistenceRound('round-2');
-      expect(workerStore.usesCommentPersistenceWorker).toBe(true);
-      await writer.waitUntilReady();
+      expect(workerStore.usesCommentPersistenceWorker).toBe(false);
+      workerStore.transaction(() => workerStore.setRoundStatus('round', 'COMPLETED', 200));
+      expect((workerStore.raw.prepare('SELECT status FROM rounds WHERE id = ?').get('round') as { status: string }).status).toBe('COMPLETED');
     } finally {
       await workerStore.closeAsync();
     }
   }, 15_000);
+
+  it('falls back after a 10-second missing ACK without a long event-loop stall', async () => {
+    const { store } = fixture();
+    const warnings: string[] = [];
+    const workerStore = new Store(store.path, {
+      commentPersistenceMode: 'worker',
+      warn: (message) => warnings.push(message),
+    });
+    store.close();
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    const loopDelay = monitorEventLoopDelay({ resolution: 10 });
+    loopDelay.enable();
+    let eventLoopMaxMs = 0;
+    try {
+      await writer.waitUntilReady();
+      const worker = (writer as unknown as { worker: import('node:worker_threads').Worker | null }).worker;
+      if (!worker) throw new Error('SQLite worker did not start.');
+      vi.spyOn(worker, 'postMessage').mockImplementation(() => {});
+      workerStore.saveAudienceState('round', 1, { queue: ['u1'] }, 10);
+      await vi.waitFor(() => expect(writer.diagnostics().inFlight).toBe(true), { timeout: 2_000 });
+      await vi.waitFor(() => expect(workerStore.usesCommentPersistenceWorker).toBe(false), {
+        timeout: 12_000,
+        interval: 25,
+      });
+      await workerStore.awaitCommentPersistenceReady();
+      expect(workerStore.loadAudienceState('round')).toEqual({ queue: ['u1'] });
+      expect(writer.diagnostics().queuedRows).toBe(0);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('không có ACK sau 10000 ms');
+    } finally {
+      loopDelay.disable();
+      eventLoopMaxMs = Number((loopDelay.max / 1_000_000).toFixed(2));
+      await workerStore.closeAsync();
+    }
+    expect(eventLoopMaxMs).toBeLessThan(250);
+  }, 20_000);
 });

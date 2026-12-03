@@ -1,8 +1,9 @@
 import { performance } from 'node:perf_hooks';
 
 const BATCH_SIZE = 200;
+const POST_CONCURRENCY = 4;
 const BURST_LIMIT_MS = 1_000;
-const POLL_MS = 20;
+const POLL_MS = 250;
 const API_TIMEOUT_MS = 15_000;
 
 let stopRequested = false;
@@ -79,25 +80,31 @@ function prepareBatches({ players, playerOffset, textForPlayer, eventPrefix }) {
 async function sendPreparedBatches({ base, token, sessionId, batches, onSent, onResult }) {
   const startedAt = performance.now();
   if (stopRequested) return { dispatchMs: 0, responseMs: 0 };
-  const replies = batches.map((comments, batch) => {
-    onSent(comments.length);
-    return request(base, token, `/api/sessions/${encodeURIComponent(sessionId)}/comments/batch`, {
-      method: 'POST',
-      body: JSON.stringify(comments),
-    }).then((result) => {
+  const replies = new Array(batches.length);
+  let next = 0;
+  async function lane() {
+    while (next < batches.length && !stopRequested) {
+      const batch = next++;
+      const comments = batches[batch];
+      onSent(comments.length);
+      const result = await request(base, token, `/api/sessions/${encodeURIComponent(sessionId)}/comments/batch`, {
+        method: 'POST',
+        body: JSON.stringify(comments),
+      });
       if (!result || result.ok !== true || typeof result.batchId !== 'string')
         throw new Error(`Server không nhận được batch ${batch + 1}.`);
       if (result.received !== comments.length)
         throw new Error(`Batch ${batch + 1}: server xếp hàng ${result.received}/${comments.length}.`);
-      return waitForIngestBatch({ base, token, sessionId, batchId: result.batchId });
-    }).then((result) => {
-      if (!result || result.received !== comments.length)
-        throw new Error(`Batch ${batch + 1}: ingest xong ${result?.received ?? 0}/${comments.length}.`);
-      onResult(result, comments.length);
-    });
-  });
+      replies[batch] = waitForIngestBatch({ base, token, sessionId, batchId: result.batchId }).then((done) => {
+        if (!done || done.received !== comments.length)
+          throw new Error(`Batch ${batch + 1}: ingest xong ${done?.received ?? 0}/${comments.length}.`);
+        onResult(done, comments.length);
+      });
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(POST_CONCURRENCY, batches.length) }, lane));
   const dispatchMs = Number((performance.now() - startedAt).toFixed(1));
-  await Promise.all(replies);
+  await Promise.all(replies.filter(Boolean));
   const responseMs = Number((performance.now() - startedAt).toFixed(1));
   if (dispatchMs > BURST_LIMIT_MS)
     throw new Error(`Đã gửi hết payload sau ${dispatchMs}ms, vượt giới hạn ${BURST_LIMIT_MS}ms.`);

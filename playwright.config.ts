@@ -14,7 +14,7 @@ const localAssetDirectory = getE2eAssetDirectory();
 // Keep test workers on the same asset mode as the servers started by this config.
 process.env.QUIZ_ASSETS_DIR = localAssetDirectory;
 const e2eTempDirectory = getE2eTempDirectory();
-const commentPersistenceMode = process.env.QUIZ_PERSIST_MODE === 'worker' ? 'worker' : 'sync';
+const commentPersistenceMode = process.env.QUIZ_PERSIST_MODE === 'sync' ? 'sync' : 'worker';
 const serverPort = Number(process.env.PLAYWRIGHT_SERVER_PORT ?? 18787);
 const overlayPort = Number(process.env.PLAYWRIGHT_OVERLAY_PORT ?? 15176);
 if (!Number.isInteger(serverPort) || !Number.isInteger(overlayPort) || serverPort === overlayPort)
