@@ -41,8 +41,10 @@ function retryAfterMs(value: string | null, message: string, code: number): numb
 function errorCode(envelope: ApiEnvelope, httpStatus: number, retryHeader: string | null): ClipAiTransportError {
   if (httpStatus === 401 || httpStatus === 403) return new ClipAiTransportError('AUTH');
   const message = safeString(envelope.msg) || safeString(envelope.message);
-  if (/insufficient\s+(balance|credit)/iu.test(message)) return new ClipAiTransportError('NO_CREDIT');
   const code = Number(envelope.code);
+  if (code === 1102 || /login\s*err|unauthori[sz]ed|token.*(expired|invalid)/iu.test(message))
+    return new ClipAiTransportError('AUTH');
+  if (/insufficient\s+(balance|credit)/iu.test(message)) return new ClipAiTransportError('NO_CREDIT');
   if (httpStatus === 429 || code === 1130)
     return new ClipAiTransportError('RATE_LIMITED', retryAfterMs(retryHeader, message, code === 1130 || httpStatus === 429 ? 1130 : code));
   return new ClipAiTransportError('FAILED');
@@ -121,7 +123,7 @@ export class ClipAiHttpTransport implements ClipAiTransport {
     this.cdnHosts = new Set(hosts);
   }
 
-  private async json(path: string, method: 'GET' | 'POST', token: string, body?: unknown, params?: URLSearchParams, signal?: AbortSignal) {
+  private async json(path: string, method: 'GET' | 'POST', token: string, body?: unknown, params?: URLSearchParams, signal?: AbortSignal, timeoutMs = 15_000) {
     const url = new URL(path, this.baseUrl);
     if (params) url.search = params.toString();
     let response: Response;
@@ -130,7 +132,7 @@ export class ClipAiHttpTransport implements ClipAiTransport {
         method,
         headers: { Authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),
-        signal: requestSignal(signal, 15_000),
+        signal: requestSignal(signal, timeoutMs),
         redirect: 'error',
       });
     } catch {
@@ -161,10 +163,19 @@ export class ClipAiHttpTransport implements ClipAiTransport {
     return { jobId: String(assetId) };
   }
 
-  private async page(token: string, page: number, signal?: AbortSignal): Promise<AudioRow[]> {
+  private async page(token: string, page: number, signal?: AbortSignal, timeoutMs = 15_000): Promise<AudioRow[]> {
     const params = new URLSearchParams({ category: 'tts', page: String(page), page_size: '50' });
-    const data = await this.json('/api/sound/audio-list', 'GET', token, undefined, params, signal);
+    const data = await this.json('/api/sound/audio-list', 'GET', token, undefined, params, signal, timeoutMs);
     return Array.isArray(data.items) ? data.items.filter((row): row is AudioRow => !!row && typeof row === 'object') : [];
+  }
+
+  async checkAuthentication(token: string, signal?: AbortSignal): Promise<'OK' | 'AUTH' | 'UNREACHABLE'> {
+    try {
+      await this.page(token, 1, signal, 5_000);
+      return 'OK';
+    } catch (error) {
+      return error instanceof ClipAiTransportError && error.code === 'AUTH' ? 'AUTH' : 'UNREACHABLE';
+    }
   }
 
   private async findAsset(assetId: string, token: string, signal?: AbortSignal): Promise<AudioRow | null> {

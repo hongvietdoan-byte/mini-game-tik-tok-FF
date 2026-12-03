@@ -65,6 +65,41 @@ describe('ClipAiHttpTransport với fetch giả', () => {
     await expect(noCredit.poll('job-local', 'fake-token')).resolves.toEqual({ status: 'FAILED', code: 'NO_CREDIT' });
   });
 
+  it('phân loại lỗi đăng nhập 1102/LoginErr là AUTH, nhưng lỗi khác vẫn FAILED', async () => {
+    const transport = new ClipAiHttpTransport(profile);
+    const request = { text: 'Câu kiểm tra.', voiceKey: 'internal', voiceSettings: { volume: 1 }, rate: 1, format: 'mp3' as const };
+    for (const body of [
+      { code: 1102, status: 'error', msg: 'LoginErr' },
+      { status: 'error', msg: 'LoginErr' },
+      { code: 9999, status: 'error', msg: 'provider unavailable' },
+    ]) {
+      vi.stubGlobal('fetch', vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => json(body)));
+      const expected = body.code === 9999 ? 'FAILED' : 'AUTH';
+      await expect(transport.submit(request, 'fake-token')).rejects.toMatchObject({ code: expected });
+    }
+  });
+
+  it('kiểm tra đăng nhập bằng GET trang audio đầu tiên, không tạo giọng', async () => {
+    const fetchMock = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+      json({ code: 0, status: 'success', data: { items: [] } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const transport = new ClipAiHttpTransport(profile);
+    await expect(transport.checkAuthentication('fake-token')).resolves.toBe('OK');
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toContain('/api/sound/audio-list?category=tts&page=1');
+    expect(init?.method).toBe('GET');
+    expect(init?.body).toBeUndefined();
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    vi.stubGlobal('fetch', vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => json({
+      code: 1102, status: 'error', msg: 'LoginErr',
+    })));
+    await expect(transport.checkAuthentication('fake-token')).resolves.toBe('AUTH');
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
+    await expect(transport.checkAuthentication('fake-token')).resolves.toBe('UNREACHABLE');
+  });
+
   it('chỉ tải HTTPS từ host allowlist, không gắn token vào CDN và chặn redirect', async () => {
     const fetchMock = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);

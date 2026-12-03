@@ -31,6 +31,8 @@ export type McVoiceFailureCode =
   | 'INVALID_RESPONSE'
   | 'TOO_LONG';
 
+export type McVoiceAuthCheckResult = 'OK' | 'AUTH' | 'UNREACHABLE';
+
 export class McVoiceProviderError extends Error {
   constructor(
     readonly code: McVoiceFailureCode,
@@ -44,6 +46,8 @@ export class McVoiceProviderError extends Error {
 
 export interface McVoiceProvider {
   synthesize(input: McVoiceSynthesisRequest, token: string, signal?: AbortSignal, maxDurationMs?: number): Promise<McVoiceAudio>;
+  /** Optional read-only credential check. Providers used by tests may omit it. */
+  checkAuthentication?(token: string, signal?: AbortSignal): Promise<McVoiceAuthCheckResult>;
 }
 
 export type McVoiceCacheDescriptor = {

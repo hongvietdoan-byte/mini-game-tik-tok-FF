@@ -1,5 +1,5 @@
 import { MAX_MC_VOICE_ASSET_MS } from '@quiz/contracts';
-import { McVoiceProviderError, type McVoiceAudio, type McVoiceProvider, type McVoiceSynthesisRequest } from './types';
+import { McVoiceProviderError, type McVoiceAudio, type McVoiceAuthCheckResult, type McVoiceProvider, type McVoiceSynthesisRequest } from './types';
 
 export type ClipAiTransportErrorCode = 'AUTH' | 'NO_CREDIT' | 'RATE_LIMITED' | 'FAILED' | 'DOWNLOAD_FAILED';
 
@@ -13,6 +13,8 @@ export interface ClipAiTransport {
   >;
   listAudio(jobId: string, token: string, signal?: AbortSignal): Promise<Array<{ assetRef: string; durationMs: number }>>;
   download(assetRef: string, token: string, signal?: AbortSignal): Promise<Uint8Array>;
+  /** Optional read-only provider probe; no synthesis request or credit consumption. */
+  checkAuthentication?(token: string, signal?: AbortSignal): Promise<McVoiceAuthCheckResult>;
 }
 
 export class ClipAiTransportError extends Error {
@@ -69,6 +71,16 @@ export class ClipAiMcVoiceProvider implements McVoiceProvider {
     private readonly transport: ClipAiTransport,
     private readonly options: { clock?: McVoiceClock; timeoutMs?: number; pollIntervalMs?: number } = {},
   ) {}
+
+  async checkAuthentication(token: string, signal?: AbortSignal): Promise<McVoiceAuthCheckResult> {
+    if (!token.trim()) return 'AUTH';
+    if (!this.transport.checkAuthentication) return 'UNREACHABLE';
+    try {
+      return await this.transport.checkAuthentication(token, signal);
+    } catch {
+      return 'UNREACHABLE';
+    }
+  }
 
   async synthesize(input: McVoiceSynthesisRequest, token: string, signal?: AbortSignal, maxDurationMs = MAX_MC_VOICE_ASSET_MS): Promise<McVoiceAudio> {
     if (!token.trim()) throw new McVoiceProviderError('AUTH', 'Chưa cấu hình thông tin xác thực MC Voice.');
