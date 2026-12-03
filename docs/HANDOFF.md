@@ -1,6 +1,21 @@
-# HANDOFF — phiên coordinator (cập nhật 02/12/2026 ~22:35)
+# HANDOFF — phiên coordinator (cập nhật 03/12/2026 ~11:55)
 
-**ĐÃ NHẬN 23:28 (phiên E): khối "Mới nhất 02/12 ~22:35 — ĐỔI TÀI KHOẢN", rồi Nhật ký chung, rồi các khối cũ hơn.**
+**ĐỌC ĐẦU TIÊN: khối "Mới nhất 03/12 ~11:55 — ĐỔI TÀI KHOẢN", rồi Nhật ký chung, rồi các khối cũ hơn.**
+
+## Mới nhất 03/12 ~11:55 — ĐỔI TÀI KHOẢN (phiên E bàn giao)
+- **Watcher:** phiên E đã tắt watcher. Phiên mới viết lại `scratchpad/watch.sh` (`cd checkout chính; py tools/mb.py wait --for coordinator --timeout 3600 --interval 120 || true; py tools/mb.py read --for coordinator`), chạy nền, xử lý xong thư thì bật lại. Lúc bàn giao: 0 thư chưa xử lý (done tới X-0896). Thư coordinator kế tiếp: C-0567. Push: `git push origin main` (hoặc `HEAD:main` từ worktree).
+- **VIỆC 1 — gửi C-0567 cho Codex 2 (CHƯA gửi), ref C-0563, nội dung:**
+  - Spec `cinema-crowd-variants` trượt ở IDLE idleSub là do golden `assets-local/cinema-ffa/v2-seated50/layout/layout-idle.json` (ngoài git) còn số phụ đề 1 dòng cũ. Coordinator đã sửa thành `[90, 689, 900, 68, 28]`, trùng `tests/e2e/fixtures/cinema-state-layouts.json`. Không sửa code/test.
+  - Coordinator chạy lại `cinema-crowd-variants` + `cinema-overlay` tại `f8e7cf35` (sync): 13/13 PASS. Lỗi "lần kia" của Codex 2 chưa rõ: nếu còn gặp thì gửi nguyên văn.
+  - C-0290 (`tests/e2e/theme-dashboard.spec.ts:245`, `download.path: canceled`) do MÁY treo việc tải file: không sửa code, không nới timeout; ghi nhận, chạy lại khi máy bình thường.
+  - Push `af0b24db` + `f8e7cf35` (đang chỉ ở local), rồi chạy full unit + E2E (Codex 1 đang rảnh, tới lượt Codex 2), report.
+- **VIỆC 2 — xin người dùng duyệt gộp C-0558** (`codex1/c-0558-mc-voice-auth`, đỉnh `bb2f2a8e`, đã push): coordinator đã soát code ĐẠT, typecheck PASS, vitest 767/767 (Codex báo, trước C-0565), `mc-voice-preflight` 3/3, bundle smoke đạt, E2E sync 175/176 (trượt duy nhất C-0290 do máy). Chỉ gộp khi không live (kiểm 8787 + vMix). Gộp xong: kiểm liên kết @quiz, `web_build.py ensure`, `server_build.py ensure`, thử bundle `apps/server/dist/main.js`.
+- **VIỆC 3 — báo người dùng lỗi máy:** Edge 158/Chrome 158 qua Playwright tải file ở trang trống cũng treo ≥ 45 s, TEMP ở C hay E đều vậy; nguyên nhân cụ thể chưa rõ. Đề nghị khởi động lại Explorer hoặc máy khi tiện. Không tự tắt tiến trình, không tắt phần mềm bảo mật.
+- **VIỆC 4 — P1 (người dùng ĐÃ duyệt):** đưa Cinema vào main, ẩn mặc định, Quiz không đổi. Viết brief đủ 6 mục cho Codex 1 khi C-0563 có full test sạch. Plan: `docs/briefs/PLAN-loi-chung-quiz-cinema.md`. Codex 1 đang rảnh (X-0896).
+- **Sau P1:** giao Codex 2 `docs/briefs/BRIEF-cinema-am-thanh.md`; đưa MC vị trí A vào brief P3 `McLayer`: mẫu `assets-local/cinema-ffa/v2-seated50/layout/mc-a-*.png` + `layout-mc-a.json` (câu dài chia trang).
+- **Chờ người dùng:** nghe duyệt 3 bài `assets-local/audio/cinema-waiting-1..3.ogg` (bài 3 nghe kỹ 0:30, 1:01, 1:31); token giọng MC (người dùng tự báo, không nhập hộ); chạy thử 1 vòng qua CHAY_GAME trước buổi live tới.
+- **Đã chốt:** bench C-0532 BỎ hẳn (C-0566), không xếp bench đêm. Nhánh `codex1/c-0551-achievement-slices` (`4379b231`) đã vào main.
+- **Dọn sau:** `E:/temp/quiz-c0515`, `quiz-c0546`, `quiz-c0547`, `quiz-c0551` (~2 GB, đang giữ).
 
 ## Mới nhất 02/12 ~22:35 — ĐỔI TÀI KHOẢN (phiên D bàn giao)
 - **Watcher:** phiên D đã tắt watcher. Phiên mới bật lại 1 watcher bằng `scratchpad/watch.sh` (nội dung: `cd checkout chính; py tools/mb.py wait --for coordinator --timeout 3600 --interval 120 || true; py tools/mb.py read --for coordinator`), chạy nền, xử lý xong thư nào thì bật lại ngay. **Lúc bàn giao: 1 thư CHƯA xử lý — X-0852 (xem dòng dưới), phiên mới xử lý trước tiên.**
@@ -42,6 +57,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 11:55 [phiên E] C-0558 soát ĐẠT, chờ người dùng duyệt gộp. Spec Cinema trượt IDLE do golden cũ ngoài git → đã sửa layout-idle.json, 13/13 PASS. C-0290 trượt do máy treo tải file. Bàn giao đổi tài khoản; C-0567 CHƯA gửi.
 - 11:07 [phiên E] Đã tải 3 bài nhạc chờ Cinema (CC0) và xử lý thành assets-local/audio/cinema-waiting-1..3.ogg (~2 phút, −18 LUFS). Brief âm thanh sẵn sàng, giao Codex 2 sau P1. Người dùng chưa nghe duyệt.
 - 11:01 [phiên E] Nhạc chờ Cinema: người dùng muốn 3 bài phát chéo và giao coordinator tự tải (572781, 841299, 725884). Freesound bắt đăng nhập, Chrome chưa có tài khoản → chờ người dùng đăng nhập. Brief âm thanh đã đổi sang xoay vòng.
 - 10:59 [phiên E] Người dùng chọn nhạc chờ Cinema: Disco funk (Freesound 572781). Chờ người dùng tải vào assets-local/audio-src/cinema/. Brief nháp: docs/briefs/BRIEF-cinema-am-thanh.md, giao Codex 2 sau P1.
