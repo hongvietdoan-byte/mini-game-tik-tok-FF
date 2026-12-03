@@ -42,6 +42,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 08:16 [phiên E] Codex 2 ACK C-0555 (Y-0877), đang làm.
 - 08:03 [phiên E] Y-0875/Y-0876 (C-0553, `a6fee7db`): tick ghế Cinema 20k ĐẠT, 3 lượt, 6/6 p99 < 5 ms (cao nhất 4,54). 3 lỗi E2E lặp lại, đã tìm gốc: overlay crash khi thiếu likeRules (lệch C-0527 D), test floor line chưa tính đèn phòng, test so mẫu cũ. Coordinator soi thêm lỗi thật: tên bị cắt chân chữ. Gửi C-0555 kèm patch đã chạy thử (`E:/Temp/C-cinema-like/C-0555.patch`), yêu cầu full test. lobby.test.ts chạy riêng 9/9 PASS. Quiz `4379b231` vẫn chờ người dùng duyệt gộp.
 - 07:43 [phiên E] X-0874: Codex 1 ACK C-0554, đã dừng C-0532, chưa chạy gì, worktree sạch ở 4379b231. Codex 2 đang làm C-0553 (chưa commit).
 - 07:41 [phiên E] X-0873: Codex 1 mở lại nhầm thư cũ C-0532. Đã gửi C-0554: dừng, không bench, chờ duyệt gộp 4379b231 (nhánh đóng băng).
