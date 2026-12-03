@@ -605,9 +605,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
           check('mcVoice', 'Giọng đọc MC', 'WARN', 'Chưa có profile hoặc thông tin xác thực; phiên vẫn chạy và bỏ qua giọng đọc MC.');
         } else {
           requestMcVoiceAuthCheck();
-          const resultIsFresh = mcVoiceAuthStatus !== null && mcVoiceAuthCheckedAtMs !== null &&
-            checkedAtMs - mcVoiceAuthCheckedAtMs < 60_000;
-          const result = resultIsFresh ? mcVoiceAuthStatus : null;
+          const result = mcVoiceAuthStatus;
           check('mcVoice', 'Giọng đọc MC', result === 'OK' ? 'PASS' : 'WARN',
             result === 'OK' ? 'Giọng đọc MC đã sẵn sàng.'
               : result === 'AUTH' ? 'Dịch vụ giọng từ chối đăng nhập. Thay token rồi khởi động lại game.'

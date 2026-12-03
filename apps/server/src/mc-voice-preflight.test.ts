@@ -128,4 +128,26 @@ describe('MC voice preflight auth probe', () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(probe).toHaveBeenCalledTimes(2);
   });
+
+  it('giữ kết quả gần nhất trong khi probe hết hạn chạy nền cập nhật', async () => {
+    const refresh = deferred<McVoiceAuthCheckResult>();
+    const probe = vi.fn()
+      .mockResolvedValueOnce('OK' as const)
+      .mockReturnValueOnce(refresh.promise);
+    const harness = await makeHarness(probe);
+    await waitForProbe(harness);
+    expect(await mcVoiceCheck(harness)).toMatchObject({ status: 'PASS', reason: 'Giọng đọc MC đã sẵn sàng.' });
+
+    harness.scheduler.advance(60_001);
+    expect(await mcVoiceCheck(harness)).toMatchObject({ status: 'PASS', reason: 'Giọng đọc MC đã sẵn sàng.' });
+    expect(probe).toHaveBeenCalledTimes(2);
+
+    refresh.resolve('AUTH');
+    const refreshPromise = probe.mock.results[1]?.value as Promise<McVoiceAuthCheckResult> | undefined;
+    await refreshPromise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(await mcVoiceCheck(harness)).toMatchObject({
+      status: 'WARN', reason: 'Dịch vụ giọng từ chối đăng nhập. Thay token rồi khởi động lại game.',
+    });
+  });
 });
