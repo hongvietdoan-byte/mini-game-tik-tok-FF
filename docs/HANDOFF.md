@@ -58,6 +58,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 
 ## Nhật ký chung (mới nhất trên cùng)
 - 11:55 [phiên E] C-0558 soát ĐẠT, chờ người dùng duyệt gộp. Spec Cinema trượt IDLE do golden cũ ngoài git → đã sửa layout-idle.json, 13/13 PASS. C-0290 trượt do máy treo tải file. Bàn giao đổi tài khoản; C-0567 CHƯA gửi.
+- 21:50 [phiên F] Nhận bàn giao. Y-0897 C-0563 ĐẠT (vitest 839/840, E2E 190/191 chỉ c0194 nhạy máy) → gửi C-0567 (nghiệm thu, Codex 2 rảnh chờ P1). X-0899..0901: C-0532 được người dùng mở lại trực tiếp, 20k-6-r2/20k-7 đạt, 0 stall → đóng. Gửi C-0568 = brief P1 cho Codex 1 (nhánh `codex1/c-0568-p1-cinema-main`, merge `f8e7cf35`, cờ `QUIZ_CINEMA_ENABLED` mặc định tắt). Chờ người dùng duyệt gộp C-0558.
 - 11:07 [phiên E] Đã tải 3 bài nhạc chờ Cinema (CC0) và xử lý thành assets-local/audio/cinema-waiting-1..3.ogg (~2 phút, −18 LUFS). Brief âm thanh sẵn sàng, giao Codex 2 sau P1. Người dùng chưa nghe duyệt.
 - 11:01 [phiên E] Nhạc chờ Cinema: người dùng muốn 3 bài phát chéo và giao coordinator tự tải (572781, 841299, 725884). Freesound bắt đăng nhập, Chrome chưa có tài khoản → chờ người dùng đăng nhập. Brief âm thanh đã đổi sang xoay vòng.
 - 10:59 [phiên E] Người dùng chọn nhạc chờ Cinema: Disco funk (Freesound 572781). Chờ người dùng tải vào assets-local/audio-src/cinema/. Brief nháp: docs/briefs/BRIEF-cinema-am-thanh.md, giao Codex 2 sau P1.
