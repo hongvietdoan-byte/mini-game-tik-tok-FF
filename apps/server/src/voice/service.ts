@@ -1,4 +1,4 @@
-import type { CachedMcVoiceAudio, McVoiceAudio, McVoiceCacheDescriptor, McVoiceProvider, McVoiceSynthesisRequest, McVoiceCredentialStore } from './types';
+import type { CachedMcVoiceAudio, McVoiceAudio, McVoiceAuthCheckResult, McVoiceCacheDescriptor, McVoiceProvider, McVoiceSynthesisRequest, McVoiceCredentialStore } from './types';
 import { McVoiceProviderError } from './types';
 import { McVoiceCache, mcVoiceCacheKey } from './cache';
 import { MAX_MC_VOICE_ASSET_MS, MC_VOICE_POLICY_VERSION, McVoiceEventSchema, type McVoiceEvent } from '@quiz/contracts';
@@ -32,6 +32,34 @@ export class McVoiceService {
     private readonly normalizer: McVoiceAudioNormalizer,
     private readonly pronunciationRules: readonly McPronunciationRule[] = [],
   ) {}
+
+  /** A bounded, read-only credential probe. Never returns or records the credential itself. */
+  async checkAuthentication(): Promise<McVoiceAuthCheckResult> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<McVoiceAuthCheckResult>((resolve) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        resolve('UNREACHABLE');
+      }, 5_000);
+    });
+    const probe = (async (): Promise<McVoiceAuthCheckResult> => {
+      try {
+        const token = await this.credentials.get();
+        if (!token?.trim()) return 'AUTH';
+        if (!this.provider.checkAuthentication) return 'UNREACHABLE';
+        const result = await this.provider.checkAuthentication(token, controller.signal);
+        return result === 'OK' || result === 'AUTH' || result === 'UNREACHABLE' ? result : 'UNREACHABLE';
+      } catch {
+        return 'UNREACHABLE';
+      }
+    })();
+    try {
+      return await Promise.race([probe, timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
 
   /** Text chỉ dành cho provider/cache; nội dung hiển thị không đi qua hàm này. */
   prepareSynthesisText(text: string) {

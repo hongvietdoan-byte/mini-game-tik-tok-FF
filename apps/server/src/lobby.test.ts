@@ -17,7 +17,7 @@ type Harness = {
   scheduler: ManualScheduler;
   store: Store;
   adapter: MockAdapter;
-  preflightFails: (fail: boolean) => void;
+  setPreflightStatus: (status: 'PASS' | 'WARN' | 'FAIL') => void;
 };
 type PendingComment = { comment: RawComment; receivedAtMs: number; benchBatchId: string | null };
 type RuntimeInternals = {
@@ -67,12 +67,12 @@ async function makeRuntime(options: { worker?: boolean; fastTimers?: boolean; si
     onStatus: (callback: Parameters<MockAdapter['onStatus']>[0]) => adapter.onStatus(callback),
     healthCheck: () => adapter.healthCheck(),
   } : adapter;
-  let preflightFail = false;
+  let preflightStatus: 'PASS' | 'WARN' | 'FAIL' = 'PASS';
   const runtime = await SessionRuntime.create({
     store,
     scheduler,
     adapter: runtimeAdapter,
-    preflight: () => ({ checks: [{ id: 'test', status: preflightFail ? 'FAIL' : 'PASS', reason: 'mock' }] }),
+    preflight: () => ({ checks: [{ id: 'test', status: preflightStatus, reason: 'mock' }] }),
   }, CreateSessionRequestSchema.parse({
     name: 'Lobby seat test',
     config: {
@@ -84,7 +84,7 @@ async function makeRuntime(options: { worker?: boolean; fastTimers?: boolean; si
       } } : {}),
     },
   }));
-  const harness = { root, runtime, scheduler, store, adapter, preflightFails: (fail: boolean) => { preflightFail = fail; } };
+  const harness = { root, runtime, scheduler, store, adapter, setPreflightStatus: (status: 'PASS' | 'WARN' | 'FAIL') => { preflightStatus = status; } };
   opened.push(harness);
   return harness;
 }
@@ -470,7 +470,7 @@ describe('ghế giành được ở LOBBY', () => {
   it('chỉ qua cổng auto-start khi đủ ghế, sảnh đủ 30 giây, voice câu 1 sẵn sàng và preflight không FAIL', async () => {
     const harness = await makeRuntime();
     await openLobby(harness);
-    const { runtime, scheduler, preflightFails } = harness;
+    const { runtime, scheduler, setPreflightStatus } = harness;
     reserve(runtime, 29);
     expect(command(runtime, scheduler, { type: 'SET_LOBBY_AUTO_START', enabled: true }).result.ok).toBe(true);
     const state = internals(runtime);
@@ -486,9 +486,11 @@ describe('ghế giành được ở LOBBY', () => {
     state.readyQuestionVoiceKeys.clear();
     expect(state.lobbyAutoStartGatesPass(scheduler.now())).toBe(false);
     state.readyQuestionVoiceKeys.add(state.questionVoiceKey(first));
-    preflightFails(true);
+    setPreflightStatus('FAIL');
     expect(state.lobbyAutoStartGatesPass(scheduler.now())).toBe(false);
-    preflightFails(false);
+    setPreflightStatus('WARN');
+    expect(state.lobbyAutoStartGatesPass(scheduler.now())).toBe(true);
+    setPreflightStatus('PASS');
     expect(state.lobbyAutoStartGatesPass(scheduler.now())).toBe(true);
   });
 
