@@ -153,7 +153,7 @@ export class ClipAiHttpTransport implements ClipAiTransport {
   async submit(input: McVoiceSynthesisRequest, token: string, signal?: AbortSignal) {
     if (input.text.length > 2_000 || input.format !== 'mp3') throw new ClipAiTransportError('FAILED');
     const inputParams = { output_format: 'mp3', ...this.profile.voiceSettings, ...input.voiceSettings };
-    const data = await this.json('/api/sound/generate', 'POST', token, {
+    const data = await this.json('/api/weave/clipai/sound/audio-generate', 'POST', token, {
       name: 'quiz-mc-voice', provider: this.profile.apiProvider, type: 'tts', model: this.profile.model,
       text: input.text, voice_actor_id: this.profile.voiceId, input_params: inputParams,
     }, undefined, signal);
@@ -165,7 +165,7 @@ export class ClipAiHttpTransport implements ClipAiTransport {
 
   private async page(token: string, page: number, signal?: AbortSignal, timeoutMs = 15_000): Promise<AudioRow[]> {
     const params = new URLSearchParams({ category: 'tts', page: String(page), page_size: '50' });
-    const data = await this.json('/api/sound/audio-list', 'GET', token, undefined, params, signal, timeoutMs);
+    const data = await this.json('/api/weave/clipai/sound/audio-list', 'GET', token, undefined, params, signal, timeoutMs);
     return Array.isArray(data.items) ? data.items.filter((row): row is AudioRow => !!row && typeof row === 'object') : [];
   }
 

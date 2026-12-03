@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -49,6 +50,31 @@ describe('configuredMcVoiceRuntime với profile tạm', () => {
 
     vi.stubEnv('CLIPAI_TOKEN', '');
     await expect(configuredMcVoiceRuntime({ cacheDirectory: join(tmpdir(), 'unused-cache'), profileFile: path })).resolves.toBeNull();
+  });
+
+  it('profile ClipAI cũ và Weave cùng gọi máy chủ Weave, giữ nguyên khoá audio đã tạo', async () => {
+    vi.stubEnv('CLIPAI_TOKEN', 'fake-token');
+    const fetchMock = vi.fn(async () => Response.json({ code: 0, status: 'success', data: { items: [] } }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const keys: string[] = [];
+      for (const baseUrl of ['https://clipai.ingarena.net/', 'https://weave.ingarena.net/']) {
+        const path = await profileFile({
+          baseUrl, provider: 'fake-provider', model: 'fake-model', voiceId: 'fake-voice',
+          voiceSettings: {}, allowedCdnHosts: ['cdn.example.test'],
+        });
+        const runtime = await configuredMcVoiceRuntime({ cacheDirectory: join(tmpdir(), 'unused-cache'), profileFile: path });
+        keys.push(runtime!.profile.voiceKey);
+        await runtime!.service.checkAuthentication!();
+      }
+      expect(keys).toEqual(Array(2).fill(createHash('sha256')
+        .update(JSON.stringify(['https://clipai.ingarena.net', 'fake-provider', 'fake-model', 'fake-voice'])).digest('hex')));
+      const urls = (fetchMock.mock.calls as unknown as [URL][]).map(([url]) => String(url));
+      expect(urls).toHaveLength(2);
+      for (const url of urls) expect(url).toContain('https://weave.ingarena.net/api/weave/clipai/sound/audio-list?');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('nạp riêng từ điển cục bộ và chỉ áp dụng cho text sinh giọng', async () => {

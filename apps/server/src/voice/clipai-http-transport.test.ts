@@ -26,7 +26,7 @@ describe('ClipAiHttpTransport với fetch giả', () => {
     const [url, init] = fetchMock.mock.calls[0]!;
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
     expect(result).toEqual({ jobId: 'job-local' });
-    expect(String(url)).toBe('https://api.example.test/api/sound/generate');
+    expect(String(url)).toBe('https://api.example.test/api/weave/clipai/sound/audio-generate');
     expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fake-token');
     expect(body).toMatchObject({ text: 'Câu kiểm tra.', model: 'fake-model', voice_actor_id: 'fake-voice', input_params: { volume: 1, style: 'excited' } });
     expect(body).not.toHaveProperty('rate');
@@ -43,7 +43,7 @@ describe('ClipAiHttpTransport với fetch giả', () => {
       { assetRef: 'https://cdn.example.test/audio', durationMs: 1_500 },
     ]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(String(fetchMock.mock.calls[0]![0])).toContain('/api/sound/audio-list?');
+    expect(String(fetchMock.mock.calls[0]![0])).toContain('/api/weave/clipai/sound/audio-list?');
   });
 
   it('nhận diện giới hạn tốc độ và hết hạn mức mà không trả nội dung provider', async () => {
@@ -86,7 +86,7 @@ describe('ClipAiHttpTransport với fetch giả', () => {
     const transport = new ClipAiHttpTransport(profile);
     await expect(transport.checkAuthentication('fake-token')).resolves.toBe('OK');
     const [url, init] = fetchMock.mock.calls[0]!;
-    expect(String(url)).toContain('/api/sound/audio-list?category=tts&page=1');
+    expect(String(url)).toContain('/api/weave/clipai/sound/audio-list?category=tts&page=1');
     expect(init?.method).toBe('GET');
     expect(init?.body).toBeUndefined();
     expect(init?.signal).toBeInstanceOf(AbortSignal);
