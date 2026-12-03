@@ -1,6 +1,6 @@
 # HANDOFF — phiên coordinator (cập nhật 03/12/2026 ~11:55)
 
-**ĐỌC ĐẦU TIÊN: khối "Mới nhất 03/12 ~11:55 — ĐỔI TÀI KHOẢN", rồi Nhật ký chung, rồi các khối cũ hơn.**
+**ĐÃ NHẬN 03/12 ~21:35 (phiên F): khối "Mới nhất 03/12 ~11:55 — ĐỔI TÀI KHOẢN", rồi Nhật ký chung, rồi các khối cũ hơn.**
 
 ## Mới nhất 03/12 ~11:55 — ĐỔI TÀI KHOẢN (phiên E bàn giao)
 - **Watcher:** phiên E đã tắt watcher. Phiên mới viết lại `scratchpad/watch.sh` (`cd checkout chính; py tools/mb.py wait --for coordinator --timeout 3600 --interval 120 || true; py tools/mb.py read --for coordinator`), chạy nền, xử lý xong thư thì bật lại. Lúc bàn giao: 0 thư chưa xử lý (done tới X-0896). Thư coordinator kế tiếp: C-0567. Push: `git push origin main` (hoặc `HEAD:main` từ worktree).
