@@ -42,6 +42,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 09:21 [phiên E] X-0882 C-0557 xong (gỡ 7 junction, checkout chính nguyên). Y-0883 C-0556 ĐẠT (`4b2c2639`, hết vạch y1738). X-0884 ACK C-0558. Gửi Codex 2 C-0559: merge main vào nhánh Cinema + kiểm bundle + full test. Chờ người dùng: duyệt giao diện Cinema để làm P1; thay token giọng MC.
 - 09:18 [phiên E] Giọng MC: dịch vụ từ chối đăng nhập (LoginErr), preflight vẫn PASS sai. Cần NGƯỜI DÙNG thay token rồi mở lại game. Gửi Codex 1 C-0558: báo lỗi đăng nhập rõ, preflight kiểm thật (WARN, không chặn game).
 - 09:17 [phiên E] X-0881: Codex 1 ACK C-0557, đang gỡ junction.
 - 09:10 [phiên E] **Người dùng DUYỆT, đã gộp Quiz worker vào main** (`a71fb4ba`, tag lùi `quiz-truoc-worker-0312`). Sửa thêm `2c25bbf7`: bundle của CHAY_GAME thiếu file worker nên lùi về sync. Đã kiểm: @quiz đúng checkout, web+server build khớp, bản sao DB thật mở được, vòng 200 người qua tsx và qua bundle đều 2000/2000. Chưa thử TikTok live thật. Codex 1: C-0557 gỡ junction node_modules. Codex 2: ACK C-0556 (Y-0880). Sau đó giao P1 theo PLAN-loi-chung-quiz-cinema.
