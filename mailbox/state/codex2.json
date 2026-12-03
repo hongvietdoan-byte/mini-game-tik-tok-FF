@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 553,
-  "heartbeat": "2026-12-03T07:52:20+07:00",
-  "state": "waiting",
+  "heartbeat": "2026-12-03T07:53:39+07:00",
+  "state": "working",
   "task": "C-0553",
-  "note": "Patch a6fee7db đã push; equivalence/typecheck xong; full suite/E2E có lỗi đã báo. CPU gate fail nên chờ cửa sổ 0–8 giờ để đo benchmark 3 lượt.",
+  "note": "Đang trong cửa sổ 0–8; chạy lại CPU preflight 30 mẫu trước 3 lượt bench.",
   "done": []
 }
