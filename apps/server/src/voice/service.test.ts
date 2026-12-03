@@ -10,6 +10,7 @@ import { MAX_MC_CHAT_VOICE_ASSET_MS, MC_VOICE_POLICY_VERSION } from '@quiz/contr
 const directories: string[] = [];
 afterEach(async () => {
   for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  vi.useRealTimers();
 });
 
 async function makeService(provider: McVoiceProvider, normalizer = { normalize: vi.fn(async (audio: McVoiceAudio) => audio) }) {
@@ -44,6 +45,25 @@ function audio(durationMs: number): McVoiceAudio {
 }
 
 describe('McVoiceService', () => {
+  it('probe đăng nhập tuỳ chọn trả trạng thái an toàn và có timeout 5 giây', async () => {
+    const provider = { synthesize: vi.fn(async () => audio(1_000)), checkAuthentication: vi.fn(async () => 'AUTH' as const) };
+    const { service } = await makeService(provider);
+    await expect(service.checkAuthentication()).resolves.toBe('AUTH');
+    expect(provider.synthesize).not.toHaveBeenCalled();
+
+    const optional = await makeService({ synthesize: vi.fn(async () => audio(1_000)) });
+    await expect(optional.service.checkAuthentication()).resolves.toBe('UNREACHABLE');
+
+    vi.useFakeTimers();
+    const hanging = await makeService({
+      synthesize: vi.fn(async () => audio(1_000)),
+      checkAuthentication: vi.fn(() => new Promise<'OK'>(() => {})),
+    });
+    const result = hanging.service.checkAuthentication();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(result).resolves.toBe('UNREACHABLE');
+  });
+
   it('cache hit không gọi provider lần nữa và service không trả token trong asset', async () => {
     const provider = { synthesize: vi.fn(async () => audio(1_000)) };
     const { service, credentials, normalizer } = await makeService(provider);
