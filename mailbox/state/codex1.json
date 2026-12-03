@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 557,
-  "heartbeat": "2026-12-03T11:06:30+07:00",
+  "heartbeat": "2026-12-03T11:08:00+07:00",
   "state": "working",
   "task": "C-0558",
-  "note": "C-0565 hồi quy đạt 3/3; typecheck đang hoàn tất sau khi thêm case stale-result; diff-check sạch ngoài cảnh báo LF/CRLF",
+  "note": "Targeted preflight 3/3 đạt; full E2E 175/176, C-0290 timeout 30s tái hiện 2/2; typecheck sau sửa C-0565 còn chạy",
   "done": [
     560,
     561,
