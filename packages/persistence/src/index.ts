@@ -228,13 +228,17 @@ export class Store {
   private readonly commentPersistenceFlushes: Record<string, unknown>[] = [];
   private commentPersistenceFallbackDiagnostics: Record<string, unknown> | null = null;
   private commentPersistenceFellBackToSync = false;
+  private commentPersistenceFailureReason: string | null = null;
+  private commentPersistenceFallbackPromise: Promise<boolean> | null = null;
   private readonly warn: (message: string) => void;
   private readonly pendingAsyncCommentBatches = new Map<number, CommentWriteBatch>();
   private readonly pendingAsyncPlayerIds = new Map<string, { id: string; seq: number }>();
   private readonly knownPlayerIds = new Map<string, string>();
   private readonly recentCommentTouches = new Map<string, { displayName: string; now: number; uniqueId: string | null }>();
+  private readonly recentTouchOldest = this.recentCommentTouches.keys();
   private readonly pendingAsyncEventIds = new Set<string>();
   private readonly processedEventIds = new Map<string, number>();
+  private readonly processedEventOldest = this.processedEventIds.keys();
   private commentIngestCacheReady = false;
   private stagedWorkerPayload: CommentWriteBatch | null = null;
   private stagedWorkerAtomicPayload = false;
@@ -292,8 +296,9 @@ export class Store {
         walAutoCheckpointPages,
         profilePragmas: options.profilePragmas,
         onBenchSpan: options.benchSpanRecorder,
-        onSecondWorkerDeathInRound: (roundId) => {
-          this.warn(`[quiz] SQLite worker chết lần thứ hai trong vòng ${roundId}; chuyển sang ghi đồng bộ đến hết vòng.`);
+        onWorkerFailure: (reason) => {
+          this.commentPersistenceFailureReason = reason;
+          this.warn(`[quiz] SQLite worker gặp sự cố (${reason}); chuyển sang ghi đồng bộ đến hết phiên.`);
           void this.fallbackCommentPersistenceToSync().catch((error) => {
             this.warn(`[quiz] Không chuyển được sang ghi đồng bộ: ${error instanceof Error ? error.message : String(error)}.`);
           });
@@ -377,21 +382,31 @@ export class Store {
     return this.commentBatchWriter !== null && !this.commentPersistenceFellBackToSync;
   }
 
-  /** Bắt đầu budget watchdog mới cho worker khi sang vòng tiếp theo. */
+  get commentPersistenceFallbackReason() {
+    return this.commentPersistenceFailureReason;
+  }
+
+  async awaitCommentPersistenceReady() {
+    if (!this.commentBatchWriter) return;
+    await this.commentBatchWriter.waitUntilReady();
+    if (this.commentPersistenceFallbackPromise) await this.commentPersistenceFallbackPromise;
+  }
+
+  /** Cập nhật round id cho diagnostics; sau khi fallback thì giữ sync cho phần còn lại của phiên. */
   beginCommentPersistenceRound(roundId: string) {
     if (!this.commentBatchWriter) return;
     this.cachedWorkerRoundId = roundId;
     this.cachedWorkerRoundPlayerIds = new Set<string>();
     this.cachedWorkerCharacters = new Map<string, string>();
-    if (this.commentPersistenceFellBackToSync) {
-      this.commentPersistenceFellBackToSync = false;
-      this.commentBatchWriter.resumeForRound(roundId);
-    } else this.commentBatchWriter.setRoundId(roundId);
+    if (this.commentPersistenceFellBackToSync) return;
+    this.commentBatchWriter.setRoundId(roundId);
   }
 
   async flushCommentPersistence(timeoutMs = 5_000, warnOnTimeout = true, reason = 'unspecified'): Promise<boolean> {
-    if (!this.commentBatchWriter || this.commentPersistenceFellBackToSync)
-      return !this.hasPendingCommentPersistence;
+    if (this.commentPersistenceFallbackPromise) return this.commentPersistenceFallbackPromise;
+    if (!this.commentBatchWriter) return !this.hasPendingCommentPersistence;
+    if (this.commentPersistenceFellBackToSync)
+      return this.hasPendingCommentPersistence ? this.fallbackCommentPersistenceToSync() : true;
     const startedAt = performance.now();
     const before = this.commentBatchWriter.diagnostics();
     const diagnostics: Record<string, unknown> = {
@@ -411,6 +426,7 @@ export class Store {
       this.warn(`[bench-persistence-flush] ${JSON.stringify({ event: 'start', ...diagnostics })}`);
 
     let acknowledged = await this.commentBatchWriter.flush(timeoutMs, warnOnTimeout);
+    if (this.commentPersistenceFallbackPromise) return this.commentPersistenceFallbackPromise;
     const timedOutAt = performance.now();
     if (acknowledged) {
       diagnostics.ackElapsedMs = Number((timedOutAt - startedAt).toFixed(2));
@@ -467,8 +483,28 @@ export class Store {
     this.commentBatchWriter?.recordAnswerStart();
   }
 
+  setCommentPersistenceAnswerPhaseActive(active: boolean) {
+    this.commentBatchWriter?.setAnswerPhaseActive(active);
+  }
+
   /** Stop a stalled worker and persist retained writes in bounded main-thread slices. */
-  async fallbackCommentPersistenceToSync(): Promise<boolean> {
+  fallbackCommentPersistenceToSync(): Promise<boolean> {
+    if (!this.commentBatchWriter) return Promise.resolve(!this.hasPendingCommentPersistence);
+    if (this.commentPersistenceFallbackPromise) return this.commentPersistenceFallbackPromise;
+    this.commentPersistenceFellBackToSync = true;
+    let shared: Promise<boolean>;
+    shared = this.runCommentPersistenceFallback().then((completed) => {
+      if (this.commentPersistenceFallbackPromise === shared) this.commentPersistenceFallbackPromise = null;
+      return completed;
+    }, (error) => {
+      if (this.commentPersistenceFallbackPromise === shared) this.commentPersistenceFallbackPromise = null;
+      throw error;
+    });
+    this.commentPersistenceFallbackPromise = shared;
+    return shared;
+  }
+
+  private async runCommentPersistenceFallback(): Promise<boolean> {
     if (!this.commentBatchWriter) return !this.hasPendingCommentPersistence;
     const fallbackStartedAt = performance.now();
     const fallbackQueue = this.commentBatchWriter.diagnostics();
@@ -481,26 +517,29 @@ export class Store {
     try {
     this.commentPersistenceFellBackToSync = true;
     await this.commentBatchWriter.stopForSynchronousFallback();
-    const pending = [...this.pendingAsyncCommentBatches.values()];
+    const persistedSequences = new Set<number>();
     syncStartedAt = performance.now();
-    let offset = 0;
-    while (offset < pending.length) {
-      let end = offset;
+    while (true) {
+      const pending = [...this.pendingAsyncCommentBatches.entries()]
+        .filter(([seq]) => !persistedSequences.has(seq));
+      if (!pending.length) break;
+      let end = 0;
       let rows = 0;
-      while (end < pending.length && (rows < SYNC_FALLBACK_TRANSACTION_ROWS || end === offset)) {
-        rows += commentWriteRowCount(pending[end]!);
+      while (end < pending.length && (rows < SYNC_FALLBACK_TRANSACTION_ROWS || end === 0)) {
+        rows += commentWriteRowCount(pending[end]![1]);
         end += 1;
       }
       try {
         this.transaction(() => {
-          for (let index = offset; index < end; index += 1) this.persistCommentPayload(pending[index]!);
+          for (let index = 0; index < end; index += 1) this.persistCommentPayload(pending[index]![1]);
         });
       } catch (error) {
         this.warn(`[quiz] SQLite worker fallback đồng bộ chưa ghi được; giữ nguyên hàng đợi trong RAM để thử lại: ${error instanceof Error ? error.message : String(error)}`);
         return false;
       }
-      offset = end;
-      if (offset < pending.length) await new Promise<void>((resolve) => setImmediate(resolve));
+      for (let index = 0; index < end; index += 1) persistedSequences.add(pending[index]![0]);
+      if ([...this.pendingAsyncCommentBatches.keys()].some((seq) => !persistedSequences.has(seq)))
+        await new Promise<void>((resolve) => setImmediate(resolve));
     }
     this.pendingAsyncCommentBatches.clear();
     this.pendingAsyncPlayerIds.clear();
@@ -732,7 +771,7 @@ export class Store {
     this.processedEventIds.delete(key);
     this.processedEventIds.set(key, receivedAtMs);
     while (this.processedEventIds.size > PROCESSED_EVENT_CACHE_MAX) {
-      const oldestKey = this.processedEventIds.keys().next().value;
+      const oldestKey = this.processedEventOldest.next().value;
       if (oldestKey === undefined) break;
       this.processedEventIds.delete(oldestKey);
     }
@@ -1446,7 +1485,7 @@ export class Store {
         this.recentCommentTouches.delete(id);
         this.recentCommentTouches.set(id, touch);
         if (this.recentCommentTouches.size > KNOWN_PLAYER_CACHE_MAX) {
-          const oldestId = this.recentCommentTouches.keys().next().value;
+          const oldestId = this.recentTouchOldest.next().value;
           if (oldestId !== undefined) this.recentCommentTouches.delete(oldestId);
         }
       }

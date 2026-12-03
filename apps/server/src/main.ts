@@ -11,6 +11,7 @@ import { DEMO_PACK, DEMO_QUESTIONS } from '../../../fixtures/index';
 import { buildApp, loadOrCreateAdminToken } from './app';
 import { configuredMcVoiceRuntime } from './voice/configured-runtime';
 import { recordBenchSpan, traceBenchScheduler } from './bench-profiler';
+import { commentPersistenceModeFromEnv } from './persistence-mode';
 
 const MINIMAL_BENCH_LOGS = process.env.QUIZ_BENCH_LOG_MODE === 'minimal';
 if (MINIMAL_BENCH_LOGS) {
@@ -43,11 +44,12 @@ const walAutoCheckpointPages = walAutoCheckpointValue === undefined ? undefined 
 if (walAutoCheckpointPages !== undefined && (!Number.isInteger(walAutoCheckpointPages) || walAutoCheckpointPages < 0))
   throw new Error('QUIZ_WAL_AUTOCHECKPOINT_PAGES phải là số nguyên không âm.');
 const store = new Store(process.env.QUIZ_DB ?? join(DATA, 'quiz.db'), {
-  commentPersistenceMode: process.env.QUIZ_PERSIST_MODE === 'worker' ? 'worker' : 'sync',
+  commentPersistenceMode: commentPersistenceModeFromEnv(process.env.QUIZ_PERSIST_MODE),
   walAutoCheckpointPages,
   profilePragmas: process.env.QUIZ_BENCH_PROFILE_STEPS === '1',
   benchSpanRecorder: process.env.QUIZ_BENCH_PROFILE_STEPS === '1' ? recordBenchSpan : undefined,
 });
+await store.awaitCommentPersistenceReady();
 // Prune and prime the live-ingest caches before Fastify opens its port.
 store.primeCommentIngestCache(scheduler.now(), { pruneStale: true });
 if (process.env.QUIZ_BENCH_PROFILE_STEPS === '1') {
