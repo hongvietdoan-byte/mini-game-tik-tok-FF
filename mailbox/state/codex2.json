@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 563,
-  "heartbeat": "2026-12-03T13:12:47+07:00",
+  "heartbeat": "2026-12-03T13:33:19+07:00",
   "state": "waiting",
   "task": "C-0563",
-  "note": "Inbox trống; C-0563 đã report và hoàn tất. DP3 đang được codex2 cập nhật theo BOARD; chờ thư mới.",
+  "note": "Inbox trống; không nhận lại DP3 vì BOARD ghi đang được codex2 cập nhật. Chờ thư mới.",
   "done": []
 }
