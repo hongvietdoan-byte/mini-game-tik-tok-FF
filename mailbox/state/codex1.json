@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 557,
-  "heartbeat": "2026-12-03T11:18:46+07:00",
+  "heartbeat": "2026-12-03T11:20:24+07:00",
   "state": "working",
   "task": "C-0558",
-  "note": "Bundle ensure xong; server bundle đang smoke với DB tạm cổng 18789; targeted regression 3/3 pass, typecheck trực tiếp vẫn chậm",
+  "note": "Bundle ensure và smoke server PASS (/health ok trên 18789, DB tạm đã xoá, PID của mình đã dừng); typecheck sau C-0565 vẫn đang xử lý",
   "done": [
     560,
     561,
