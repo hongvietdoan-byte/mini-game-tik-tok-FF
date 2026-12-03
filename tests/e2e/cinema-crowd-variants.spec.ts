@@ -75,6 +75,8 @@ function stateFor() {
           playerId: 'fixture-' + seat.seatId,
           spriteId: seat.sprite.replace(/\.png$/iu, ''),
           safeDisplayName: seat.fullName,
+          // Golden v2 draws crowns for every seat; the three tiers are checked in cinema-overlay.spec.ts.
+          tier: 'vip' as const,
           likeCount: 5_000 - index,
           rank: index + 1,
         })),
