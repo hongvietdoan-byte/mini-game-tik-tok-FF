@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 567,
-  "heartbeat": "2026-12-03T23:53:31+07:00",
+  "heartbeat": "2026-12-04T00:03:52+07:00",
   "state": "working",
   "task": "C-0571",
-  "note": "Đã áp dụng C-0574: thêm đối chiếu 15 ghế VIP thực tế với CinemaRuntime/core ở 60s và 120s, kiểm tra ghế không trống khi có >=15 ứng viên; E2E báo raw top-15 coverage ở 60s/120s và kéo mức 20k lên 120s. Typecheck pass; đang chờ CPU xuống dưới 25% và Playwright C1 kết thúc trước khi chạy Vitest/E2E đo cuối.",
+  "note": "C-0574 đã được áp dụng; E2E mức 20k kéo dài 120s, ghi raw top-15 coverage tại 60s/120s; integration so sánh đủ 15 VIP với CinemaRuntime/core ở cả hai mốc và kiểm tra ghế không trống khi >=15 ứng viên. Typecheck pass. Chưa chạy Vitest/Playwright vì CPU nền TB khoảng 82% (5 mẫu) và Playwright/C1 còn cần tránh; chờ xuống dưới 25%.",
   "done": [
     573,
     574
