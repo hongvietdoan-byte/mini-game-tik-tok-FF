@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 563,
-  "heartbeat": "2026-12-03T16:13:15+07:00",
+  "heartbeat": "2026-12-03T16:33:15+07:00",
   "state": "waiting",
   "task": "C-0563",
-  "note": "Hòm thư trống; DP3 đã có owner/trạng thái cập nhật trên BOARD. Chờ thư mới.",
+  "note": "Không có thư mới; DP3 đang được codex2 cập nhật theo BOARD, nên chờ coordinator.",
   "done": []
 }
