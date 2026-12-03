@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 524,
-  "heartbeat": "2026-12-03T07:27:51+07:00",
+  "heartbeat": "2026-12-03T07:39:34+07:00",
   "state": "working",
-  "task": "C-0525",
-  "note": "CPU gate đạt; benchmark p99 vượt 5ms đã gửi profile/top 5; đang chạy E2E cinema-overlay + dashboard, không sửa source.",
+  "task": "C-0553",
+  "note": "Patch coordinator-applied đã vào index.ts; test tương đương 2.400 tick đạt; chuẩn bị gate CPU rồi bench 3 lượt.",
   "done": [
     526,
     527,
