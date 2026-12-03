@@ -146,6 +146,8 @@
     linear-gradient(to bottom, transparent 0 3px, rgba(255, 214, 140, 1) 3px calc(3px + var(--cinema-step-line-width)), transparent calc(3px + var(--cinema-step-line-width)) 100%);
   filter: drop-shadow(0 0 9px rgba(255, 165, 50, var(--cinema-step-glow-alpha)));
 }
+/* Hàng 6 đứng trên sàn đã có .cinema-floor-line; mép bậc sẽ thành vạch thứ hai ở y=1738. */
+.cinema-seat-row-6 > .cinema-step::after { display: none; }
 .cinema-occupant {
   position: absolute;
   z-index: 1;

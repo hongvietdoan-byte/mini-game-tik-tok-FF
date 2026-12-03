@@ -209,6 +209,46 @@ async function measureFloorLine(page: Page, screenshot: Buffer) {
   }, screenshot.toString('base64'));
 }
 
+async function measureUnusedFloorEdge(page: Page, screenshot: Buffer) {
+  return page.evaluate(async (base64) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${base64}`;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Không tạo được canvas để đo mép sàn thừa.');
+    context.drawImage(image, 0, 0);
+
+    const silk = document.querySelector<HTMLImageElement>('[data-testid="cinema-silk-image"]');
+    const silkMask = document.createElement('canvas');
+    silkMask.width = image.width;
+    silkMask.height = image.height;
+    const silkContext = silkMask.getContext('2d');
+    if (!silkContext) throw new Error('Không tạo được mask để bỏ qua vùng lụa.');
+    if (silk) {
+      await silk.decode().catch(() => undefined);
+      if (silk.naturalWidth > 0) {
+        const bounds = silk.getBoundingClientRect();
+        silkContext.drawImage(silk, bounds.x, bounds.y, bounds.width, bounds.height);
+      }
+    }
+
+    const region = { x: 0, y: 1735, width: 1080, height: 8 };
+    const pixels = context.getImageData(region.x, region.y, region.width, region.height).data;
+    const silkPixels = silkContext.getImageData(region.x, region.y, region.width, region.height).data;
+    let sum = 0;
+    let count = 0;
+    for (let index = 0; index < pixels.length; index += 4) {
+      if (silkPixels[index + 3]! > 0) continue;
+      sum += (pixels[index]! + pixels[index + 1]! + pixels[index + 2]!) / 3;
+      count += 1;
+    }
+    return { mean: count > 0 ? sum / count : 0, count };
+  }, screenshot.toString('base64'));
+}
+
 test.beforeAll(() => {
   mkdirSync(getE2eTempDirectory(), { recursive: true });
   execFileSync('ffmpeg', [
@@ -247,6 +287,10 @@ test('keeps P1 local video behavior and renders the seated audience without geom
   console.log(`C-0518 floor line brightest y=${floorLine.y}, mean=${floorLine.mean.toFixed(1)}`);
   expect(Math.abs(floorLine.y - 1714)).toBeLessThanOrEqual(1);
   expect(floorLine.mean).toBeGreaterThanOrEqual(180);
+  const unusedFloorEdge = await measureUnusedFloorEdge(page, videoScreenshot!);
+  console.log(`C-0556 unused floor edge y=1735-1742 mean=${unusedFloorEdge.mean.toFixed(1)} samples=${unusedFloorEdge.count}`);
+  expect(unusedFloorEdge.count).toBeGreaterThan(0);
+  expect(unusedFloorEdge.mean).toBeLessThan(25);
   await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
   await expect(page.getByTestId('cinema-nameplate')).toHaveCount(50);
   await expect(page.locator('.cinema-nameplate[data-tier="top"]')).toHaveCount(3);
