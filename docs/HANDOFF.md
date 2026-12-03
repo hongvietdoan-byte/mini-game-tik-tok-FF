@@ -13,7 +13,7 @@
 - **VIỆC 3 — báo người dùng lỗi máy:** Edge 158/Chrome 158 qua Playwright tải file ở trang trống cũng treo ≥ 45 s, TEMP ở C hay E đều vậy; nguyên nhân cụ thể chưa rõ. Đề nghị khởi động lại Explorer hoặc máy khi tiện. Không tự tắt tiến trình, không tắt phần mềm bảo mật.
 - **VIỆC 4 — P1 (người dùng ĐÃ duyệt):** đưa Cinema vào main, ẩn mặc định, Quiz không đổi. Viết brief đủ 6 mục cho Codex 1 khi C-0563 có full test sạch. Plan: `docs/briefs/PLAN-loi-chung-quiz-cinema.md`. Codex 1 đang rảnh (X-0896).
 - **Sau P1:** giao Codex 2 `docs/briefs/BRIEF-cinema-am-thanh.md`; đưa MC vị trí A vào brief P3 `McLayer`: mẫu `assets-local/cinema-ffa/v2-seated50/layout/mc-a-*.png` + `layout-mc-a.json` (câu dài chia trang).
-- **Chờ người dùng:** nghe duyệt 3 bài `assets-local/audio/cinema-waiting-1..3.ogg` (bài 3 nghe kỹ 0:30, 1:01, 1:31); token giọng MC (người dùng tự báo, không nhập hộ); chạy thử 1 vòng qua CHAY_GAME trước buổi live tới.
+- **Chờ người dùng:** nghe duyệt 3 bài `assets-local/audio/cinema-waiting-1..3.ogg` (bài 3 nghe kỹ 0:30, 1:01, 1:31); chạy thử 1 vòng qua CHAY_GAME trước buổi live tới.
 - **Đã chốt:** bench C-0532 BỎ hẳn (C-0566), không xếp bench đêm. Nhánh `codex1/c-0551-achievement-slices` (`4379b231`) đã vào main.
 - **Dọn sau:** `E:/temp/quiz-c0515`, `quiz-c0546`, `quiz-c0547`, `quiz-c0551` (~2 GB, đang giữ).
 
@@ -57,6 +57,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 22:50 [phiên F] **Giọng MC: lỗi AUTH không do token.** ClipAI đã gộp vào Weave (27/11), máy chủ cũ trả LoginErr cho mọi token. Bản sửa của phiên E (`4b97bc51`, nhánh local `claude/mc-voice-weave`, chưa từng gộp) đã cherry-pick vào main (`ff3a9dc5`). Người dùng đã đổi `CLIPAI_TOKEN`; thử trực tiếp: Weave code=0 (token đúng). Typecheck PASS, test voice 74/74, web+server build ensure, bundle chạy được. Nhánh `claude/mc-voice-weave` + worktree `.claude/worktrees/mc-voice-weave` có thể xoá. Việc "token giọng MC" ĐÃ XONG.
 - 22:20 [phiên F] **Người dùng DUYỆT, đã gộp C-0558 vào main** (`735e2ba3`, merge `bb2f2a8e`). Lúc gộp không live (8787 tắt, không có vMix). Typecheck PASS, test voice + mc-voice-preflight 73/73, liên kết @quiz đúng checkout, web_build + server_build ensure đạt, bundle dist/main.js chạy được (health ok, dashboard/overlay 200). Báo Codex 1 merge main vào nhánh P1.
 - 21:50 [phiên F] Nhận bàn giao. Y-0897 C-0563 ĐẠT (vitest 839/840, E2E 190/191 chỉ c0194 nhạy máy) → gửi C-0567 (nghiệm thu, Codex 2 rảnh chờ P1). X-0899..0901: C-0532 được người dùng mở lại trực tiếp, 20k-6-r2/20k-7 đạt, 0 stall → đóng. Gửi C-0568 = brief P1 cho Codex 1 (nhánh `codex1/c-0568-p1-cinema-main`, merge `f8e7cf35`, cờ `QUIZ_CINEMA_ENABLED` mặc định tắt). Chờ người dùng duyệt gộp C-0558.
 - 11:55 [phiên E] C-0558 soát ĐẠT, chờ người dùng duyệt gộp. Spec Cinema trượt IDLE do golden cũ ngoài git → đã sửa layout-idle.json, 13/13 PASS. C-0290 trượt do máy treo tải file. Bàn giao đổi tài khoản; C-0567 CHƯA gửi.
