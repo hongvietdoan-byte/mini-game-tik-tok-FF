@@ -42,6 +42,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 07:30 [phiên E] Y-0872: Codex 2 ACK C-0553, đã dừng E2E code cũ, đang áp patch.
 - 07:23 [phiên E] Y-0871: bench tick Cinema 20k TRƯỢT thật (p99 6,3–8,3, ngưỡng 5). Gốc: tra Set/Map theo ID 6–8 lần/người, duyệt 20k lần hai, cache suy giảm bị xoá liên tục. Coordinator đã thử patch ngoài repo: 9.000 tick kết quả khớp 100%, p99 giống thật 10–12 → 2,6–3,8 ms. Đã gửi C-0553 (patch E:/Temp/C-cinema-like/C-0553.patch). Vẫn chờ người dùng duyệt gộp Quiz 4379b231.
 - 07:14 [phiên E] Y-0870: Codex 2 ACK C-0552, đang đo cổng CPU + bench tick 20k rồi unit/E2E. Vẫn chờ người dùng duyệt gộp codex1/c-0551-achievement-slices.
 - 07:03 [phiên E] X-0857..X-0869: C-0546/0547/0551 XONG, nhánh codex1/c-0551-achievement-slices @ 4379b231. Bench CLEAN đầu tiên đều ĐẠT: 20k-6f-r2 (REVEAL p99 48,6; loop max 86), 20k-7-r2 (72,96; 81), 50-4, 5k-3; 0 stall; ra-* < 40. Unit+integration 762/762; E2E 174 PASS/1 skip/1 timeout mở trang (chạy riêng PASS, timeout 60 s); 2 vòng + restart PASS. Coordinator đã soát diff, gộp main không xung đột. CHỜ NGƯỜI DÙNG DUYỆT GỘP (worker thành mặc định; lui về bằng QUIZ_PERSIST_MODE=sync). Đã giao C-0552: Codex 2 chạy full test + bench tick C-0525.
