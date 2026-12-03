@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 567,
-  "heartbeat": "2026-12-03T23:29:04+07:00",
+  "heartbeat": "2026-12-03T23:41:21+07:00",
   "state": "working",
   "task": "C-0571",
-  "note": "Y-0904 đã ACK; đã triển khai API/timer mock likes, typecheck và 11 test focused pass; đang chạy E2E headless 3 mức tải.",
+  "note": "API/timer mock likes đã triển khai; typecheck và 12 test focused pass, E2E 3 mức pass 1 lượt nhưng phát hiện P1 Playwright của C1 đang chạy và CPU TB >25%; chưa coi số đo cuối, chờ tải hạ để chạy các lượt E2E yêu cầu. Đã hỏi coordinator về độ phủ VIP 14/15.",
   "done": [
     573
   ]
