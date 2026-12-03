@@ -42,6 +42,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 10:40 [phiên E] Y-0891: merge + bundle Cinema xong (36173683). Full test còn: bảng tên R1-01 lệch 6 px = fixture thiếu tier; EBUSY = harness xoá DB khi server còn chạy; 5 lỗi vitest chạy riêng 113/113 PASS. → C-0563 (Codex 2 sửa 2 lỗi, chạy lại full). C-0564: Codex 1 chạy full test C-0558 trước, E2E dùng sync.
 - 10:27 [phiên E] X-0890: C-0558 targeted 30/30 + typecheck PASS; C-0562 bảo đợi E2E Codex 2 (lượt 10:14) xong mới chạy full test.
 - 10:09 [phiên E] X-0888: Codex 1 đã dừng C-0532 và trích câu người dùng gửi (làm C-0532, 20k-6/20k-7). C-0561: làm tiếp C-0558; bench C-0532 HOÃN, chờ người dùng xác nhận (nếu có → khung 0:00–8:00). Profile đo lại X-0887: không cần sửa code. Artifact tạm còn ở E:/temp/quiz-c0515.
 - 10:02 [phiên E] X-0886: Codex 1 lại mở C-0532 (thư cũ, đã xong) → gửi C-0560 bảo dừng, quay lại C-0558. Codex 2 đang chạy E2E C-0559.
