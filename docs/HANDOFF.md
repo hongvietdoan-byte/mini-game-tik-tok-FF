@@ -42,6 +42,9 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 09:35 [phiên E] **Người dùng DUYỆT giao diện Cinema** → được làm P1 (đưa Cinema vào main, ẩn mặc định, làn Codex 1). Chờ report C-0559 + C-0558 rồi mới viết brief P1.
+- 09:35 [phiên E] MC ở Cinema CHƯA có (server luôn trả visible=false, CinemaStage chưa vẽ; thuộc P3). Đã gửi người dùng ảnh ghép thử, CHỜ CHỌN: B (đề xuất) MC x846–1028 y122–342 ló sau mép trên khung màn, chữ x60–830 y238–324 tối đa 2 dòng 30 px, câu dài chia trang; A trong màn chiếu thì che video và bảng kết quả.
+- 09:35 [phiên E] Nhạc CC0 đề xuất (Freesound, cần người dùng tự đăng nhập tải, CHƯA tải, chưa nghe): nền 839571 hoặc 777663; nhạc hiệu 878608 hoặc 592096; mở màn 660410. OpenGameArt chặn truy cập tự động. Brief âm thanh viết sau khi chọn, gồm chặn AudioFxLayer của Quiz ở Cinema.
 - 09:27 [phiên E] Y-0885 ACK C-0559. Người dùng hỏi âm thanh Cinema: CHƯA có nhạc nền/SFX riêng (A12 trong audit). Phát hiện khi đọc code: `main.tsx:310` nhánh cinema dựng `AudioFxLayer` cả khi appMode=CINEMA nên nhạc Quiz có thể đè tiếng video, phải sửa trong brief âm thanh. Chờ người dùng chọn nguồn nhạc.
 - 09:21 [phiên E] X-0882 C-0557 xong (gỡ 7 junction, checkout chính nguyên). Y-0883 C-0556 ĐẠT (`4b2c2639`, hết vạch y1738). X-0884 ACK C-0558. Gửi Codex 2 C-0559: merge main vào nhánh Cinema + kiểm bundle + full test. Chờ người dùng: duyệt giao diện Cinema để làm P1; thay token giọng MC.
 - 09:18 [phiên E] Giọng MC: dịch vụ từ chối đăng nhập (LoginErr), preflight vẫn PASS sai. Cần NGƯỜI DÙNG thay token rồi mở lại game. Gửi Codex 1 C-0558: báo lỗi đăng nhập rõ, preflight kiểm thật (WARN, không chặn game).
