@@ -310,21 +310,9 @@ export function emptyCinemaLikeSeatState(): CinemaLikeSeatState {
 
 function finiteNonNegative(value: number) { return Number.isFinite(value) && value >= 0 ? value : 0; }
 
-const decayFactorCache = new Map<number, Map<number, number>>();
-function decayFactor(halfLifeMs: number, elapsedMs: number) {
-  let byElapsed = decayFactorCache.get(halfLifeMs);
-  if (!byElapsed) decayFactorCache.set(halfLifeMs, byElapsed = new Map());
-  const cached = byElapsed.get(elapsedMs);
-  if (cached !== undefined) return cached;
-  const factor = 2 ** (-elapsedMs / halfLifeMs);
-  if (byElapsed.size >= 1024) byElapsed.clear();
-  byElapsed.set(elapsedMs, factor);
-  return factor;
-}
-
 function decay(value: number, atMs: number, nowMs: number, halfLifeMs: number) {
   if (nowMs <= atMs || value <= 0) return value;
-  return value * decayFactor(halfLifeMs, nowMs - atMs);
+  return value * 2 ** (-(nowMs - atMs) / halfLifeMs);
 }
 
 export function cinemaLikeScore(player: CinemaLikePlayer, nowMs: number) {
@@ -532,13 +520,18 @@ export function updateCinemaLikeSeats(
   const priorBumpedIds = new Set(previousState.vipBumpedPlayerIds);
   const knownPlayerIds = new Set([...seatedBefore, ...priorBumpedIds]);
   const knownPlayerIndexes = new Map<string, number>();
+  // Một lần tra ID cho mỗi người; các vòng sau chỉ đọc cờ (0 = không ngồi, không chờ bù VIP).
+  const isKnown = new Uint8Array(sourceArray.length);
   let queueLength = 0;
   for (let sourceIndex = 0; sourceIndex < sourceArray.length; sourceIndex += 1) {
     const player = sourceArray[sourceIndex]!;
-    if (knownPlayerIds.has(player.playerId)) knownPlayerIndexes.set(player.playerId, sourceIndex);
-    if (!seatedBefore.has(player.playerId) && priorBumpedIds.has(player.playerId)) continue;
+    if (knownPlayerIds.has(player.playerId)) {
+      isKnown[sourceIndex] = 1;
+      knownPlayerIndexes.set(player.playerId, sourceIndex);
+      continue; // Đang ngồi hoặc đã nằm trong danh sách bù VIP: không tính vào hàng chờ ở đây.
+    }
     if ((player.everQualified || player.countedLikes >= previousState.audienceThreshold)
-      && !seatedBefore.has(player.playerId) && nowMs - player.lastLikeAtMs <= CINEMA_LIKE_RULES.activeWindowMs) queueLength += 1;
+      && nowMs - player.lastLikeAtMs <= CINEMA_LIKE_RULES.activeWindowMs) queueLength += 1;
   }
   const currentBumped = previousState.vipBumpedPlayerIds.filter((id) => knownPlayerIndexes.has(id) && !seatedBefore.has(id));
   const currentBumpedIds = new Set(currentBumped);
@@ -567,6 +560,7 @@ export function updateCinemaLikeSeats(
   }
 
   const globalHeap: ScoredCinemaLikePlayer[] = [];
+  const vipHeap: ScoredCinemaLikePlayer[] = [];
   const neverSatHeap: ScoredCinemaLikePlayer[] = [];
   const satHeap: ScoredCinemaLikePlayer[] = [];
   const incumbentScores = new Map<string, ScoredCinemaLikePlayer>();
@@ -575,9 +569,6 @@ export function updateCinemaLikeSeats(
   const maxVipCandidates = Math.min(50, players.length);
   const globalLimit = Math.min(players.length, queueLimit + 65);
   const audienceThreshold = state.audienceThreshold;
-  let vipCandidateCount = 0;
-  let allAudienceCandidatesActive = true;
-  let allPreviouslySeatedAreCurrent = true;
   for (let playerIndex = 0; playerIndex < players.length; playerIndex += 1) {
     const currentPlayer = players[playerIndex]!;
     const isActive = nowMs - currentPlayer.lastLikeAtMs <= CINEMA_LIKE_RULES.activeWindowMs;
@@ -590,48 +581,29 @@ export function updateCinemaLikeSeats(
 
     const score = cinemaLikeScore(player, nowMs);
     pushScoredPlayer(globalHeap, player, score, globalLimit, 'score', playerIndex);
+    const known = isKnown[playerIndex] === 1;
+    const isBumped = known && currentBumpedIds.has(player.playerId);
     const vipEligible = player.everQualified && player.countedLikes >= audienceThreshold && isActive;
-    if (vipEligible) vipCandidateCount += 1;
-    else allAudienceCandidatesActive = false;
-    if (!(player.everQualified && player.countedLikes >= 100 && (isActive || currentBumpedIds.has(player.playerId))))
-      allAudienceCandidatesActive = false;
-    if (player.everQualified && player.countedLikes >= 100 && (isActive || currentBumpedIds.has(player.playerId))
-      && !oldAudienceIds.has(player.playerId) && !oldVipIds.has(player.playerId) && !currentBumpedIds.has(player.playerId)) {
+    if (vipEligible) {
+      pushScoredPlayer(vipHeap, player, score, maxVipCandidates, 'score', playerIndex);
+    }
+    const audienceEligible = player.everQualified && player.countedLikes >= 100 && (isActive || isBumped);
+    if (audienceEligible && !known) {
       pushScoredPlayer(player.everSeated ? satHeap : neverSatHeap, player, score, queueLimit,
         player.everSeated ? 'seated' : 'qualified', playerIndex);
     }
-    if (player.everSeated && !seatedBefore.has(player.playerId)) allPreviouslySeatedAreCurrent = false;
-    if (oldVipIds.has(player.playerId) || currentBumpedIds.has(player.playerId)) {
+    if (known) {
       const item = { player, score, sourceIndex: playerIndex };
       if (oldVipIds.has(player.playerId)) incumbentScores.set(player.playerId, item);
-      if (currentBumpedIds.has(player.playerId)) bumpedScores.set(player.playerId, item);
+      if (isBumped) bumpedScores.set(player.playerId, item);
     }
   }
   const rankedGlobal = stableRank(globalHeap);
   const globalTop = rankedGlobal.slice(0, 100);
-  const fastQueuePath = vipCandidateCount === players.length && allAudienceCandidatesActive && allPreviouslySeatedAreCurrent;
-  let vipTop: ScoredCinemaLikePlayer[];
-  let neverSat: ScoredCinemaLikePlayer[];
-  let sat: ScoredCinemaLikePlayer[];
-  if (fastQueuePath) {
-    vipTop = rankedGlobal.slice(0, maxVipCandidates);
-    neverSat = stableRank(neverSatHeap, (a, b) => betterScoreValues(a.player, a.score, b.player, b.score, 'qualified')
-      || (!betterScoreValues(b.player, b.score, a.player, a.score, 'qualified') && betterScoredPlayer(a, b)));
-    sat = stableRank(satHeap, betterSeatedCandidate);
-  } else {
-    const vipHeap: ScoredCinemaLikePlayer[] = [];
-    for (let sourceIndex = 0; sourceIndex < players.length; sourceIndex += 1) {
-      const player = players[sourceIndex]!;
-      const isActive = nowMs - player.lastLikeAtMs <= CINEMA_LIKE_RULES.activeWindowMs;
-      const score = cinemaLikeScore(player, nowMs);
-      if (player.everQualified && player.countedLikes >= audienceThreshold && isActive)
-        pushScoredPlayer(vipHeap, player, score, maxVipCandidates, 'score', sourceIndex);
-    }
-    vipTop = stableRank(vipHeap);
-    neverSat = stableRank(neverSatHeap, (a, b) => betterScoreValues(a.player, a.score, b.player, b.score, 'qualified')
-      || (!betterScoreValues(b.player, b.score, a.player, a.score, 'qualified') && betterScoredPlayer(a, b)));
-    sat = stableRank(satHeap, betterSeatedCandidate);
-  }
+  const vipTop = stableRank(vipHeap);
+  let neverSat = stableRank(neverSatHeap, (a, b) => betterScoreValues(a.player, a.score, b.player, b.score, 'qualified')
+    || (!betterScoreValues(b.player, b.score, a.player, a.score, 'qualified') && betterScoredPlayer(a, b)));
+  let sat = stableRank(satHeap, betterSeatedCandidate);
   const vipIndices = CINEMA_SLOT_PRIORITY[variant].filter(seatIsVip);
   const audienceIndices = CINEMA_SLOT_PRIORITY[variant].filter((seatIndex) => !seatIsVip(seatIndex));
   const selectedIndexById = new Map(knownPlayerIndexes);
