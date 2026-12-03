@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 567,
-  "heartbeat": "2026-12-04T00:42:49+07:00",
+  "heartbeat": "2026-12-04T01:02:49+07:00",
   "state": "working",
   "task": "C-0571",
-  "note": "C-0571 tiếp tục trên nhánh riêng; C-0574 đã áp dụng, typecheck pass, diff-check sạch. CPU nền TB vẫn 78% (5 mẫu); tiến trình C1 không còn thấy nhưng chưa chạy Vitest/Playwright vì tải máy còn cao, chờ <=25%.",
+  "note": "C-0571 tiếp tục; code và typecheck pass. CPU TB hiện 5%, nhưng tiến trình C1 đang chạy mock_round_check --external-load; giữ nguyên việc, chưa chạy Vitest tải nặng/Playwright để không ảnh hưởng phép đo P1. Tiếp tục khi tiến trình đó kết thúc.",
   "done": [
     573,
     574
