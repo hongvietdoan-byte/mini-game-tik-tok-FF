@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 524,
-  "heartbeat": "2026-12-03T07:19:41+07:00",
+  "heartbeat": "2026-12-03T07:27:51+07:00",
   "state": "working",
   "task": "C-0525",
-  "note": "CPU gate đạt; bench p99 vượt 5ms, đã gửi profile/top 5; tiếp tục unit/E2E không sửa code.",
+  "note": "CPU gate đạt; benchmark p99 vượt 5ms đã gửi profile/top 5; đang chạy E2E cinema-overlay + dashboard, không sửa source.",
   "done": [
     526,
     527,
