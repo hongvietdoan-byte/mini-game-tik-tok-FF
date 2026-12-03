@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 557,
-  "heartbeat": "2026-12-03T10:10:20+07:00",
-  "state": "waiting",
+  "heartbeat": "2026-12-03T10:16:55+07:00",
+  "state": "working",
   "task": "C-0558",
-  "note": "Hòm thư chỉ còn C-0558; đã ACK C-0560 nguyên văn yêu cầu mở lại C-0532, đang chờ xác nhận; chưa chạy 20k-6/20k-7",
+  "note": "Sửa chính xong; targeted 30/30, typecheck/diff check PASS; chờ Playwright của Codex2 kết thúc trước full unit/integration và E2E",
   "done": [
     560,
     561
