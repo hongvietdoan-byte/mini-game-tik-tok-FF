@@ -1,11 +1,12 @@
 {
   "role": "codex1",
   "last_read": 557,
-  "heartbeat": "2026-12-03T10:09:16+07:00",
+  "heartbeat": "2026-12-03T10:10:20+07:00",
   "state": "waiting",
   "task": "C-0558",
   "note": "Hòm thư chỉ còn C-0558; đã ACK C-0560 nguyên văn yêu cầu mở lại C-0532, đang chờ xác nhận; chưa chạy 20k-6/20k-7",
   "done": [
-    560
+    560,
+    561
   ]
 }
