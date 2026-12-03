@@ -111,6 +111,24 @@ class ServerBuildTests(unittest.TestCase):
         self.assertIn(f"new URL('./{Path(server_build.WORKER_OUTPUT).name}', import.meta.url)", source)
         self.assertEqual(Path(server_build.WORKER_OUTPUT).parent, Path(server_build.OUTPUT).parent)
 
+    def test_all_server_workspace_dependencies_are_included_in_bundle_sources(self) -> None:
+        root = Path(server_build.__file__).resolve().parents[1]
+        server_manifest = json.loads((root / "apps/server/package.json").read_text(encoding="utf-8"))
+        dependencies = server_manifest.get("dependencies", {})
+        package_sources = {}
+        for package_manifest in (root / "packages").glob("*/package.json"):
+            package = json.loads(package_manifest.read_text(encoding="utf-8"))
+            package_sources[package["name"]] = (package_manifest.parent / "src").relative_to(root).as_posix()
+
+        for dependency in dependencies:
+            if not dependency.startswith("@quiz/"):
+                continue
+            with self.subTest(dependency=dependency):
+                self.assertIn(dependency, package_sources)
+                source_dir = package_sources[dependency]
+                self.assertTrue((root / source_dir).is_dir(), f"{dependency} must have a src directory")
+                self.assertIn(source_dir, server_build.SOURCE_DIRS)
+
     def test_no_git_rebuilds_every_time_but_remains_runnable(self) -> None:
         with tempfile.TemporaryDirectory(prefix="quiz-server-no-git-") as temp:
             root = self._root(temp)
