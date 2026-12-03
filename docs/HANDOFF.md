@@ -42,6 +42,7 @@ Tối 01/12 có 2 phiên coordinator chạy song song (A: Quiz bench + plan lõi
 - Phiên Claude nào cũng có thể làm coordinator. Phối hợp bằng commit chung: trước khi giao thư/quyết định → `git pull`, đọc khối mới nhất ở đây + `git log -15 -- mailbox`; sau mỗi việc quan trọng → ghi 1 dòng vào khối "Nhật ký chung" dưới đây, commit + push.
 
 ## Nhật ký chung (mới nhất trên cùng)
+- 07:41 [phiên E] X-0873: Codex 1 mở lại nhầm thư cũ C-0532. Đã gửi C-0554: dừng, không bench, chờ duyệt gộp 4379b231 (nhánh đóng băng).
 - 07:30 [phiên E] Y-0872: Codex 2 ACK C-0553, đã dừng E2E code cũ, đang áp patch.
 - 07:23 [phiên E] Y-0871: bench tick Cinema 20k TRƯỢT thật (p99 6,3–8,3, ngưỡng 5). Gốc: tra Set/Map theo ID 6–8 lần/người, duyệt 20k lần hai, cache suy giảm bị xoá liên tục. Coordinator đã thử patch ngoài repo: 9.000 tick kết quả khớp 100%, p99 giống thật 10–12 → 2,6–3,8 ms. Đã gửi C-0553 (patch E:/Temp/C-cinema-like/C-0553.patch). Vẫn chờ người dùng duyệt gộp Quiz 4379b231.
 - 07:14 [phiên E] Y-0870: Codex 2 ACK C-0552, đang đo cổng CPU + bench tick 20k rồi unit/E2E. Vẫn chờ người dùng duyệt gộp codex1/c-0551-achievement-slices.
