@@ -50,6 +50,41 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     }
   });
 
+  it('fills waiting-music defaults when loading a pre-audio Cinema FX record', () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused');
+    store.setJsonSetting('cinema_fx', {
+      lightsMode: 'AUTO', manualLightsOn: true, dimPercent: 35, transition: 'NORMAL', sparkleEnabled: false, videoSpillEnabled: false,
+    }, 1000);
+    const cinema = new CinemaRuntime(store, library, () => 1000, () => null);
+    try {
+      expect(cinema.snapshot().fx).toEqual(DEFAULT_CINEMA_FX);
+      expect(store.getJsonSetting('cinema_fx')).not.toHaveProperty('waitingMusicEnabled');
+    } finally { cinema.dispose(); store.close(); }
+  });
+
+  it('increments audio command sequence once and keeps it monotonic after runtime reload', () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const cinema = new CinemaRuntime(store, library, () => 1000, () => null);
+    try {
+      expect(cinema.changeMode({ commandId: 'audio-mode', expectedRevision: 0, appMode: 'CINEMA' }).ok).toBe(true);
+      const command = { commandId: 'audio-next', expectedRevision: cinema.revision, type: 'NEXT' } as const;
+      expect(cinema.commandAudio(command)).toMatchObject({ ok: true, duplicate: false });
+      expect(cinema.snapshot().audio.seq).toBe(1);
+      expect(cinema.commandAudio(command)).toMatchObject({ ok: true, duplicate: true });
+      expect(cinema.snapshot().audio.seq).toBe(1);
+      cinema.reportAudioPlayback({ state: 'PLAYING', trackId: 'cinema-waiting-2', positionMs: 800, durationMs: 5_000 }, 1000);
+      expect(cinema.snapshot().audio.playback).toMatchObject({ state: 'PLAYING', trackId: 'cinema-waiting-2', updatedAtMs: 1000 });
+      const reloaded = new CinemaRuntime(store, library, () => 2000, () => null);
+      expect(reloaded.snapshot().audio.seq).toBe(1);
+      expect(reloaded.commandAudio({ commandId: 'audio-prev', expectedRevision: 0, type: 'PREVIOUS' })).toMatchObject({ ok: true });
+      expect(reloaded.snapshot().audio.seq).toBe(2);
+      expect(store.getJsonSetting('cinema_audio_command_seq')).toBe(2);
+      reloaded.dispose();
+    } finally { cinema.dispose(); store.close(); }
+  });
+
   it('switches modes 20 times, executes duplicate commands once, and rejects stale revisions', () => {
     const store = new Store(':memory:');
     const library = new CinemaMediaLibrary(store, 'unused');

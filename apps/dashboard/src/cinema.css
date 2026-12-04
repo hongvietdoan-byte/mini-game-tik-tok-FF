@@ -58,6 +58,28 @@
 .cinema-fx-toggles label { display:flex; align-items:center; gap:7px; color:#d7d1c5; font-size:11px; }
 .cinema-fx-toggles input { accent-color:#d4af58; }
 .cinema-fx-note { color:#aaa69b; font-size:10px; }
+.cinema-audio-panel { display:grid; gap:13px; margin-top:18px; padding:16px; border:1px solid #50422c; border-radius:10px; background:linear-gradient(145deg,#221f19,#171813 72%); }
+.cinema-audio-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.cinema-audio-heading h3 { margin:4px 0 0; font-size:15px; }
+.cinema-audio-toggle { display:flex; align-items:center; gap:7px; color:#f1d58e; font-size:12px; font-weight:800; }
+.cinema-audio-toggle input { accent-color:#d4af58; }
+.cinema-audio-now-playing { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:4px 12px; padding:12px; border:1px solid #39362d; border-radius:8px; background:#12130f; }
+.cinema-audio-now-playing b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#f2dc9e; }
+.cinema-audio-now-playing span { color:#d5d0c4; font-variant-numeric:tabular-nums; }
+.cinema-audio-now-playing small { grid-column:1/-1; color:#aaa69b; }
+.cinema-audio-settings { display:grid; grid-template-columns:minmax(130px,1fr) minmax(145px,.75fr); align-items:end; gap:14px; }
+.cinema-audio-settings label,.cinema-audio-track-select { display:grid; gap:7px; color:#c8c2b6; font-size:11px; font-weight:700; }
+.cinema-audio-volume { display:grid; gap:7px; color:#c8c2b6; font-size:11px; font-weight:700; }
+.cinema-audio-volume-controls { display:grid; grid-template-columns:36px minmax(50px,1fr) 36px; align-items:center; gap:8px; }
+.cinema-audio-volume-controls button { min-height:36px; border:1px solid #71603b; border-radius:7px; color:#f1d58e; background:#282317; font-size:18px; font-weight:800; }
+.cinema-audio-volume-controls button:disabled { opacity:.55; cursor:not-allowed; }
+.cinema-audio-volume-controls output { color:#f2d995; font-size:13px; font-variant-numeric:tabular-nums; text-align:center; }
+.cinema-audio-settings select,.cinema-audio-track-select select { width:100%; min-height:36px; box-sizing:border-box; padding:7px 9px; border:1px solid #494337; border-radius:7px; color:#f1eee7; background:#11120f; }
+.cinema-audio-track-select { margin-top:1px; }
+.cinema-audio-controls { display:flex; gap:8px; flex-wrap:wrap; }
+.cinema-audio-controls button { min-height:36px; padding:8px 11px; border:1px solid #71603b; border-radius:7px; color:#f1d58e; background:#282317; font-size:11px; font-weight:800; }
+.cinema-audio-controls button:disabled,.cinema-audio-settings select:disabled,.cinema-audio-track-select select:disabled { opacity:.55; cursor:not-allowed; }
+.cinema-audio-note { color:#aaa69b; font-size:10px; line-height:1.5; }
 .cinema-audience-control { margin-top:18px; padding-top:15px; border-top:1px solid #36342c; }
 .cinema-audience-control label { grid-template-columns:1fr auto; }
 .cinema-audience-control input { grid-column:1/-1; width:100%; accent-color:#d4af58; }

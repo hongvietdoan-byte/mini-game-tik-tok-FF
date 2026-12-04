@@ -426,6 +426,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   if (cinemaEnabled) await registerCinemaRoutes({
     app, runtime: cinema, library: cinemaMedia, guard, now: () => scheduler.now(), broadcast: pushCinemaSnapshots,
     mockLikes,
+    sameOrigin: originOk,
     decorateSnapshot: (snapshot, nowMs) => cinemaCharacterEnricher.decorate(snapshot, nowMs),
   });
 

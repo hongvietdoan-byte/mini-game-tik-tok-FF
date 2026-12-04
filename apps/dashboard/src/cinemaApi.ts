@@ -1,4 +1,4 @@
-import type { AppMode, CinemaCrowdVariant, CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot } from '@quiz/contracts';
+import type { AppMode, CinemaAudioCommand, CinemaCrowdVariant, CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot } from '@quiz/contracts';
 import { ApiError } from './api/client';
 
 export type CinemaStateResponse = {
@@ -76,6 +76,11 @@ export const cinemaApi = {
   setFx(token: string, patch: Partial<CinemaFxSettings>, revision: number) {
     return request<CinemaAck>('/api/cinema/fx', token, {
       method: 'PATCH', body: JSON.stringify({ ...patch, commandId: crypto.randomUUID(), expectedRevision: revision }),
+    });
+  },
+  commandAudio(token: string, command: CinemaAudioCommand, revision: number) {
+    return request<CinemaAck>('/api/cinema/audio/command', token, {
+      method: 'POST', body: JSON.stringify({ ...command, commandId: crypto.randomUUID(), expectedRevision: revision }),
     });
   },
   setSeatPace(token: string, patch: CinemaSeatPaceSettings, revision: number) {

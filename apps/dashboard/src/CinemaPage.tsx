@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceSettings } from '@quiz/contracts';
+import { CINEMA_WAITING_MUSIC_TRACKS } from '@quiz/contracts';
+import type { CinemaAudioCommand, CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceSettings, CinemaWaitingMusicTrackId } from '@quiz/contracts';
 import { ApiError } from './api/client';
 import { cinemaApi, type CinemaLikeLeader, type CinemaMediaCommandInput, type CinemaStateResponse } from './cinemaApi';
 import './cinema.css';
@@ -7,6 +8,12 @@ import './cinema.css';
 function dateTimeLocal(value: number) {
   const date = new Date(value - new Date().getTimezoneOffset() * 60_000);
   return date.toISOString().slice(0, 16);
+}
+
+function formatAudioTime(milliseconds: number | null | undefined) {
+  if (milliseconds === null || milliseconds === undefined || !Number.isFinite(milliseconds)) return '--:--';
+  const seconds = Math.floor(Math.max(0, milliseconds) / 1_000);
+  return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
 function MutedPreview({ state, media }: { state: CinemaStateResponse | null; media: CinemaMediaRecord | null }) {
@@ -76,6 +83,13 @@ export function CinemaPage({ token }: { token: string }) {
   const fx = state?.cinema.fx;
   const lightsOn = !fx || !state ? true : fx.lightsMode === 'MANUAL' ? fx.manualLightsOn : state.cinema.lighting !== 'PLAYING';
   const autoLightsReason = state?.cinema.lighting === 'PLAYING' ? 'đang chiếu' : state?.cinema.lighting === 'RESULT' ? 'đang hiện kết quả' : 'đang chờ';
+  const audioSettings = state?.cinema.fx;
+  const audioPlayback = state?.cinema.audio?.playback ?? null;
+  const playingTrack = CINEMA_WAITING_MUSIC_TRACKS.find((track) => track.id === audioPlayback?.trackId);
+  const audioElapsedMs = audioPlayback
+    ? audioPlayback.positionMs + (audioPlayback.state === 'PLAYING' ? Math.max(0, (state?.serverTimeMs ?? Date.now()) - audioPlayback.updatedAtMs) : 0)
+    : 0;
+  const programIsOpen = Boolean(audioPlayback && state && state.serverTimeMs - audioPlayback.updatedAtMs <= 2_500);
 
   useEffect(() => {
     setDimDraft(null);
@@ -124,9 +138,48 @@ export function CinemaPage({ token }: { token: string }) {
     };
     try {
       await send(state.revision, false);
-      setMessage('Đã cập nhật đèn phòng và hiệu ứng.');
+      setMessage('Đã cập nhật cài đặt Cinema.');
       await refresh();
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Không cập nhật được đèn và hiệu ứng Cinema.'); }
+    finally { setBusy(false); }
+  }
+
+  function adjustWaitingMusicVolume(delta: number) {
+    if (!audioSettings) return;
+    const next = Math.min(100, Math.max(0, audioSettings.waitingMusicVolumePercent + delta));
+    if (next !== audioSettings.waitingMusicVolumePercent) void updateFx({ waitingMusicVolumePercent: next });
+  }
+
+  async function runAudioCommand(command: CinemaAudioCommand) {
+    if (!state || !token) return;
+    setBusy(true);
+    setMessage('');
+    const send = async (revision: number, retried: boolean): Promise<void> => {
+      try {
+        const ack = await cinemaApi.commandAudio(token, command, revision);
+        if (ack.ok) return;
+        if (ack.code === 'STALE_REVISION' && !retried) {
+          const fresh = await cinemaApi.getState();
+          setState(fresh);
+          await send(fresh.revision, true);
+          return;
+        }
+        throw new Error(ack.message ?? 'Không điều khiển được nhạc nền.');
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'STALE_REVISION' && !retried) {
+          const fresh = await cinemaApi.getState();
+          setState(fresh);
+          await send(fresh.revision, true);
+          return;
+        }
+        throw error;
+      }
+    };
+    try {
+      await send(state.revision, false);
+      setMessage('Đã gửi lệnh nhạc nền đến màn phát.');
+      await refresh();
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Không điều khiển được nhạc nền.'); }
     finally { setBusy(false); }
   }
 
@@ -247,6 +300,42 @@ export function CinemaPage({ token }: { token: string }) {
             <label><input type="checkbox" checked={fx.videoSpillEnabled} disabled={!canControl} onChange={(event) => void updateFx({ videoSpillEnabled: event.currentTarget.checked })} />Ánh video hắt xuống ghế</label>
           </div>
           <small className="cinema-fx-note">Mặc định tắt. Bật sau khi đã xem thử trên TikTok.</small>
+        </section>}
+        {audioSettings && <section className="cinema-audio-panel" data-testid="cinema-audio-panel" aria-labelledby="cinema-audio-title">
+          <div className="cinema-audio-heading"><div><span className="eyebrow">ÂM THANH CHỜ</span><h3 id="cinema-audio-title">Nhạc nền</h3></div>
+            <label className="cinema-audio-toggle"><input aria-label="Bật nhạc nền" type="checkbox" checked={audioSettings.waitingMusicEnabled} disabled={!canControl} onChange={(event) => void updateFx({ waitingMusicEnabled: event.currentTarget.checked })} />Bật</label>
+          </div>
+          <div className="cinema-audio-now-playing" aria-live="polite">
+            <b data-testid="cinema-audio-track-title">{playingTrack?.name ?? 'Chưa phát'}</b>
+            <span data-testid="cinema-audio-track-time">{formatAudioTime(audioElapsedMs)} / {formatAudioTime(audioPlayback?.durationMs)}</span>
+            <small data-testid="cinema-audio-availability">{programIsOpen ? 'Màn phát đang kết nối' : 'Chưa có màn phát'}</small>
+          </div>
+          <div className="cinema-audio-settings">
+            <div className="cinema-audio-volume">
+              <span>Âm lượng</span>
+              <div className="cinema-audio-volume-controls" role="group" aria-label="Điều chỉnh âm lượng nhạc nền">
+                <button type="button" aria-label="Giảm âm lượng nhạc nền" disabled={!canControl || audioSettings.waitingMusicVolumePercent === 0} onClick={() => adjustWaitingMusicVolume(-5)}>−</button>
+                <output aria-label="Mức âm lượng nhạc nền" data-testid="cinema-audio-volume">{audioSettings.waitingMusicVolumePercent}%</output>
+                <button type="button" aria-label="Tăng âm lượng nhạc nền" disabled={!canControl || audioSettings.waitingMusicVolumePercent === 100} onClick={() => adjustWaitingMusicVolume(5)}>+</button>
+              </div>
+            </div>
+            <label>Chế độ phát
+              <select aria-label="Chế độ nhạc nền" value={audioSettings.waitingMusicMode} disabled={!canControl} onChange={(event) => void updateFx({ waitingMusicMode: event.currentTarget.value as CinemaFxSettings['waitingMusicMode'] })}>
+                <option value="ROTATE">Luân phiên</option><option value="REPEAT_ONE">Lặp một bài</option>
+              </select>
+            </label>
+          </div>
+          <label className="cinema-audio-track-select">Bài nhạc
+            <select aria-label="Chọn bài nhạc nền" value={audioPlayback?.trackId ?? CINEMA_WAITING_MUSIC_TRACKS[0].id} disabled={!canControl} onChange={(event) => void runAudioCommand({ type: 'SELECT', trackId: event.currentTarget.value as CinemaWaitingMusicTrackId })}>
+              {CINEMA_WAITING_MUSIC_TRACKS.map((track) => <option key={track.id} value={track.id}>{track.name}</option>)}
+            </select>
+          </label>
+          <div className="cinema-audio-controls">
+            <button type="button" aria-label="Bài trước" disabled={!canControl} onClick={() => void runAudioCommand({ type: 'PREVIOUS' })}>Bài trước</button>
+            <button type="button" className="primary-button" aria-label={audioPlayback?.state === 'PAUSED' ? 'Tiếp tục nhạc' : 'Tạm dừng nhạc'} disabled={!canControl} onClick={() => void runAudioCommand({ type: audioPlayback?.state === 'PAUSED' ? 'RESUME' : 'PAUSE' })}>{audioPlayback?.state === 'PAUSED' ? 'Tiếp tục' : 'Tạm dừng'}</button>
+            <button type="button" aria-label="Bài kế tiếp" disabled={!canControl} onClick={() => void runAudioCommand({ type: 'NEXT' })}>Bài kế tiếp</button>
+          </div>
+          <small className="cinema-audio-note">Nhạc chỉ phát khi Cinema ở trạng thái chờ. Khi đang chiếu, tạm dừng hoặc bình chọn, nhạc sẽ tắt.</small>
         </section>}
         <div className="cinema-audience-control" data-testid="cinema-crowd-variant-control">
           <label>Phương án khán giả</label>

@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { DEFAULT_CINEMA_FX, DEFAULT_HUD_CONFIG, type HudConfig } from '@quiz/contracts';
+import { DEFAULT_CINEMA_FX, DEFAULT_HUD_CONFIG, type CinemaAudioPlayback, type CinemaAudioSequencedCommand, type HudConfig } from '@quiz/contracts';
 import { createServer, type ViteDevServer } from '../../apps/dashboard/node_modules/vite/dist/node/index.js';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { SessionConfigSchema, type AdminSnapshot, type CommandEnvelope, type CreateSessionRequest } from '@quiz/contracts';
@@ -1153,6 +1153,142 @@ test('C-0505 renders and controls house-light FX without submitting slider movem
   const outputDirectory = process.env.CINEMA_FX_OUTPUT_DIR?.trim() || 'E:\\Temp\\C-cinema-fx\\nop';
   await mkdir(outputDirectory, { recursive: true });
   await panel.screenshot({ path: join(outputDirectory, 'dashboard-cinema-fx.png') });
+});
+
+test('C-0578 renders and controls the two-track Cinema waiting music panel', async ({ page }) => {
+  test.setTimeout(60_000);
+  const now = Date.now();
+  const state = {
+    appMode: 'CINEMA', modeEpoch: 1, revision: 1, modeSwitchDisabledReason: null, serverTimeMs: now,
+    cinema: {
+      revision: 1,
+      media: { state: 'READY', mediaId: null, kind: null, positionMs: 0, durationMs: null, paused: false, startsAtServerMs: null, error: null },
+      poll: { state: 'IDLE' }, audience: { variant: 'A', slots: [] }, mc: { visible: false, text: null },
+      lighting: 'WAITING', fx: { ...DEFAULT_CINEMA_FX },
+      audio: { seq: 0, command: null, playback: { state: 'PLAYING', trackId: 'cinema-waiting-1', positionMs: 12_000, durationMs: 125_000, updatedAtMs: now + 60_000 } },
+    },
+    seatPace: { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 },
+  };
+  const audio = state.cinema.audio as { seq: number; command: CinemaAudioSequencedCommand | null; playback: CinemaAudioPlayback | null };
+  const fxPatches: Array<Record<string, unknown>> = [];
+  const audioCommands: Array<Record<string, unknown>> = [];
+  const context = page.context();
+  const silentWave = (() => {
+    const sampleRate = 8_000;
+    const bytes = Buffer.alloc(44 + sampleRate * 4);
+    bytes.write('RIFF', 0);
+    bytes.writeUInt32LE(bytes.length - 8, 4);
+    bytes.write('WAVEfmt ', 8);
+    bytes.writeUInt32LE(16, 16);
+    bytes.writeUInt16LE(1, 20);
+    bytes.writeUInt16LE(1, 22);
+    bytes.writeUInt32LE(sampleRate, 24);
+    bytes.writeUInt32LE(sampleRate * 2, 28);
+    bytes.writeUInt16LE(2, 32);
+    bytes.writeUInt16LE(16, 34);
+    bytes.write('data', 36);
+    bytes.writeUInt32LE(bytes.length - 44, 40);
+    return bytes;
+  })();
+  await context.route('**/assets/audio/cinema-waiting-*.ogg', (route) => route.fulfill({ contentType: 'audio/wav', body: silentWave }));
+  await context.route('**/api/theme*', (route) => route.fulfill({ json: {
+    id: 'default', name: 'Default', version: 1, tokens: {}, fonts: [], assets: {}, texts: {},
+    cinemaTokens: {}, cinemaAssets: {}, cinemaSprites: [],
+  } }));
+  await context.route('**/api/cinema/state*', (route) => route.fulfill({ json: { ...state, serverTimeMs: Date.now() } }));
+  await context.route('**/api/cinema/media', (route) => route.fulfill({ json: { media: [] } }));
+  await context.route('**/api/cinema/likes/top', (route) => route.fulfill({ json: { leaders: [], approximate: true, refreshedEveryMs: 5_000 } }));
+  await context.route('**/api/cinema/fx', async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    fxPatches.push(body);
+    const { commandId: _commandId, expectedRevision: _expectedRevision, ...patch } = body;
+    Object.assign(state.cinema.fx, patch);
+    state.revision += 1;
+    state.cinema.revision = state.revision;
+    await route.fulfill({ json: { ok: true, revision: state.revision } });
+  });
+  await context.route('**/api/cinema/audio/command', async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    audioCommands.push(body);
+    const { commandId: _commandId, expectedRevision: _expectedRevision, ...command } = body;
+    audio.seq += 1;
+    audio.command = { ...command, seq: audio.seq } as CinemaAudioSequencedCommand;
+    state.revision += 1;
+    state.cinema.revision = state.revision;
+    await route.fulfill({ json: { ok: true, revision: state.revision } });
+  });
+  await context.route('**/api/cinema/audio/status', async (route) => {
+    const body = route.request().postDataJSON() as Omit<CinemaAudioPlayback, 'updatedAtMs'>;
+    audio.playback = { ...body, updatedAtMs: Date.now() };
+    await route.fulfill({ status: 204, body: '' });
+  });
+
+  await launchDashboard(page, { cinema: true });
+  await page.getByRole('button', { name: 'Tạo phiên và mở Live Control' }).click();
+  await page.getByRole('button', { name: 'Cinema', exact: true }).click();
+  const panel = page.getByTestId('cinema-audio-panel');
+  await expect(panel.getByRole('heading', { name: 'Nhạc nền' })).toBeVisible();
+  await expect(panel.getByTestId('cinema-audio-track-title')).toHaveText('Disco funk');
+  await expect(panel.getByTestId('cinema-audio-track-time')).toContainText('00:12 / 02:05');
+  await expect(panel.getByTestId('cinema-audio-availability')).toHaveText('Màn phát đang kết nối');
+  await expect(panel.getByLabel('Mức âm lượng nhạc nền')).toHaveText('25%');
+  await panel.getByLabel('Chế độ nhạc nền').selectOption('REPEAT_ONE');
+  await expect.poll(() => fxPatches.length).toBe(1);
+  expect(fxPatches[0]).toMatchObject({ waitingMusicMode: 'REPEAT_ONE' });
+
+  await panel.getByRole('button', { name: 'Tăng âm lượng nhạc nền' }).click();
+  await expect.poll(() => fxPatches.length).toBe(2);
+  expect(fxPatches[1]).toMatchObject({ waitingMusicVolumePercent: 30 });
+  await panel.getByRole('button', { name: 'Tăng âm lượng nhạc nền' }).click();
+  await expect.poll(() => fxPatches.length).toBe(3);
+  expect(fxPatches[2]).toMatchObject({ waitingMusicVolumePercent: 35 });
+  await expect(panel.getByLabel('Mức âm lượng nhạc nền')).toHaveText('35%');
+
+  const overlayPort = Number(process.env.PLAYWRIGHT_OVERLAY_PORT ?? 15176);
+  const overlayPage = await context.newPage();
+  await overlayPage.addInitScript(() => { HTMLMediaElement.prototype.play = () => Promise.resolve(); });
+  await overlayPage.goto(`http://127.0.0.1:${overlayPort}/?mock=lobby&cinema=1&phase=IDLE&role=program`);
+  await expect(overlayPage.getByTestId('cinema-audio-runtime')).toHaveAttribute('data-audio-state', 'PLAYING');
+  await expect.poll(() => overlayPage.locator('audio').first().evaluate((element) => Math.round((element as HTMLAudioElement).volume * 100))).toBe(35);
+  await expect.poll(() => audio.playback?.trackId).toBe('cinema-waiting-1');
+  await expect(panel.getByTestId('cinema-audio-availability')).toHaveText('Màn phát đang kết nối');
+
+  await panel.getByLabel('Chọn bài nhạc nền').selectOption('cinema-waiting-2');
+  await expect.poll(() => audioCommands.length).toBe(1);
+  expect(audioCommands[0]).toMatchObject({ type: 'SELECT', trackId: 'cinema-waiting-2', expectedRevision: state.revision - 1 });
+  await expect(overlayPage.getByTestId('cinema-audio-runtime')).toHaveAttribute('data-track-id', 'cinema-waiting-2');
+  await expect.poll(() => audio.playback?.trackId).toBe('cinema-waiting-2');
+  await expect(panel.getByTestId('cinema-audio-track-title')).toHaveText('Aurora Ride');
+  await panel.getByRole('button', { name: 'Tạm dừng nhạc' }).click();
+  await expect.poll(() => audioCommands.length).toBe(2);
+  expect(audioCommands[1]).toMatchObject({ type: 'PAUSE' });
+  await expect(overlayPage.getByTestId('cinema-audio-runtime')).toHaveAttribute('data-audio-state', 'PAUSED');
+  await expect.poll(() => audio.playback?.state).toBe('PAUSED');
+  await expect(panel.getByRole('button', { name: 'Tiếp tục nhạc' })).toBeVisible();
+  await panel.getByRole('button', { name: 'Tiếp tục nhạc' }).click();
+  await expect.poll(() => audioCommands.length).toBe(3);
+  expect(audioCommands[2]).toMatchObject({ type: 'RESUME' });
+  await expect(overlayPage.getByTestId('cinema-audio-runtime')).toHaveAttribute('data-audio-state', 'PLAYING');
+  await expect(panel.getByRole('button', { name: 'Bài kế tiếp' })).toBeEnabled();
+  await panel.getByRole('button', { name: 'Bài kế tiếp' }).click();
+  await expect.poll(() => audioCommands.length).toBe(4);
+  expect(audioCommands[3]).toMatchObject({ type: 'NEXT' });
+  await expect(overlayPage.getByTestId('cinema-audio-runtime')).toHaveAttribute('data-track-id', 'cinema-waiting-1');
+  await expect.poll(() => audio.playback?.trackId).toBe('cinema-waiting-1');
+  await expect(panel.getByTestId('cinema-audio-track-title')).toHaveText('Disco funk');
+  await panel.getByLabel('Bật nhạc nền').evaluate((input) => input.addEventListener('click', () => {
+    (window as Window & { audioToggleClickedAt?: number }).audioToggleClickedAt = performance.now();
+  }, { once: true }));
+  await panel.getByLabel('Bật nhạc nền').click();
+  await expect.poll(() => state.cinema.fx.waitingMusicEnabled).toBe(false);
+  await expect(overlayPage.getByTestId('cinema-audio-runtime')).toHaveAttribute('data-audio-state', 'STOPPED', { timeout: 500 });
+  await expect.poll(() => overlayPage.locator('audio').evaluateAll((elements) => elements.every((element) => (element as HTMLAudioElement).volume === 0)), { timeout: 500 }).toBe(true);
+  const silenceLatency = await page.evaluate(() => performance.now() - ((window as Window & { audioToggleClickedAt?: number }).audioToggleClickedAt ?? performance.now()));
+  expect(silenceLatency).toBeLessThan(500);
+  await overlayPage.close();
+  const outputDirectory = process.env.CINEMA_AUDIO_OUTPUT_DIR?.trim() || 'E:\\Temp\\C-0578';
+  await mkdir(outputDirectory, { recursive: true });
+  await panel.screenshot({ path: join(outputDirectory, 'dashboard-cinema-audio.png'), animations: 'disabled' });
 });
 
 test('C-0525 shows the score, counted likes, and seat label in the Cinema Top likes card', async ({ page }) => {
