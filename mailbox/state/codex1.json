@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 575,
-  "heartbeat": "2026-12-04T11:50:44+07:00",
+  "heartbeat": "2026-12-04T11:51:27+07:00",
   "state": "waiting",
-  "task": "C-0532",
-  "note": "ACK X-0908 đã gửi; đang chờ lượt mock_round_check --external-load C1 hiện có kết thúc để sửa script profile, đo lại và chạy 20k-6/20k-7 cách ly; chưa khởi chạy benchmark chồng lấn",
+  "task": "C-0568",
+  "note": "P1 tests nặng xong: Playwright 193/193; nhánh codex1/c-0568-p1-cinema-main đã push commit 85fc3a0f; report X-0909 gửi, có ghi caveat top-10-score do timing. Codex 2 có thể tiếp tục test.",
   "done": []
 }
