@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 584,
-  "heartbeat": "2026-12-04T19:40:51+07:00",
-  "state": "waiting",
-  "task": "C-0583",
-  "note": "Không có thư mới; C-0583 đã hoàn tất, DP3 vẫn được cập nhật theo BOARD; chờ việc mới.",
+  "heartbeat": "2026-12-04T20:32:00+07:00",
+  "state": "working",
+  "task": "C-0585",
+  "note": "Typecheck và E2E tập trung đã qua; chờ CPU nền dưới 25% để chạy đủ 2 lượt theme/overlay, unit+integration và full E2E.",
   "done": []
 }
