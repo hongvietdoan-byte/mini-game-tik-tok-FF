@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 567,
-  "heartbeat": "2026-12-04T11:12:45+07:00",
+  "heartbeat": "2026-12-04T11:32:33+07:00",
   "state": "waiting",
   "task": "C-0571",
-  "note": "C-0571 code/typecheck and lightweight unit tests pass. Đang chờ Playwright P1 của C1 kết thúc; CPU nền TB hiện 41% (5 mẫu), chưa chạy full integration/Playwright theo quy tắc tránh tranh tài nguyên. Sẽ tiếp tục khi P1 xong và CPU <25%.",
+  "note": "C-0571 code/typecheck và 8 unit tests nhẹ đã pass; mailbox không có thư mới. Không còn tiến trình C1 thấy được, nhưng CPU nền TB hiện 60% (5 mẫu), nên chưa chạy integration nặng/full Playwright; chờ xuống dưới 25%.",
   "done": [
     573,
     574,
