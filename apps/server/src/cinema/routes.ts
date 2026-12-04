@@ -1,7 +1,7 @@
 import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { ChangeAppModeSchema, CinemaAudienceSettingsSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema, CinemaMockLikesSchema, CinemaSeatPaceCommandSchema } from '@quiz/contracts';
+import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema, CinemaMockLikesSchema, CinemaSeatPaceCommandSchema } from '@quiz/contracts';
 import type { CinemaSnapshot } from '@quiz/contracts';
 import type { CinemaRuntime } from './cinema-runtime';
 import type { CinemaMockLikeLoad } from './mock-like-load';
@@ -10,18 +10,21 @@ type CinemaMockLikesController = Pick<CinemaMockLikeLoad, 'snapshot' | 'start' |
 import { CinemaMediaError, CinemaMediaLibrary, MAX_CINEMA_MEDIA_BYTES, parseByteRange } from './media-library';
 
 type CinemaGuard = (request: FastifyRequest, reply: FastifyReply, mutating: boolean) => boolean;
+type CinemaOriginGuard = (request: FastifyRequest) => boolean;
 
 export async function registerCinemaRoutes(options: {
   app: FastifyInstance;
   runtime: CinemaRuntime;
   library: CinemaMediaLibrary;
   guard: CinemaGuard;
+  sameOrigin: CinemaOriginGuard;
   now: () => number;
   broadcast: () => void;
   mockLikes: CinemaMockLikesController;
   decorateSnapshot?: (snapshot: CinemaSnapshot, nowMs: number) => CinemaSnapshot;
 }) {
-  const { app, runtime, library, guard, now, broadcast, mockLikes, decorateSnapshot } = options;
+  const { app, runtime, library, guard, sameOrigin, now, broadcast, decorateSnapshot } = options;
+  const { mockLikes } = options;
   app.addContentTypeParser('application/x-cinema-video', (_request, payload, done) => done(null, payload));
 
   app.get<{ Querystring: { crowd?: string } }>('/api/cinema/state', async (request) => {
@@ -111,6 +114,26 @@ export async function registerCinemaRoutes(options: {
     const ack = await runtime.changeMedia(parsed.data);
     if (ack.ok) broadcast();
     return reply.code(ack.ok ? 200 : 409).send(ack);
+  });
+
+  app.post('/api/cinema/audio/command', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    const parsed = CinemaAudioCommandRequestSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Lệnh nhạc nền không hợp lệ.' });
+    const ack = runtime.commandAudio(parsed.data);
+    if (ack.ok) broadcast();
+    return reply.code(ack.ok ? 200 : 409).send(ack);
+  });
+
+  app.post('/api/cinema/audio/status', async (request, reply) => {
+    // Overlay program reports playback without the admin token. Require an explicit allowed Origin
+    // so an unrelated site cannot forge the public status with a cross-site POST.
+    if (typeof request.headers.origin !== 'string' || !sameOrigin(request))
+      return reply.code(403).send({ ok: false, code: 'FORBIDDEN_ORIGIN', message: 'Origin không được phép.' });
+    const parsed = CinemaAudioStatusSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Trạng thái nhạc nền không hợp lệ.' });
+    runtime.reportAudioPlayback(parsed.data, now());
+    return reply.code(204).send();
   });
 
   app.put('/api/cinema/audience', async (request, reply) => {

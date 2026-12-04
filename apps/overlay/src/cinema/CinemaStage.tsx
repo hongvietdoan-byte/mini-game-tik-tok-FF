@@ -44,7 +44,7 @@ export function useCinemaState(enabled: boolean) {
       } catch { /* Overlay giữ trạng thái gần nhất khi API tạm mất kết nối. */ }
     };
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 500);
+    const timer = window.setInterval(() => void refresh(), 150);
     return () => { active = false; window.clearInterval(timer); };
   }, [enabled]);
   return { state, clockOffsetMs };

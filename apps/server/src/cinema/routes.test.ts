@@ -21,6 +21,42 @@ afterEach(async () => {
 });
 
 describe('Cinema routes', () => {
+  it('sequences audio commands and accepts playback reports only from an explicit same-origin overlay', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-audio-routes-'));
+    directories.push(directory);
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory);
+    const runtime = new CinemaRuntime(store, library, () => 1700, () => null);
+    const app = Fastify();
+    const broadcast = vi.fn();
+    await registerCinemaRoutes({ app, runtime, library, sameOrigin: () => true, now: () => 1700, guard: () => true, broadcast, mockLikes: noMockLikes() });
+    try {
+      expect((await app.inject({ method: 'PATCH', url: '/api/cinema/mode', payload: {
+        commandId: 'audio-mode', expectedRevision: 0, appMode: 'CINEMA',
+      } })).statusCode).toBe(200);
+      const command = await app.inject({ method: 'POST', url: '/api/cinema/audio/command', payload: {
+        commandId: 'audio-next', expectedRevision: runtime.revision, type: 'NEXT',
+      } });
+      expect(command.statusCode).toBe(200);
+      expect((await app.inject({ url: '/api/cinema/state' })).json().cinema.audio).toMatchObject({
+        seq: 1, command: { seq: 1, type: 'NEXT' }, playback: null,
+      });
+
+      const noOrigin = await app.inject({ method: 'POST', url: '/api/cinema/audio/status', payload: {
+        state: 'PLAYING', trackId: 'cinema-waiting-1', positionMs: 900, durationMs: 5000,
+      } });
+      expect(noOrigin.statusCode).toBe(403);
+      const report = await app.inject({ method: 'POST', url: '/api/cinema/audio/status', headers: { origin: 'http://localhost' }, payload: {
+        state: 'PLAYING', trackId: 'cinema-waiting-1', positionMs: 900, durationMs: 5000,
+      } });
+      expect(report.statusCode).toBe(204);
+      expect((await app.inject({ url: '/api/cinema/state' })).json().cinema.audio.playback).toMatchObject({
+        state: 'PLAYING', trackId: 'cinema-waiting-1', positionMs: 900, updatedAtMs: 1700,
+      });
+      expect(broadcast).toHaveBeenCalledTimes(2);
+    } finally { await app.close(); runtime.dispose(); store.close(); }
+  });
+
   it('guards Cinema FX, validates partial settings, and broadcasts a successful update', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-fx-routes-'));
     directories.push(directory);
@@ -32,6 +68,7 @@ describe('Cinema routes', () => {
     await registerCinemaRoutes({
       app, runtime, library, now: () => 1000,
       mockLikes: noMockLikes(),
+      sameOrigin: () => true,
       guard: (request, reply, mutating) => {
         if (mutating && request.headers.authorization === 'Bearer test-token') return true;
         reply.code(401).send({ ok: false, code: 'UNAUTHORIZED' });
@@ -67,7 +104,7 @@ describe('Cinema routes', () => {
     const runtime = new CinemaRuntime(store, library, () => 1000, () => null);
     const app = Fastify();
     const broadcast = vi.fn();
-    await registerCinemaRoutes({ app, runtime, library, now: () => 1000, guard: () => true, broadcast, mockLikes: noMockLikes() });
+    await registerCinemaRoutes({ app, runtime, library, sameOrigin: () => true, now: () => 1000, guard: () => true, broadcast, mockLikes: noMockLikes() });
     try {
       const invalid = await app.inject({ method: 'PATCH', url: '/api/cinema/seat-pace', payload: {
         commandId: 'pace-invalid', expectedRevision: 0, vipMaxSwaps: 11, vipSwapWindowMs: 20_000,
@@ -97,7 +134,7 @@ describe('Cinema routes', () => {
     const record = await library.addFromStream('clip.mp4', Readable.from([Buffer.from('0123456789')]));
     const runtime = new CinemaRuntime(store, library, () => 1000, () => null);
     const app = Fastify();
-    await registerCinemaRoutes({ app, runtime, library, now: () => 1000, guard: () => true, broadcast: () => undefined, mockLikes: noMockLikes() });
+    await registerCinemaRoutes({ app, runtime, library, sameOrigin: () => true, now: () => 1000, guard: () => true, broadcast: () => undefined, mockLikes: noMockLikes() });
     try {
       const partial = await app.inject({ url: `/cinema/media/${record.id}`, headers: { range: 'bytes=2-5' } });
       expect(partial.statusCode).toBe(206);
@@ -145,7 +182,7 @@ describe('Cinema routes', () => {
       stop: vi.fn(() => true),
     };
     await registerCinemaRoutes({
-      app, runtime, library, mockLikes, now: () => 1000, broadcast: () => undefined,
+      app, runtime, library, mockLikes, sameOrigin: () => true, now: () => 1000, broadcast: () => undefined,
       guard: (request, reply, mutating) => {
         if (mutating && request.headers.authorization === 'Bearer test-token') return true;
         reply.code(401).send({ ok: false, code: 'UNAUTHORIZED' });

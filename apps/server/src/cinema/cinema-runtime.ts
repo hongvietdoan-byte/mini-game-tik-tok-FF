@@ -1,5 +1,5 @@
 import { CinemaFxSettingsSchema, CinemaSeatPaceSchema, DEFAULT_CINEMA_FX } from '@quiz/contracts';
-import type { AppMode, ChangeAppMode, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaLighting, CinemaLikeReset, CinemaMediaCommand, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot } from '@quiz/contracts';
+import type { AppMode, ChangeAppMode, CinemaAudioCommandRequest, CinemaAudioPlayback, CinemaAudioSequencedCommand, CinemaAudioStatus, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaLighting, CinemaLikeReset, CinemaMediaCommand, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot } from '@quiz/contracts';
 import { applyCinemaLikeEvent, CINEMA_CROWD_VARIANTS, CINEMA_LIKE_RULES, CINEMA_LAYOUT, CINEMA_SLOT_PRIORITY, DEFAULT_CINEMA_SEAT_PACE, cinemaLikeScore, emptyCinemaLikeSeatState, emptyMediaState, isMediaEpochCurrent, mediaPositionAt, transitionMedia, updateCinemaLikeSeats, type CinemaLikePlayer, type CinemaLikeSeat, type CinemaLikeSeatState, type MediaState, type ScoredCinemaLikePlayer } from '@quiz/cinema-core';
 import type { LiveLike } from '@quiz/live-adapters';
 import type { Store } from '@quiz/persistence';
@@ -22,6 +22,10 @@ function appMode(value: unknown): AppMode {
 }
 
 function storedEpoch(value: unknown): number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+}
+
+function storedAudioCommandSeq(value: unknown): number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 }
 
@@ -83,6 +87,9 @@ export class CinemaRuntime {
   private lastLikeStateSaveAtMs = 0;
   private resultLightingUntilMs = 0;
   private readonly acknowledgements = new Map<string, CinemaAck>();
+  private audioCommandSeq = 0;
+  private audioCommand: CinemaAudioSequencedCommand | null = null;
+  private audioPlayback: CinemaAudioPlayback | null = null;
 
   constructor(
     private readonly store: Store,
@@ -99,6 +106,7 @@ export class CinemaRuntime {
     this.currentEpoch = storedEpoch(store.getJsonSetting('mode_epoch'));
     const storedFx = CinemaFxSettingsSchema.safeParse(store.getJsonSetting('cinema_fx'));
     this.fx = storedFx.success ? storedFx.data : DEFAULT_CINEMA_FX;
+    this.audioCommandSeq = storedAudioCommandSeq(store.getJsonSetting('cinema_audio_command_seq'));
     const storedSeatPace = CinemaSeatPaceSchema.safeParse(store.getJsonSetting('cinema_seat_pace'));
     this.seatPace = storedSeatPace.success ? storedSeatPace.data : DEFAULT_CINEMA_SEAT_PACE;
     if (enabled && store.getJsonSetting('app_mode') === undefined) store.setJsonSetting('app_mode', this.currentMode, now());
@@ -238,6 +246,25 @@ export class CinemaRuntime {
     return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
   }
 
+  commandAudio(command: CinemaAudioCommandRequest): CinemaAck {
+    const duplicate = this.acknowledgements.get(command.commandId);
+    if (duplicate) return { ...duplicate, duplicate: true };
+    if (command.expectedRevision !== this.currentRevision)
+      return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'STALE_REVISION', message: 'Thiết lập Cinema đã thay đổi. Hãy tải lại trước khi điều khiển nhạc.' });
+    if (this.currentMode !== 'CINEMA')
+      return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'APP_MODE_NOT_CINEMA', message: 'Chuyển sang Cinema trước khi điều khiển nhạc.' });
+    const { commandId, expectedRevision: _expectedRevision, ...action } = command;
+    this.audioCommandSeq += 1;
+    this.store.setJsonSetting('cinema_audio_command_seq', this.audioCommandSeq, this.now());
+    this.audioCommand = { seq: this.audioCommandSeq, ...action };
+    this.currentRevision += 1;
+    return this.remember({ ok: true, commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
+  }
+
+  reportAudioPlayback(status: CinemaAudioStatus, updatedAtMs: number) {
+    this.audioPlayback = { ...status, updatedAtMs };
+  }
+
   setSeatPace(command: CinemaSeatPaceCommand): CinemaAck {
     const duplicate = this.acknowledgements.get(command.commandId);
     if (duplicate) return { ...duplicate, duplicate: true };
@@ -346,6 +373,7 @@ export class CinemaRuntime {
       mc: { visible: false, text: null },
       lighting,
       fx: this.fx,
+      audio: { seq: this.audioCommandSeq, command: this.audioCommand, playback: this.audioPlayback },
     };
   }
 

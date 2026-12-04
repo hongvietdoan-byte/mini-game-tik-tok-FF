@@ -14,6 +14,7 @@ import { HudConfigProvider, useHudConfig, useLiveHudConfig } from './hudConfig';
 import { fitHudTextStyle } from './v3/hudText';
 import { ThemeProvider } from './theme';
 import { CinemaStage, useCinemaState } from './cinema/CinemaStage';
+import { CinemaAudioLayer } from './cinema/CinemaAudioLayer';
 import type { AudioEngineState } from './audio/audio-engine';
 import './style.css';
 
@@ -308,7 +309,8 @@ function App() {
       {snapshot.paused && <div className="paused-overlay"><b>TẠM DỪNG</b></div>}
     </div> : <div className="waiting-card"><div className="brand-mark">BV</div><h1>ĐANG KẾT NỐI</h1><p>{connection === 'reconnecting' ? 'Đang thử kết nối lại…' : 'Đang chờ phiên LIVE'}</p></div>}
     {hud && <TikTokHudSimulator debug={debug} tall={tallHud} />}
-    {snapshot && <AudioFxLayer snapshot={snapshot} remainingMs={remainingMs} clockOffsetMs={clockOffsetMs} role={overlayRole} onAudioStateChange={setAudioState} />}
+    {snapshot && !(networkSnapshot?.features?.cinema === true && cinemaRuntime.state?.appMode === 'CINEMA') && <AudioFxLayer snapshot={snapshot} remainingMs={remainingMs} clockOffsetMs={clockOffsetMs} role={overlayRole} onAudioStateChange={setAudioState} />}
+    {overlayRole === 'program' && networkSnapshot?.features?.cinema === true && cinemaRuntime.state?.appMode === 'CINEMA' && cinemaRuntime.state && <CinemaAudioLayer state={cinemaRuntime.state} />}
   </main></HudConfigProvider></ThemeProvider>;
 }
 

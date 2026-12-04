@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChangeAppModeSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaMediaCommandSchema, CinemaSnapshotSchema, DEFAULT_CINEMA_FX } from './index';
+import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaMediaCommandSchema, CinemaSnapshotSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX } from './index';
 
 const snapshot = {
   revision: 2,
@@ -30,7 +30,8 @@ describe('Cinema P1 contracts', () => {
   it('validates Cinema FX defaults, partial commands, and strict dim values', () => {
     expect(DEFAULT_CINEMA_FX).toEqual({
       lightsMode: 'AUTO', manualLightsOn: true, dimPercent: 35, transition: 'NORMAL',
-      sparkleEnabled: false, videoSpillEnabled: false,
+      sparkleEnabled: false, videoSpillEnabled: false, waitingMusicEnabled: true,
+      waitingMusicVolumePercent: 25, waitingMusicMode: 'ROTATE',
     });
     expect(CinemaFxSettingsSchema.safeParse(DEFAULT_CINEMA_FX).success).toBe(true);
     expect(CinemaFxCommandSchema.safeParse({ commandId: 'fx-1', expectedRevision: 2, sparkleEnabled: true }).success).toBe(true);
@@ -39,5 +40,16 @@ describe('Cinema P1 contracts', () => {
     }
     expect(CinemaFxSettingsSchema.safeParse({ ...DEFAULT_CINEMA_FX, unexpected: true }).success).toBe(false);
     expect(CinemaSnapshotSchema.parse(snapshot).fx).toEqual(DEFAULT_CINEMA_FX);
+    expect(CinemaSnapshotSchema.parse(snapshot).audio).toEqual({ seq: 0, command: null, playback: null });
+    expect(CinemaFxSettingsSchema.parse({
+      lightsMode: 'AUTO', manualLightsOn: true, dimPercent: 35, transition: 'NORMAL', sparkleEnabled: false, videoSpillEnabled: false,
+    })).toMatchObject({ waitingMusicEnabled: true, waitingMusicVolumePercent: 25, waitingMusicMode: 'ROTATE' });
+  });
+
+  it('limits Cinema waiting music to the two approved tracks and validates sequenced commands/status', () => {
+    expect(CINEMA_WAITING_MUSIC_TRACKS.map((track) => track.name)).toEqual(['Disco funk', 'Aurora Ride']);
+    expect(CinemaAudioCommandRequestSchema.safeParse({ commandId: 'audio-next', expectedRevision: 1, type: 'NEXT' }).success).toBe(true);
+    expect(CinemaAudioCommandRequestSchema.safeParse({ commandId: 'audio-select', expectedRevision: 1, type: 'SELECT', trackId: 'cinema-waiting-3' }).success).toBe(false);
+    expect(CinemaAudioStatusSchema.safeParse({ state: 'PLAYING', trackId: 'cinema-waiting-1', positionMs: 0, durationMs: null }).success).toBe(true);
   });
 });

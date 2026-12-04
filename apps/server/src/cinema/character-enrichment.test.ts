@@ -21,6 +21,7 @@ function snapshot(playerIds: string[]): CinemaSnapshot {
       })),
     },
     likeRules: { audienceThreshold: 100 }, mc: { visible: false, text: null }, lighting: 'WAITING', fx: DEFAULT_CINEMA_FX,
+    audio: { seq: 0, command: null, playback: null },
   };
 }
 

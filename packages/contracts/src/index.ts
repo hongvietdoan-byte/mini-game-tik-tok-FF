@@ -1169,6 +1169,54 @@ export const CinemaMediaStateSchema = z.enum(['EMPTY', 'LOADING', 'READY', 'PLAY
 export type CinemaMediaState = z.infer<typeof CinemaMediaStateSchema>;
 export const CinemaLightingSchema = z.enum(['PLAYING', 'WAITING', 'RESULT']);
 export type CinemaLighting = z.infer<typeof CinemaLightingSchema>;
+export const CINEMA_WAITING_MUSIC_TRACKS = [
+  { id: 'cinema-waiting-1', name: 'Disco funk', assetUrl: '/assets/audio/cinema-waiting-1.ogg' },
+  { id: 'cinema-waiting-2', name: 'Aurora Ride', assetUrl: '/assets/audio/cinema-waiting-2.ogg' },
+] as const;
+export const CinemaWaitingMusicTrackIdSchema = z.enum(['cinema-waiting-1', 'cinema-waiting-2']);
+export type CinemaWaitingMusicTrackId = z.infer<typeof CinemaWaitingMusicTrackIdSchema>;
+export const CinemaWaitingMusicModeSchema = z.enum(['ROTATE', 'REPEAT_ONE']);
+export type CinemaWaitingMusicMode = z.infer<typeof CinemaWaitingMusicModeSchema>;
+export const CinemaAudioPlaybackSchema = z.object({
+  state: z.enum(['PLAYING', 'PAUSED', 'STOPPED', 'UNAVAILABLE']),
+  trackId: CinemaWaitingMusicTrackIdSchema.nullable(),
+  positionMs: z.number().int().nonnegative(),
+  durationMs: z.number().int().nonnegative().nullable(),
+  updatedAtMs: z.number().int().nonnegative(),
+}).strict();
+export type CinemaAudioPlayback = z.infer<typeof CinemaAudioPlaybackSchema>;
+export const CinemaAudioStatusSchema = CinemaAudioPlaybackSchema.omit({ updatedAtMs: true });
+export type CinemaAudioStatus = z.infer<typeof CinemaAudioStatusSchema>;
+export const CinemaAudioCommandSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('PREVIOUS') }).strict(),
+  z.object({ type: z.literal('NEXT') }).strict(),
+  z.object({ type: z.literal('SELECT'), trackId: CinemaWaitingMusicTrackIdSchema }).strict(),
+  z.object({ type: z.literal('PAUSE') }).strict(),
+  z.object({ type: z.literal('RESUME') }).strict(),
+]);
+export type CinemaAudioCommand = z.infer<typeof CinemaAudioCommandSchema>;
+export const CinemaAudioCommandRequestSchema = z.discriminatedUnion('type', [
+  z.object({ commandId: z.string().trim().min(1).max(128), expectedRevision: z.number().int().nonnegative(), type: z.literal('PREVIOUS') }).strict(),
+  z.object({ commandId: z.string().trim().min(1).max(128), expectedRevision: z.number().int().nonnegative(), type: z.literal('NEXT') }).strict(),
+  z.object({ commandId: z.string().trim().min(1).max(128), expectedRevision: z.number().int().nonnegative(), type: z.literal('SELECT'), trackId: CinemaWaitingMusicTrackIdSchema }).strict(),
+  z.object({ commandId: z.string().trim().min(1).max(128), expectedRevision: z.number().int().nonnegative(), type: z.literal('PAUSE') }).strict(),
+  z.object({ commandId: z.string().trim().min(1).max(128), expectedRevision: z.number().int().nonnegative(), type: z.literal('RESUME') }).strict(),
+]);
+export type CinemaAudioCommandRequest = z.infer<typeof CinemaAudioCommandRequestSchema>;
+export const CinemaAudioSequencedCommandSchema = z.discriminatedUnion('type', [
+  z.object({ seq: z.number().int().positive(), type: z.literal('PREVIOUS') }).strict(),
+  z.object({ seq: z.number().int().positive(), type: z.literal('NEXT') }).strict(),
+  z.object({ seq: z.number().int().positive(), type: z.literal('SELECT'), trackId: CinemaWaitingMusicTrackIdSchema }).strict(),
+  z.object({ seq: z.number().int().positive(), type: z.literal('PAUSE') }).strict(),
+  z.object({ seq: z.number().int().positive(), type: z.literal('RESUME') }).strict(),
+]);
+export type CinemaAudioSequencedCommand = z.infer<typeof CinemaAudioSequencedCommandSchema>;
+export const CinemaAudioSnapshotSchema = z.object({
+  seq: z.number().int().nonnegative(),
+  command: CinemaAudioSequencedCommandSchema.nullable(),
+  playback: CinemaAudioPlaybackSchema.nullable(),
+}).strict();
+export type CinemaAudioSnapshot = z.infer<typeof CinemaAudioSnapshotSchema>;
 export const CinemaCrowdVariantSchema = z.enum(['A', 'B', 'C']);
 export type CinemaCrowdVariant = z.infer<typeof CinemaCrowdVariantSchema>;
 export const CinemaLightTransitionSchema = z.enum(['FAST', 'NORMAL', 'SLOW']);
@@ -1180,11 +1228,15 @@ export const CinemaFxSettingsSchema = z.object({
   transition: CinemaLightTransitionSchema,
   sparkleEnabled: z.boolean(),
   videoSpillEnabled: z.boolean(),
+  waitingMusicEnabled: z.boolean().default(true),
+  waitingMusicVolumePercent: z.number().int().min(0).max(100).default(25),
+  waitingMusicMode: CinemaWaitingMusicModeSchema.default('ROTATE'),
 }).strict();
 export type CinemaFxSettings = z.infer<typeof CinemaFxSettingsSchema>;
 export const DEFAULT_CINEMA_FX: CinemaFxSettings = {
   lightsMode: 'AUTO', manualLightsOn: true, dimPercent: 35, transition: 'NORMAL',
   sparkleEnabled: false, videoSpillEnabled: false,
+  waitingMusicEnabled: true, waitingMusicVolumePercent: 25, waitingMusicMode: 'ROTATE',
 };
 export const CinemaFxCommandSchema = CinemaFxSettingsSchema.partial().extend({
   commandId: z.string().trim().min(1).max(128),
@@ -1219,6 +1271,7 @@ export const CinemaSnapshotSchema = z.object({
   mc: z.object({ visible: z.boolean(), text: z.string().nullable() }).strict(),
   lighting: CinemaLightingSchema,
   fx: CinemaFxSettingsSchema,
+  audio: CinemaAudioSnapshotSchema.default({ seq: 0, command: null, playback: null }),
 }).strict();
 export type CinemaSnapshot = z.infer<typeof CinemaSnapshotSchema>;
 
