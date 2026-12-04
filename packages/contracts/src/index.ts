@@ -1256,6 +1256,14 @@ export const CinemaLikeResetSchema = z.object({
 }).strict();
 export type CinemaLikeReset = z.infer<typeof CinemaLikeResetSchema>;
 
+export const CinemaMockLikesSchema = z.object({
+  viewers: z.number().int().min(500).max(20_000),
+  likesPerSecond: z.number().int().min(1).max(5_000),
+  durationSec: z.number().int().min(1).max(600),
+  seed: z.number().int().optional(),
+}).strict();
+export type CinemaMockLikes = z.infer<typeof CinemaMockLikesSchema>;
+
 export const CinemaSeatPaceSchema = z.object({
   vipMaxSwaps: z.number().int().min(1).max(10),
   vipSwapWindowMs: z.number().int().min(5_000).max(60_000),

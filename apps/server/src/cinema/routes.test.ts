@@ -7,9 +7,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Store } from '@quiz/persistence';
 import { CinemaRuntime } from './cinema-runtime';
 import { CinemaMediaLibrary } from './media-library';
+import type { CinemaMockLikesStartResult, CinemaMockLikesState } from './mock-like-load';
 import { registerCinemaRoutes } from './routes';
 
 const directories: string[] = [];
+const emptyMockLikesState: CinemaMockLikesState = {
+  active: false, totalEmitted: 0, viewers: null, likesPerSecond: null, durationSec: null,
+  startedAtMs: null, endsAtMs: null, stoppedAtMs: null, stopReason: null,
+};
+const noMockLikes = () => ({ snapshot: () => ({ ...emptyMockLikesState }), start: vi.fn(), stop: vi.fn(() => false) });
 afterEach(async () => {
   await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
 });
@@ -25,6 +31,7 @@ describe('Cinema routes', () => {
     const broadcast = vi.fn();
     await registerCinemaRoutes({
       app, runtime, library, now: () => 1000,
+      mockLikes: noMockLikes(),
       guard: (request, reply, mutating) => {
         if (mutating && request.headers.authorization === 'Bearer test-token') return true;
         reply.code(401).send({ ok: false, code: 'UNAUTHORIZED' });
@@ -60,7 +67,7 @@ describe('Cinema routes', () => {
     const runtime = new CinemaRuntime(store, library, () => 1000, () => null);
     const app = Fastify();
     const broadcast = vi.fn();
-    await registerCinemaRoutes({ app, runtime, library, now: () => 1000, guard: () => true, broadcast });
+    await registerCinemaRoutes({ app, runtime, library, now: () => 1000, guard: () => true, broadcast, mockLikes: noMockLikes() });
     try {
       const invalid = await app.inject({ method: 'PATCH', url: '/api/cinema/seat-pace', payload: {
         commandId: 'pace-invalid', expectedRevision: 0, vipMaxSwaps: 11, vipSwapWindowMs: 20_000,
@@ -90,7 +97,7 @@ describe('Cinema routes', () => {
     const record = await library.addFromStream('clip.mp4', Readable.from([Buffer.from('0123456789')]));
     const runtime = new CinemaRuntime(store, library, () => 1000, () => null);
     const app = Fastify();
-    await registerCinemaRoutes({ app, runtime, library, now: () => 1000, guard: () => true, broadcast: () => undefined });
+    await registerCinemaRoutes({ app, runtime, library, now: () => 1000, guard: () => true, broadcast: () => undefined, mockLikes: noMockLikes() });
     try {
       const partial = await app.inject({ url: `/cinema/media/${record.id}`, headers: { range: 'bytes=2-5' } });
       expect(partial.statusCode).toBe(206);
@@ -120,6 +127,71 @@ describe('Cinema routes', () => {
       expect(mediaPath.statusCode).toBe(404);
     } finally {
       await app.close();
+      store.close();
+    }
+  });
+
+  it('guards, validates, starts and stops mock likes through admin routes', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-mock-likes-routes-'));
+    directories.push(directory);
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory);
+    const runtime = new CinemaRuntime(store, library, () => 1000, () => null);
+    const app = Fastify();
+    let startResult: CinemaMockLikesStartResult = { ok: true, state: { ...emptyMockLikesState, active: true, totalEmitted: 0 } };
+    const mockLikes = {
+      snapshot: vi.fn(() => ({ ...emptyMockLikesState })),
+      start: vi.fn(() => startResult),
+      stop: vi.fn(() => true),
+    };
+    await registerCinemaRoutes({
+      app, runtime, library, mockLikes, now: () => 1000, broadcast: () => undefined,
+      guard: (request, reply, mutating) => {
+        if (mutating && request.headers.authorization === 'Bearer test-token') return true;
+        reply.code(401).send({ ok: false, code: 'UNAUTHORIZED' });
+        return false;
+      },
+    });
+    const headers = { authorization: 'Bearer test-token' };
+    try {
+      const unauthorized = await app.inject({ method: 'POST', url: '/api/cinema/mock/likes', payload: { viewers: 500, likesPerSecond: 1, durationSec: 1 } });
+      expect(unauthorized.statusCode).toBe(401);
+      expect(mockLikes.start).not.toHaveBeenCalled();
+
+      const invalid = await app.inject({ method: 'POST', url: '/api/cinema/mock/likes', headers, payload: { viewers: 499, likesPerSecond: 1, durationSec: 1 } });
+      expect(invalid.statusCode).toBe(422);
+      expect(mockLikes.start).not.toHaveBeenCalled();
+
+      const started = await app.inject({ method: 'POST', url: '/api/cinema/mock/likes', headers, payload: { viewers: 500, likesPerSecond: 1, durationSec: 1, seed: 10 } });
+      expect(started.statusCode).toBe(202);
+      expect(mockLikes.start).toHaveBeenCalledWith({ viewers: 500, likesPerSecond: 1, durationSec: 1, seed: 10 });
+
+      startResult = { ok: false, code: 'SESSION_NOT_MOCK', message: 'Bơm tim giả lập chỉ dùng được với phiên MOCK.', state: { ...emptyMockLikesState } };
+      const unsupported = await app.inject({ method: 'POST', url: '/api/cinema/mock/likes', headers, payload: { viewers: 500, likesPerSecond: 1, durationSec: 1 } });
+      expect(unsupported.statusCode).toBe(409);
+      expect(unsupported.json()).toMatchObject({ ok: false, code: 'SESSION_NOT_MOCK' });
+
+      const state = await app.inject({ url: '/api/cinema/state' });
+      expect(state.json().mockLikes).toMatchObject({ active: false, totalEmitted: 0 });
+      const stopped = await app.inject({ method: 'POST', url: '/api/cinema/mock/likes/stop', headers });
+      expect(stopped.statusCode).toBe(200);
+      expect(mockLikes.stop).toHaveBeenCalledWith('manual');
+
+      mockLikes.stop.mockClear();
+      if (runtime.mode !== 'CINEMA') {
+        const cinemaMode = await app.inject({ method: 'PATCH', url: '/api/cinema/mode', headers, payload: {
+          commandId: 'mock-likes-switch-cinema', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA',
+        } });
+        expect(cinemaMode.statusCode).toBe(200);
+      }
+      const quizMode = await app.inject({ method: 'PATCH', url: '/api/cinema/mode', headers, payload: {
+        commandId: 'mock-likes-switch-quiz', expectedRevision: runtime.modeEpoch, appMode: 'QUIZ',
+      } });
+      expect(quizMode.statusCode).toBe(200);
+      expect(mockLikes.stop).toHaveBeenCalledWith('mode-switch');
+    } finally {
+      await app.close();
+      runtime.dispose();
       store.close();
     }
   });
