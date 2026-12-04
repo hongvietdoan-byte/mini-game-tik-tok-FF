@@ -239,8 +239,9 @@ function App() {
   const [audioState, setAudioState] = useState<AudioEngineState>('disabled');
   const [cycleScene, setCycleScene] = useState('lobby');
   const mockScene = requestedMock === 'cycle' ? cycleScene : requestedMock;
-  const { snapshot: networkSnapshot, connection, serverTimeMs, clockOffsetMs } = useSnapshot(mockScene, overlayRole, audioState, requestedMcState);
-  const cinemaRuntime = useCinemaState();
+  const mockCinemaEnabled = mockScene !== null && query.get('cinema') === '1';
+  const { snapshot: networkSnapshot, connection, serverTimeMs, clockOffsetMs } = useSnapshot(mockScene, overlayRole, audioState, requestedMcState, mockCinemaEnabled);
+  const cinemaRuntime = useCinemaState(networkSnapshot?.features?.cinema === true);
   const hudConfig = useLiveHudConfig(networkSnapshot?.hudVersion, mockScene !== null);
   useEffect(() => {
     if (requestedMock !== 'cycle') return;
@@ -277,7 +278,7 @@ function App() {
   } : undefined;
 
   return <ThemeProvider themeVersion={networkSnapshot?.themeVersion} mock={mockScene !== null}><HudConfigProvider config={hudConfig}><main className={`viewport viewport-${overlayRole}`} data-fit={fit} data-role={overlayRole}>
-    {cinemaRuntime.state?.appMode === 'CINEMA' ? <div id="stage" className="cinema-mode-stage" data-testid="stage" data-scene="CINEMA" data-state={cinemaRuntime.state.cinema.media.state} data-fx-level="cinema" style={{
+    {networkSnapshot?.features?.cinema === true && cinemaRuntime.state?.appMode === 'CINEMA' ? <div id="stage" className="cinema-mode-stage" data-testid="stage" data-scene="CINEMA" data-state={cinemaRuntime.state.cinema.media.state} data-fx-level="cinema" style={{
       transform: `translate(-50%, -50%) scale(${scale})`,
     } as React.CSSProperties}><CinemaStage state={cinemaRuntime.state} clockOffsetMs={cinemaRuntime.clockOffsetMs} /></div>
       : snapshot ? <div id="stage" className={fxLow ? 'fx-low' : undefined} data-testid="stage" data-scene={snapshot.scene} data-state={snapshot.state} data-fx-level={fxLow ? 'low' : 'full'} style={{

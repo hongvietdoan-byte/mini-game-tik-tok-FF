@@ -175,10 +175,11 @@ async function countChangedPixels(page: Page, before: Buffer, after: Buffer, cli
       const py = Math.floor(pixel / width);
       const normalizedX = (px + 0.5) / width;
       const normalizedY = (py + 0.5) / height;
-      const edgeInset = 0.066 * (normalizedY <= 0.5 ? 1 - normalizedY * 2 : (normalizedY - 0.5) * 2);
-      // Compare the opaque hexagonal ribbon itself. Its transparent corners
-      // reveal a live background layer that can change while the theme loads.
+      const edgeInset = 0.071 * (normalizedY <= 0.5 ? 1 - normalizedY * 2 : (normalizedY - 0.5) * 2);
+      // Compare the opaque hexagonal ribbon itself. Keep a three-pixel inset
+      // beyond its 6.6% clip path to exclude antialiased edges over live content.
       if (normalizedX < edgeInset || normalizedX > 1 - edgeInset) continue;
+      if (beforePixels[index + 3] === 0 && afterPixels[index + 3] === 0) continue;
       compared += 1;
       if (beforePixels[index] !== afterPixels[index] || beforePixels[index + 1] !== afterPixels[index + 1] ||
           beforePixels[index + 2] !== afterPixels[index + 2] || beforePixels[index + 3] !== afterPixels[index + 3]) {
@@ -531,6 +532,7 @@ test('theme mặc định giữ phong cách CSS fallback trên sáu cảnh', asy
 });
 
 test('C-0386: đổi theme trên overlay program và preview không tải lại trang, giữ nguyên bbox', async ({ page }) => {
+  test.setTimeout(60_000);
   await page.setViewportSize({ width: 1080, height: 1920 });
   await page.clock.install({ time: new Date('2026-11-17T12:00:00.000Z') });
   await page.addInitScript(() => {

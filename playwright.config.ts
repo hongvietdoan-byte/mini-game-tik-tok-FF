@@ -35,6 +35,7 @@ export default defineConfig({
   use: {
     baseURL: overlayUrl,
     channel: process.env.CI ? undefined : 'msedge',
+    headless: true,
     viewport: { width: 1080, height: 1920 },
     deviceScaleFactor: 1,
   },
@@ -51,6 +52,7 @@ export default defineConfig({
           : ':memory:',
         QUIZ_DATA_DIR: serverDataDirectory,
         QUIZ_ASSETS_DIR: localAssetDirectory,
+        QUIZ_CINEMA_ENABLED: process.env.QUIZ_CINEMA_ENABLED === '1' ? '1' : '0',
       },
     },
     {

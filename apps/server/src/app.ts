@@ -113,6 +113,8 @@ export type AppOptions = {
   };
   /** Override thư mục video Cinema khi chạy test; mặc định data/cinema/media cạnh database. */
   cinemaMediaDir?: string;
+  /** Cinema is absent from the app surface unless explicitly enabled. */
+  cinemaEnabled?: boolean;
 };
 
 export type QuizApp = {
@@ -163,6 +165,7 @@ const MockCommentBatchSchema = z.array(MockCommentSchema).min(1).max(1_000);
 
 export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   const { store, scheduler } = opts;
+  const cinemaEnabled = opts.cinemaEnabled === true;
   const hudStore = new HudConfigStore(opts.hudDataDir ?? dirname(store.path));
   const achievementDisplayStore = new AchievementDisplayStore(dirname(store.path));
   const mcChatPresetStore = new McChatPresetStore(join(dirname(store.path), 'mc-chat-presets.json'));
@@ -274,7 +277,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     if (!snapshot?.round || ['IDLE', 'LOBBY', 'ROUND_END', 'INTERMISSION', 'VICTORY'].includes(snapshot.state)) return null;
     return { state: snapshot.state, roundNumber: snapshot.round.roundNumber };
   }, (name, playerId) => nameFilter.evaluateTransient(name, playerId, scheduler.now()).safeDisplayName,
-  () => pushCinemaSnapshots(), (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+  () => pushCinemaSnapshots(), (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle), cinemaEnabled);
   const voicePlayerIdentities = () => {
     const identities = new Set(rt?.voiceIdentityValues() ?? []);
     // Pre-generation may run before a session exists; still reject identities retained by the local player store.
@@ -298,9 +301,10 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     const achievementSnapshots = snapshot.achievementSnapshots;
     const result: PublicSnapshot = {
       ...snapshot,
-      appMode: cinema.mode,
-      modeEpoch: cinema.modeEpoch,
-      cinema: cinema.mode === 'CINEMA' ? cinema.snapshot() : null,
+      appMode: cinemaEnabled ? cinema.mode : 'QUIZ',
+      modeEpoch: cinemaEnabled ? cinema.modeEpoch : 0,
+      cinema: cinemaEnabled && cinema.mode === 'CINEMA' ? cinema.snapshot() : null,
+      features: { ...(snapshot.features ?? {}), cinema: cinemaEnabled },
       ...(displayAchievements && achievementSnapshots?.length ? {
         achievementSnapshots: themeStore.decorateAchievementSnapshots(achievementSnapshots, rt?.session.config.eventId),
       } : {}),
@@ -406,7 +410,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     return true;
   }
 
-  await registerCinemaRoutes({
+  if (cinemaEnabled) await registerCinemaRoutes({
     app, runtime: cinema, library: cinemaMedia, guard, now: () => scheduler.now(), broadcast: pushCinemaSnapshots,
     decorateSnapshot: (snapshot, nowMs) => cinemaCharacterEnricher.decorate(snapshot, nowMs),
   });
@@ -1114,7 +1118,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
         sessionId: rt.id,
       });
     const sessionAdapter = adapterFactory(parsed.data.config.mode, parsed.data.config);
-    const stopCinemaLikes = sessionAdapter.onLike?.((like) => { cinema.ingestLike(like); });
+    const stopCinemaLikes = cinemaEnabled ? sessionAdapter.onLike?.((like) => { cinema.ingestLike(like); }) : undefined;
     const runtime = await SessionRuntime.create(
       {
         store,
@@ -1501,7 +1505,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
       const row = store.latestOpenSession();
       if (!row) return null;
       const recoveredAdapter = adapterFactory(row.mode === 'TIKTOK' ? 'TIKTOK' : 'MOCK', row.config);
-      const stopCinemaLikes = recoveredAdapter.onLike?.((like) => { cinema.ingestLike(like); });
+      const stopCinemaLikes = cinemaEnabled ? recoveredAdapter.onLike?.((like) => { cinema.ingestLike(like); }) : undefined;
       const r = await SessionRuntime.recover(
         {
           store,
