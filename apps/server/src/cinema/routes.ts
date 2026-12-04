@@ -1,9 +1,12 @@
 import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { ChangeAppModeSchema, CinemaAudienceSettingsSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema, CinemaSeatPaceCommandSchema } from '@quiz/contracts';
+import { ChangeAppModeSchema, CinemaAudienceSettingsSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema, CinemaMockLikesSchema, CinemaSeatPaceCommandSchema } from '@quiz/contracts';
 import type { CinemaSnapshot } from '@quiz/contracts';
 import type { CinemaRuntime } from './cinema-runtime';
+import type { CinemaMockLikeLoad } from './mock-like-load';
+
+type CinemaMockLikesController = Pick<CinemaMockLikeLoad, 'snapshot' | 'start' | 'stop'>;
 import { CinemaMediaError, CinemaMediaLibrary, MAX_CINEMA_MEDIA_BYTES, parseByteRange } from './media-library';
 
 type CinemaGuard = (request: FastifyRequest, reply: FastifyReply, mutating: boolean) => boolean;
@@ -15,9 +18,10 @@ export async function registerCinemaRoutes(options: {
   guard: CinemaGuard;
   now: () => number;
   broadcast: () => void;
+  mockLikes: CinemaMockLikesController;
   decorateSnapshot?: (snapshot: CinemaSnapshot, nowMs: number) => CinemaSnapshot;
 }) {
-  const { app, runtime, library, guard, now, broadcast, decorateSnapshot } = options;
+  const { app, runtime, library, guard, now, broadcast, mockLikes, decorateSnapshot } = options;
   app.addContentTypeParser('application/x-cinema-video', (_request, payload, done) => done(null, payload));
 
   app.get<{ Querystring: { crowd?: string } }>('/api/cinema/state', async (request) => {
@@ -31,13 +35,16 @@ export async function registerCinemaRoutes(options: {
       modeSwitchDisabledReason: runtime.modeLockReason(runtime.mode === 'QUIZ' ? 'CINEMA' : 'QUIZ'),
       cinema: decorateSnapshot ? decorateSnapshot(snapshot, now()) : snapshot,
       seatPace: runtime.getSeatPace(),
+      mockLikes: mockLikes.snapshot(),
       serverTimeMs: now(),
     };
   });
 
-  app.get('/api/cinema/likes/top', async (request, reply) => {
+  app.get<{ Querystring: { limit?: string } }>('/api/cinema/likes/top', async (request, reply) => {
     if (!guard(request, reply, false)) return reply;
-    return { leaders: runtime.topLikes(20), approximate: true, refreshedEveryMs: 5_000 };
+    const requestedLimit = Number(request.query.limit);
+    const limit = Number.isInteger(requestedLimit) && requestedLimit >= 1 ? Math.min(100, requestedLimit) : 20;
+    return { leaders: runtime.topLikes(limit), approximate: true, refreshedEveryMs: 5_000 };
   });
 
   app.patch('/api/cinema/seat-pace', async (request, reply) => {
@@ -76,8 +83,25 @@ export async function registerCinemaRoutes(options: {
     const parsed = ChangeAppModeSchema.safeParse(request.body ?? {});
     if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: parsed.error.issues.map((item) => item.message).join('; ') });
     const ack = runtime.changeMode(parsed.data);
-    if (ack.ok) broadcast();
+    if (ack.ok) {
+      if (parsed.data.appMode === 'QUIZ') mockLikes.stop('mode-switch');
+      broadcast();
+    }
     return reply.code(ack.ok ? 200 : 409).send(ack);
+  });
+
+  app.post('/api/cinema/mock/likes', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    const parsed = CinemaMockLikesSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: parsed.error.issues.map((item) => item.message).join('; ') });
+    const result = mockLikes.start(parsed.data);
+    return reply.code(result.ok ? 202 : 409).send(result);
+  });
+
+  app.post('/api/cinema/mock/likes/stop', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    const stopped = mockLikes.stop('manual');
+    return { ok: true, stopped, mockLikes: mockLikes.snapshot() };
   });
 
   app.post('/api/cinema/commands', async (request, reply) => {

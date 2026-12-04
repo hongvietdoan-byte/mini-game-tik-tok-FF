@@ -1,0 +1,206 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { ManualScheduler, MockAdapter, TikTokAdapterBlocked } from '@quiz/live-adapters';
+import { CINEMA_LAYOUT } from '@quiz/cinema-core';
+import { Store } from '@quiz/persistence';
+import { buildApp } from '../app';
+import { AUTH, command, createSession, makeQuestions, TOKEN } from '../../../../tests/integration/helpers';
+import { CinemaRuntime } from './cinema-runtime';
+import { CinemaMediaLibrary } from './media-library';
+
+async function bootCinema(questions = 40) {
+  const scheduler = new ManualScheduler();
+  const store = new Store(':memory:');
+  store.seedQuestions({ id: 'demo', name: 'Demo' }, makeQuestions(questions), scheduler.now());
+  const adapter = new MockAdapter();
+  const quiz = await buildApp({
+    store, scheduler, adminToken: TOKEN, adapterFactory: () => adapter, cinemaEnabled: true,
+  });
+  return { scheduler, store, adapter, quiz };
+}
+
+describe('Cinema mock likes integration', () => {
+  let close: (() => Promise<void>) | undefined;
+  afterEach(async () => { await close?.(); close = undefined; });
+
+  it('routes generated likes through Cinema and freezes them on manual stop or mode switch while Quiz stays available', async () => {
+    const h = await bootCinema(10);
+    close = async () => { await h.quiz.close(); h.store.close(); };
+    const session = await createSession(h);
+    const initialState = await h.quiz.app.inject({ url: '/api/cinema/state' });
+    const mode = await h.quiz.app.inject({ method: 'PATCH', url: '/api/cinema/mode', headers: AUTH, payload: {
+      commandId: 'mock-like-integration-cinema', expectedRevision: initialState.json().modeEpoch, appMode: 'CINEMA',
+    } });
+    expect(mode.statusCode).toBe(200);
+
+    const started = await h.quiz.app.inject({ method: 'POST', url: '/api/cinema/mock/likes', headers: AUTH, payload: {
+      viewers: 500, likesPerSecond: 1_000, durationSec: 60, seed: 57,
+    } });
+    expect(started.statusCode).toBe(202);
+    h.scheduler.advance(25_000);
+    const beforeStop = (await h.quiz.app.inject({ url: '/api/cinema/state' })).json();
+    expect(beforeStop.mockLikes.totalEmitted).toBe(25_000);
+    expect(beforeStop.cinema.audience.slots.length).toBeGreaterThan(0);
+
+    const stopped = await h.quiz.app.inject({ method: 'POST', url: '/api/cinema/mock/likes/stop', headers: AUTH });
+    expect(stopped.statusCode).toBe(200);
+    h.scheduler.advance(5_000);
+    const afterStop = (await h.quiz.app.inject({ url: '/api/cinema/state' })).json();
+    expect(afterStop.mockLikes.totalEmitted).toBe(beforeStop.mockLikes.totalEmitted);
+    h.scheduler.advance(10_000);
+    const stableAfterStop = (await h.quiz.app.inject({ url: '/api/cinema/state' })).json();
+    expect(stableAfterStop.mockLikes.totalEmitted).toBe(beforeStop.mockLikes.totalEmitted);
+    expect(stableAfterStop.cinema.audience.slots).toEqual(afterStop.cinema.audience.slots);
+
+    const restarted = await h.quiz.app.inject({ method: 'POST', url: '/api/cinema/mock/likes', headers: AUTH, payload: {
+      viewers: 500, likesPerSecond: 100, durationSec: 60, seed: 58,
+    } });
+    expect(restarted.statusCode).toBe(202);
+    const switched = await h.quiz.app.inject({ method: 'PATCH', url: '/api/cinema/mode', headers: AUTH, payload: {
+      commandId: 'mock-like-integration-quiz', expectedRevision: stableAfterStop.modeEpoch, appMode: 'QUIZ',
+    } });
+    expect(switched.statusCode).toBe(200);
+    h.scheduler.advance(1_000);
+    const quizState = (await h.quiz.app.inject({ url: '/api/cinema/state' })).json();
+    expect(quizState.appMode).toBe('QUIZ');
+    expect(quizState.mockLikes).toMatchObject({ active: false, totalEmitted: 0, stopReason: 'mode-switch' });
+    expect((await command(session, { type: 'OPEN_LOBBY' })).status).toBe(200);
+    expect(h.quiz.runtime()?.engine.state).toBe('LOBBY');
+  });
+
+  it('returns 409 for an open TIKTOK session and for no open session without scheduling a load', async () => {
+    const scheduler = new ManualScheduler(20_000);
+    const store = new Store(':memory:');
+    const quiz = await buildApp({ store, scheduler, adminToken: TOKEN, adapterFactory: () => new TikTokAdapterBlocked(), cinemaEnabled: true });
+    close = async () => { await quiz.close(); store.close(); };
+    const initialState = await quiz.app.inject({ url: '/api/cinema/state' });
+    const cinema = await quiz.app.inject({ method: 'PATCH', url: '/api/cinema/mode', headers: AUTH, payload: {
+      commandId: 'mock-like-tiktok-cinema', expectedRevision: initialState.json().modeEpoch, appMode: 'CINEMA',
+    } });
+    expect(cinema.statusCode).toBe(200);
+    const pendingBefore = scheduler.pending;
+    const noSession = await quiz.app.inject({ method: 'POST', url: '/api/cinema/mock/likes', headers: AUTH, payload: {
+      viewers: 500, likesPerSecond: 1, durationSec: 1,
+    } });
+    expect(noSession.statusCode).toBe(409);
+    expect(noSession.json()).toMatchObject({ ok: false, code: 'SESSION_NOT_OPEN' });
+    expect(scheduler.pending).toBe(pendingBefore);
+
+    const created = await quiz.app.inject({ method: 'POST', url: '/api/sessions', headers: AUTH, payload: {
+      name: 'Phiên TIKTOK giả lập cho test', config: { mode: 'TIKTOK', tiktokUsername: '@offlinetest', packId: 'demo', questionsPerRound: 10 },
+    } });
+    expect(created.statusCode, created.body).toBe(201);
+    const pendingWithSession = scheduler.pending;
+    const tiktok = await quiz.app.inject({ method: 'POST', url: '/api/cinema/mock/likes', headers: AUTH, payload: {
+      viewers: 500, likesPerSecond: 1, durationSec: 1,
+    } });
+    expect(tiktok.statusCode).toBe(409);
+    expect(tiktok.json()).toMatchObject({ ok: false, code: 'SESSION_NOT_MOCK' });
+    expect((await quiz.app.inject({ url: '/api/cinema/state' })).json().mockLikes.active).toBe(false);
+    expect(scheduler.pending).toBe(pendingWithSession);
+  });
+
+  it('stops the pump when the MOCK session itself is stopped', async () => {
+    const h = await bootCinema(10);
+    close = async () => { await h.quiz.close(); h.store.close(); };
+    const session = await createSession(h);
+    const state = await h.quiz.app.inject({ url: '/api/cinema/state' });
+    const cinema = await h.quiz.app.inject({ method: 'PATCH', url: '/api/cinema/mode', headers: AUTH, payload: {
+      commandId: 'mock-like-stop-session-cinema', expectedRevision: state.json().modeEpoch, appMode: 'CINEMA',
+    } });
+    expect(cinema.statusCode).toBe(200);
+    const started = await h.quiz.app.inject({ method: 'POST', url: '/api/cinema/mock/likes', headers: AUTH, payload: {
+      viewers: 500, likesPerSecond: 100, durationSec: 60, seed: 59,
+    } });
+    expect(started.statusCode).toBe(202);
+    expect((await command(session, { type: 'STOP', reason: 'Dừng phiên để kiểm tra timer Cinema.' })).status).toBe(200);
+    expect((await h.quiz.app.inject({ url: '/api/cinema/state' })).json().mockLikes).toMatchObject({ active: false, stopReason: 'session-stopped' });
+    h.scheduler.advance(5_000);
+    expect((await h.quiz.app.inject({ url: '/api/cinema/state' })).json().mockLikes.totalEmitted).toBe(0);
+  });
+
+  it('matches Cinema core VIP assignments at 60s and 120s and keeps qualified VIP seats full', async () => {
+    const h = await bootCinema(10);
+    const coreStore = new Store(':memory:');
+    let coreRuntime: CinemaRuntime | null = null;
+    const occupiedVipChecks: number[] = [];
+    let unsubscribe: () => void = () => {};
+    close = async () => {
+      unsubscribe();
+      coreRuntime?.dispose();
+      await h.quiz.close();
+      coreStore.close();
+      h.store.close();
+    };
+    await createSession(h);
+    const initial = await h.quiz.app.inject({ url: '/api/cinema/state' });
+    const cinema = await h.quiz.app.inject({ method: 'PATCH', url: '/api/cinema/mode', headers: AUTH, payload: {
+      commandId: 'mock-like-vip-cinema', expectedRevision: initial.json().modeEpoch, appMode: 'CINEMA',
+    } });
+    expect(cinema.statusCode).toBe(200);
+    const liveCinemaState = (await h.quiz.app.inject({ url: '/api/cinema/state' })).json();
+    const coreNow = () => h.scheduler.now();
+    coreStore.setJsonSetting('app_mode', 'CINEMA', coreNow());
+    coreStore.setJsonSetting('mode_epoch', liveCinemaState.modeEpoch, coreNow());
+    coreStore.setJsonSetting('cinema_seat_pace', liveCinemaState.seatPace, coreNow());
+    coreRuntime = new CinemaRuntime(
+      coreStore,
+      new CinemaMediaLibrary(coreStore, 'unused', coreNow),
+      coreNow,
+      () => null,
+      (name) => name,
+      () => {
+        if (!coreRuntime) return;
+        const coreState = coreRuntime.snapshot();
+        const vipSeats = coreState.audience.slots.filter((seat) => {
+          const index = Number(seat.slotId.replace('cinema-seat-', '')) - 1;
+          const row = CINEMA_LAYOUT.seats[index]?.row;
+          return row === 4 || row === 5;
+        });
+        const qualifiedCandidates = coreRuntime.topLikes(100)
+          .filter((leader) => leader.likeCount >= coreState.likeRules.audienceThreshold).length;
+        if (qualifiedCandidates >= 15) {
+          occupiedVipChecks.push(vipSeats.length);
+          expect(vipSeats).toHaveLength(15);
+        }
+      },
+      (fn, delayMs) => h.scheduler.setTimeout(fn, delayMs),
+      (handle) => h.scheduler.clearTimeout(handle),
+    );
+    unsubscribe = h.adapter.onLike((like) => { coreRuntime?.ingestLike(like); });
+    const started = await h.quiz.app.inject({ method: 'POST', url: '/api/cinema/mock/likes', headers: AUTH, payload: {
+      viewers: 20_000, likesPerSecond: 2_000, durationSec: 120, seed: 77,
+    } });
+    expect(started.statusCode).toBe(202);
+    h.scheduler.advance(60_000);
+    const compareVipAssignments = async (elapsedSec: number) => {
+      const state = (await h.quiz.app.inject({ url: '/api/cinema/state' })).json() as {
+        mockLikes: { totalEmitted: number };
+        cinema: { audience: { slots: Array<{ slotId: string; playerId: string }> } };
+      };
+      const actualVip = state.cinema.audience.slots.filter((seat) => {
+        const index = Number(seat.slotId.replace('cinema-seat-', '')) - 1;
+        const row = CINEMA_LAYOUT.seats[index]?.row;
+        return row === 4 || row === 5;
+      }).map((seat) => ({ slotId: seat.slotId, playerId: seat.playerId }))
+        .sort((a, b) => a.slotId.localeCompare(b.slotId, undefined, { numeric: true }));
+      const expectedVip = coreRuntime!.snapshot().audience.slots.filter((seat) => {
+        const index = Number(seat.slotId.replace('cinema-seat-', '')) - 1;
+        const row = CINEMA_LAYOUT.seats[index]?.row;
+        return row === 4 || row === 5;
+      }).map((seat) => ({ slotId: seat.slotId, playerId: seat.playerId }))
+        .sort((a, b) => a.slotId.localeCompare(b.slotId, undefined, { numeric: true }));
+      expect(state.mockLikes.totalEmitted).toBe(2_000 * elapsedSec);
+      expect(actualVip).toHaveLength(15);
+      expect(expectedVip).toHaveLength(15);
+      expect(actualVip).toEqual(expectedVip);
+      console.log(`C-0571 Cinema-core VIP comparison ${JSON.stringify({ elapsedSec, actualVip: actualVip.length, expectedVip: expectedVip.length, matched: actualVip.filter((seat, index) => seat.playerId === expectedVip[index]?.playerId).length })}`);
+    };
+    await compareVipAssignments(60);
+    h.scheduler.advance(60_000);
+    await compareVipAssignments(120);
+    const final = (await h.quiz.app.inject({ url: '/api/cinema/state' })).json();
+    expect(final.mockLikes).toMatchObject({ active: false, totalEmitted: 240_000, stopReason: 'duration-complete' });
+    expect(occupiedVipChecks.length).toBeGreaterThan(0);
+    expect(occupiedVipChecks.every((filled) => filled === 15)).toBe(true);
+  });
+});

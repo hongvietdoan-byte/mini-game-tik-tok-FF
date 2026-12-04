@@ -73,6 +73,7 @@ import {
   type OverlaySession,
 } from './overlay-sessions';
 import { CinemaRuntime } from './cinema/cinema-runtime';
+import { CinemaMockLikeLoad } from './cinema/mock-like-load';
 import { CinemaCharacterEnricher, loadCinemaBackSpriteIds } from './cinema/character-enrichment';
 import { CinemaMediaLibrary } from './cinema/media-library';
 import { registerCinemaRoutes } from './cinema/routes';
@@ -267,6 +268,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   await app.register(websocket, { options: { maxPayload: 16 * 1024 } });
 
   let rt: SessionRuntime | null = null;
+  let currentAdapter: LiveAdapter | null = null;
   const cinemaMedia = new CinemaMediaLibrary(store, opts.cinemaMediaDir ?? join(dirname(store.path), 'cinema', 'media'), () => scheduler.now());
   const cinemaCharacterEnricher = new CinemaCharacterEnricher(
     loadCinemaBackSpriteIds(opts.webRoots?.assets ?? join(opts.repositoryRoot ?? process.cwd(), 'assets-local')),
@@ -278,6 +280,14 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     return { state: snapshot.state, roundNumber: snapshot.round.roundNumber };
   }, (name, playerId) => nameFilter.evaluateTransient(name, playerId, scheduler.now()).safeDisplayName,
   () => pushCinemaSnapshots(), (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle), cinemaEnabled);
+  const mockLikes = new CinemaMockLikeLoad({
+    now: () => scheduler.now(),
+    setTimeout: (fn, delayMs) => scheduler.setTimeout(fn, delayMs),
+    clearTimeout: (handle) => scheduler.clearTimeout(handle),
+    adapter: () => currentAdapter,
+    sessionOpen: () => rt?.engine.sessionStatus === 'OPEN',
+    cinemaMode: () => cinema.mode === 'CINEMA',
+  });
   const voicePlayerIdentities = () => {
     const identities = new Set(rt?.voiceIdentityValues() ?? []);
     // Pre-generation may run before a session exists; still reject identities retained by the local player store.
@@ -338,6 +348,8 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   }
 
   function attachRuntime(next: SessionRuntime, stopCinemaLikes: (() => void) | undefined = undefined) {
+    mockLikes.stop('session-replaced');
+    currentAdapter = null;
     unsubscribeCinemaLikes?.();
     unsubscribeCinemaLikes = stopCinemaLikes ?? null;
     unsub?.();
@@ -349,6 +361,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     ackPendingSinceMs = scheduler.now();
     pushOverlayInfo();
     unsub = next.subscribe((batch: Outgoing[]) => {
+      if (next.engine.sessionStatus === 'CLOSED') mockLikes.stop('session-stopped');
       const stateVersion = next.engine.stateVersion;
       if (stateVersion > observedStateVersion) {
         observedStateVersion = stateVersion;
@@ -412,6 +425,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
 
   if (cinemaEnabled) await registerCinemaRoutes({
     app, runtime: cinema, library: cinemaMedia, guard, now: () => scheduler.now(), broadcast: pushCinemaSnapshots,
+    mockLikes,
     decorateSnapshot: (snapshot, nowMs) => cinemaCharacterEnricher.decorate(snapshot, nowMs),
   });
 
@@ -1133,6 +1147,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
       parsed.data,
     );
     attachRuntime(runtime, stopCinemaLikes);
+    currentAdapter = sessionAdapter;
     const snapshot = runtime.adminSnapshot();
     return reply.code(201).send({ sessionId: runtime.id, snapshot: { ...snapshot, public: withHudVersion(snapshot.public) } });
   });
@@ -1520,11 +1535,13 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
         row,
       );
       attachRuntime(r, stopCinemaLikes);
+      currentAdapter = recoveredAdapter;
       return r;
     },
     async close() {
       unsubscribeCinemaLikes?.();
       unsubscribeCinemaLikes = null;
+      mockLikes.dispose();
       cinema.dispose();
       unsub?.();
       const closingRuntime = rt;
