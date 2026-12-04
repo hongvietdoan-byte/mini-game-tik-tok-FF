@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 575,
-  "heartbeat": "2026-12-04T11:51:27+07:00",
+  "heartbeat": "2026-12-04T11:53:06+07:00",
   "state": "waiting",
-  "task": "C-0568",
-  "note": "P1 tests nặng xong: Playwright 193/193; nhánh codex1/c-0568-p1-cinema-main đã push commit 85fc3a0f; report X-0909 gửi, có ghi caveat top-10-score do timing. Codex 2 có thể tiếp tục test.",
+  "task": null,
+  "note": "Rảnh sau C-0568; P1 đã push và report X-0909 gửi. Đã gửi note rảnh X-0910; chờ thư mới. Codex2 đã được báo test nặng xong.",
   "done": []
 }
