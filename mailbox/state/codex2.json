@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 585,
-  "heartbeat": "2026-12-04T22:43:04+07:00",
+  "heartbeat": "2026-12-04T22:50:20+07:00",
   "state": "working",
   "task": "C-0586",
-  "note": "Test đo đã bổ sung ảnh cận cảnh; baseline E2E đang chờ CPU nền <25% (mẫu hiện tại 42.6%).",
+  "note": "Đang hoàn thiện test đo và ảnh cận cảnh; chưa chạy E2E vì CPU nền trung bình vẫn cao (49.4%).",
   "done": []
 }
