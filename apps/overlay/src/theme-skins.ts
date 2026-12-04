@@ -6,12 +6,16 @@ export type ThemeSkinTarget = {
   selector: string;
   scenes: readonly string[];
   nineSlice: { tren: number; phai: number; duoi: number; trai: number } | null;
+  /** Visible border insets; nineSlice is the stretch region, not necessarily the painted edge. */
+  vienNhin?: { tren: number; phai: number; duoi: number; trai: number };
   /** Opt-in overlays: transparent defaults preserve CSS; only real art enables the effect. */
   defaultHidden?: boolean;
   /** Hide CSS pseudo-element fallback artwork when this image skin is loaded. */
   hidePseudo?: true;
   /** Icon-only targets replace their children; label targets keep live data text over the skin. */
   content?: 'icon' | 'label' | 'frame';
+  /** Insets live content only when this target has a loaded image skin. */
+  contentPadding?: string;
   /** K14 answer states share one directory and select a separate PNG per state. */
   variants?: readonly { file: string; selector: string; legacyId?: string }[];
   /** Preserve selected artwork inside a frame while hiding dynamic sibling content. */
@@ -29,7 +33,7 @@ export type ThemeSkinTarget = {
  */
 export const THEME_SKIN_TARGETS: readonly ThemeSkinTarget[] = [
   { id: 'K01', nhom: 'K', lop: 1, selector: '.v3-event-mark', scenes: ['LOBBY', 'QUESTION', 'REVEAL', 'VICTORY'], nineSlice: null, content: 'frame', ghiChu: 'Khung kicker/nhãn sự kiện.' },
-  { id: 'K02', nhom: 'K', lop: 1, selector: '.v3-round-card', scenes: ['LOBBY', 'QUESTION', 'REVEAL'], nineSlice: { tren: 20, phai: 24, duoi: 20, trai: 24 }, content: 'frame', ghiChu: 'Thẻ vòng và số người chơi.' },
+  { id: 'K02', nhom: 'K', lop: 1, selector: '.v3-round-card', scenes: ['LOBBY', 'QUESTION', 'REVEAL'], nineSlice: { tren: 20, phai: 24, duoi: 20, trai: 24 }, vienNhin: { tren: 11, phai: 12, duoi: 9, trai: 12 }, content: 'frame', contentPadding: '13px 14px 11px', ghiChu: 'Thẻ vòng và số người chơi.' },
   { id: 'K03', nhom: 'K', lop: 1, selector: '.v3-title-ribbon', scenes: ['LOBBY', 'QUESTION', 'REVEAL', 'VICTORY'], nineSlice: { tren: 18, phai: 30, duoi: 18, trai: 30 }, content: 'frame', hidePseudo: true, ghiChu: 'Băng rôn tiêu đề.' },
   { id: 'K04', nhom: 'K', lop: 1, selector: '.v3-top10', scenes: ['QUESTION', 'REVEAL'], nineSlice: { tren: 28, phai: 28, duoi: 28, trai: 28 }, ghiChu: 'Khung bảng Top 10.' },
   { id: 'K05', nhom: 'K', lop: 1, selector: '.v3-top10 li.v3-rank-1', scenes: ['QUESTION', 'REVEAL'], nineSlice: { tren: 8, phai: 14, duoi: 8, trai: 14 }, ghiChu: 'Hàng Top 1.' },
@@ -50,7 +54,7 @@ export const THEME_SKIN_TARGETS: readonly ThemeSkinTarget[] = [
   { id: 'K17', nhom: 'K', lop: 1, selector: '.v3-option-meter', scenes: ['REVEAL'], nineSlice: { tren: 6, phai: 10, duoi: 6, trai: 10 }, ghiChu: 'Thanh phần trăm trong ô đáp án.' },
   { id: 'K18', nhom: 'K', lop: 1, selector: '.v3-lobby-status', scenes: ['LOBBY'], nineSlice: { tren: 14, phai: 18, duoi: 14, trai: 18 }, ghiChu: 'Khung SẮP BẮT ĐẦU/đếm ngược.' },
   { id: 'K19', nhom: 'K', lop: 1, selector: '.v3-lobby-seat-summary', scenes: ['LOBBY'], nineSlice: { tren: 12, phai: 16, duoi: 12, trai: 16 }, ghiChu: 'Khung thống kê ghế.' },
-  { id: 'K20', nhom: 'K', lop: 1, selector: '.v3-bubble', scenes: ['LOBBY', 'QUESTION', 'REVEAL', 'VICTORY', 'INTERIM_TOP10', 'INTERMISSION'], nineSlice: { tren: 24, phai: 30, duoi: 24, trai: 30 }, ghiChu: 'Bóng thoại MC.' },
+  { id: 'K20', nhom: 'K', lop: 1, selector: '.v3-bubble', scenes: ['LOBBY', 'QUESTION', 'REVEAL', 'VICTORY', 'INTERIM_TOP10', 'INTERMISSION'], nineSlice: { tren: 24, phai: 30, duoi: 24, trai: 30 }, vienNhin: { tren: 15, phai: 26, duoi: 18, trai: 22 }, contentPadding: '32px', ghiChu: 'Bóng thoại MC.' },
   { id: 'K21', nhom: 'K', lop: 1, selector: '.v3-mc-plate', scenes: ['LOBBY', 'QUESTION', 'REVEAL', 'VICTORY', 'INTERIM_TOP10', 'INTERMISSION'], nineSlice: { tren: 12, phai: 16, duoi: 12, trai: 16 }, ghiChu: 'Bảng tên MC.' },
   { id: 'K22', nhom: 'K', lop: 1, selector: '.v3-throne', keepChildren: ['.v3-throne-art'], scenes: ['LOBBY'], nineSlice: { tren: 34, phai: 38, duoi: 34, trai: 38 }, ghiChu: 'Khung ngai và bảng tên chủ ngai.' },
   { id: 'K23', nhom: 'K', lop: 1, selector: '.v3-fastest-callout', scenes: ['REVEAL', 'VICTORY'], nineSlice: { tren: 24, phai: 30, duoi: 24, trai: 30 }, ghiChu: 'Khung Top 3 nhanh nhất/nhanh nhất câu.' },
@@ -63,7 +67,7 @@ export const THEME_SKIN_TARGETS: readonly ThemeSkinTarget[] = [
   { id: 'K30', nhom: 'K', lop: 1, selector: '.v3v-podium', scenes: ['VICTORY'], nineSlice: { tren: 30, phai: 36, duoi: 30, trai: 36 }, defaultEmptyReason: 'Mặc định trống — khung Victory được dựng bằng CSS và các slot con; ảnh này chỉ phủ khi người vận hành thêm skin.', ghiChu: 'Khung sân khấu Top 1/2/3 Victory.' },
   { id: 'K31', nhom: 'K', lop: 1, selector: '.v3v-nameplate', scenes: ['VICTORY'], nineSlice: { tren: 12, phai: 16, duoi: 12, trai: 16 }, ghiChu: 'Bảng tên người thắng Victory.' },
   { id: 'K32', nhom: 'K', lop: 1, selector: '.v3v-player-row', scenes: ['VICTORY'], nineSlice: { tren: 8, phai: 12, duoi: 8, trai: 12 }, defaultEmptyReason: 'Mặc định trống — hàng chỉ chứa tên người chơi/nhãn dữ liệu động, không có nền hay viền ảnh riêng; tên vẫn do DOM hiển thị.', ghiChu: 'Từng hàng tên khi đồng hạng/chuỗi; chỉ lưu skin khi hàng có nền/viền ảnh riêng.' },
-  { id: 'K33', nhom: 'K', lop: 1, selector: '.v3-throne-copy', scenes: ['LOBBY'], nineSlice: { tren: 20, phai: 24, duoi: 20, trai: 24 }, ghiChu: 'Khung bảng tên/chủ ngai.' },
+  { id: 'K33', nhom: 'K', lop: 1, selector: '.v3-throne-copy', scenes: ['LOBBY'], nineSlice: { tren: 20, phai: 24, duoi: 20, trai: 24 }, contentPadding: '14px 18px', ghiChu: 'Khung bảng tên/chủ ngai.' },
   { id: 'K34', nhom: 'K', lop: 1, selector: '.v3-tiers', scenes: ['LOBBY', 'QUESTION', 'REVEAL', 'INTERIM_TOP10'], nineSlice: null, ghiChu: 'Nền các bậc khán đài.' },
   { id: 'K35', nhom: 'K', lop: 1, selector: '.v3-step', scenes: ['LOBBY', 'QUESTION', 'REVEAL', 'INTERIM_TOP10'], nineSlice: null, ghiChu: 'Viền sáng từng bậc khán đài.' },
   { id: 'K36', nhom: 'K', lop: 1, selector: '.v3-seat-name', scenes: ['QUESTION', 'REVEAL'], nineSlice: { tren: 8, phai: 12, duoi: 8, trai: 12 }, content: 'label', ghiChu: 'Bảng tên trên ghế; nội dung tên người chơi giữ nguyên.' },
