@@ -917,6 +917,114 @@ test('overlay tải theme khi mở, cập nhật theo version và gỡ token cũ
   expect(await ribbon.boundingBox()).toEqual(defaultRibbonBox);
 });
 
+test('C-0581 theme texts cập nhật theo themeVersion, nhưng HUD đã sửa luôn được ưu tiên', async ({ page }) => {
+  test.setTimeout(60_000);
+  const themeDirectory = process.env.QUIZ_C0580_THEME_DIR?.trim();
+  let winterlands: ResolvedTheme = {
+    id: 'winterlands', name: 'Winterlands', version: 1, tokens: {}, fonts: [], assets: {},
+    texts: { ...THEME_DEFAULT_TEXTS, kicker: 'WINTERLANDS', arenaTitle: 'ĐẤU TRƯỜNG BĂNG GIÁ' },
+  };
+  if (themeDirectory) {
+    const manifestPath = join(themeDirectory, 'theme.json');
+    if (!existsSync(manifestPath)) throw new Error(`Không tìm thấy theme Winterlands: ${manifestPath}`);
+    const manifest = ThemeManifestSchema.parse(JSON.parse(readFileSync(manifestPath, 'utf8')));
+    winterlands = resolvedManifestTheme(manifest, 1, themeDirectory);
+  }
+  let activeTheme = winterlands;
+  let activeHud: HudConfig = structuredClone(DEFAULT_HUD_CONFIG);
+  const base = makeMockSnapshot('lobby');
+  if (!base) throw new Error('Missing LOBBY snapshot fixture for C-0581.');
+
+  await page.route('**/api/theme', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(activeTheme) }));
+  await page.route('**/api/hud', async (route) => {
+    if (route.request().method() === 'PUT') {
+      const update = route.request().postDataJSON() as Pick<HudConfig, 'texts' | 'images'>;
+      activeHud = { ...activeHud, ...update, version: activeHud.version + 1 };
+    }
+    return route.fulfill({ status: 200, json: activeHud });
+  });
+  if (themeDirectory) await page.route('**/themes/winterlands/**', (route) => {
+    const pathname = new URL(route.request().url()).pathname;
+    const segments = pathname.split('/').slice(3).map(decodeURIComponent);
+    if (segments.some((part) => !part || part === '.' || part === '..' || part.includes('/') || part.includes('\\')))
+      return route.fulfill({ status: 400, body: '' });
+    const target = resolve(themeDirectory, ...segments);
+    const relativeTarget = relative(themeDirectory, target);
+    if (relativeTarget === '..' || relativeTarget.startsWith(`..${sep}`) || !existsSync(target))
+      return route.fulfill({ status: 404, body: '' });
+    return route.fulfill({ status: 200, contentType: themeAssetMime(target), body: readFileSync(target) });
+  });
+
+  let publishSnapshot: ((seq: number, stateVersion: number, themeVersion: number, hudVersion: number) => void) | undefined;
+  await page.routeWebSocket('/ws', (socket) => {
+    socket.onMessage((raw) => {
+      const incoming = JSON.parse(String(raw)) as { type?: string };
+      if (incoming.type !== 'HELLO') return;
+      publishSnapshot = (seq, stateVersion, themeVersion, hudVersion) => {
+        const payload = { ...base, stateVersion, themeVersion, hudVersion };
+        socket.send(JSON.stringify({
+          v: 1,
+          type: 'STATE_SNAPSHOT',
+          seq,
+          sessionId: payload.sessionId,
+          stateVersion,
+          serverTimeMs: Date.now(),
+          payload,
+        }));
+      };
+      publishSnapshot(1, 1, 1, 1);
+    });
+  });
+
+  await page.goto('/?role=program', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('[data-testid="stage"][data-scene="LOBBY"]')).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-theme-version', '1');
+  const eventMark = page.getByTestId('event-mark');
+  const ribbon = page.locator('.v3-title-ribbon').first();
+  await expect(eventMark).toHaveAttribute('aria-label', 'WINTERLANDS');
+  await expect(ribbon).toHaveText('ĐẤU TRƯỜNG BĂNG GIÁ');
+  if (themeDirectory && winterlands.skinAssets && Object.keys(winterlands.skinAssets).length)
+    await expect.poll(() => page.locator('style[data-theme-skins]').textContent(), { timeout: 15_000 }).toContain('/themes/winterlands/');
+
+  const screenshotPath = process.env.QUIZ_C0580_SCREENSHOT?.trim()
+    || resolve(getE2eTempDirectory(), 'screenshots', 'c-0580-winterlands-lobby.png');
+  mkdirSync(dirname(screenshotPath), { recursive: true });
+  await page.evaluate(async () => { await document.fonts.ready; await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))); });
+  await page.screenshot({ path: screenshotPath, animations: 'disabled' });
+
+  const putStatus = await page.evaluate(async ({ texts, images }) => {
+    const response = await fetch('/api/hud', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ texts, images }),
+    });
+    return response.status;
+  }, { texts: { ...activeHud.texts, kicker: 'HUD TÙY CHỈNH' }, images: activeHud.images });
+  expect(putStatus).toBe(200);
+  expect(publishSnapshot).toBeDefined();
+  publishSnapshot!(2, 2, 1, 2);
+  await expect(eventMark).toHaveAttribute('aria-label', 'HUD TÙY CHỈNH');
+  await expect(ribbon).toHaveText('ĐẤU TRƯỜNG BĂNG GIÁ');
+
+  const resetHudStatus = await page.evaluate(async ({ texts, images }) => {
+    const response = await fetch('/api/hud', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ texts, images }),
+    });
+    return response.status;
+  }, { texts: { ...activeHud.texts, kicker: DEFAULT_HUD_CONFIG.texts.kicker }, images: activeHud.images });
+  expect(resetHudStatus).toBe(200);
+  publishSnapshot!(3, 3, 1, 3);
+  await expect(eventMark).toHaveAttribute('aria-label', 'WINTERLANDS');
+
+  activeTheme = resolvedFixtureTheme('default', 2);
+  publishSnapshot!(4, 4, 2, 3);
+  await expect(page.locator('html')).toHaveAttribute('data-theme-version', '2');
+  await expect(eventMark).toHaveAttribute('aria-label', 'STORM ARENA');
+  await expect(ribbon).toHaveText('ĐẤU TRƯỜNG BÃO TỐ');
+});
+
 test('H01 chỉ hiện với skin có pixel, giữ đúng bbox CSS và không đẩy khung khác', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-11-22T04:00:00.000Z') });
   const pngs = await page.evaluate(() => {

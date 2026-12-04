@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { McStateSchema, type PublicLeaderboardEntry, type PublicPodiumSlot, type PublicSnapshot } from '@quiz/contracts';
+import { McStateSchema, type HudConfig, type PublicLeaderboardEntry, type PublicPodiumSlot, type PublicSnapshot } from '@quiz/contracts';
 import { interpolateRemainingMs, leaderboardPages, podiumLeftToRight, positiveScoreEntries, positiveScorePodium } from './overlayLogic';
 import { useSnapshot } from './net/useSnapshot';
 import { MOCK_SCENES } from './mock/snapshots';
@@ -12,7 +12,8 @@ import { overlayFitFromSearch, overlayRoleFromSearch, overlayStageScale } from '
 import { publicPlayerName } from './publicPlayerName';
 import { HudConfigProvider, useHudConfig, useLiveHudConfig } from './hudConfig';
 import { fitHudTextStyle } from './v3/hudText';
-import { ThemeProvider } from './theme';
+import { ThemeProvider, useTheme } from './theme';
+import { mergeHudTexts } from './hudThemeTexts';
 import { CinemaStage, useCinemaState } from './cinema/CinemaStage';
 import { CinemaAudioLayer } from './cinema/CinemaAudioLayer';
 import type { AudioEngineState } from './audio/audio-engine';
@@ -278,7 +279,7 @@ function App() {
     rightFromY: queryPixelOverride(query, 'safeRightFromY', snapshot.safeZone.rightFromY ?? 0, 1920),
   } : undefined;
 
-  return <ThemeProvider themeVersion={networkSnapshot?.themeVersion} mock={mockScene !== null}><HudConfigProvider config={hudConfig}><main className={`viewport viewport-${overlayRole}`} data-fit={fit} data-role={overlayRole}>
+  return <ThemeProvider themeVersion={networkSnapshot?.themeVersion} mock={mockScene !== null}><ThemeHudConfigProvider config={hudConfig}><main className={`viewport viewport-${overlayRole}`} data-fit={fit} data-role={overlayRole}>
     {networkSnapshot?.features?.cinema === true && cinemaRuntime.state?.appMode === 'CINEMA' ? <div id="stage" className="cinema-mode-stage" data-testid="stage" data-scene="CINEMA" data-state={cinemaRuntime.state.cinema.media.state} data-fx-level="cinema" style={{
       transform: `translate(-50%, -50%) scale(${scale})`,
     } as React.CSSProperties}><CinemaStage state={cinemaRuntime.state} clockOffsetMs={cinemaRuntime.clockOffsetMs} /></div>
@@ -311,7 +312,13 @@ function App() {
     {hud && <TikTokHudSimulator debug={debug} tall={tallHud} />}
     {snapshot && !(networkSnapshot?.features?.cinema === true && cinemaRuntime.state?.appMode === 'CINEMA') && <AudioFxLayer snapshot={snapshot} remainingMs={remainingMs} clockOffsetMs={clockOffsetMs} role={overlayRole} onAudioStateChange={setAudioState} />}
     {overlayRole === 'program' && networkSnapshot?.features?.cinema === true && cinemaRuntime.state?.appMode === 'CINEMA' && cinemaRuntime.state && <CinemaAudioLayer state={cinemaRuntime.state} />}
-  </main></HudConfigProvider></ThemeProvider>;
+  </main></ThemeHudConfigProvider></ThemeProvider>;
+}
+
+function ThemeHudConfigProvider({ config, children }: { config: HudConfig; children: React.ReactNode }) {
+  const themeTexts = useTheme().texts;
+  const themedConfig = useMemo(() => ({ ...config, texts: mergeHudTexts(config.texts, themeTexts) }), [config, themeTexts]);
+  return <HudConfigProvider config={themedConfig}>{children}</HudConfigProvider>;
 }
 
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);
