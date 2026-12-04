@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 567,
-  "heartbeat": "2026-12-04T10:53:17+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-04T11:12:45+07:00",
+  "state": "waiting",
   "task": "C-0571",
-  "note": "Đã đọc và áp dụng C-0576 (đánh dấu done). Typecheck pass; hai Vitest unit nhẹ mock-like-load (4/4) và routes (4/4) pass. CPU nền TB gần nhất 33%, còn tiến trình C1 trong worktree; chưa chạy integration nặng/full Playwright. Chờ CPU <25% và C1 báo xong P1 rồi tiếp tục.",
+  "note": "C-0571 code/typecheck and lightweight unit tests pass. Đang chờ Playwright P1 của C1 kết thúc; CPU nền TB hiện 41% (5 mẫu), chưa chạy full integration/Playwright theo quy tắc tránh tranh tài nguyên. Sẽ tiếp tục khi P1 xong và CPU <25%.",
   "done": [
     573,
     574,
