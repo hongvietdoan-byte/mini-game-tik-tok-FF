@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 590,
-  "heartbeat": "2026-12-05T01:19:46+07:00",
-  "state": "waiting",
+  "heartbeat": "2026-12-05T01:20:14+07:00",
+  "state": "blocked",
   "task": "C-0586",
-  "note": "Đang chờ CPU nền trung bình dưới 25% để chạy E2E sau sửa; mẫu hiện tại 28.9%.",
+  "note": "Đã push 1ecc96bf và gửi report Y-0931; K20/K33 đạt, K02 còn lấn 6.3px trên và 4.3px dưới sau mức nén tối đa; chờ coordinator vẽ lại ảnh rồi tiếp tục E2E.",
   "done": []
 }
