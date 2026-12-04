@@ -42,8 +42,8 @@ test.afterAll(async () => {
   await dashboardServer?.close();
 });
 
-async function launchDashboard(page: Page, options: { mock?: boolean; mockSeatCapacity?: number; setupDone?: boolean; overlayUrl?: string } = {}) {
-  const { mock = true, mockSeatCapacity, setupDone = true, overlayUrl } = options;
+async function launchDashboard(page: Page, options: { mock?: boolean; mockSeatCapacity?: number; setupDone?: boolean; overlayUrl?: string; cinema?: boolean } = {}) {
+  const { mock = true, mockSeatCapacity, setupDone = true, overlayUrl, cinema = false } = options;
   await page.addInitScript(({ completed, token, previewOverlayUrl }) => {
     localStorage.clear();
     sessionStorage.clear();
@@ -59,6 +59,7 @@ async function launchDashboard(page: Page, options: { mock?: boolean; mockSeatCa
   const query = new URLSearchParams();
   if (mock) query.set('mock', '1');
   if (mockSeatCapacity !== undefined) query.set('mockSeatCapacity', String(mockSeatCapacity));
+  if (mock && cinema) query.set('cinema', '1');
   await page.goto(`${dashboardUrl}/${query.size ? `?${query.toString()}` : ''}`);
 }
 
@@ -1096,7 +1097,8 @@ test('C-0505 renders and controls house-light FX without submitting slider movem
     state.cinema.revision = state.revision;
     await route.fulfill({ json: { ok: true, revision: state.revision } });
   });
-  await launchDashboard(page);
+  await launchDashboard(page, { cinema: true });
+  await page.getByRole('button', { name: 'Tạo phiên và mở Live Control' }).click();
   await page.getByRole('button', { name: 'Cinema', exact: true }).click();
   const panel = page.getByTestId('cinema-fx-panel');
   await expect(panel).toBeVisible();
@@ -1154,7 +1156,8 @@ test('C-0505 renders and controls house-light FX without submitting slider movem
 });
 
 test('C-0525 shows the score, counted likes, and seat label in the Cinema Top likes card', async ({ page }) => {
-  await launchDashboard(page);
+  await launchDashboard(page, { cinema: true });
+  await page.getByRole('button', { name: 'Tạo phiên và mở Live Control' }).click();
   let topLikesRequests = 0;
   page.on('request', (request) => {
     if (new URL(request.url()).pathname === '/api/cinema/likes/top') topLikesRequests += 1;
@@ -1192,4 +1195,68 @@ test('C-0525 shows the score, counted likes, and seat label in the Cinema Top li
   const outputDirectory = process.env.CINEMA_LIKES_OUTPUT_DIR?.trim() || 'E:\\Temp\\C-cinema-like';
   await mkdir(outputDirectory, { recursive: true });
   await leaderboard.screenshot({ path: join(outputDirectory, 'dashboard-top-likes.png'), animations: 'disabled' });
+});
+
+test('C-0568 Cinema disabled by default: dashboard and overlay do not request Cinema for 10 seconds', async ({ page }) => {
+  const cinemaRequests: string[] = [];
+  const observeCinemaRequest = (request: { url(): string }) => {
+    if (new URL(request.url()).pathname.startsWith('/api/cinema/')) cinemaRequests.push(request.url());
+  };
+  page.on('request', observeCinemaRequest);
+  await launchDashboard(page);
+  await page.getByRole('button', { name: 'Tạo phiên và mở Live Control' }).click();
+  await expect(page.getByRole('button', { name: 'Cinema', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('switch', { name: 'Đổi giữa Quiz và Cinema' })).toHaveCount(0);
+
+  const overlay = await page.context().newPage();
+  overlay.on('request', observeCinemaRequest);
+  await overlay.goto('/?mock=lobby');
+  await expect(overlay.getByTestId('stage')).toBeVisible();
+  await page.waitForTimeout(10_000);
+  expect(cinemaRequests).toEqual([]);
+  await overlay.close();
+});
+
+test('C-0568 Cinema enabled explicitly: switch both ways, then start a Quiz mock round', async ({ page }) => {
+  let appMode: 'QUIZ' | 'CINEMA' = 'QUIZ';
+  let modeEpoch = 1;
+  let revision = 1;
+  const cinemaState = () => ({
+    appMode, modeEpoch, revision, modeSwitchDisabledReason: null, serverTimeMs: Date.now(),
+    cinema: {
+      revision,
+      media: { state: 'READY', mediaId: null, kind: null, positionMs: 0, durationMs: null, paused: false, startsAtServerMs: null, error: null },
+      poll: { state: 'IDLE' }, audience: { variant: 'A', slots: [] }, mc: { visible: false, text: null },
+      lighting: 'WAITING', fx: { ...DEFAULT_CINEMA_FX },
+    },
+    seatPace: { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 },
+  });
+  await page.route('**/api/cinema/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/cinema/state') return route.fulfill({ json: cinemaState() });
+    if (path === '/api/cinema/media') return route.fulfill({ json: { media: [] } });
+    if (path === '/api/cinema/likes/top') return route.fulfill({ json: { leaders: [], approximate: true, refreshedEveryMs: 5_000 } });
+    if (path === '/api/cinema/mode') {
+      const body = route.request().postDataJSON() as { appMode: 'QUIZ' | 'CINEMA' };
+      appMode = body.appMode;
+      modeEpoch += 1;
+      revision += 1;
+      return route.fulfill({ json: { ok: true, commandId: 'mode', duplicate: false, appMode, modeEpoch, revision } });
+    }
+    return route.fulfill({ json: { ok: true, revision } });
+  });
+  await launchDashboard(page, { cinema: true });
+  await page.getByRole('button', { name: 'Tạo phiên và mở Live Control' }).click();
+  const modeSwitch = page.getByRole('switch', { name: 'Đổi giữa Quiz và Cinema' });
+  await expect(modeSwitch).toBeVisible();
+  await modeSwitch.click();
+  await expect(modeSwitch).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('cinema-dashboard')).toBeVisible();
+  await modeSwitch.click();
+  await expect(modeSwitch).toHaveAttribute('aria-checked', 'false');
+  await page.getByRole('button', { name: 'Mở sảnh', exact: true }).click();
+  const startRound = page.getByRole('button', { name: 'Bắt đầu vòng', exact: true });
+  await expect(startRound).toBeVisible();
+  await startRound.click();
+  await expect(page.getByRole('heading', { name: 'Chuẩn bị', exact: true })).toBeVisible();
 });

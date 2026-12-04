@@ -93,17 +93,18 @@ export class CinemaRuntime {
     private readonly onLikeSnapshot: () => void = () => undefined,
     private readonly schedule: (fn: () => void, delayMs: number) => unknown = (fn, delayMs) => setTimeout(fn, delayMs),
     private readonly cancelSchedule: (handle: unknown) => void = (handle) => clearTimeout(handle as NodeJS.Timeout),
+    enabled = true,
   ) {
-    this.currentMode = appMode(store.getJsonSetting('app_mode'));
+    this.currentMode = enabled ? appMode(store.getJsonSetting('app_mode')) : 'QUIZ';
     this.currentEpoch = storedEpoch(store.getJsonSetting('mode_epoch'));
     const storedFx = CinemaFxSettingsSchema.safeParse(store.getJsonSetting('cinema_fx'));
     this.fx = storedFx.success ? storedFx.data : DEFAULT_CINEMA_FX;
     const storedSeatPace = CinemaSeatPaceSchema.safeParse(store.getJsonSetting('cinema_seat_pace'));
     this.seatPace = storedSeatPace.success ? storedSeatPace.data : DEFAULT_CINEMA_SEAT_PACE;
-    if (store.getJsonSetting('app_mode') === undefined) store.setJsonSetting('app_mode', this.currentMode, now());
-    if (store.getJsonSetting('mode_epoch') === undefined) store.setJsonSetting('mode_epoch', this.currentEpoch, now());
+    if (enabled && store.getJsonSetting('app_mode') === undefined) store.setJsonSetting('app_mode', this.currentMode, now());
+    if (enabled && store.getJsonSetting('mode_epoch') === undefined) store.setJsonSetting('mode_epoch', this.currentEpoch, now());
     this.restoreLikeState();
-    if (this.currentMode === 'CINEMA') this.scheduleLikeRefresh();
+    if (enabled && this.currentMode === 'CINEMA') this.scheduleLikeRefresh();
   }
 
   get mode(): AppMode { return this.currentMode; }

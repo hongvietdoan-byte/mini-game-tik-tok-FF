@@ -1,9 +1,13 @@
 {
   "role": "codex2",
-  "last_read": 556,
-  "heartbeat": "2026-12-03T09:20:21+07:00",
+  "last_read": 567,
+  "heartbeat": "2026-12-04T11:52:29+07:00",
   "state": "waiting",
-  "task": "C-0556",
-  "note": "C-0556 hoàn tất; 4b2c2639 đã push, report Y-0883 đã gửi; chờ coordinator giao P1",
-  "done": []
+  "task": "C-0571",
+  "note": "Không có thư mới. C-0571 code/typecheck và unit nhẹ pass; chưa thấy tiến trình C1 Playwright, nhưng CPU nền TB hiện 46% (5 mẫu), vẫn trên ngưỡng 25%; chờ hạ rồi chạy integration/full Playwright.",
+  "done": [
+    573,
+    574,
+    576
+  ]
 }

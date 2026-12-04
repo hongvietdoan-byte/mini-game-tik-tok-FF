@@ -1296,6 +1296,8 @@ export type PublicSnapshot = {
   appMode?: AppMode;
   modeEpoch?: number;
   cinema?: CinemaSnapshot | null;
+  /** Feature switches exposed on the existing state snapshot. Missing means disabled. */
+  features?: { cinema: boolean };
   /** Phiên bản nội dung HUD; server gắn vào snapshot WS để overlay nạp lại cấu hình khi đổi. */
   hudVersion?: number;
   /** Phiên bản theme; thay đổi khi nạp lại hoặc chọn gói khác. */

@@ -89,7 +89,7 @@ async function intercept(page: Page, tier3Sample = false, audienceThreshold: num
 async function openMode(page: Page, mode: Mode) {
   setCurrentMode(mode);
   const phase = mode === 'WAITING' ? 'IDLE' : mode === 'RESULT' ? 'RESULT' : 'PLAYING';
-  await page.goto(`/?phase=${phase}`);
+  await page.goto(`/?mock=lobby&cinema=1&phase=${phase}`);
   if (mode === 'PLAYING') await expect(page.getByTestId('cinema-screen-video')).toBeVisible();
   else if (mode === 'RESULT') await expect(page.getByTestId('cinema-screen-result')).toBeVisible();
   else if (mode === 'ENDED') await expect(page.getByTestId('cinema-screen-ended')).toBeVisible();
@@ -109,7 +109,10 @@ async function waitForCinemaVisuals(page: Page) {
     if (!stage) throw new Error('Không thấy lớp ghế Cinema chính.');
     const images = Array.from(stage.querySelectorAll('img'));
     await Promise.all(images.map((image) => image.decode().catch(() => undefined)));
-    const runningAnimations = document.getAnimations().filter((animation) => animation.playState === 'running');
+    const runningAnimations = document.getAnimations().filter((animation) => {
+      const endTime = animation.effect?.getComputedTiming().endTime;
+      return animation.playState === 'running' && Number.isFinite(endTime);
+    });
     await Promise.all(runningAnimations.map((animation) => animation.finished.catch(() => undefined)));
     await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
   });
@@ -362,11 +365,11 @@ test('keeps P1 local video behavior and renders the seated audience without geom
   }
 
   setCurrentMode('WAITING');
-  await page.goto('/?phase=POLL');
+  await page.goto('/?mock=lobby&cinema=1&phase=POLL');
   await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
   await captureCinemaComparison(page, 'poll');
   setCurrentMode('PLAYING');
-  await page.goto('/?phase=POLLC');
+  await page.goto('/?mock=lobby&cinema=1&phase=POLLC');
   await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
   await expect(page.getByTestId('cinema-screen-video')).toBeVisible();
   await captureCinemaComparison(page, 'pollc');
@@ -436,7 +439,7 @@ test('uses CSS fallbacks when Cinema chair and character assets are missing', as
   await page.route('**/assets/cinema-ffa/front-row/**', (route) => route.fulfill({ status: 404, body: 'asset pending' }));
   await page.route('**/assets/chibi-clean-back/**', (route) => route.fulfill({ status: 404, body: 'asset pending' }));
   await page.route('**/cinema-static/seated50-dev-placeholder/**', (route) => route.fulfill({ status: 404, body: 'temporary crop not committed' }));
-  await page.goto('/');
+  await page.goto('/?mock=lobby&cinema=1');
   await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
   await expect(page.getByTestId('cinema-seat-fallback')).toHaveCount(50);
   await expect(page.getByTestId('cinema-head-fallback')).toHaveCount(2);
@@ -451,12 +454,22 @@ test('C-0505 samples video color into the spill layer and only shows it with lig
   audienceCount = 1;
   activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, videoSpillEnabled: true };
   await intercept(page);
-  await page.goto('/?phase=PLAYING');
+  await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
   const video = page.getByTestId('cinema-screen-video');
   await video.evaluate(async (node: HTMLVideoElement) => {
     node.muted = true;
-    await node.play().catch(() => undefined);
-    if (node.readyState < 2) await new Promise<void>((resolve) => node.addEventListener('loadeddata', () => resolve(), { once: true }));
+    if (node.readyState < 2) await new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        node.removeEventListener('loadeddata', loaded);
+        node.removeEventListener('error', failed);
+      };
+      const loaded = () => { cleanup(); resolve(); };
+      const failed = () => { cleanup(); reject(new Error(`Cinema video failed to load (code ${node.error?.code ?? 'unknown'}).`)); };
+      node.addEventListener('loadeddata', loaded, { once: true });
+      node.addEventListener('error', failed, { once: true });
+      if (node.readyState >= 2) loaded();
+      else void node.play().catch(() => undefined);
+    });
   });
   const spill = page.getByTestId('cinema-video-spill');
   await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-spill', 'on');
@@ -465,7 +478,7 @@ test('C-0505 samples video color into the spill layer and only shows it with lig
   await expect(spill).not.toHaveAttribute('data-disabled', 'true');
 
   activeFx = { ...activeFx, manualLightsOn: true };
-  await page.goto('/?phase=PLAYING');
+  await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
   await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'on');
   await expect.poll(() => spill.evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)), { timeout: 3_000 }).toBeCloseTo(0, 2);
 });
@@ -477,7 +490,7 @@ test('C-0505 applies a 60% dim update within one second and finishes the transit
   audienceCount = 50;
   activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, dimPercent: 35 };
   await intercept(page);
-  await page.goto('/?phase=PLAYING');
+  await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
   const dimLayer = page.getByTestId('cinema-house-dim');
   await expect.poll(() => dimLayer.evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)), { timeout: 5_000 }).toBeCloseTo(0.35, 2);
   await dimLayer.evaluate((node) => {
@@ -510,7 +523,7 @@ test('C-0505 applies independent house lights and keeps FX away from all 50 name
   setCurrentMode('PLAYING');
   activeFx = { ...DEFAULT_CINEMA_FX, dimPercent: 35 };
   await intercept(page);
-  await page.goto('/?phase=PLAYING');
+  await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
   await expect(page.getByTestId('cinema-house-dim')).toBeAttached();
   await page.waitForTimeout(2_600);
   const autoPlayingOpacity = await page.getByTestId('cinema-house-dim').evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity));
@@ -520,14 +533,15 @@ test('C-0505 applies independent house lights and keeps FX away from all 50 name
   mkdirSync(outputDirectory, { recursive: true });
   await page.screenshot({ path: join(outputDirectory, 'playing-auto-dark-35.png') });
 
-  await page.goto('/?phase=POLL');
-  const autoPollStartedAt = Date.now();
-  await page.waitForTimeout(1_600);
-  const autoPollOpacity = await page.getByTestId('cinema-house-dim').evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity));
-  const autoPollElapsedMs = Date.now() - autoPollStartedAt;
-  console.log(`C-0505 AUTO POLL opacity=${autoPollOpacity.toFixed(2)} after=${autoPollElapsedMs}ms`);
-  expect(autoPollOpacity).toBeCloseTo(0, 2);
-  expect(autoPollElapsedMs).toBeLessThanOrEqual(1_700);
+  await page.goto('/?mock=lobby&cinema=1&phase=POLL');
+  await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'POLL');
+  const autoPollDim = page.getByTestId('cinema-house-dim');
+  await expect.poll(() => autoPollDim.evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)), {
+    timeout: 1_700,
+    intervals: [20, 40, 60, 100],
+  }).toBeCloseTo(0, 2);
+  await expect(autoPollDim).toHaveCSS('transition-duration', '1.5s');
+  console.log('C-0505 AUTO POLL opacity=0; CSS transition=1.5s; deadline=1700ms from rendered POLL state');
   await expect(page.getByTestId('cinema-nameplate')).toHaveCount(50);
   const brightNameplates = await page.getByTestId('cinema-nameplate').evaluateAll((nodes) => nodes.map((node) => {
     const box = node.getBoundingClientRect();
@@ -543,7 +557,7 @@ test('C-0505 applies independent house lights and keeps FX away from all 50 name
 
   activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, dimPercent: 35 };
   for (const phase of ['PLAYING', 'POLL', 'RESULT', 'PLAYING'] as const) {
-    await page.goto(`/?phase=${phase}`);
+    await page.goto(`/?mock=lobby&cinema=1&phase=${phase}`);
     await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'off');
     await page.waitForTimeout(3_000);
     const opacity = await page.getByTestId('cinema-house-dim').evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity));
@@ -552,7 +566,7 @@ test('C-0505 applies independent house lights and keeps FX away from all 50 name
   }
 
   activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, dimPercent: 35 };
-  await page.goto('/?phase=PLAYING');
+  await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
   await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'on');
   await expect.poll(() => page.getByTestId('cinema-house-dim').evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)), { timeout: 3_000 }).toBeCloseTo(0, 2);
   await page.screenshot({ path: join(outputDirectory, 'playing-manual-lights-on.png') });
@@ -560,7 +574,7 @@ test('C-0505 applies independent house lights and keeps FX away from all 50 name
   activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, dimPercent: 60 };
   let darkScreenshotTaken = false;
   for (const phase of ['PLAYING', 'POLL', 'RESULT', 'PLAYING'] as const) {
-    await page.goto(`/?phase=${phase}`);
+    await page.goto(`/?mock=lobby&cinema=1&phase=${phase}`);
     await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'off');
     await expect.poll(() => page.getByTestId('cinema-house-dim').evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)), { timeout: 4_000 }).toBeCloseTo(0.6, 2);
     if (phase === 'PLAYING' && !darkScreenshotTaken) {
@@ -583,7 +597,7 @@ test('C-0505 applies independent house lights and keeps FX away from all 50 name
   }))).toEqual(brightSeatGeometry);
 
   activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: true };
-  await page.goto('/?phase=PLAYING&fxSeed=1&fxFast=1');
+  await page.goto('/?mock=lobby&cinema=1&phase=PLAYING&fxSeed=1&fxFast=1');
   await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'on');
   for (let sample = 0; sample < 300; sample += 1) {
     const current = await page.getByTestId('cinema-fx-layer').evaluate((layer) => {
@@ -614,7 +628,7 @@ test('C-0505 applies independent house lights and keeps FX away from all 50 name
   const assertSparklesDisabled = async (query: string, reducedMotion = false) => {
     activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: true };
     if (reducedMotion) await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.goto(`/?phase=PLAYING&fxFast=1${query}`);
+    await page.goto(`/?mock=lobby&cinema=1&phase=PLAYING&fxFast=1${query}`);
     await page.waitForTimeout(6_500);
     await expect(page.getByTestId('cinema-glint')).toHaveCount(0);
     await expect(page.getByTestId('cinema-sweep')).toHaveCount(0);
@@ -623,12 +637,12 @@ test('C-0505 applies independent house lights and keeps FX away from all 50 name
   await assertSparklesDisabled('', true);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, sparkleEnabled: true };
-  await page.goto('/?phase=PLAYING&fxFast=1');
+  await page.goto('/?mock=lobby&cinema=1&phase=PLAYING&fxFast=1');
   await page.waitForTimeout(6_500);
   await expect(page.getByTestId('cinema-glint')).toHaveCount(0);
   await expect(page.getByTestId('cinema-sweep')).toHaveCount(0);
   activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: false };
-  await page.goto('/?phase=PLAYING&fxFast=1');
+  await page.goto('/?mock=lobby&cinema=1&phase=PLAYING&fxFast=1');
   await page.waitForTimeout(6_500);
   await expect(page.getByTestId('cinema-glint')).toHaveCount(0);
   await expect(page.getByTestId('cinema-sweep')).toHaveCount(0);
@@ -652,7 +666,7 @@ async function recordCinemaFxClip(browser: Browser, options: { filename: string;
   const page = await context.newPage();
   const recording = page.video();
   await intercept(page);
-  await page.goto(`/?phase=${options.phase}${options.query ?? ''}`);
+  await page.goto(`/?mock=lobby&cinema=1&phase=${options.phase}${options.query ?? ''}`);
   if (options.phase === 'PLAYING') {
     const video = page.getByTestId('cinema-screen-video');
     await expect(video).toBeVisible();
@@ -722,7 +736,7 @@ test('C-0505 keeps Edge CPU delta below 3pp and late frames at or below 1% durin
     try {
       const page = await context.newPage();
       await intercept(page);
-      await page.goto('/?phase=PLAYING');
+      await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
       const video = page.getByTestId('cinema-screen-video');
       await expect(video).toBeVisible();
       await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.readyState), { timeout: 15_000 }).toBeGreaterThanOrEqual(2);

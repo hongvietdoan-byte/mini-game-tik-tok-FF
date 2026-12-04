@@ -21,10 +21,14 @@ export type CinemaStateResponse = {
   serverTimeMs: number;
 };
 
-export function useCinemaState() {
+export function useCinemaState(enabled: boolean) {
   const [state, setState] = useState<CinemaStateResponse | null>(null);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   useEffect(() => {
+    if (!enabled) {
+      setState(null);
+      return;
+    }
     let active = true;
     const refresh = async () => {
       try {
@@ -42,7 +46,7 @@ export function useCinemaState() {
     void refresh();
     const timer = window.setInterval(() => void refresh(), 500);
     return () => { active = false; window.clearInterval(timer); };
-  }, []);
+  }, [enabled]);
   return { state, clockOffsetMs };
 }
 

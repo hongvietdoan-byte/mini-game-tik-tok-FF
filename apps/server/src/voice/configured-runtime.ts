@@ -28,6 +28,9 @@ type LocalProfile = {
   allowedCdnHosts: readonly string[];
 };
 
+// 27/11/2026: ClipAI gộp vào Weave, máy chủ cũ trả LoginErr cho mọi token.
+const LEGACY_CLIPAI_ORIGIN = 'https://clipai.ingarena.net';
+const WEAVE_ORIGIN = 'https://weave.ingarena.net';
 const MAX_PROFILE_BYTES = 16 * 1024;
 const MAX_SETTINGS = 32;
 
@@ -113,14 +116,15 @@ export async function configuredMcVoiceRuntime(options: { cacheDirectory: string
       model: profile.model,
       // Cache namespace binds account/endpoint, provider profile and voice without storing raw identifiers.
       voiceKey: createHash('sha256').update(JSON.stringify([
-        profile.baseUrl, profile.provider, profile.model, profile.voiceId,
+        // Giữ origin cũ trong khoá để audio đã tạo trước khi đổi máy chủ vẫn dùng được (không tốn credit tạo lại).
+        profile.baseUrl === WEAVE_ORIGIN ? LEGACY_CLIPAI_ORIGIN : profile.baseUrl, profile.provider, profile.model, profile.voiceId,
       ])).digest('hex'),
       rate: 1,
       voiceSettings: profile.voiceSettings,
       voiceSettingsByEvent: profile.voiceSettingsByEvent,
     };
     const transport = new ClipAiHttpTransport({
-      baseUrl: profile.baseUrl,
+      baseUrl: profile.baseUrl === LEGACY_CLIPAI_ORIGIN ? WEAVE_ORIGIN : profile.baseUrl,
       apiProvider: profile.provider,
       model: profile.model,
       voiceId: profile.voiceId,

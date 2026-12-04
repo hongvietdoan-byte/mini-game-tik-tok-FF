@@ -126,7 +126,7 @@ async function enterView(page: Page, view: CinemaView, count = 50, mediaAspect: 
   currentView = view;
   occupiedCount = count;
   aspect = mediaAspect;
-  await page.goto('/?phase=' + view);
+  await page.goto('/?mock=lobby&cinema=1&phase=' + view);
   await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-state', view);
   await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
   await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(count);
