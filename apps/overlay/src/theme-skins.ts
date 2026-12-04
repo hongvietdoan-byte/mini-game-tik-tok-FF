@@ -8,6 +8,8 @@ export type ThemeSkinTarget = {
   nineSlice: { tren: number; phai: number; duoi: number; trai: number } | null;
   /** Opt-in overlays: transparent defaults preserve CSS; only real art enables the effect. */
   defaultHidden?: boolean;
+  /** Hide CSS pseudo-element fallback artwork when this image skin is loaded. */
+  hidePseudo?: true;
   /** Icon-only targets replace their children; label targets keep live data text over the skin. */
   content?: 'icon' | 'label' | 'frame';
   /** K14 answer states share one directory and select a separate PNG per state. */
@@ -28,7 +30,7 @@ export type ThemeSkinTarget = {
 export const THEME_SKIN_TARGETS: readonly ThemeSkinTarget[] = [
   { id: 'K01', nhom: 'K', lop: 1, selector: '.v3-event-mark', scenes: ['LOBBY', 'QUESTION', 'REVEAL', 'VICTORY'], nineSlice: null, content: 'frame', ghiChu: 'Khung kicker/nhãn sự kiện.' },
   { id: 'K02', nhom: 'K', lop: 1, selector: '.v3-round-card', scenes: ['LOBBY', 'QUESTION', 'REVEAL'], nineSlice: { tren: 20, phai: 24, duoi: 20, trai: 24 }, content: 'frame', ghiChu: 'Thẻ vòng và số người chơi.' },
-  { id: 'K03', nhom: 'K', lop: 1, selector: '.v3-title-ribbon', scenes: ['LOBBY', 'QUESTION', 'REVEAL', 'VICTORY'], nineSlice: { tren: 18, phai: 30, duoi: 18, trai: 30 }, content: 'frame', ghiChu: 'Băng rôn tiêu đề.' },
+  { id: 'K03', nhom: 'K', lop: 1, selector: '.v3-title-ribbon', scenes: ['LOBBY', 'QUESTION', 'REVEAL', 'VICTORY'], nineSlice: { tren: 18, phai: 30, duoi: 18, trai: 30 }, content: 'frame', hidePseudo: true, ghiChu: 'Băng rôn tiêu đề.' },
   { id: 'K04', nhom: 'K', lop: 1, selector: '.v3-top10', scenes: ['QUESTION', 'REVEAL'], nineSlice: { tren: 28, phai: 28, duoi: 28, trai: 28 }, ghiChu: 'Khung bảng Top 10.' },
   { id: 'K05', nhom: 'K', lop: 1, selector: '.v3-top10 li.v3-rank-1', scenes: ['QUESTION', 'REVEAL'], nineSlice: { tren: 8, phai: 14, duoi: 8, trai: 14 }, ghiChu: 'Hàng Top 1.' },
   { id: 'K06', nhom: 'K', lop: 1, selector: '.v3-top10 li.v3-rank-2', scenes: ['QUESTION', 'REVEAL'], nineSlice: { tren: 8, phai: 14, duoi: 8, trai: 14 }, ghiChu: 'Hàng Top 2.' },
