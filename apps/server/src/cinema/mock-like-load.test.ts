@@ -38,6 +38,36 @@ describe('CinemaMockLikeLoad', () => {
     expect(scheduler.pending).toBe(0);
   });
 
+  it('emits the full requested count when decimal clock reads cross the duration boundary during a tick', async () => {
+    const startedAtMs = 1_733_300_000_123.4567;
+    const endsAtMs = startedAtMs + 120_000;
+    const nowReads = [startedAtMs, startedAtMs, endsAtMs - 0.001, endsAtMs, endsAtMs, endsAtMs];
+    const now = () => nowReads.shift() ?? endsAtMs;
+    let nextTick: (() => void) | undefined;
+    const adapter = new MockAdapter();
+    await adapter.connect();
+    const load = new CinemaMockLikeLoad({
+      now,
+      setTimeout: (fn) => { nextTick = fn; return fn; },
+      clearTimeout: (handle) => { if (nextTick === handle) nextTick = undefined; },
+      adapter: () => adapter,
+      sessionOpen: () => true,
+      cinemaMode: () => true,
+    });
+
+    expect(load.start({ viewers: 20_000, likesPerSecond: 2_000, durationSec: 120, seed: 77 }).ok).toBe(true);
+    const firstTick = nextTick;
+    expect(firstTick).toBeDefined();
+    firstTick!();
+
+    expect(load.snapshot()).toMatchObject({ active: true, totalEmitted: 239_999 });
+    const endingTick = nextTick;
+    expect(endingTick).toBeDefined();
+    endingTick!();
+
+    expect(load.snapshot()).toMatchObject({ active: false, totalEmitted: 240_000, stopReason: 'duration-complete' });
+  });
+
   it('rejects missing sessions, non-Cinema mode, and disconnected adapters without scheduling timers', async () => {
     const noSession = makeLoad({ sessionOpen: false });
     expect(noSession.load.start({ viewers: 500, likesPerSecond: 1, durationSec: 1 })).toMatchObject({ ok: false, code: 'SESSION_NOT_OPEN' });

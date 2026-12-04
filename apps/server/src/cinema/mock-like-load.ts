@@ -114,7 +114,12 @@ export class CinemaMockLikeLoad {
       return;
     }
 
-    const elapsedMs = Math.min(this.state.durationSec! * 1_000, Math.max(0, this.options.now() - this.state.startedAtMs));
+    const nowMs = this.options.now();
+    const durationMs = this.state.durationSec! * 1_000;
+    const reachedEnd = nowMs >= this.state.endsAtMs;
+    const elapsedMs = reachedEnd
+      ? durationMs
+      : Math.min(durationMs, Math.max(0, nowMs - this.state.startedAtMs));
     const targetTotal = Math.floor(elapsedMs * this.state.likesPerSecond / 1_000);
     const batchSize = Math.max(0, targetTotal - this.state.totalEmitted);
     if (batchSize > 0) {
@@ -136,7 +141,7 @@ export class CinemaMockLikeLoad {
       this.state = { ...this.state, totalEmitted: this.state.totalEmitted + likes.length };
     }
 
-    if (this.options.now() >= this.state.endsAtMs!) this.stop('duration-complete');
+    if (reachedEnd) this.stop('duration-complete');
     else this.scheduleTick();
   }
 }
