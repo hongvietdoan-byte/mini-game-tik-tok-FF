@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 585,
-  "heartbeat": "2026-12-04T22:08:51+07:00",
-  "state": "waiting",
-  "task": "C-0585",
-  "note": "Không có thư mới; C-0585 đã hoàn tất. DP3 đang có owner codex2 theo BOARD, chờ thư mới.",
+  "heartbeat": "2026-12-04T22:43:04+07:00",
+  "state": "working",
+  "task": "C-0586",
+  "note": "Test đo đã bổ sung ảnh cận cảnh; baseline E2E đang chờ CPU nền <25% (mẫu hiện tại 42.6%).",
   "done": []
 }
