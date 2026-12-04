@@ -118,6 +118,7 @@ function makeLeaderboard(): PublicLeaderboardEntry[] {
 }
 
 class MockDashboardClient implements DashboardClient {
+  private cinemaEnabled = false;
   private config = SessionConfigSchema.parse({ mode: 'MOCK', allowDemoQuestions: true });
   private hudConfig = HudConfigSchema.parse(DEFAULT_HUD_CONFIG);
   private priorityTopicSettings: PriorityTopicSettingsResponse = {
@@ -157,6 +158,8 @@ class MockDashboardClient implements DashboardClient {
   private optionCounts = { A: 4, B: 14, C: 3, D: 2 };
   private recentRejections: { atMs: number; reason: RejectReason }[] = [];
   private listeners = new Set<(snapshot: AdminSnapshot, serverTimeMs: number) => void>();
+
+  setCinemaEnabled(enabled: boolean) { this.cinemaEnabled = enabled; }
   private statusListeners = new Set<(status: SocketStatus) => void>();
   private commandResults = new Map<string, CommandResponse>();
   private activeThemeId: string | null = 'neon-arena';
@@ -215,6 +218,8 @@ class MockDashboardClient implements DashboardClient {
       tokens: theme.tokens,
       fonts: [],
       assets: {},
+      cinemaTokens: {},
+      cinemaAssets: {},
       achievements: structuredClone(this.themeAchievements.get(themeId) ?? {}),
     };
   }
@@ -770,6 +775,7 @@ class MockDashboardClient implements DashboardClient {
     const questionState = effectiveState === 'PREPARE' || effectiveState === 'ACCEPTING';
     const publicSnapshot: PublicSnapshot = {
       contractVersion: 1,
+      features: { cinema: this.cinemaEnabled },
       sessionId: this.sessionId ?? 'mock-session',
       stateVersion: this.stateVersion,
       state: this.state,

@@ -22,6 +22,8 @@ import { createApiNameModerationDataSource, createApiNameModerationPolicyDataSou
 import { HudSettingsPage } from './HudSettingsPage';
 import { ThemePage } from './ThemePage';
 import { WinnersPage } from './WinnersPage';
+import { CinemaPage } from './CinemaPage';
+import { ModeSwitch } from './ModeSwitch';
 import { isSetupComplete, SETUP_DONE_KEY } from './setupWizardLogic';
 import { approvedQuestionCount, buildSessionConfig, canCreateTikTokSession, displayTikTokUsername, isValidTikTokUsername, maxRoundScore } from './tiktokSessionLogic';
 import {
@@ -51,6 +53,7 @@ const client: DashboardClient = isMock ? mockClient : apiClient;
 if (isMock) {
   const seatCapacity = Number(new URLSearchParams(location.search).get('mockSeatCapacity'));
   mockClient.setLobbySeatCapacity(Number.isInteger(seatCapacity) && seatCapacity > 0 && seatCapacity <= 30 ? seatCapacity : 30);
+  mockClient.setCinemaEnabled(new URLSearchParams(location.search).get('cinema') === '1');
 }
 
 type RecoveryDecision = 'RESUME' | 'VOID' | 'STOP';
@@ -73,6 +76,7 @@ function App() {
   const moderationPolicyDataSource = useMemo(() => isMock ? undefined : createApiNameModerationPolicyDataSource(token.trim()), [token]);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<AdminSnapshot | null>(null);
+  const cinemaEnabled = snapshot?.public.features?.cinema === true;
   const sessionEnded = snapshot?.sessionStatus !== undefined && snapshot.sessionStatus !== 'OPEN';
   const [timerAnchor, setTimerAnchor] = useState({ serverTimeMs: Date.now(), offsetMs: 0 });
   const [now, setNow] = useState(Date.now());
@@ -81,7 +85,7 @@ function App() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [needsSession, setNeedsSession] = useState(isMock);
-  const [page, setPage] = useState<'live' | 'checks' | 'obs' | 'questions' | 'moderation' | 'hud' | 'theme' | 'winners'>('live');
+  const [page, setPage] = useState<'live' | 'checks' | 'obs' | 'questions' | 'moderation' | 'hud' | 'theme' | 'winners' | 'cinema'>('live');
   const [createMode, setCreateMode] = useState<'MOCK' | 'TIKTOK'>('MOCK');
   const [questionsPerRound, setQuestionsPerRound] = useState(15);
   const [speedBonusMax, setSpeedBonusMax] = useState(50);
@@ -556,6 +560,7 @@ function App() {
     <header className="topbar">
       <div className="brand"><span className="brand-mark">NT</span><div><b className="brand-product-name">NHÀ THÔNG THÁI</b><span className="brand-product-tagline">FREE FIRE · LIVE CONTROL</span></div></div>
       <div className="topbar-right">
+        {cinemaEnabled && <ModeSwitch enabled={cinemaEnabled} token={token.trim()} onChanged={(mode) => setPage(mode === 'CINEMA' ? 'cinema' : 'live')} />}
         {!wizardOpen && ((snapshot && sessionId) || needsSession) && <nav className="page-nav" aria-label="Các trang điều hành">
           <button className={page === 'live' ? 'is-active' : ''} type="button" aria-current={page === 'live' ? 'page' : undefined} onClick={() => setPage('live')}>Live Control</button>
           <button className={page === 'checks' ? 'is-active' : ''} type="button" aria-current={page === 'checks' ? 'page' : undefined} onClick={() => setPage('checks')}>Kiểm tra kết nối</button>
@@ -565,6 +570,7 @@ function App() {
           <button className={page === 'hud' ? 'is-active' : ''} type="button" aria-current={page === 'hud' ? 'page' : undefined} onClick={() => setPage('hud')}>Giao diện HUD</button>
           <button className={page === 'theme' ? 'is-active' : ''} type="button" aria-current={page === 'theme' ? 'page' : undefined} onClick={() => setPage('theme')}>Giao diện / Theme</button>
           <button className={page === 'winners' ? 'is-active' : ''} type="button" aria-current={page === 'winners' ? 'page' : undefined} onClick={() => setPage('winners')}>Người thắng</button>
+          {cinemaEnabled && <button className={page === 'cinema' ? 'is-active' : ''} type="button" aria-current={page === 'cinema' ? 'page' : undefined} onClick={() => setPage('cinema')}>Cinema</button>}
         </nav>}
         <span className={`mode-pill ${isMock ? 'mode-mock' : ''}`}>{isMock ? 'MOCK · DEMO' : 'LOCAL SERVER'}</span>
         {sessionId && <span className={`socket-pill socket-${socketStatus}`}><i />{socketLabel(socketStatus)}</span>}
@@ -587,7 +593,7 @@ function App() {
       onConnectToken={connectWizardToken}
       onFinish={completeSetupWizard}
       onDismiss={() => setWizardOpen(false)}
-    /> : page === 'winners' ? <WinnersPage client={client} token={token.trim()} /> : snapshot && sessionId ? <>
+    /> : page === 'cinema' && cinemaEnabled ? <CinemaPage token={token.trim()} /> : page === 'winners' ? <WinnersPage client={client} token={token.trim()} /> : snapshot && sessionId ? <>
       <section className="session-heading">
         <div><span className="eyebrow">ĐIỀU KHIỂN PHIÊN</span><h1>{snapshot.config.mode === 'MOCK' ? 'Phiên MOCK' : 'Phiên LIVE'}</h1></div>
         <div className="session-meta"><span>ID <b>{sessionId}</b></span><span>Phiên bản <b>{snapshot.public.stateVersion}</b></span><span>Round <b>{snapshot.public.round?.roundNumber ?? '—'}</b></span><span>Điểm tối đa/vòng <b>{maxRoundScore(snapshot.config.questionsPerRound, snapshot.config.speedBonusMax, snapshot.config.scoringMode).toLocaleString('vi-VN')}</b></span></div>

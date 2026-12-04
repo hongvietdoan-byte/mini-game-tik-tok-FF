@@ -13,7 +13,9 @@ process.env.TEMP = repoTempRoot;
 const localAssetDirectory = getE2eAssetDirectory();
 // Keep test workers on the same asset mode as the servers started by this config.
 process.env.QUIZ_ASSETS_DIR = localAssetDirectory;
+process.env.QUIZ_E2E_RUN_ID ??= String(process.pid);
 const e2eTempDirectory = getE2eTempDirectory();
+const serverDataDirectory = resolve(e2eTempDirectory, 'server-data-' + process.env.QUIZ_E2E_RUN_ID);
 const commentPersistenceMode = process.env.QUIZ_PERSIST_MODE === 'sync' ? 'sync' : 'worker';
 const serverPort = Number(process.env.PLAYWRIGHT_SERVER_PORT ?? 18787);
 const overlayPort = Number(process.env.PLAYWRIGHT_OVERLAY_PORT ?? 15176);
@@ -33,6 +35,7 @@ export default defineConfig({
   use: {
     baseURL: overlayUrl,
     channel: process.env.CI ? undefined : 'msedge',
+    headless: true,
     viewport: { width: 1080, height: 1920 },
     deviceScaleFactor: 1,
   },
@@ -45,10 +48,11 @@ export default defineConfig({
       env: {
         QUIZ_PORT: String(serverPort),
         QUIZ_DB: commentPersistenceMode === 'worker'
-          ? resolve(e2eTempDirectory, 'server-data', 'quiz.db')
+          ? resolve(serverDataDirectory, 'quiz.db')
           : ':memory:',
-        QUIZ_DATA_DIR: resolve(e2eTempDirectory, 'server-data'),
+        QUIZ_DATA_DIR: serverDataDirectory,
         QUIZ_ASSETS_DIR: localAssetDirectory,
+        QUIZ_CINEMA_ENABLED: process.env.QUIZ_CINEMA_ENABLED === '1' ? '1' : '0',
       },
     },
     {

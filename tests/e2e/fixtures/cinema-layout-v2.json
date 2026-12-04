@@ -1,0 +1,1560 @@
+{
+ "canvas": [
+  1080,
+  1920
+ ],
+ "video": [
+  28,
+  352,
+  1024,
+  576
+ ],
+ "logo": [
+  330,
+  105,
+  420,
+  121
+ ],
+ "rows": {
+  "1": {
+   "footY": 1100,
+   "scale": 0.48,
+   "count": 10,
+   "stepEdgeY": 1110
+  },
+  "2": {
+   "footY": 1192,
+   "scale": 0.57,
+   "count": 10,
+   "stepEdgeY": 1203
+  },
+  "3": {
+   "footY": 1294,
+   "scale": 0.68,
+   "count": 9,
+   "stepEdgeY": 1308
+  },
+  "4": {
+   "footY": 1410,
+   "scale": 0.82,
+   "count": 8,
+   "stepEdgeY": 1426
+  },
+  "5": {
+   "footY": 1544,
+   "scale": 1.02,
+   "count": 7,
+   "stepEdgeY": 1564
+  },
+  "6": {
+   "footY": 1712,
+   "scale": 1.3,
+   "count": 6,
+   "stepEdgeY": 1738
+  }
+ },
+ "seats": [
+  {
+   "seatId": "R1-01",
+   "row": 1,
+   "x": 117.0,
+   "footY": 1100,
+   "chair": [
+    84,
+    1046,
+    67,
+    54
+   ],
+   "chibi": [
+    91,
+    1006,
+    55,
+    90
+   ],
+   "headAboveChair": 40,
+   "sprite": "chibi-036-moco.png",
+   "plate": [
+    76,
+    992,
+    83,
+    18
+   ],
+   "font": 11,
+   "name": "GaChien99",
+   "fullName": "GaChien99",
+   "tier": "far"
+  },
+  {
+   "seatId": "R1-02",
+   "row": 1,
+   "x": 211.0,
+   "footY": 1100,
+   "chair": [
+    178,
+    1046,
+    67,
+    54
+   ],
+   "chibi": [
+    183,
+    1006,
+    55,
+    90
+   ],
+   "headAboveChair": 40,
+   "sprite": "chibi-038-nairi.png",
+   "plate": [
+    169,
+    992,
+    84,
+    18
+   ],
+   "font": 11,
+   "name": "NguyenAn",
+   "fullName": "NguyenAn",
+   "tier": "far"
+  },
+  {
+   "seatId": "R1-03",
+   "row": 1,
+   "x": 305.0,
+   "footY": 1100,
+   "chair": [
+    272,
+    1046,
+    67,
+    54
+   ],
+   "chibi": [
+    279,
+    1006,
+    53,
+    90
+   ],
+   "headAboveChair": 40,
+   "sprite": "chibi-042-olivia.png",
+   "plate": [
+    269,
+    992,
+    72,
+    18
+   ],
+   "font": 11,
+   "name": "BoomHS",
+   "fullName": "BoomHS",
+   "tier": "far"
+  },
+  {
+   "seatId": "R1-04",
+   "row": 1,
+   "x": 399.0,
+   "footY": 1100,
+   "chair": [
+    366,
+    1046,
+    67,
+    54
+   ],
+   "chibi": [
+    371,
+    1006,
+    56,
+    90
+   ],
+   "headAboveChair": 40,
+   "sprite": "chibi-022-kassie.png",
+   "plate": [
+    357,
+    992,
+    84,
+    18
+   ],
+   "font": 11,
+   "name": "LinhChi_FF",
+   "fullName": "LinhChi_FF",
+   "tier": "far"
+  },
+  {
+   "seatId": "R1-05",
+   "row": 1,
+   "x": 493.0,
+   "footY": 1100,
+   "chair": [
+    460,
+    1046,
+    67,
+    54
+   ],
+   "chibi": [
+    466,
+    1006,
+    54,
+    90
+   ],
+   "headAboveChair": 40,
+   "sprite": "chibi-043-orion.png",
+   "plate": [
+    458,
+    992,
+    71,
+    18
+   ],
+   "font": 11,
+   "name": "TuanPro",
+   "fullName": "TuanPro",
+   "tier": "far"
+  },
+  {
+   "seatId": "R1-06",
+   "row": 1,
+   "x": 587.0,
+   "footY": 1100,
+   "chair": [
+    554,
+    1046,
+    67,
+    54
+   ],
+   "chibi": [
+    561,
+    1006,
+    53,
+    90
+   ],
+   "headAboveChair": 40,
+   "sprite": "chibi-042-olivia.png",
+   "plate": [
+    552,
+    992,
+    71,
+    18
+   ],
+   "font": 11,
+   "name": "KellyFan",
+   "fullName": "KellyFan",
+   "tier": "far"
+  },
+  {
+   "seatId": "R1-07",
+   "row": 1,
+   "x": 681.0,
+   "footY": 1100,
+   "chair": [
+    648,
+    1046,
+    67,
+    54
+   ],
+   "chibi": [
+    654,
+    1006,
+    59,
+    90
+   ],
+   "headAboveChair": 40,
+   "sprite": "chibi-021-kapella.png",
+   "plate": [
+    638,
+    992,
+    86,
+    18
+   ],
+   "font": 11,
+   "name": "AWM_King",
+   "fullName": "AWM_King",
+   "tier": "far"
+  },
+  {
+   "seatId": "R1-08",
+   "row": 1,
+   "x": 775.0,
+   "footY": 1100,
+   "chair": [
+    742,
+    1046,
+    67,
+    54
+   ],
+   "chibi": [
+    747,
+    1006,
+    56,
+    90
+   ],
+   "headAboveChair": 40,
+   "sprite": "chibi-022-kassie.png",
+   "plate": [
+    737,
+    992,
+    76,
+    18
+   ],
+   "font": 11,
+   "name": "MeoMup",
+   "fullName": "MeoMup",
+   "tier": "far"
+  },
+  {
+   "seatId": "R1-09",
+   "row": 1,
+   "x": 869.0,
+   "footY": 1100,
+   "chair": [
+    836,
+    1046,
+    67,
+    54
+   ],
+   "chibi": [
+    842,
+    1006,
+    54,
+    90
+   ],
+   "headAboveChair": 40,
+   "sprite": "chibi-015-ignis.png",
+   "plate": [
+    835,
+    992,
+    69,
+    18
+   ],
+   "font": 11,
+   "name": "HungDz",
+   "fullName": "HungDz",
+   "tier": "far"
+  },
+  {
+   "seatId": "R1-10",
+   "row": 1,
+   "x": 963.0,
+   "footY": 1100,
+   "chair": [
+    930,
+    1046,
+    67,
+    54
+   ],
+   "chibi": [
+    936,
+    1006,
+    55,
+    90
+   ],
+   "headAboveChair": 40,
+   "sprite": "chibi-051-shani.png",
+   "plate": [
+    924,
+    992,
+    79,
+    18
+   ],
+   "font": 11,
+   "name": "XuanBach",
+   "fullName": "XuanBach",
+   "tier": "far"
+  },
+  {
+   "seatId": "R2-01",
+   "row": 2,
+   "x": 103.5,
+   "footY": 1192,
+   "chair": [
+    64,
+    1128,
+    80,
+    64
+   ],
+   "chibi": [
+    73,
+    1080,
+    61,
+    108
+   ],
+   "headAboveChair": 48,
+   "sprite": "chibi-hac-anh.png",
+   "plate": [
+    73,
+    1066,
+    62,
+    18
+   ],
+   "font": 11,
+   "name": "Bin2k7",
+   "fullName": "Bin2k7",
+   "tier": "far"
+  },
+  {
+   "seatId": "R2-02",
+   "row": 2,
+   "x": 200.5,
+   "footY": 1192,
+   "chair": [
+    160,
+    1128,
+    80,
+    64
+   ],
+   "chibi": [
+    172,
+    1080,
+    56,
+    108
+   ],
+   "headAboveChair": 48,
+   "sprite": "chibi-054-sonia.png",
+   "plate": [
+    162,
+    1066,
+    78,
+    18
+   ],
+   "font": 11,
+   "name": "ThanhDat",
+   "fullName": "ThanhDat",
+   "tier": "far"
+  },
+  {
+   "seatId": "R2-03",
+   "row": 2,
+   "x": 297.5,
+   "footY": 1192,
+   "chair": [
+    258,
+    1128,
+    80,
+    64
+   ],
+   "chibi": [
+    266,
+    1080,
+    64,
+    108
+   ],
+   "headAboveChair": 48,
+   "sprite": "chibi-037-morse.png",
+   "plate": [
+    258,
+    1066,
+    79,
+    18
+   ],
+   "font": 11,
+   "name": "MinhCute",
+   "fullName": "MinhCute",
+   "tier": "far"
+  },
+  {
+   "seatId": "R2-04",
+   "row": 2,
+   "x": 394.5,
+   "footY": 1192,
+   "chair": [
+    354,
+    1128,
+    80,
+    64
+   ],
+   "chibi": [
+    362,
+    1080,
+    64,
+    108
+   ],
+   "headAboveChair": 48,
+   "sprite": "chibi-029-lila.png",
+   "plate": [
+    358,
+    1066,
+    74,
+    18
+   ],
+   "font": 11,
+   "name": "KhaBanh",
+   "fullName": "KhaBanh",
+   "tier": "far"
+  },
+  {
+   "seatId": "R2-05",
+   "row": 2,
+   "x": 491.5,
+   "footY": 1192,
+   "chair": [
+    452,
+    1128,
+    80,
+    64
+   ],
+   "chibi": [
+    459,
+    1080,
+    64,
+    108
+   ],
+   "headAboveChair": 48,
+   "sprite": "chibi-018-jota.png",
+   "plate": [
+    454,
+    1066,
+    76,
+    18
+   ],
+   "font": 11,
+   "name": "PhongVu",
+   "fullName": "PhongVu",
+   "tier": "far"
+  },
+  {
+   "seatId": "R2-06",
+   "row": 2,
+   "x": 588.5,
+   "footY": 1192,
+   "chair": [
+    548,
+    1128,
+    80,
+    64
+   ],
+   "chibi": [
+    552,
+    1080,
+    69,
+    108
+   ],
+   "headAboveChair": 48,
+   "sprite": "chibi-026-koda.png",
+   "plate": [
+    556,
+    1066,
+    66,
+    18
+   ],
+   "font": 11,
+   "name": "LongFF",
+   "fullName": "LongFF",
+   "tier": "far"
+  },
+  {
+   "seatId": "R2-07",
+   "row": 2,
+   "x": 685.5,
+   "footY": 1192,
+   "chair": [
+    646,
+    1128,
+    80,
+    64
+   ],
+   "chibi": [
+    654,
+    1080,
+    62,
+    108
+   ],
+   "headAboveChair": 48,
+   "sprite": "chibi-056-suzy.png",
+   "plate": [
+    645,
+    1066,
+    81,
+    18
+   ],
+   "font": 11,
+   "name": "TrangXinh",
+   "fullName": "TrangXinh",
+   "tier": "far"
+  },
+  {
+   "seatId": "R2-08",
+   "row": 2,
+   "x": 782.5,
+   "footY": 1192,
+   "chair": [
+    742,
+    1128,
+    80,
+    64
+   ],
+   "chibi": [
+    750,
+    1080,
+    64,
+    108
+   ],
+   "headAboveChair": 48,
+   "sprite": "chibi-043-orion.png",
+   "plate": [
+    741,
+    1066,
+    83,
+    18
+   ],
+   "font": 11,
+   "name": "HuyHoang",
+   "fullName": "HuyHoang",
+   "tier": "far"
+  },
+  {
+   "seatId": "R2-09",
+   "row": 2,
+   "x": 879.5,
+   "footY": 1192,
+   "chair": [
+    840,
+    1128,
+    80,
+    64
+   ],
+   "chibi": [
+    845,
+    1080,
+    67,
+    108
+   ],
+   "headAboveChair": 48,
+   "sprite": "chibi-tinh-van.png",
+   "plate": [
+    849,
+    1066,
+    61,
+    18
+   ],
+   "font": 11,
+   "name": "DuyTV",
+   "fullName": "DuyTV",
+   "tier": "far"
+  },
+  {
+   "seatId": "R2-10",
+   "row": 2,
+   "x": 976.5,
+   "footY": 1192,
+   "chair": [
+    936,
+    1128,
+    80,
+    64
+   ],
+   "chibi": [
+    939,
+    1080,
+    70,
+    108
+   ],
+   "headAboveChair": 48,
+   "sprite": "chibi-377-kenta-o-ob55.png",
+   "plate": [
+    939,
+    1066,
+    76,
+    18
+   ],
+   "font": 11,
+   "name": "NamMeo",
+   "fullName": "NamMeo",
+   "tier": "far"
+  },
+  {
+   "seatId": "R3-01",
+   "row": 3,
+   "x": 122.2,
+   "footY": 1294,
+   "chair": [
+    75,
+    1217,
+    95,
+    77
+   ],
+   "chibi": [
+    85,
+    1160,
+    75,
+    130
+   ],
+   "headAboveChair": 57,
+   "sprite": "chibi-004-alvaro.png",
+   "plate": [
+    74,
+    1144,
+    95,
+    22
+   ],
+   "font": 13,
+   "name": "QuanSni…",
+   "fullName": "QuanSniper",
+   "tier": "mid"
+  },
+  {
+   "seatId": "R3-02",
+   "row": 3,
+   "x": 226.7,
+   "footY": 1294,
+   "chair": [
+    179,
+    1217,
+    95,
+    77
+   ],
+   "chibi": [
+    189,
+    1160,
+    76,
+    130
+   ],
+   "headAboveChair": 57,
+   "sprite": "chibi-031-luqueta.png",
+   "plate": [
+    188,
+    1144,
+    77,
+    22
+   ],
+   "font": 13,
+   "name": "HaiAnh",
+   "fullName": "HaiAnh",
+   "tier": "mid"
+  },
+  {
+   "seatId": "R3-03",
+   "row": 3,
+   "x": 331.1,
+   "footY": 1294,
+   "chair": [
+    284,
+    1217,
+    95,
+    77
+   ],
+   "chibi": [
+    285,
+    1160,
+    84,
+    130
+   ],
+   "headAboveChair": 57,
+   "sprite": "chibi-035-misha.png",
+   "plate": [
+    292,
+    1144,
+    78,
+    22
+   ],
+   "font": 13,
+   "name": "TienBip",
+   "fullName": "TienBip",
+   "tier": "mid"
+  },
+  {
+   "seatId": "R3-04",
+   "row": 3,
+   "x": 435.6,
+   "footY": 1294,
+   "chair": [
+    388,
+    1217,
+    95,
+    77
+   ],
+   "chibi": [
+    403,
+    1160,
+    66,
+    130
+   ],
+   "headAboveChair": 57,
+   "sprite": "chibi-054-sonia.png",
+   "plate": [
+    389,
+    1144,
+    92,
+    22
+   ],
+   "font": 13,
+   "name": "LanAnh99",
+   "fullName": "LanAnh99",
+   "tier": "mid"
+  },
+  {
+   "seatId": "R3-05",
+   "row": 3,
+   "x": 540.0,
+   "footY": 1294,
+   "chair": [
+    492,
+    1217,
+    95,
+    77
+   ],
+   "chibi": [
+    502,
+    1160,
+    76,
+    130
+   ],
+   "headAboveChair": 57,
+   "sprite": "chibi-425-linh-dich-ao-choang.png",
+   "plate": [
+    498,
+    1144,
+    83,
+    22
+   ],
+   "font": 13,
+   "name": "KhoaPro",
+   "fullName": "KhoaPro",
+   "tier": "mid"
+  },
+  {
+   "seatId": "R3-06",
+   "row": 3,
+   "x": 644.4,
+   "footY": 1294,
+   "chair": [
+    597,
+    1217,
+    95,
+    77
+   ],
+   "chibi": [
+    606,
+    1160,
+    77,
+    130
+   ],
+   "headAboveChair": 57,
+   "sprite": "chibi-025-kla.png",
+   "plate": [
+    598,
+    1144,
+    93,
+    22
+   ],
+   "font": 13,
+   "name": "DungRo…",
+   "fullName": "DungRong",
+   "tier": "mid"
+  },
+  {
+   "seatId": "R3-07",
+   "row": 3,
+   "x": 748.9,
+   "footY": 1294,
+   "chair": [
+    701,
+    1217,
+    95,
+    77
+   ],
+   "chibi": [
+    711,
+    1160,
+    76,
+    130
+   ],
+   "headAboveChair": 57,
+   "sprite": "chibi-042-olivia.png",
+   "plate": [
+    709,
+    1144,
+    80,
+    22
+   ],
+   "font": 13,
+   "name": "TaiHack",
+   "fullName": "TaiHack",
+   "tier": "mid"
+  },
+  {
+   "seatId": "R3-08",
+   "row": 3,
+   "x": 853.3,
+   "footY": 1294,
+   "chair": [
+    806,
+    1217,
+    95,
+    77
+   ],
+   "chibi": [
+    814,
+    1160,
+    78,
+    130
+   ],
+   "headAboveChair": 57,
+   "sprite": "chibi-044-oscar.png",
+   "plate": [
+    822,
+    1144,
+    63,
+    22
+   ],
+   "font": 13,
+   "name": "VyVy",
+   "fullName": "VyVy",
+   "tier": "mid"
+  },
+  {
+   "seatId": "R3-09",
+   "row": 3,
+   "x": 957.8,
+   "footY": 1294,
+   "chair": [
+    910,
+    1217,
+    95,
+    77
+   ],
+   "chibi": [
+    920,
+    1160,
+    76,
+    130
+   ],
+   "headAboveChair": 57,
+   "sprite": "chibi-042-olivia.png",
+   "plate": [
+    915,
+    1144,
+    86,
+    22
+   ],
+   "font": 13,
+   "name": "SonTung",
+   "fullName": "SonTung",
+   "tier": "mid"
+  },
+  {
+   "seatId": "R4-01",
+   "row": 4,
+   "x": 120.0,
+   "footY": 1410,
+   "chair": [
+    62,
+    1317,
+    115,
+    93
+   ],
+   "chibi": [
+    75,
+    1248,
+    90,
+    158
+   ],
+   "headAboveChair": 69,
+   "sprite": "chibi-299-ray.png",
+   "plate": [
+    72,
+    1230,
+    96,
+    24
+   ],
+   "font": 14,
+   "name": "NgocAnh",
+   "fullName": "NgocAnh",
+   "tier": "mid"
+  },
+  {
+   "seatId": "R4-02",
+   "row": 4,
+   "x": 240.0,
+   "footY": 1410,
+   "chair": [
+    182,
+    1317,
+    115,
+    93
+   ],
+   "chibi": [
+    194,
+    1248,
+    93,
+    158
+   ],
+   "headAboveChair": 69,
+   "sprite": "chibi-048-rin.png",
+   "plate": [
+    189,
+    1230,
+    102,
+    24
+   ],
+   "font": 14,
+   "name": "BaoKhang",
+   "fullName": "BaoKhang",
+   "tier": "mid"
+  },
+  {
+   "seatId": "R4-03",
+   "row": 4,
+   "x": 360.0,
+   "footY": 1410,
+   "chair": [
+    302,
+    1317,
+    115,
+    93
+   ],
+   "chibi": [
+    318,
+    1248,
+    84,
+    158
+   ],
+   "headAboveChair": 69,
+   "sprite": "chibi-049-ryden.png",
+   "plate": [
+    313,
+    1230,
+    94,
+    24
+   ],
+   "font": 14,
+   "name": "TuyetNhi",
+   "fullName": "TuyetNhi",
+   "tier": "mid"
+  },
+  {
+   "seatId": "R4-04",
+   "row": 4,
+   "x": 480.0,
+   "footY": 1410,
+   "chair": [
+    422,
+    1317,
+    115,
+    93
+   ],
+   "chibi": [
+    438,
+    1248,
+    84,
+    158
+   ],
+   "headAboveChair": 69,
+   "sprite": "chibi-005-andrew.png",
+   "plate": [
+    438,
+    1230,
+    84,
+    24
+   ],
+   "font": 14,
+   "name": "HieuTH",
+   "fullName": "HieuTH",
+   "tier": "mid"
+  },
+  {
+   "seatId": "R4-05",
+   "row": 4,
+   "x": 600.0,
+   "footY": 1410,
+   "chair": [
+    542,
+    1317,
+    115,
+    93
+   ],
+   "chibi": [
+    554,
+    1248,
+    92,
+    158
+   ],
+   "headAboveChair": 69,
+   "sprite": "chibi-006-antonio.png",
+   "plate": [
+    557,
+    1230,
+    87,
+    24
+   ],
+   "font": 14,
+   "name": "PhatLoc",
+   "fullName": "PhatLoc",
+   "tier": "mid"
+  },
+  {
+   "seatId": "R4-06",
+   "row": 4,
+   "x": 720.0,
+   "footY": 1410,
+   "chair": [
+    662,
+    1317,
+    115,
+    93
+   ],
+   "chibi": [
+    674,
+    1248,
+    93,
+    158
+   ],
+   "headAboveChair": 69,
+   "sprite": "chibi-012-ford.png",
+   "plate": [
+    669,
+    1230,
+    103,
+    24
+   ],
+   "font": 14,
+   "name": "QuynhAnh",
+   "fullName": "QuynhAnh",
+   "tier": "mid"
+  },
+  {
+   "seatId": "R4-07",
+   "row": 4,
+   "x": 840.0,
+   "footY": 1410,
+   "chair": [
+    782,
+    1317,
+    115,
+    93
+   ],
+   "chibi": [
+    794,
+    1248,
+    93,
+    158
+   ],
+   "headAboveChair": 69,
+   "sprite": "chibi-043-orion.png",
+   "plate": [
+    802,
+    1230,
+    77,
+    24
+   ],
+   "font": 14,
+   "name": "DatGG",
+   "fullName": "DatGG",
+   "tier": "mid"
+  },
+  {
+   "seatId": "R4-08",
+   "row": 4,
+   "x": 960.0,
+   "footY": 1410,
+   "chair": [
+    902,
+    1317,
+    115,
+    93
+   ],
+   "chibi": [
+    913,
+    1248,
+    93,
+    158
+   ],
+   "headAboveChair": 69,
+   "sprite": "chibi-052-shirou.png",
+   "plate": [
+    908,
+    1230,
+    104,
+    24
+   ],
+   "font": 14,
+   "name": "HoangYen",
+   "fullName": "HoangYen",
+   "tier": "mid"
+  },
+  {
+   "seatId": "R5-01",
+   "row": 5,
+   "x": 124.3,
+   "footY": 1544,
+   "chair": [
+    57,
+    1436,
+    134,
+    108
+   ],
+   "chibi": [
+    72,
+    1356,
+    104,
+    184
+   ],
+   "headAboveChair": 80,
+   "sprite": "chibi-056-suzy.png",
+   "plate": [
+    63,
+    1334,
+    122,
+    30
+   ],
+   "font": 18,
+   "name": "KhoiNg…",
+   "fullName": "KhoiNguyen",
+   "tier": "near"
+  },
+  {
+   "seatId": "R5-02",
+   "row": 5,
+   "x": 262.9,
+   "footY": 1544,
+   "chair": [
+    196,
+    1436,
+    134,
+    108
+   ],
+   "chibi": [
+    209,
+    1356,
+    118,
+    184
+   ],
+   "headAboveChair": 80,
+   "sprite": "chibi-037-morse.png",
+   "plate": [
+    208,
+    1334,
+    110,
+    30
+   ],
+   "font": 18,
+   "name": "MaiLinh",
+   "fullName": "MaiLinh",
+   "tier": "near"
+  },
+  {
+   "seatId": "R5-03",
+   "row": 5,
+   "x": 401.4,
+   "footY": 1544,
+   "chair": [
+    334,
+    1436,
+    134,
+    108
+   ],
+   "chibi": [
+    347,
+    1356,
+    108,
+    184
+   ],
+   "headAboveChair": 80,
+   "sprite": "chibi-006-antonio.png",
+   "plate": [
+    339,
+    1334,
+    124,
+    30
+   ],
+   "font": 18,
+   "name": "ThangB…",
+   "fullName": "ThangBom",
+   "tier": "near"
+  },
+  {
+   "seatId": "R5-04",
+   "row": 5,
+   "x": 540.0,
+   "footY": 1544,
+   "chair": [
+    473,
+    1436,
+    134,
+    108
+   ],
+   "chibi": [
+    488,
+    1356,
+    103,
+    184
+   ],
+   "headAboveChair": 80,
+   "sprite": "chibi-hac-anh.png",
+   "plate": [
+    494,
+    1334,
+    91,
+    30
+   ],
+   "font": 18,
+   "name": "ChiPu",
+   "fullName": "ChiPu",
+   "tier": "near"
+  },
+  {
+   "seatId": "R5-05",
+   "row": 5,
+   "x": 678.6,
+   "footY": 1544,
+   "chair": [
+    612,
+    1436,
+    134,
+    108
+   ],
+   "chibi": [
+    623,
+    1356,
+    109,
+    184
+   ],
+   "headAboveChair": 80,
+   "sprite": "chibi-010-dasha.png",
+   "plate": [
+    619,
+    1334,
+    119,
+    30
+   ],
+   "font": 18,
+   "name": "DucMinh",
+   "fullName": "DucMinh",
+   "tier": "near"
+  },
+  {
+   "seatId": "R5-06",
+   "row": 5,
+   "x": 817.1,
+   "footY": 1544,
+   "chair": [
+    750,
+    1436,
+    134,
+    108
+   ],
+   "chibi": [
+    761,
+    1356,
+    113,
+    184
+   ],
+   "headAboveChair": 80,
+   "sprite": "chibi-022-kassie.png",
+   "plate": [
+    761,
+    1334,
+    113,
+    30
+   ],
+   "font": 18,
+   "name": "LinhNga",
+   "fullName": "LinhNga",
+   "tier": "near"
+  },
+  {
+   "seatId": "R5-07",
+   "row": 5,
+   "x": 955.7,
+   "footY": 1544,
+   "chair": [
+    889,
+    1436,
+    134,
+    108
+   ],
+   "chibi": [
+    902,
+    1356,
+    107,
+    184
+   ],
+   "headAboveChair": 80,
+   "sprite": "chibi-maxim.png",
+   "plate": [
+    896,
+    1334,
+    120,
+    30
+   ],
+   "font": 18,
+   "name": "TuanAnh",
+   "fullName": "TuanAnh",
+   "tier": "near"
+  },
+  {
+   "seatId": "R6-01",
+   "row": 6,
+   "x": 131.7,
+   "footY": 1712,
+   "chair": [
+    53,
+    1585,
+    158,
+    127
+   ],
+   "chibi": [
+    69,
+    1490,
+    131,
+    218
+   ],
+   "headAboveChair": 95,
+   "sprite": "front-10.png",
+   "plate": [
+    75,
+    1464,
+    114,
+    34
+   ],
+   "font": 20,
+   "name": "PhucLe",
+   "fullName": "PhucLe",
+   "tier": "near"
+  },
+  {
+   "seatId": "R6-02",
+   "row": 6,
+   "x": 295.0,
+   "footY": 1712,
+   "chair": [
+    216,
+    1585,
+    158,
+    127
+   ],
+   "chibi": [
+    238,
+    1490,
+    115,
+    218
+   ],
+   "headAboveChair": 95,
+   "sprite": "front-12.png",
+   "plate": [
+    230,
+    1464,
+    130,
+    34
+   ],
+   "font": 20,
+   "name": "AnNhien",
+   "fullName": "AnNhien",
+   "tier": "near"
+  },
+  {
+   "seatId": "R6-03",
+   "row": 6,
+   "x": 458.3,
+   "footY": 1712,
+   "chair": [
+    379,
+    1585,
+    158,
+    127
+   ],
+   "chibi": [
+    395,
+    1490,
+    126,
+    218
+   ],
+   "headAboveChair": 95,
+   "sprite": "front-07.png",
+   "plate": [
+    398,
+    1464,
+    120,
+    34
+   ],
+   "font": 20,
+   "name": "BachHo",
+   "fullName": "BachHo",
+   "tier": "near"
+  },
+  {
+   "seatId": "R6-04",
+   "row": 6,
+   "x": 621.7,
+   "footY": 1712,
+   "chair": [
+    543,
+    1585,
+    158,
+    127
+   ],
+   "chibi": [
+    559,
+    1490,
+    131,
+    218
+   ],
+   "headAboveChair": 95,
+   "sprite": "front-08.png",
+   "plate": [
+    555,
+    1464,
+    134,
+    34
+   ],
+   "font": 20,
+   "name": "CuongDo",
+   "fullName": "CuongDo",
+   "tier": "near"
+  },
+  {
+   "seatId": "R6-05",
+   "row": 6,
+   "x": 785.0,
+   "footY": 1712,
+   "chair": [
+    706,
+    1585,
+    158,
+    127
+   ],
+   "chibi": [
+    722,
+    1490,
+    127,
+    218
+   ],
+   "headAboveChair": 95,
+   "sprite": "front-06.png",
+   "plate": [
+    727,
+    1464,
+    116,
+    34
+   ],
+   "font": 20,
+   "name": "GiaHuy",
+   "fullName": "GiaHuy",
+   "tier": "near"
+  },
+  {
+   "seatId": "R6-06",
+   "row": 6,
+   "x": 948.3,
+   "footY": 1712,
+   "chair": [
+    869,
+    1585,
+    158,
+    127
+   ],
+   "chibi": [
+    885,
+    1490,
+    127,
+    218
+   ],
+   "headAboveChair": 95,
+   "sprite": "front-09.png",
+   "plate": [
+    881,
+    1464,
+    135,
+    34
+   ],
+   "font": 20,
+   "name": "KimNgan",
+   "fullName": "KimNgan",
+   "tier": "near"
+  }
+ ],
+ "ui": {},
+ "state": "video"
+}

@@ -17,6 +17,12 @@ export {
   THEME_ALLOWED_EXTENSIONS,
   THEME_TOKEN_KEY,
   THEME_GEOMETRY_TOKEN,
+  CINEMA_THEME_TOKEN_KEYS,
+  CINEMA_THEME_ASSET_KEYS,
+  CinemaThemeTokenKeySchema,
+  CinemaThemeAssetKeySchema,
+  CinemaThemeSpriteIdSchema,
+  CinemaThemeSpritesSchema,
   MAX_THEME_FILE_BYTES,
   ThemeAssetSlotSchema,
   ThemeAssetSlot,
@@ -35,6 +41,8 @@ export {
   type AchievementThemeOverride,
   type AchievementThemeOverrides,
   type ThemeAchievements,
+  type CinemaThemeTokenKey,
+  type CinemaThemeAssetKey,
   type ThemeTexts,
   ThemeManifestSchema,
   ThemeRelativePathSchema,
@@ -1151,8 +1159,137 @@ export type ThroneView =
   | { state: 'EMPTY'; unlockAfterQuestion: 5 }
   | { state: 'HELD'; unlockAfterQuestion: 5; holder: ThroneHolderView };
 
+// ---------------------------------------------------------------------------
+// Cinema Mode (P1 shell; poll remains disabled until Phase 2)
+// ---------------------------------------------------------------------------
+
+export const AppModeSchema = z.enum(['QUIZ', 'CINEMA']);
+export type AppMode = z.infer<typeof AppModeSchema>;
+export const CinemaMediaStateSchema = z.enum(['EMPTY', 'LOADING', 'READY', 'PLAYING', 'PAUSED', 'ENDED', 'ERROR']);
+export type CinemaMediaState = z.infer<typeof CinemaMediaStateSchema>;
+export const CinemaLightingSchema = z.enum(['PLAYING', 'WAITING', 'RESULT']);
+export type CinemaLighting = z.infer<typeof CinemaLightingSchema>;
+export const CinemaCrowdVariantSchema = z.enum(['A', 'B', 'C']);
+export type CinemaCrowdVariant = z.infer<typeof CinemaCrowdVariantSchema>;
+export const CinemaLightTransitionSchema = z.enum(['FAST', 'NORMAL', 'SLOW']);
+export type CinemaLightTransition = z.infer<typeof CinemaLightTransitionSchema>;
+export const CinemaFxSettingsSchema = z.object({
+  lightsMode: z.enum(['AUTO', 'MANUAL']),
+  manualLightsOn: z.boolean(),
+  dimPercent: z.number().int().min(0).max(60),
+  transition: CinemaLightTransitionSchema,
+  sparkleEnabled: z.boolean(),
+  videoSpillEnabled: z.boolean(),
+}).strict();
+export type CinemaFxSettings = z.infer<typeof CinemaFxSettingsSchema>;
+export const DEFAULT_CINEMA_FX: CinemaFxSettings = {
+  lightsMode: 'AUTO', manualLightsOn: true, dimPercent: 35, transition: 'NORMAL',
+  sparkleEnabled: false, videoSpillEnabled: false,
+};
+export const CinemaFxCommandSchema = CinemaFxSettingsSchema.partial().extend({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+}).strict();
+export type CinemaFxCommand = z.infer<typeof CinemaFxCommandSchema>;
+export const CinemaSnapshotSchema = z.object({
+  revision: z.number().int().nonnegative(),
+  media: z.object({
+    state: CinemaMediaStateSchema,
+    mediaId: z.string().nullable(),
+    kind: z.literal('LOCAL').nullable(),
+    positionMs: z.number().int().nonnegative(),
+    durationMs: z.number().int().nonnegative().nullable(),
+    paused: z.boolean(),
+    startsAtServerMs: z.number().int().nonnegative().nullable(),
+    error: z.string().nullable(),
+  }).strict(),
+  poll: z.object({ state: z.literal('IDLE') }).strict(),
+  audience: z.object({
+    variant: CinemaCrowdVariantSchema.default('A'),
+    slots: z.array(z.object({
+      slotId: z.string(), spriteId: z.string(), safeDisplayName: z.string().nullable(),
+      /** Stable opaque key only; provider user IDs must never cross the public API. */
+      playerId: z.string().min(1).max(128).optional(),
+      likeCount: z.number().int().nonnegative().optional(),
+      rank: z.number().int().positive().optional(),
+      tier: z.enum(['top', 'vip', 'audience']).default('audience'),
+    }).strict()),
+  }).strict(),
+  likeRules: z.object({ audienceThreshold: z.number().int().min(100).max(1000) }).strict().default({ audienceThreshold: 100 }),
+  mc: z.object({ visible: z.boolean(), text: z.string().nullable() }).strict(),
+  lighting: CinemaLightingSchema,
+  fx: CinemaFxSettingsSchema,
+}).strict();
+export type CinemaSnapshot = z.infer<typeof CinemaSnapshotSchema>;
+
+export const ChangeAppModeSchema = z.object({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+  appMode: AppModeSchema,
+}).strict();
+export type ChangeAppMode = z.infer<typeof ChangeAppModeSchema>;
+
+export const CinemaMediaCommandSchema = z.discriminatedUnion('type', [
+  z.object({ commandId: z.string().trim().min(1).max(128), expectedRevision: z.number().int().nonnegative(), type: z.literal('SELECT'), mediaId: z.string().trim().min(1).max(128) }).strict(),
+  z.object({ commandId: z.string().trim().min(1).max(128), expectedRevision: z.number().int().nonnegative(), type: z.literal('PLAY'), startsAtServerMs: z.number().int().nonnegative().optional() }).strict(),
+  z.object({ commandId: z.string().trim().min(1).max(128), expectedRevision: z.number().int().nonnegative(), type: z.literal('PAUSE'), positionMs: z.number().int().nonnegative().optional() }).strict(),
+  z.object({ commandId: z.string().trim().min(1).max(128), expectedRevision: z.number().int().nonnegative(), type: z.literal('SEEK'), positionMs: z.number().int().nonnegative() }).strict(),
+  z.object({ commandId: z.string().trim().min(1).max(128), expectedRevision: z.number().int().nonnegative(), type: z.literal('NEXT') }).strict(),
+]);
+export type CinemaMediaCommand = z.infer<typeof CinemaMediaCommandSchema>;
+
+export const CinemaAudienceSettingsSchema = z.object({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+  count: z.number().int().min(40).max(100),
+}).strict();
+export type CinemaAudienceSettings = z.infer<typeof CinemaAudienceSettingsSchema>;
+export const CinemaCrowdSettingsSchema = z.object({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+  variant: CinemaCrowdVariantSchema,
+}).strict();
+export type CinemaCrowdSettings = z.infer<typeof CinemaCrowdSettingsSchema>;
+export const CinemaLikeResetSchema = z.object({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+}).strict();
+export type CinemaLikeReset = z.infer<typeof CinemaLikeResetSchema>;
+
+export const CinemaSeatPaceSchema = z.object({
+  vipMaxSwaps: z.number().int().min(1).max(10),
+  vipSwapWindowMs: z.number().int().min(5_000).max(60_000),
+  audienceMaxChanges: z.number().int().min(1).max(10),
+  audienceChangeWindowMs: z.number().int().min(5_000).max(60_000),
+}).strict();
+export type CinemaSeatPaceSettings = z.infer<typeof CinemaSeatPaceSchema>;
+export const CinemaSeatPaceCommandSchema = CinemaSeatPaceSchema.extend({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+}).strict();
+export type CinemaSeatPaceCommand = z.infer<typeof CinemaSeatPaceCommandSchema>;
+
+export const CinemaMediaRecordSchema = z.object({
+  id: z.string().trim().min(1).max(128),
+  label: z.string().trim().min(1).max(255),
+  fileName: z.string().trim().min(1).max(255),
+  mimeType: z.enum(['video/mp4', 'video/webm']),
+  sizeBytes: z.number().int().nonnegative(),
+  durationMs: z.number().int().nonnegative().nullable(),
+  videoCodec: z.string().nullable(),
+  audioCodec: z.string().nullable(),
+  warning: z.string().nullable(),
+}).strict();
+export type CinemaMediaRecord = z.infer<typeof CinemaMediaRecordSchema>;
+
 export type PublicSnapshot = {
   contractVersion: number;
+  /** Missing means QUIZ for clients/snapshots created before Cinema Mode. */
+  appMode?: AppMode;
+  modeEpoch?: number;
+  cinema?: CinemaSnapshot | null;
+  /** Feature switches exposed on the existing state snapshot. Missing means disabled. */
+  features?: { cinema: boolean };
   /** Phiên bản nội dung HUD; server gắn vào snapshot WS để overlay nạp lại cấu hình khi đổi. */
   hudVersion?: number;
   /** Phiên bản theme; thay đổi khi nạp lại hoặc chọn gói khác. */

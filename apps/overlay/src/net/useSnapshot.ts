@@ -102,7 +102,7 @@ function isAudienceView(value: unknown): value is AudienceView {
     Array.isArray(audience.seats) && audience.seats.every(validSeat);
 }
 
-export function useSnapshot(mockScene: string | null, overlayRole: OverlayRole, audioState: AudioEngineState, mockMcState?: McState) {
+export function useSnapshot(mockScene: string | null, overlayRole: OverlayRole, audioState: AudioEngineState, mockMcState?: McState, mockCinemaEnabled = false) {
   const [snapshot, setSnapshot] = useState<PublicSnapshot | null>(null);
   const [connection, setConnection] = useState<SnapshotConnection>('connecting');
   const [serverTimeMs, setServerTimeMs] = useState(Date.now());
@@ -116,9 +116,10 @@ export function useSnapshot(mockScene: string | null, overlayRole: OverlayRole, 
       const referenceMock = mockScene.endsWith('-ref');
       const transitioningThrone = mockScene === 'throne-change';
       const mock = makeMockSnapshot(transitioningThrone ? 'throne-held' : referenceMock ? mockScene.slice(0, -4) : mockScene, mockMcState);
-      const referenceSnapshot = referenceMock && mock?.timer
-        ? { ...mock, timer: { ...mock.timer, remainingMs: 12_000, running: false } }
-        : mock;
+      const mockWithFeatures = mock ? { ...mock, features: { ...(mock.features ?? {}), cinema: mockCinemaEnabled } } : null;
+      const referenceSnapshot = referenceMock && mockWithFeatures?.timer
+        ? { ...mockWithFeatures, timer: { ...mockWithFeatures.timer, remainingMs: 12_000, running: false } }
+        : mockWithFeatures;
       activeSocket.current = null;
       latest.current = referenceSnapshot;
       latestSeq.current = null;
@@ -128,7 +129,8 @@ export function useSnapshot(mockScene: string | null, overlayRole: OverlayRole, 
       setConnection('connected');
       if (transitioningThrone) {
         const timer = window.setTimeout(() => {
-          const next = makeMockSnapshot('throne-change', mockMcState);
+          const nextMock = makeMockSnapshot('throne-change', mockMcState);
+          const next = nextMock ? { ...nextMock, features: { ...(nextMock.features ?? {}), cinema: mockCinemaEnabled } } : null;
           latest.current = next;
           setSnapshot(next);
         }, 900);

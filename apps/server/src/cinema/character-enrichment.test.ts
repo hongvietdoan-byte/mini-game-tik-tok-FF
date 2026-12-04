@@ -1,0 +1,78 @@
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { DEFAULT_CINEMA_FX } from '@quiz/contracts';
+import type { CinemaSnapshot } from '@quiz/contracts';
+import { CinemaCharacterEnricher, loadCinemaBackSpriteIds } from './character-enrichment';
+
+const backIds = ['chibi-002-a124-back', 'chibi-004-alvaro-back', 'chibi-005-andrew-back'];
+
+function snapshot(playerIds: string[]): CinemaSnapshot {
+  return {
+    revision: 1,
+    media: { state: 'EMPTY', mediaId: null, kind: null, positionMs: 0, durationMs: null, paused: false, startsAtServerMs: null, error: null },
+    poll: { state: 'IDLE' },
+    audience: {
+      variant: 'A',
+      slots: playerIds.map((playerId, index) => ({
+        slotId: `seat-${index + 1}`, playerId, spriteId: `front-placeholder-${index + 1}`,
+        safeDisplayName: `Player ${index + 1}`, likeCount: 10, rank: index + 1, tier: 'audience' as const,
+      })),
+    },
+    likeRules: { audienceThreshold: 100 }, mc: { visible: false, text: null }, lighting: 'WAITING', fx: DEFAULT_CINEMA_FX,
+  };
+}
+
+describe('Cinema character enrichment', () => {
+  it('loads only back-facing character IDs from the back manifest', async () => {
+    const assetsRoot = await mkdtemp(join(tmpdir(), 'cinema-back-manifest-'));
+    const manifestDir = join(assetsRoot, 'chibi-clean-back');
+    try {
+      await mkdir(manifestDir);
+      await writeFile(join(manifestDir, 'manifest.json'), JSON.stringify({ characters: [
+        { id: 'chibi-002-a124-back', front: 'chibi-clean/chibi-002-a124.png' },
+        { id: 'chibi-004-alvaro', front: 'chibi-clean/chibi-004-alvaro.png' },
+      ] }));
+      expect(loadCinemaBackSpriteIds(assetsRoot)).toEqual(['chibi-002-a124-back']);
+    } finally {
+      await rm(assetsRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('maps the latest assigned character to its back sprite', () => {
+    const lookup = vi.fn(() => new Map([['opaque-player-hash', 'chibi-002-a124']]));
+    const enricher = new CinemaCharacterEnricher(backIds, lookup);
+    const output = enricher.decorate(snapshot(['opaque-player-hash']), 1_000);
+    expect(output.audience.slots[0]?.spriteId).toBe('chibi-002-a124-back');
+    expect(lookup).toHaveBeenCalledWith(['opaque-player-hash']);
+  });
+
+  it('uses a stable back-sprite hash when no Quiz assignment exists', () => {
+    const lookup = vi.fn(() => new Map<string, string>());
+    const enricher = new CinemaCharacterEnricher(backIds, lookup);
+    const first = enricher.decorate(snapshot(['new-viewer']), 1_000);
+    const second = enricher.decorate(snapshot(['new-viewer']), 2_000);
+    expect(backIds).toContain(first.audience.slots[0]?.spriteId);
+    expect(second.audience.slots[0]?.spriteId).toBe(first.audience.slots[0]?.spriteId);
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back when an assigned character has no back image and refreshes the cache after 5 seconds', () => {
+    const lookup = vi.fn(() => new Map([['player', 'removed-character']]));
+    const enricher = new CinemaCharacterEnricher(backIds, lookup);
+    const first = enricher.decorate(snapshot(['player']), 1_000);
+    expect(backIds).toContain(first.audience.slots[0]?.spriteId);
+    enricher.decorate(snapshot(['player']), 5_999);
+    expect(lookup).toHaveBeenCalledTimes(1);
+    enricher.decorate(snapshot(['player']), 6_000);
+    expect(lookup).toHaveBeenCalledTimes(2);
+  });
+
+  it('queries only the first 50 occupied slots', () => {
+    const lookup = vi.fn((_playerIds: string[]) => new Map<string, string>());
+    const enricher = new CinemaCharacterEnricher(backIds, lookup);
+    enricher.decorate(snapshot(Array.from({ length: 70 }, (_, index) => `player-${index}`)), 1_000);
+    expect(lookup.mock.calls[0]?.[0]).toHaveLength(50);
+  });
+});

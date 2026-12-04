@@ -1,0 +1,190 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { describe, expect, it, vi } from 'vitest';
+import { Store } from '@quiz/persistence';
+import { DEFAULT_CINEMA_FX } from '@quiz/contracts';
+import { CINEMA_LAYOUT, DEFAULT_CINEMA_SEAT_PACE, type CinemaLikePlayer, type CinemaLikeSeat } from '@quiz/cinema-core';
+import { CinemaRuntime, updateCinemaTopTiers } from './cinema-runtime';
+import { CinemaMediaLibrary } from './media-library';
+
+describe('Cinema runtime mode epochs and media ACKs', () => {
+  it('persists validated FX settings, merges partial commands, remembers duplicates, and rejects stale revisions', () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const log = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const cinema = new CinemaRuntime(store, library, () => 1000, () => null);
+    try {
+      expect(cinema.snapshot().fx).toEqual(DEFAULT_CINEMA_FX);
+      const command = { commandId: 'fx-1', expectedRevision: 0, lightsMode: 'MANUAL', manualLightsOn: false, sparkleEnabled: true } as const;
+      expect(cinema.setFx(command)).toMatchObject({ ok: true, duplicate: false, revision: 1 });
+      expect(cinema.snapshot().fx).toEqual({ ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, sparkleEnabled: true });
+      expect(store.getJsonSetting('cinema_fx')).toEqual(cinema.snapshot().fx);
+      expect(cinema.setFx(command)).toMatchObject({ ok: true, duplicate: true, revision: 1 });
+      expect(cinema.setFx({ commandId: 'fx-stale', expectedRevision: 0, dimPercent: 60 })).toMatchObject({ ok: false, code: 'STALE_REVISION', revision: 1 });
+      expect(cinema.snapshot().fx.dimPercent).toBe(DEFAULT_CINEMA_FX.dimPercent);
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(log).toHaveBeenCalledWith('cinema fx changed', JSON.stringify({ lightsMode: 'MANUAL', manualLightsOn: false, sparkleEnabled: true }));
+
+      const reloaded = new CinemaRuntime(store, library, () => 1000, () => null);
+      expect(reloaded.snapshot().fx).toEqual(cinema.snapshot().fx);
+      reloaded.dispose();
+    } finally {
+      log.mockRestore();
+      cinema.dispose();
+      store.close();
+    }
+  });
+
+  it('uses defaults when persisted Cinema FX settings fail schema validation', () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused');
+    store.setJsonSetting('cinema_fx', { ...DEFAULT_CINEMA_FX, dimPercent: 61 }, 1000);
+    const cinema = new CinemaRuntime(store, library, () => 1000, () => null);
+    try {
+      expect(cinema.snapshot().fx).toEqual(DEFAULT_CINEMA_FX);
+    } finally {
+      cinema.dispose();
+      store.close();
+    }
+  });
+
+  it('switches modes 20 times, executes duplicate commands once, and rejects stale revisions', () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const cinema = new CinemaRuntime(store, library, () => 1000, () => null);
+    try {
+      for (let index = 0; index < 20; index += 1) {
+        const appMode = index % 2 === 0 ? 'CINEMA' : 'QUIZ';
+        const command = { commandId: `mode-${index}`, expectedRevision: cinema.modeEpoch, appMode } as const;
+        const ack = cinema.changeMode(command);
+        expect(ack.ok).toBe(true);
+        expect(cinema.changeMode(command).duplicate).toBe(true);
+      }
+      expect(cinema.modeEpoch).toBe(20);
+      expect(cinema.changeMode({ commandId: 'stale', expectedRevision: 0, appMode: 'CINEMA' })).toMatchObject({ ok: false, code: 'STALE_REVISION' });
+    } finally {
+      store.close();
+    }
+  });
+
+  it('locks switching while a quiz round is active and provides the round number', () => {
+    const store = new Store(':memory:');
+    const cinema = new CinemaRuntime(store, new CinemaMediaLibrary(store, 'unused'), () => 0, () => ({ state: 'ACCEPTING', roundNumber: 3 }));
+    try {
+      expect(cinema.changeMode({ commandId: 'locked', expectedRevision: 0, appMode: 'CINEMA' })).toMatchObject({
+        ok: false, code: 'QUIZ_ROUND_RUNNING', message: 'Đang chạy vòng 3 — kết thúc vòng để chuyển.',
+      });
+    } finally {
+      store.close();
+    }
+  });
+
+  it('marks a deleted video ERROR and gives RESULT its own lighting window before ENDED', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-runtime-missing-'));
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory, () => 1000, async () => ({ durationMs: 10_000, videoCodec: 'h264', audioCodec: 'aac' }));
+    let now = 1_000;
+    const cinema = new CinemaRuntime(store, library, () => now, () => null);
+    try {
+      const media = await library.addFromStream('missing.mp4', Readable.from([Buffer.from('fake-video')]), 'Video giả lập');
+      const endedMedia = await library.addFromStream('ended.mp4', Readable.from([Buffer.from('fake-video')]), 'Video kết thúc');
+      cinema.changeMode({ commandId: 'to-cinema', expectedRevision: cinema.modeEpoch, appMode: 'CINEMA' });
+      await cinema.changeMedia({ commandId: 'select', expectedRevision: cinema.revision, type: 'SELECT', mediaId: media.id });
+      await cinema.changeMedia({ commandId: 'play', expectedRevision: cinema.revision, type: 'PLAY', startsAtServerMs: 1_000 });
+      await rm(library.pathForMedia(media.id), { force: true });
+      now = 12_000;
+      await cinema.reconcileMediaFile();
+      expect(cinema.snapshot()).toMatchObject({ media: { state: 'ERROR' }, lighting: 'WAITING' });
+
+      await cinema.changeMedia({ commandId: 'select-ended', expectedRevision: cinema.revision, type: 'SELECT', mediaId: endedMedia.id });
+      now = 1_000;
+      await cinema.changeMedia({ commandId: 'play-ended', expectedRevision: cinema.revision, type: 'PLAY', startsAtServerMs: 1_000 });
+      now = 12_000;
+      await cinema.reconcileMediaFile();
+      expect(cinema.snapshot()).toMatchObject({ media: { state: 'ENDED' }, lighting: 'RESULT' });
+      now = 20_000;
+      expect(cinema.snapshot()).toMatchObject({ media: { state: 'ENDED' }, lighting: 'WAITING' });
+    } finally {
+      store.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('accumulates approximate likes in Cinema, refreshes on the 5s cadence, and resets per session', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-runtime-likes-'));
+    const store = new Store(':memory:');
+    let now = 10_000;
+    let scheduled: (() => void) | undefined;
+    const cancelled: unknown[] = [];
+    const library = new CinemaMediaLibrary(store, directory, () => now, async () => ({ durationMs: 10_000, videoCodec: 'h264', audioCodec: 'aac' }));
+    const cinema = new CinemaRuntime(
+      store, library, () => now, () => null,
+      (name) => name.normalize('NFC').trim(), () => undefined,
+      (callback, delayMs) => { expect(delayMs).toBe(5_000); scheduled = () => { scheduled = undefined; callback(); }; return 'like-refresh'; },
+      (handle) => { cancelled.push(handle); scheduled = undefined; },
+    );
+    try {
+      expect(cinema.ingestLike({ playerId: 'p1', displayName: 'Nguyễn Ánh', likeCount: 4, receivedAtMs: now })).toBe(false);
+      cinema.changeMode({ commandId: 'to-cinema', expectedRevision: cinema.modeEpoch, appMode: 'CINEMA' });
+      expect(cinema.ingestLike({ playerId: 'p1', displayName: 'Nguyễn Ánh', likeCount: 4, receivedAtMs: now })).toBe(true);
+      expect(cinema.topLikes()).toEqual([]);
+      expect(scheduled).toBeDefined();
+      scheduled?.();
+      expect(cinema.topLikes()).toEqual([{ rank: 1, safeDisplayName: 'Nguyễn Ánh', likeCount: 4, score: 2, countedLikes: 4, seatLabel: 'Chờ' }]);
+
+      const video = await library.addFromStream('next.mp4', Readable.from([Buffer.from('fake-video')]), 'Video mới');
+      await cinema.changeMedia({ commandId: 'select-new-video', expectedRevision: cinema.revision, type: 'SELECT', mediaId: video.id });
+      expect(cinema.topLikes()).toEqual([]);
+
+      expect(cinema.ingestLike({ playerId: 'p2', displayName: 'Lê Ánh', likeCount: 7, receivedAtMs: now })).toBe(true);
+      cinema.changeMode({ commandId: 'to-quiz', expectedRevision: cinema.modeEpoch, appMode: 'QUIZ' });
+      cinema.changeMode({ commandId: 'back-to-cinema', expectedRevision: cinema.modeEpoch, appMode: 'CINEMA' });
+      expect(cinema.topLikes()).toEqual([]);
+      expect(scheduled).toBeDefined();
+      expect(cancelled).toContain('like-refresh');
+    } finally {
+      cinema.dispose();
+      store.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('persists live seat pace settings and reloads them on a new runtime', () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused');
+    let now = 1000;
+    const cinema = new CinemaRuntime(store, library, () => now, () => null);
+    try {
+      expect(cinema.getSeatPace()).toEqual(DEFAULT_CINEMA_SEAT_PACE);
+      const ack = cinema.setSeatPace({ commandId: 'pace-1', expectedRevision: cinema.revision, vipMaxSwaps: 4, vipSwapWindowMs: 25_000, audienceMaxChanges: 2, audienceChangeWindowMs: 15_000 });
+      expect(ack).toMatchObject({ ok: true, revision: 1 });
+      expect(cinema.getSeatPace()).toEqual({ vipMaxSwaps: 4, vipSwapWindowMs: 25_000, audienceMaxChanges: 2, audienceChangeWindowMs: 15_000 });
+      const reloaded = new CinemaRuntime(store, library, () => now, () => null);
+      expect(reloaded.getSeatPace()).toEqual(cinema.getSeatPace());
+      reloaded.dispose();
+    } finally { cinema.dispose(); store.close(); }
+  });
+
+  it('assigns exactly three top tiers to VIPs and applies hysteresis for 30 seconds', () => {
+    const players: CinemaLikePlayer[] = Array.from({ length: 16 }, (_, index) => ({
+      playerId: `p${String(index).padStart(2, '0')}`, safeDisplayName: `P${index}`, bucketTokens: 0, bucketAtMs: 1000,
+      heat: index < 15 ? 400 - index : 100, heatAtMs: 0, persist: 0, persistAtMs: 1000, countedLikes: 100,
+      firstLikeAtMs: 0, persistMinuteIndex: 0, persistMinuteLikes: 100, lastPersistMinuteAwarded: null,
+      firstReachedAtMs: index, lastLikeAtMs: 1000, everQualified: true, qualifiedAtMs: 0, everSeated: false, lastSeatEndAtMs: null,
+    }));
+    const vipSeats: CinemaLikeSeat[] = CINEMA_LAYOUT.seats.map((seat, seatIndex) => ({ seat, seatIndex }))
+      .filter(({ seat }) => seat.row === 4 || seat.row === 5).slice(0, 15)
+      .map(({ seatIndex }, index) => ({ seatIndex, playerId: `p${String(index).padStart(2, '0')}`, assignedAtMs: 0, vipSinceMs: 0 }));
+    let tiers = updateCinemaTopTiers(players, vipSeats, {}, 0);
+    expect(Object.keys(tiers)).toEqual(['p00', 'p01', 'p02']);
+    const challenger = players.map((player) => player.playerId === 'p14' ? { ...player, heat: 625, heatAtMs: 20_000 } : { ...player, heatAtMs: 20_000 });
+    for (const now of [20_000, 25_000, 29_999]) tiers = updateCinemaTopTiers(challenger, vipSeats, tiers, now);
+    expect(Object.keys(tiers)).toEqual(['p00', 'p01', 'p02']);
+    const afterHold = challenger.map((player) => ({ ...player, heatAtMs: 30_000 }));
+    tiers = updateCinemaTopTiers(afterHold, vipSeats, tiers, 30_000);
+    expect(Object.keys(tiers)).toEqual(['p00', 'p01', 'p14']);
+  });
+
+});
