@@ -229,7 +229,8 @@ export function ThemeProvider({ themeVersion, mock = false, children }: { themeV
           ? `background-image:none!important;border-image-source:url("${image}")!important;border-image-slice:${nineSlice.tren} ${nineSlice.phai} ${nineSlice.duoi} ${nineSlice.trai} fill!important;border-image-width:${nineSlice.tren}px ${nineSlice.phai}px ${nineSlice.duoi}px ${nineSlice.trai}px!important;border-image-repeat:stretch!important;border-image-outset:0!important`
           : `background-image:url("${image}")!important;background-size:100% 100%!important;background-position:center!important;background-repeat:no-repeat!important;background-origin:border-box!important`};background-color:transparent!important;border-color:transparent!important}`;
         const iconChildren = target.content === 'icon' ? `${scopedSelector}>*{visibility:hidden!important}` : '';
-        return `${enableEffect}${skinRule}${iconChildren}`;
+        const hidePseudo = target.hidePseudo ? `${scopedSelector}::before,${scopedSelector}::after{display:none!important}` : '';
+        return `${enableEffect}${skinRule}${iconChildren}${hidePseudo}`;
       }));
       if (active) skinStyle.textContent = loaded.filter((rule): rule is string => rule !== null).join('\n');
     };

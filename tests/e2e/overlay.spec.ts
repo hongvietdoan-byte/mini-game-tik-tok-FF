@@ -901,12 +901,16 @@ test('overlay tải theme khi mở, cập nhật theo version và gỡ token cũ
   await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--theme-deep').trim())).toBe('#123456');
   const ribbon = page.locator('.v3-title-ribbon');
   const defaultRibbonBox = await ribbon.boundingBox();
+  const defaultBeforeDisplay = await ribbon.evaluate((element) => getComputedStyle(element, '::before').display);
+  expect(defaultBeforeDisplay).not.toBe('none');
 
   activeTheme = { ...activeTheme, version: 2, tokens: { deep: '#abcdef' }, skinAssets: { K03: '/themes/event/assets/K03?v=2' } };
   await page.clock.runFor(2_600);
   await expect(page.locator('html')).toHaveAttribute('data-theme-version', '2');
   await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--theme-deep').trim())).toBe('#abcdef');
   await expect.poll(() => ribbon.evaluate((element) => getComputedStyle(element).borderImageSource)).toContain('/themes/event/assets/K03/default.png');
+  await expect.poll(() => ribbon.evaluate((element) => getComputedStyle(element, '::before').display)).toBe('none');
+  await expect.poll(() => ribbon.evaluate((element) => getComputedStyle(element, '::after').display)).toBe('none');
   expect(await ribbon.boundingBox()).toEqual(defaultRibbonBox);
 
   activeTheme = { ...activeTheme, version: 3, tokens: {}, skinAssets: {} };
@@ -914,7 +918,13 @@ test('overlay tải theme khi mở, cập nhật theo version và gỡ token cũ
   await expect(page.locator('html')).toHaveAttribute('data-theme-version', '3');
   await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--theme-deep').trim())).toBe('');
   await expect.poll(() => ribbon.evaluate((element) => getComputedStyle(element).borderImageSource)).not.toContain('/themes/event/assets/K03/default.png');
+  await expect.poll(() => ribbon.evaluate((element) => getComputedStyle(element, '::before').display)).toBe(defaultBeforeDisplay);
   expect(await ribbon.boundingBox()).toEqual(defaultRibbonBox);
+
+  activeTheme = resolvedFixtureTheme('default', 4);
+  await page.clock.runFor(2_600);
+  await expect(page.locator('html')).toHaveAttribute('data-theme-id', 'default');
+  await expect.poll(() => ribbon.evaluate((element) => getComputedStyle(element, '::before').display)).toBe(defaultBeforeDisplay);
 });
 
 test('C-0581 theme texts cập nhật theo themeVersion, nhưng HUD đã sửa luôn được ưu tiên', async ({ page }) => {
@@ -985,6 +995,11 @@ test('C-0581 theme texts cập nhật theo themeVersion, nhưng HUD đã sửa l
   await expect(ribbon).toHaveText('ĐẤU TRƯỜNG BĂNG GIÁ');
   if (themeDirectory && winterlands.skinAssets && Object.keys(winterlands.skinAssets).length)
     await expect.poll(() => page.locator('style[data-theme-skins]').textContent(), { timeout: 15_000 }).toContain('/themes/winterlands/');
+  if (themeDirectory && winterlands.skinAssets?.K03) {
+    await expect.poll(() => ribbon.evaluate((element) => getComputedStyle(element).borderImageSource), { timeout: 15_000 }).toContain('/themes/winterlands/');
+    await expect.poll(() => ribbon.evaluate((element) => getComputedStyle(element, '::before').display), { timeout: 15_000 }).toBe('none');
+    await expect.poll(() => ribbon.evaluate((element) => getComputedStyle(element, '::after').display), { timeout: 15_000 }).toBe('none');
+  }
 
   const screenshotPath = process.env.QUIZ_C0580_SCREENSHOT?.trim()
     || resolve(getE2eTempDirectory(), 'screenshots', 'c-0580-winterlands-lobby.png');
