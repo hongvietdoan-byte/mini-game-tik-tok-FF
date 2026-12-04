@@ -1,18 +1,29 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { ManualScheduler, TikTokAdapterBlocked } from '@quiz/live-adapters';
+import { ManualScheduler, MockAdapter, TikTokAdapterBlocked } from '@quiz/live-adapters';
 import { CINEMA_LAYOUT } from '@quiz/cinema-core';
 import { Store } from '@quiz/persistence';
 import { buildApp } from '../app';
-import { AUTH, boot, command, createSession, TOKEN } from '../../../../tests/integration/helpers';
+import { AUTH, command, createSession, makeQuestions, TOKEN } from '../../../../tests/integration/helpers';
 import { CinemaRuntime } from './cinema-runtime';
 import { CinemaMediaLibrary } from './media-library';
+
+async function bootCinema(questions = 40) {
+  const scheduler = new ManualScheduler();
+  const store = new Store(':memory:');
+  store.seedQuestions({ id: 'demo', name: 'Demo' }, makeQuestions(questions), scheduler.now());
+  const adapter = new MockAdapter();
+  const quiz = await buildApp({
+    store, scheduler, adminToken: TOKEN, adapterFactory: () => adapter, cinemaEnabled: true,
+  });
+  return { scheduler, store, adapter, quiz };
+}
 
 describe('Cinema mock likes integration', () => {
   let close: (() => Promise<void>) | undefined;
   afterEach(async () => { await close?.(); close = undefined; });
 
   it('routes generated likes through Cinema and freezes them on manual stop or mode switch while Quiz stays available', async () => {
-    const h = await boot({ questions: 10 });
+    const h = await bootCinema(10);
     close = async () => { await h.quiz.close(); h.store.close(); };
     const session = await createSession(h);
     const initialState = await h.quiz.app.inject({ url: '/api/cinema/state' });
@@ -59,7 +70,7 @@ describe('Cinema mock likes integration', () => {
   it('returns 409 for an open TIKTOK session and for no open session without scheduling a load', async () => {
     const scheduler = new ManualScheduler(20_000);
     const store = new Store(':memory:');
-    const quiz = await buildApp({ store, scheduler, adminToken: TOKEN, adapterFactory: () => new TikTokAdapterBlocked() });
+    const quiz = await buildApp({ store, scheduler, adminToken: TOKEN, adapterFactory: () => new TikTokAdapterBlocked(), cinemaEnabled: true });
     close = async () => { await quiz.close(); store.close(); };
     const initialState = await quiz.app.inject({ url: '/api/cinema/state' });
     const cinema = await quiz.app.inject({ method: 'PATCH', url: '/api/cinema/mode', headers: AUTH, payload: {
@@ -89,7 +100,7 @@ describe('Cinema mock likes integration', () => {
   });
 
   it('stops the pump when the MOCK session itself is stopped', async () => {
-    const h = await boot({ questions: 10 });
+    const h = await bootCinema(10);
     close = async () => { await h.quiz.close(); h.store.close(); };
     const session = await createSession(h);
     const state = await h.quiz.app.inject({ url: '/api/cinema/state' });
@@ -108,7 +119,7 @@ describe('Cinema mock likes integration', () => {
   });
 
   it('matches Cinema core VIP assignments at 60s and 120s and keeps qualified VIP seats full', async () => {
-    const h = await boot({ questions: 10 });
+    const h = await bootCinema(10);
     const coreStore = new Store(':memory:');
     let coreRuntime: CinemaRuntime | null = null;
     const occupiedVipChecks: number[] = [];
