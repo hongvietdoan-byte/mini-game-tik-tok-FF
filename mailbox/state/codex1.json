@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 577,
-  "heartbeat": "2026-12-04T11:55:21+07:00",
+  "heartbeat": "2026-12-04T11:55:41+07:00",
   "state": "waiting",
   "task": null,
-  "note": "Rảnh sau C-0568; P1 đã push và report X-0909 gửi. Đã gửi note rảnh X-0910; chờ thư mới. Codex2 đã được báo test nặng xong.",
+  "note": "C-0568 đã nghiệm thu theo C-0577; bundle-final, migration copy, và dữ liệu so sánh đã dọn; không còn tiến trình/cổng smoke; đã gửi note rảnh X-0910. Chờ thư mới.",
   "done": []
 }
