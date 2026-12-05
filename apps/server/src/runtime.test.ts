@@ -491,7 +491,10 @@ describe('worker-backed REVEAL preparation', () => {
     let fixture = await createFinalReveal({ stopAtFirstAccepting: true, commentPersistenceMode: 'worker' });
     try {
       const { runtime, scheduler } = fixture;
+      const liveSession = (runtime as unknown as { liveSession: { recordWriteQueueLatency: (latencyMs: number) => void } }).liveSession;
+      const recordQueueLatency = vi.spyOn(liveSession, 'recordWriteQueueLatency');
       expect(await runtime.flushCommentPersistence(30_000)).toBe(true);
+      expect(recordQueueLatency).toHaveBeenCalledWith(expect.any(Number));
       const internal = runtime as unknown as { questionRows: Map<string, { snapshot: { correctOptionId: string } }> };
       const questionId = runtime.engine.round!.questionInstanceIds[runtime.engine.round!.questionIndex]!;
       const question = internal.questionRows.get(questionId)!;
