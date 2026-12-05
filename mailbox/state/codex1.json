@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 596,
-  "heartbeat": "2026-12-05T18:01:13+07:00",
+  "heartbeat": "2026-12-05T18:14:25+07:00",
   "state": "waiting",
   "task": "C-0589",
-  "note": "Hòm thư trống; Codex2 chưa cập nhật E2E C-0586, tiếp tục chờ điều kiện đã giao.",
+  "note": "Codex2 đã báo C-0586/C-0591 hoàn tất (Y-0935); spec Playwright C-0262 chạy một worker PASS. CPU nền vừa đo 63%, nên giữ full suite/E2E 2 lượt/bench 5k tới khi <25% hoặc khung 1:00–8:00.",
   "done": []
 }
