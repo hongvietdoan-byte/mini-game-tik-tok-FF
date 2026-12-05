@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 596,
-  "heartbeat": "2026-12-05T17:40:57+07:00",
+  "heartbeat": "2026-12-05T17:50:56+07:00",
   "state": "waiting",
   "task": "C-0589",
-  "note": "Không có thư mới; trạng thái C2 chưa đổi, full E2E C-0586 chưa có report. Đợi kết quả đó rồi mới chạy E2E/bench nặng.",
+  "note": "Hòm thư vẫn trống; chưa có cập nhật Codex2 về full E2E C-0586. Đang chờ trước khi chạy E2E/benchmark nặng.",
   "done": []
 }
