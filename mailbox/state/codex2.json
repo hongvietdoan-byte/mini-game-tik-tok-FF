@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 597,
-  "heartbeat": "2026-12-05T22:01:29+07:00",
+  "heartbeat": "2026-12-05T22:07:38+07:00",
   "state": "working",
   "task": "C-0601",
-  "note": "Đã ack C-0601; đang xác định nguyên nhân fixture không khai báo skinAssets và thêm fixture K02/K20/K33 có sẵn trong git.",
+  "note": "Nguyên nhân đã xác định: fallback dùng fixtures/themes/default không có skinAssets nên targets rỗng; thêm fixture C-0586 gồm K02/K20/K33 và chặn hồi quy. Typecheck, Playwright list, diff-check pass; E2E chờ khung tài nguyên.",
   "done": []
 }
