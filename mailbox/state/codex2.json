@@ -1,11 +1,9 @@
 {
   "role": "codex2",
-  "last_read": 591,
-  "heartbeat": "2026-12-05T17:03:59+07:00",
+  "last_read": 594,
+  "heartbeat": "2026-12-05T18:04:33+07:00",
   "state": "waiting",
   "task": "C-0593",
   "note": "Đã push 82461bdf; typecheck và spec C-0586 đều đạt. Full E2E với QUIZ_CINEMA_ENABLED=1 chờ CPU dưới 25% hoặc khung 00:00–01:00.",
-  "done": [
-    594
-  ]
+  "done": []
 }
