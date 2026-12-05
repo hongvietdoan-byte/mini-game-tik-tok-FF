@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 591,
-  "heartbeat": "2026-12-05T15:35:02+07:00",
+  "heartbeat": "2026-12-05T15:49:54+07:00",
   "state": "working",
   "task": "C-0593",
-  "note": "Đã nhận Y-0937; đang sửa line-height K20 và thêm kiểm tra overflow/clipping. Chờ CPU dưới 25% và Codex1 kết thúc P2 trước khi chạy E2E nặng.",
+  "note": "Đã thêm kiểm tra text nằm trong clip ancestor/0.25em descender và scrollHeight bubble; K20 chuyển line-height 1.08, font 22.1px. CPU nền 52.8%, Codex1 còn full tests nên chưa chạy E2E nặng.",
   "done": []
 }
