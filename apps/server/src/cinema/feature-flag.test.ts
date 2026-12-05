@@ -16,6 +16,7 @@ describe('Cinema feature flag', () => {
     store.setJsonSetting('mode_epoch', 9, 1_000);
     const adapter = new MockAdapter();
     const listenForLikes = vi.spyOn(adapter, 'onLike');
+    const listenForLikeBatches = vi.spyOn(adapter, 'onLikeBatch');
     const quiz = await buildApp({
       store, scheduler: new ManualScheduler(1_000), adminToken: TOKEN,
       adapterFactory: () => adapter,
@@ -35,6 +36,7 @@ describe('Cinema feature flag', () => {
       expect(snapshot.statusCode).toBe(200);
       expect(snapshot.json().public).toMatchObject({ appMode: 'QUIZ', cinema: null, features: { cinema: false } });
       expect(listenForLikes).not.toHaveBeenCalled();
+      expect(listenForLikeBatches).not.toHaveBeenCalled();
       expect(store.getJsonSetting('app_mode')).toBe('CINEMA');
       expect(store.getJsonSetting('mode_epoch')).toBe(9);
     } finally {
@@ -49,6 +51,7 @@ describe('Cinema feature flag', () => {
     const store = new Store(join(root, 'data', 'quiz.db'));
     const adapter = new MockAdapter();
     const listenForLikes = vi.spyOn(adapter, 'onLike');
+    const listenForLikeBatches = vi.spyOn(adapter, 'onLikeBatch');
     const quiz = await buildApp({
       store, scheduler: new ManualScheduler(1_000), adminToken: TOKEN, cinemaEnabled: true,
       adapterFactory: () => adapter,
@@ -61,7 +64,8 @@ describe('Cinema feature flag', () => {
       });
       expect(created.statusCode).toBe(201);
       expect(created.json().snapshot.public).toMatchObject({ appMode: 'QUIZ', features: { cinema: true } });
-      expect(listenForLikes).toHaveBeenCalledTimes(1);
+      expect(listenForLikes).not.toHaveBeenCalled();
+      expect(listenForLikeBatches).toHaveBeenCalledTimes(1);
     } finally {
       await quiz.close();
       store.close();

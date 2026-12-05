@@ -1516,6 +1516,7 @@ export const WS_MESSAGE_TYPES = [
   'CONNECTION_STATUS',
   'ERROR_PUBLIC',
   'AUDIENCE_UPDATED',
+  'app-state',
   // chỉ gửi tới kênh admin đã xác thực
   'ADMIN_SNAPSHOT',
 ] as const;
@@ -1533,6 +1534,7 @@ export type WsPayloads = {
   CONNECTION_STATUS: { status: ConnectionStatus };
   ERROR_PUBLIC: { code: string; message: string };
   AUDIENCE_UPDATED: AudienceView;
+  'app-state': { appMode: AppMode; modeEpoch: number; features: { cinema: boolean; liveConnected: boolean } };
   ADMIN_SNAPSHOT: AdminSnapshot;
 };
 

@@ -56,18 +56,18 @@ describe('Cinema character enrichment', () => {
     const second = enricher.decorate(snapshot(['new-viewer']), 2_000);
     expect(backIds).toContain(first.audience.slots[0]?.spriteId);
     expect(second.audience.slots[0]?.spriteId).toBe(first.audience.slots[0]?.spriteId);
-    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(lookup).toHaveBeenCalledTimes(2);
   });
 
-  it('falls back when an assigned character has no back image and refreshes the cache after 5 seconds', () => {
+  it('reads the shared cache each render so a changed character can appear immediately', () => {
     const lookup = vi.fn(() => new Map([['player', 'removed-character']]));
     const enricher = new CinemaCharacterEnricher(backIds, lookup);
     const first = enricher.decorate(snapshot(['player']), 1_000);
     expect(backIds).toContain(first.audience.slots[0]?.spriteId);
     enricher.decorate(snapshot(['player']), 5_999);
-    expect(lookup).toHaveBeenCalledTimes(1);
-    enricher.decorate(snapshot(['player']), 6_000);
     expect(lookup).toHaveBeenCalledTimes(2);
+    enricher.decorate(snapshot(['player']), 6_000);
+    expect(lookup).toHaveBeenCalledTimes(3);
   });
 
   it('queries only the first 50 occupied slots', () => {

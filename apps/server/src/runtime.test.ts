@@ -491,15 +491,16 @@ describe('worker-backed REVEAL preparation', () => {
     let fixture = await createFinalReveal({ stopAtFirstAccepting: true, commentPersistenceMode: 'worker' });
     try {
       const { runtime, scheduler } = fixture;
-      expect(await fixture.store.flushCommentPersistence(30_000)).toBe(true);
+      expect(await runtime.flushCommentPersistence(30_000)).toBe(true);
       const internal = runtime as unknown as { questionRows: Map<string, { snapshot: { correctOptionId: string } }> };
       const questionId = runtime.engine.round!.questionInstanceIds[runtime.engine.round!.questionIndex]!;
       const question = internal.questionRows.get(questionId)!;
+      const persistedEventId = `recovery-${randomUUID()}`;
       expect(runtime.ingest({
         source: 'MOCK', userId: 'viewer-0', displayName: 'Viewer 0',
-        text: question.snapshot.correctOptionId, eventId: `recovery-${randomUUID()}`,
+        text: question.snapshot.correctOptionId, eventId: persistedEventId,
       })).toEqual({ accepted: true });
-      expect(await fixture.store.flushCommentPersistence(30_000)).toBe(true);
+      expect(await runtime.flushCommentPersistence(30_000)).toBe(true);
       const sessionId = runtime.session.id;
       const databasePath = fixture.store.path;
       runtime.dispose();
@@ -516,6 +517,10 @@ describe('worker-backed REVEAL preparation', () => {
       expect(dispatchRuntimeCommand(fixture, { type: 'RESOLVE_RECOVERY', decision: 'RESUME', reason: 'resume accepting test' }).result.ok).toBe(true);
       const deadline = recovered.engine.timer?.deadlineMs;
       expect(deadline).toBeDefined();
+      expect(recovered.ingest({
+        source: 'MOCK', userId: 'viewer-0', displayName: 'Viewer 0',
+        text: question.snapshot.correctOptionId, eventId: persistedEventId,
+      })).toEqual({ accepted: false, reason: 'DUPLICATE_EVENT' });
       scheduler.advance(Math.max(0, deadline! - scheduler.now()));
       expect(recovered.engine.state).toBe('REVEAL');
       const recoveredInternal = recovered as unknown as {

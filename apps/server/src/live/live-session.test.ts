@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { RawComment } from '@quiz/contracts';
-import { MockAdapter, type LiveLike } from '@quiz/live-adapters';
-import { LiveSession } from './live-session';
+import { MockAdapter } from '@quiz/live-adapters';
+import { LiveSession, type LiveLikeEvent, type LiveSessionBatchEnvelope, type LiveSessionEnvelope } from './live-session';
 
 function comment(eventId: string, text = 'A'): Omit<RawComment, 'source'> {
   return { eventId, userId: `user-${eventId}`, displayName: `Viewer ${eventId}`, text };
@@ -12,8 +12,8 @@ describe('LiveSession shared adapter boundary', () => {
     const adapter = new MockAdapter();
     const connect = vi.spyOn(adapter, 'connect');
     const session = new LiveSession(adapter);
-    const batchEvents: Array<{ sequence: number; value: readonly RawComment[] }> = [];
-    const commentEvents: Array<{ sequence: number; value: RawComment }> = [];
+    const batchEvents: Array<LiveSessionEnvelope<LiveSessionBatchEnvelope<RawComment>>> = [];
+    const commentEvents: Array<LiveSessionEnvelope<RawComment>> = [];
     const statusEvents: Array<{ sequence: number; value: string }> = [];
     session.onCommentBatch((event) => batchEvents.push(event));
     session.onComment((event) => commentEvents.push(event));
@@ -26,10 +26,17 @@ describe('LiveSession shared adapter boundary', () => {
       expect(connect).toHaveBeenCalledTimes(1);
       expect(statusEvents.map((event) => event.value)).toEqual(['CONNECTED']);
       expect(batchEvents).toHaveLength(1);
-      expect(batchEvents[0]?.value.map((entry) => entry.eventId)).toEqual(['c-1', 'c-2']);
+      expect(batchEvents[0]?.value.items.map((entry) => entry.value.eventId)).toEqual(['c-1', 'c-2']);
       expect(commentEvents.map((event) => event.value.eventId)).toEqual(['c-1', 'c-2']);
       const sequences = [statusEvents[0]?.sequence, batchEvents[0]?.sequence, ...commentEvents.map((event) => event.sequence)];
-      expect(sequences).toEqual([1, 2, 3, 4]);
+      expect(sequences).toEqual([1, 2, 2, 3]);
+
+      await session.disconnect();
+      await session.connect();
+      adapter.emit(comment('after-reconnect'));
+      expect(connect).toHaveBeenCalledTimes(2);
+      expect(commentEvents.map((event) => event.value.eventId)).toEqual(['c-1', 'c-2', 'after-reconnect']);
+      expect(statusEvents.map((event) => event.value)).toEqual(['CONNECTED', 'DISCONNECTED', 'CONNECTED']);
     } finally {
       await session.dispose();
     }
@@ -38,10 +45,10 @@ describe('LiveSession shared adapter boundary', () => {
   it('deduplicates comment and like provider IDs centrally while allowing likes with no ID', async () => {
     const adapter = new MockAdapter();
     const session = new LiveSession(adapter);
-    const comments: RawComment[] = [];
-    const likes: LiveLike[] = [];
-    session.onComment((event) => comments.push(event.value));
-    session.onLike((event) => likes.push(event.value));
+    const comments: LiveSessionEnvelope<RawComment>[] = [];
+    const likes: LiveSessionEnvelope<LiveLikeEvent>[] = [];
+    session.onComment((event) => comments.push(event));
+    session.onLike((event) => likes.push(event));
     await session.connect();
 
     try {
@@ -53,8 +60,10 @@ describe('LiveSession shared adapter boundary', () => {
       adapter.emitLike({ playerId: 'p2', displayName: 'P2', likeCount: 1 });
       adapter.emitLike({ playerId: 'p2', displayName: 'P2', likeCount: 1 });
 
-      expect(comments.map((entry) => entry.text)).toEqual(['A']);
-      expect(likes.map((entry) => entry.playerId)).toEqual(['p1', 'p2', 'p2']);
+      expect(comments.map((entry) => entry.value.text)).toEqual(['A', 'duplicate']);
+      expect(comments.map((entry) => entry.duplicate)).toEqual([false, true]);
+      expect(likes.map((entry) => entry.value.playerId)).toEqual(['p1', 'p1', 'p2', 'p2']);
+      expect(likes.map((entry) => entry.duplicate)).toEqual([false, true, false, false]);
       expect(session.metricsSnapshot()).toMatchObject({ duplicateEvents: 2, dedupeEntries: 2 });
     } finally {
       await session.dispose();
@@ -64,8 +73,8 @@ describe('LiveSession shared adapter boundary', () => {
   it('bounds the in-memory LRU and refreshes a duplicate before evicting', async () => {
     const adapter = new MockAdapter();
     const session = new LiveSession(adapter, { dedupeCapacity: 2 });
-    const accepted: string[] = [];
-    session.onComment((event) => accepted.push(event.value.eventId ?? 'missing'));
+    const received: Array<{ id: string; duplicate: boolean }> = [];
+    session.onComment((event) => received.push({ id: event.value.eventId ?? 'missing', duplicate: event.duplicate }));
     await session.connect();
 
     try {
@@ -75,7 +84,13 @@ describe('LiveSession shared adapter boundary', () => {
       adapter.emit(comment('c'));
       adapter.emit(comment('b'));
 
-      expect(accepted).toEqual(['a', 'b', 'c', 'b']);
+      expect(received).toEqual([
+        { id: 'a', duplicate: false },
+        { id: 'b', duplicate: false },
+        { id: 'a', duplicate: true },
+        { id: 'c', duplicate: false },
+        { id: 'b', duplicate: false },
+      ]);
       expect(session.metricsSnapshot()).toMatchObject({ dedupeEntries: 2, duplicateEvents: 1 });
     } finally {
       await session.dispose();

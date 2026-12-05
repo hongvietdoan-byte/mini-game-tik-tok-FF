@@ -32,9 +32,11 @@ import {
   QUESTION_DISPLAY_LIMITS,
   SimulatorRequestSchema,
   UpdateStreamDelaySettingsSchema,
+  type AppMode,
   type OverlayAudioState,
   type PublicSnapshot,
   type WsMessage,
+  type WsPayloads,
 } from '@quiz/contracts';
 import { formatDifficultyCounts, isEligible, planPreferredDifficultyCounts } from '@quiz/quiz-core';
 import { MockAdapter, TikTokLiveAdapter, TikTokRawCommentRecorder, type LiveAdapter, type Scheduler } from '@quiz/live-adapters';
@@ -77,6 +79,8 @@ import { CinemaMockLikeLoad } from './cinema/mock-like-load';
 import { CinemaCharacterEnricher, loadCinemaBackSpriteIds } from './cinema/character-enrichment';
 import { CinemaMediaLibrary } from './cinema/media-library';
 import { registerCinemaRoutes } from './cinema/routes';
+import { Audience } from './audience';
+import { LiveSession } from './live/live-session';
 
 export const DEFAULT_ALLOWED_ORIGINS = [
   'http://127.0.0.1:5173',
@@ -269,10 +273,15 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
 
   let rt: SessionRuntime | null = null;
   let currentAdapter: LiveAdapter | null = null;
+  let liveSession: LiveSession | null = null;
+  let liveSessionConfigKey: string | null = null;
+  let unsubscribeLiveStatus: (() => void) | null = null;
+  let appStateSequence = 0;
+  const audience = new Audience(store);
   const cinemaMedia = new CinemaMediaLibrary(store, opts.cinemaMediaDir ?? join(dirname(store.path), 'cinema', 'media'), () => scheduler.now());
   const cinemaCharacterEnricher = new CinemaCharacterEnricher(
     loadCinemaBackSpriteIds(opts.webRoots?.assets ?? join(opts.repositoryRoot ?? process.cwd(), 'assets-local')),
-    (playerIds) => store.latestCharacterOf(playerIds),
+    (playerIds) => audience.latestCharacters(playerIds),
   );
   const cinema = new CinemaRuntime(store, cinemaMedia, () => scheduler.now(), () => {
     const snapshot = rt?.publicSnapshot();
@@ -285,7 +294,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     setTimeout: (fn, delayMs) => scheduler.setTimeout(fn, delayMs),
     clearTimeout: (handle) => scheduler.clearTimeout(handle),
     adapter: () => currentAdapter,
-    sessionOpen: () => rt?.engine.sessionStatus === 'OPEN',
+    sessionOpen: () => liveSession?.status === 'CONNECTED',
     cinemaMode: () => cinema.mode === 'CINEMA',
   });
   const voicePlayerIdentities = () => {
@@ -301,7 +310,6 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   const overlaySessions = new Map<WebSocket, OverlaySession>();
   const adminClients = new Set<WebSocket>();
   let unsub: (() => void) | null = null;
-  let unsubscribeCinemaLikes: (() => void) | null = null;
   let lastAck: { stateVersion: number; atMs: number } | null = null;
   let ackPendingSinceMs = scheduler.now();
   let observedStateVersion = 0;
@@ -337,7 +345,41 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
       lastAckAtMs: lastAck?.atMs ?? null,
     });
 
+  function appStatePayload(): WsPayloads['app-state'] {
+    const appMode: AppMode = cinemaEnabled ? cinema.mode : 'QUIZ';
+    return {
+      appMode,
+      modeEpoch: cinemaEnabled ? cinema.modeEpoch : 0,
+      features: { cinema: cinemaEnabled, liveConnected: liveSession?.status === 'CONNECTED' },
+    };
+  }
+
+  function appStateMessage(): WsMessage<'app-state'> | null {
+    if (!cinemaEnabled) return null;
+    const payload = appStatePayload();
+    return rt
+      ? rt.wrap('app-state', payload)
+      : {
+          v: CONTRACT_VERSION,
+          type: 'app-state',
+          seq: ++appStateSequence,
+          sessionId: 'app',
+          stateVersion: payload.modeEpoch,
+          serverTimeMs: scheduler.now(),
+          payload,
+        };
+  }
+
+  function pushAppState() {
+    const message = appStateMessage();
+    if (!message) return;
+    const data = JSON.stringify(message);
+    for (const ws of overlayClients) if (ws.readyState === 1) ws.send(data);
+    for (const ws of adminClients) if (ws.readyState === 1) ws.send(data);
+  }
+
   function pushCinemaSnapshots() {
+    pushAppState();
     if (!rt) return;
     const publicSnapshot = withHudVersion(rt.publicSnapshot());
     const publicMessage = JSON.stringify(rt.wrap('STATE_SNAPSHOT', publicSnapshot));
@@ -347,11 +389,32 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     for (const ws of adminClients) if (ws.readyState === 1) ws.send(adminMessage);
   }
 
-  function attachRuntime(next: SessionRuntime, stopCinemaLikes: (() => void) | undefined = undefined) {
+  function liveSourceKey(config: SessionConfig): string {
+    return `${config.mode}:${config.mode === 'TIKTOK' ? (config.tiktokUsername ?? '').trim().toLowerCase() : ''}`;
+  }
+
+  function getOrCreateLiveSession(config: SessionConfig): { session: LiveSession; adapter: LiveAdapter } | null {
+    const key = liveSourceKey(config);
+    if (liveSession && liveSessionConfigKey === key) return { session: liveSession, adapter: currentAdapter! };
+    if (liveSession && (liveSession.status !== 'DISCONNECTED' || rt?.engine.sessionStatus === 'OPEN')) return null;
+    if (liveSession) {
+      unsubscribeLiveStatus?.();
+      unsubscribeLiveStatus = null;
+      cinema.attachLiveSession(null);
+      void liveSession.dispose();
+    }
+    const adapter = adapterFactory(config.mode, config);
+    const session = new LiveSession(adapter, { now: () => scheduler.now(), listenLikes: cinemaEnabled });
+    liveSession = session;
+    currentAdapter = adapter;
+    liveSessionConfigKey = key;
+    if (cinemaEnabled) cinema.attachLiveSession(session);
+    unsubscribeLiveStatus = session.onStatus(() => pushCinemaSnapshots());
+    return { session, adapter };
+  }
+
+  function attachRuntime(next: SessionRuntime) {
     mockLikes.stop('session-replaced');
-    currentAdapter = null;
-    unsubscribeCinemaLikes?.();
-    unsubscribeCinemaLikes = stopCinemaLikes ?? null;
     unsub?.();
     rt?.dispose();
     rt = next;
@@ -361,7 +424,12 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     ackPendingSinceMs = scheduler.now();
     pushOverlayInfo();
     unsub = next.subscribe((batch: Outgoing[]) => {
-      if (next.engine.sessionStatus === 'CLOSED') mockLikes.stop('session-stopped');
+      if (next.engine.sessionStatus === 'CLOSED') {
+        if (!cinemaEnabled || cinema.mode !== 'CINEMA') {
+          mockLikes.stop('session-stopped');
+          void liveSession?.disconnect();
+        }
+      }
       const stateVersion = next.engine.stateVersion;
       if (stateVersion > observedStateVersion) {
         observedStateVersion = stateVersion;
@@ -381,6 +449,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     for (const ws of overlayClients) if (ws.readyState === 1) ws.send(publicSnapshot);
     const adminSnapshot = JSON.stringify(next.wrap('ADMIN_SNAPSHOT', { ...next.adminSnapshot(), public: withHudVersion(next.publicSnapshot()) }));
     for (const ws of adminClients) if (ws.readyState === 1) ws.send(adminSnapshot);
+    pushAppState();
   }
 
   function pushHudSnapshots() {
@@ -1132,26 +1201,71 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
         message: 'Đang có phiên mở — dừng phiên đó trước khi tạo phiên mới',
         sessionId: rt.id,
       });
-    const sessionAdapter = adapterFactory(parsed.data.config.mode, parsed.data.config);
-    const stopCinemaLikes = cinemaEnabled ? sessionAdapter.onLike?.((like) => { cinema.ingestLike(like); }) : undefined;
+    const sharedSource = getOrCreateLiveSession(parsed.data.config);
+    if (!sharedSource) return reply.code(409).send({
+      ok: false,
+      code: 'LIVE_SOURCE_IN_USE',
+      message: 'Nguồn LIVE đang được dùng với cấu hình khác; hãy ngắt nguồn hiện tại trước khi đổi.',
+    });
     const runtime = await SessionRuntime.create(
       {
         store,
         scheduler,
         nameFilter,
         characterPool: opts.characterPool,
-        adapter: sessionAdapter,
+        adapter: sharedSource.adapter,
+        liveSession: sharedSource.session,
+        audience,
+        keepLiveSessionWhenQuizStops: () => cinemaEnabled && cinema.mode === 'CINEMA',
         preflight: (session) => makePreflight(session),
         warn: (message) => console.warn(message),
         mcVoice: mcVoiceRuntime,
       },
       parsed.data,
     );
-    attachRuntime(runtime, stopCinemaLikes);
-    currentAdapter = sessionAdapter;
+    attachRuntime(runtime);
     const snapshot = runtime.adminSnapshot();
     return reply.code(201).send({ sessionId: runtime.id, snapshot: { ...snapshot, public: withHudVersion(snapshot.public) } });
   });
+
+  if (cinemaEnabled) {
+    app.post('/api/live/connect', async (req, reply) => {
+      if (!guard(req, reply, true)) return reply;
+      const parsed = CreateSessionRequestSchema.safeParse(req.body ?? {});
+      if (!parsed.success) return badRequest(reply, parsed.error);
+      const sharedSource = getOrCreateLiveSession(parsed.data.config);
+      if (!sharedSource) return reply.code(409).send({
+        ok: false,
+        code: 'LIVE_SOURCE_IN_USE',
+        message: 'Nguồn LIVE đang được dùng với cấu hình khác; không tự ngắt nguồn đang hoạt động.',
+      });
+      try {
+        await sharedSource.session.connect();
+      } catch (error) {
+        pushCinemaSnapshots();
+        return reply.code(503).send({
+          ok: false,
+          code: 'LIVE_CONNECT_FAILED',
+          message: error instanceof Error ? error.message : 'Không kết nối được nguồn LIVE.',
+          status: sharedSource.session.status,
+        });
+      }
+      pushCinemaSnapshots();
+      return { ok: true, source: sharedSource.session.source, status: sharedSource.session.status };
+    });
+
+    app.post('/api/live/disconnect', async (req, reply) => {
+      if (!guard(req, reply, true)) return reply;
+      if (rt?.engine.sessionStatus === 'OPEN') return reply.code(409).send({
+        ok: false,
+        code: 'QUIZ_SESSION_OPEN',
+        message: 'Hãy dừng phiên Quiz trước khi ngắt nguồn LIVE.',
+      });
+      if (liveSession) await liveSession.disconnect();
+      pushCinemaSnapshots();
+      return { ok: true, status: liveSession?.status ?? 'DISCONNECTED' };
+    });
+  }
 
   app.get<{ Params: { id: string } }>('/api/sessions/:id/state', async (req, reply) => {
     const s = sessionOr404(req.params.id, reply);
@@ -1492,6 +1606,8 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
         }
         role = 'admin';
         adminClients.add(socket);
+        const appState = appStateMessage();
+        if (appState) socket.send(JSON.stringify(appState));
         if (rt) {
           const publicSnapshot = withHudVersion(rt.publicSnapshot());
           socket.send(JSON.stringify(rt.wrap('ADMIN_SNAPSHOT', { ...rt.adminSnapshot(), public: publicSnapshot })));
@@ -1502,6 +1618,8 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
         overlayClients.add(socket);
         registerOverlaySession(overlaySessions, socket);
         pushOverlayInfo();
+        const appState = appStateMessage();
+        if (appState) socket.send(JSON.stringify(appState));
         if (rt) socket.send(JSON.stringify(rt.wrap('STATE_SNAPSHOT', withHudVersion(rt.publicSnapshot()))));
       }
     }));
@@ -1520,28 +1638,30 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     async recover() {
       const row = store.latestOpenSession();
       if (!row) return null;
-      const recoveredAdapter = adapterFactory(row.mode === 'TIKTOK' ? 'TIKTOK' : 'MOCK', row.config);
-      const stopCinemaLikes = cinemaEnabled ? recoveredAdapter.onLike?.((like) => { cinema.ingestLike(like); }) : undefined;
+      const sharedSource = getOrCreateLiveSession(row.config);
+      if (!sharedSource) throw new Error('Nguồn LIVE đang hoạt động với cấu hình khác; không tự ngắt khi khôi phục Quiz.');
       const r = await SessionRuntime.recover(
         {
           store,
           scheduler,
           nameFilter,
           characterPool: opts.characterPool,
-          adapter: recoveredAdapter,
+          adapter: sharedSource.adapter,
+          liveSession: sharedSource.session,
+          audience,
+          keepLiveSessionWhenQuizStops: () => cinemaEnabled && cinema.mode === 'CINEMA',
           preflight: (session) => makePreflight(session),
           warn: (message) => console.warn(message),
           mcVoice: mcVoiceRuntime,
         },
         row,
       );
-      attachRuntime(r, stopCinemaLikes);
-      currentAdapter = recoveredAdapter;
+      attachRuntime(r);
       return r;
     },
     async close() {
-      unsubscribeCinemaLikes?.();
-      unsubscribeCinemaLikes = null;
+      unsubscribeLiveStatus?.();
+      unsubscribeLiveStatus = null;
       mockLikes.dispose();
       cinema.dispose();
       unsub?.();
@@ -1549,6 +1669,9 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
       rt?.dispose();
       rt = null;
       await closingRuntime?.flushCommentPersistence(30_000, 'server-shutdown', true);
+      await liveSession?.dispose();
+      liveSession = null;
+      currentAdapter = null;
       await rawCommentRecorder?.close();
       for (const ws of [...overlayClients, ...adminClients]) ws.terminate();
       await app.close();

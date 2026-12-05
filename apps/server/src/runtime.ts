@@ -99,7 +99,8 @@ import type { FilteredPlayerName } from '@quiz/name-filter';
 import type { QuestionScoringRow, RoundQuestionRow, SessionRow, Store } from '@quiz/persistence';
 import { withSqlProfilePhase } from '@quiz/persistence';
 import { createAudienceState, createSlots, onPlayerJoined } from '@quiz/audience-engine';
-import { AudienceManager, DEFAULT_CHARACTER_POOL } from './audience';
+import { Audience as SharedAudience, AudienceManager, DEFAULT_CHARACTER_POOL } from './audience';
+import { LiveSession } from './live/live-session';
 import { benchNowMs, reportBenchStall, traceBenchOperation } from './bench-profiler';
 import { serverCpuProfiler } from './bench-cpu-profiler';
 import { chooseThroneHolder, replayThrone, type ThroneCandidate, type ThroneQuestion, type ThroneReplay } from './throne';
@@ -322,6 +323,12 @@ export type RuntimeDeps = {
   store: Store;
   scheduler: Scheduler;
   adapter: LiveAdapter;
+  /** App-owned source shared with other modules; absent only in standalone tests/tools. */
+  liveSession?: LiveSession;
+  /** Shared player/chibi cache owned by the app. */
+  audience?: SharedAudience;
+  /** Cinema can keep the shared source open when a Quiz runtime stops. */
+  keepLiveSessionWhenQuizStops?: () => boolean;
   /** Cổng kiểm tra dùng chung cho lệnh operator, auto mode và khôi phục. */
   preflight?: (runtime: SessionRuntime) => {
     checks: { id: string; status: 'PASS' | 'FAIL' | 'WARN'; reason: string }[];
@@ -466,6 +473,8 @@ export class SessionRuntime {
   private overlayInfo: AdminSnapshot['overlay'] = { clients: 0, lastAckStateVersion: null, lastAckAtMs: null };
   /** 30 ghế khán giả dưới ngai (V3 §6). */
   private readonly audience: AudienceManager;
+  private readonly liveSession: LiveSession;
+  private readonly ownsLiveSession: boolean;
   private audienceChanged = false;
   /** Tên gốc chỉ giữ trong RAM để role admin duyệt; DB và public WS luôn nhận tên đã lọc. */
   private playerNames = new Map<string, { originalName: string; result: FilteredPlayerName }>();
@@ -475,6 +484,8 @@ export class SessionRuntime {
     readonly session: SessionRow,
     engine: EngineState,
   ) {
+    this.liveSession = deps.liveSession ?? new LiveSession(deps.adapter, { now: () => deps.scheduler.now() });
+    this.ownsLiveSession = deps.liveSession === undefined;
     this.engine = engine;
     this.lobbyKeywordMatches = lobbyKeywordMatcher(session.config.lobbySeatKeyword ?? 'free fire');
     this.metrics = {
@@ -483,8 +494,8 @@ export class SessionRuntime {
       rejected: Object.fromEntries(REJECT_REASONS.map((r) => [r, 0])) as Record<RejectReason, number>,
     };
     this.health = {
-      source: deps.adapter.source,
-      status: deps.adapter.status(),
+      source: this.liveSession.source,
+      status: this.liveSession.status,
       transport: 'UNKNOWN',
       connectedSinceMs: null,
       lastCommentAtMs: null,
@@ -497,7 +508,7 @@ export class SessionRuntime {
       sourceLatencyP50Ms: null,
       sourceLatencyP95Ms: null,
       rejectedThisRound: Object.fromEntries(REJECT_REASONS.map((reason) => [reason, 0])) as Record<RejectReason, number>,
-      rawRecordingEnabled: deps.adapter.source === 'TIKTOK' && (deps.adapter.rawRecordingEnabled?.() ?? false),
+      rawRecordingEnabled: this.liveSession.source === 'TIKTOK' && this.liveSession.rawRecordingEnabled(),
       detail: null,
     };
     const cfg = session.config;
@@ -505,6 +516,7 @@ export class SessionRuntime {
       deps.store,
       cfg.characterPool ?? (deps.characterPool?.length ? deps.characterPool : DEFAULT_CHARACTER_POOL),
       cfg.seed !== undefined ? cfg.seed >>> 0 : hashSeed(session.id),
+      deps.audience,
     );
     this.reloadStreamDelaySamples();
   }
@@ -579,10 +591,6 @@ export class SessionRuntime {
   private get scheduler() {
     return this.deps.scheduler;
   }
-  private get adapter() {
-    return this.deps.adapter;
-  }
-
   // -------------------------------------------------------------------------
   // Khởi tạo / khôi phục
   // -------------------------------------------------------------------------
@@ -640,12 +648,9 @@ export class SessionRuntime {
     const phase = effectiveState(this.engine);
     this.store.setCommentPersistenceCheckpointWindow(phase === 'LEADERBOARD' || phase === 'PREPARE');
     this.store.primeCommentIngestCache(this.scheduler.now());
-    if (this.adapter.onCommentBatch)
-      this.unsubs.push(this.adapter.onCommentBatch((comments) => this.safe(() => this.ingestBatch(comments))));
-    else if (this.store.usesCommentPersistenceWorker)
-      this.unsubs.push(this.adapter.onComment((comment) => this.safe(() => this.ingestBatch([comment]))));
-    else this.unsubs.push(this.adapter.onComment((c) => this.safe(() => this.ingest(c))));
-    this.unsubs.push(this.adapter.onStatus((s) => this.safe(() => this.onConnectionStatus(s))));
+    this.unsubs.push(this.liveSession.onCommentBatch((batch) => this.safe(() =>
+      this.ingestBatch(batch.value.items.map((item) => item.value)))));
+    this.unsubs.push(this.liveSession.onStatus((event) => this.safe(() => this.onConnectionStatus(event.value))));
     this.beat();
     this.arm();
     if (this.config.mcVoiceEnabled) {
@@ -653,11 +658,11 @@ export class SessionRuntime {
     }
     if (this.engine.sessionStatus === 'OPEN') {
       try {
-        await this.adapter.connect();
+        await this.liveSession.connect();
       } catch (err) {
         this.health.detail = err instanceof Error ? err.message : String(err);
-        this.health.status = this.adapter.status();
-        this.store.recordConnectionEvent(this.id, this.adapter.source, 'BLOCKED', this.health.detail, this.scheduler.now());
+        this.health.status = this.liveSession.status;
+        this.store.recordConnectionEvent(this.id, this.liveSession.source, 'BLOCKED', this.health.detail, this.scheduler.now());
       }
     }
   }
@@ -668,7 +673,7 @@ export class SessionRuntime {
 
     const now = this.scheduler.now();
     const parsed = CommentEventSchema.safeParse({
-      source: this.adapter.source,
+      source: this.liveSession.source,
       userId: 'ingest-warmup',
       displayName: 'Warm-up viewer',
       text: this.config.lobbySeatKeyword ?? 'free fire',
@@ -874,7 +879,7 @@ export class SessionRuntime {
     this.finishSimulatorEventLoopDelay();
     this.finishSimulatorPhaseEventLoopDelay();
     for (const u of this.unsubs.splice(0)) u();
-    void this.adapter.disconnect().catch(() => {});
+    if (this.ownsLiveSession) void this.liveSession.dispose();
   }
 
   /** Tầng app báo số client overlay WS + ACK hiển thị mới nhất. */
@@ -3338,7 +3343,9 @@ export class SessionRuntime {
 
   async flushCommentPersistence(timeoutMs = 30_000, reason = 'runtime', fallbackToSync = false) {
     const limit = Math.max(0, Math.min(30_000, timeoutMs));
+    const startedAt = performance.now();
     const acknowledged = await this.store.flushCommentPersistence(limit, fallbackToSync, reason);
+    this.liveSession.recordWriteQueueLatency(performance.now() - startedAt);
     if (acknowledged || !this.store.hasPendingCommentPersistence) return acknowledged;
     if (!fallbackToSync) {
       this.deps.warn?.(`[quiz] SQLite worker chưa hoàn tất sau ${limit} ms; hàng đợi cuối vòng vẫn được giữ trong RAM.`);
@@ -3407,12 +3414,12 @@ export class SessionRuntime {
     const currentOutageMs = this.outageStartedAtMs !== null && this.roundStartedAtMs !== null
       ? Math.max(0, now - Math.max(this.outageStartedAtMs, this.roundStartedAtMs))
       : 0;
-    const retryAtMs = this.adapter.retryAtMs?.() ?? null;
+    const retryAtMs = this.liveSession.retryAtMs();
     return {
       ...this.health,
       ...(retryAtMs !== null ? { retryAtMs } : {}),
-      status: this.adapter.status(),
-      transport: this.adapter.transport?.() ?? 'UNKNOWN',
+      status: this.liveSession.status,
+      transport: this.liveSession.transport(),
       commentsPerSecondTotal: total / COMMENT_RATE_WINDOW_SECONDS,
       commentsPerSecondQuestion: question / COMMENT_RATE_WINDOW_SECONDS,
       sourceLatencyP50Ms: percentile(0.5),
@@ -3610,7 +3617,7 @@ export class SessionRuntime {
 
   private onConnectionStatus(status: ConnectionStatus) {
     const now = this.scheduler.now();
-    this.store.recordConnectionEvent(this.id, this.adapter.source, status, null, now);
+    this.store.recordConnectionEvent(this.id, this.liveSession.source, status, null, now);
     const prev = this.health.status;
     if ((status === 'RECONNECTING' || status === 'DISCONNECTED' || status === 'BLOCKED') &&
       prev === 'CONNECTED' && this.outageStartedAtMs === null) {
@@ -3629,7 +3636,7 @@ export class SessionRuntime {
       this.health.detail = null;
     } else {
       this.health.connectedSinceMs = null;
-      this.health.detail = this.adapter.describe?.() ?? this.health.detail;
+      this.health.detail = this.liveSession.describe() ?? this.health.detail;
     }
     this.emit([{ audience: 'public', message: this.wrap('CONNECTION_STATUS', { status }) }]);
     const res = this.apply({ kind: 'CONNECTION_CHANGED', ok: status === 'CONNECTED' });
@@ -3641,9 +3648,10 @@ export class SessionRuntime {
   // -------------------------------------------------------------------------
 
   private mockAdapter(): MockAdapter {
-    if (this.config.mode !== 'MOCK' || !(this.adapter instanceof MockAdapter))
+    const adapter = this.liveSession.mockAdapter;
+    if (this.config.mode !== 'MOCK' || !adapter)
       throw new ModeError('Chỉ dùng được trong phiên MOCK');
-    return this.adapter;
+    return adapter;
   }
 
   simulatorControl(req: SimulatorRequest) {
@@ -3772,16 +3780,17 @@ export class SessionRuntime {
   /** Connection Manager (V3.1 mục C): connect / disconnect / reconnect nguồn comment. Không tự resume câu hỏi. */
   async sourceControl(action: 'CONNECT' | 'DISCONNECT' | 'RECONNECT') {
     try {
-      if (action !== 'CONNECT') await this.adapter.disconnect();
+      if (action !== 'CONNECT' && !(action === 'DISCONNECT' && this.deps.keepLiveSessionWhenQuizStops?.()))
+        await this.liveSession.disconnect();
       if (action !== 'DISCONNECT') {
-        await this.adapter.connect();
+        await this.liveSession.connect();
       }
       this.health.detail = null;
     } catch (err) {
       this.health.detail = err instanceof Error ? err.message : String(err);
     }
-    this.health.status = this.adapter.status();
-    if (this.health.detail === null && this.health.status !== 'CONNECTED') this.health.detail = this.adapter.describe?.() ?? null;
+    this.health.status = this.liveSession.status;
+    if (this.health.detail === null && this.health.status !== 'CONNECTED') this.health.detail = this.liveSession.describe();
     this.emitAdmin();
     return { ok: this.health.detail === null, health: this.liveHealth() };
   }
@@ -4506,7 +4515,7 @@ export class SessionRuntime {
           )
         : null,
       throne: this.publicThrone(now),
-      connection: this.adapter.status(),
+      connection: this.liveSession.status,
       safeZone: INITIAL_TEST_SAFE_ZONE,
     };
   }

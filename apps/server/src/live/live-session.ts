@@ -1,8 +1,12 @@
 import type { ConnectionStatus, RawComment } from '@quiz/contracts';
-import type { LiveAdapter, LiveLike } from '@quiz/live-adapters';
+import { MockAdapter, type LiveAdapter, type LiveLike } from '@quiz/live-adapters';
 
 /** An event payload tagged with its order at the shared live-session boundary. */
-export type LiveSessionEnvelope<T> = Readonly<{ sequence: number; value: T }>;
+export type LiveSessionEnvelope<T> = Readonly<{ sequence: number; value: T; duplicate: boolean }>;
+export type LiveSessionBatchEnvelope<T> = Readonly<{
+  sequence: number;
+  items: readonly LiveSessionEnvelope<T>[];
+}>;
 
 /** `eventId` is optional until a source adapter can provide its provider ID. */
 export type LiveLikeEvent = LiveLike & { eventId?: string };
@@ -51,6 +55,8 @@ export type LiveSessionMetrics = Readonly<{
 export type LiveSessionOptions = {
   /** Maximum in-process event IDs retained for reconnect dedupe. Defaults to 200,000. */
   dedupeCapacity?: number;
+  /** Keep the Quiz-only runtime behavior when Cinema is disabled. */
+  listenLikes?: boolean;
   now?: () => number;
   onListenerError?: (error: unknown) => void;
 };
@@ -74,9 +80,9 @@ export class LiveSession {
   private readonly likeRate = new Map<number, number>();
   private readonly unsubs: Array<() => void> = [];
   private readonly comments = new Channel<RawComment>();
-  private readonly commentBatches = new Channel<readonly RawComment[]>();
+  private readonly commentBatches = new Channel<LiveSessionBatchEnvelope<RawComment>>();
   private readonly likes = new Channel<LiveLikeEvent>();
-  private readonly likeBatches = new Channel<readonly LiveLikeEvent[]>();
+  private readonly likeBatches = new Channel<LiveSessionBatchEnvelope<LiveLikeEvent>>();
   private readonly viewerCounts = new Channel<number | null>();
   private readonly statuses = new Channel<ConnectionStatus>();
   private readonly pending: Array<() => void> = [];
@@ -102,10 +108,12 @@ export class LiveSession {
     } else {
       this.unsubs.push(this.adapter.onComment((comment) => this.receiveComments([comment])));
     }
-    if (this.adapter.onLikeBatch) {
-      this.unsubs.push(this.adapter.onLikeBatch((batch) => this.receiveLikes(batch)));
-    } else if (this.adapter.onLike) {
-      this.unsubs.push(this.adapter.onLike((like) => this.receiveLikes([like])));
+    if (options.listenLikes !== false) {
+      if (this.adapter.onLikeBatch) {
+        this.unsubs.push(this.adapter.onLikeBatch((batch) => this.receiveLikes(batch)));
+      } else if (this.adapter.onLike) {
+        this.unsubs.push(this.adapter.onLike((like) => this.receiveLikes([like])));
+      }
     }
     if (this.adapter.onViewerCount) {
       this.unsubs.push(this.adapter.onViewerCount((count) => this.receiveViewerCount(count)));
@@ -121,6 +129,30 @@ export class LiveSession {
     return this.adapter.status();
   }
 
+  get mockAdapter(): MockAdapter | null {
+    return this.adapter instanceof MockAdapter ? this.adapter : null;
+  }
+
+  transport(): ReturnType<NonNullable<LiveAdapter['transport']>> | 'UNKNOWN' {
+    return this.adapter.transport?.() ?? 'UNKNOWN';
+  }
+
+  rawRecordingEnabled(): boolean {
+    return this.adapter.rawRecordingEnabled?.() ?? false;
+  }
+
+  retryAtMs(): number | null {
+    return this.adapter.retryAtMs?.() ?? null;
+  }
+
+  describe(): string | null {
+    return this.adapter.describe?.() ?? null;
+  }
+
+  healthCheck(): Promise<{ ok: boolean; detail: string }> {
+    return this.adapter.healthCheck();
+  }
+
   get currentViewerCount(): number | null {
     return this.viewerCount;
   }
@@ -129,7 +161,7 @@ export class LiveSession {
     return this.subscribe(this.comments, listener);
   }
 
-  onCommentBatch(listener: Listener<readonly RawComment[]>): () => void {
+  onCommentBatch(listener: Listener<LiveSessionBatchEnvelope<RawComment>>): () => void {
     return this.subscribe(this.commentBatches, listener);
   }
 
@@ -137,7 +169,7 @@ export class LiveSession {
     return this.subscribe(this.likes, listener);
   }
 
-  onLikeBatch(listener: Listener<readonly LiveLikeEvent[]>): () => void {
+  onLikeBatch(listener: Listener<LiveSessionBatchEnvelope<LiveLikeEvent>>): () => void {
     return this.subscribe(this.likeBatches, listener);
   }
 
@@ -204,25 +236,35 @@ export class LiveSession {
   }
 
   private receiveComments(batch: readonly RawComment[]): void {
-    const accepted = batch.filter((comment) => !this.isDuplicate(comment.source, 'comment', comment.eventId));
-    if (accepted.length === 0) return;
-    this.addRate(this.commentRate, accepted.length);
-    const stableBatch = Object.freeze([...accepted]);
-    this.publish(this.commentBatches, stableBatch);
-    for (const comment of stableBatch) this.publish(this.comments, comment);
+    if (batch.length === 0) return;
+    this.addRate(this.commentRate, batch.length);
+    const items = Object.freeze(batch.map((comment) => this.envelope(
+      comment,
+      this.isDuplicate(comment.source, 'comment', comment.eventId),
+    )));
+    this.publishEnvelope(this.commentBatches, Object.freeze({
+      sequence: items[0]!.sequence,
+      value: Object.freeze({ sequence: items[0]!.sequence, items }),
+      duplicate: false,
+    }));
+    for (const item of items) this.publishEnvelope(this.comments, item);
   }
 
   private receiveLikes(batch: readonly LiveLike[]): void {
-    const accepted: LiveLikeEvent[] = [];
+    if (batch.length === 0) return;
+    this.addRate(this.likeRate, batch.length);
+    const items: LiveSessionEnvelope<LiveLikeEvent>[] = [];
     for (const like of batch) {
       const event = like as LiveLikeEvent;
-      if (!this.isDuplicate(this.adapter.source, 'like', event.eventId)) accepted.push(event);
+      items.push(this.envelope(event, this.isDuplicate(this.adapter.source, 'like', event.eventId)));
     }
-    if (accepted.length === 0) return;
-    this.addRate(this.likeRate, accepted.length);
-    const stableBatch = Object.freeze([...accepted]);
-    this.publish(this.likeBatches, stableBatch);
-    for (const like of stableBatch) this.publish(this.likes, like);
+    const stableItems = Object.freeze(items);
+    this.publishEnvelope(this.likeBatches, Object.freeze({
+      sequence: stableItems[0]!.sequence,
+      value: Object.freeze({ sequence: stableItems[0]!.sequence, items: stableItems }),
+      duplicate: false,
+    }));
+    for (const item of stableItems) this.publishEnvelope(this.likes, item);
   }
 
   private receiveViewerCount(count: number | null): void {
@@ -265,9 +307,17 @@ export class LiveSession {
     return count / RATE_WINDOW_SECONDS;
   }
 
-  private publish<T>(channel: Channel<T>, value: T): void {
+  private envelope<T>(value: T, duplicate = false): LiveSessionEnvelope<T> {
+    return Object.freeze({ sequence: ++this.sequence, value, duplicate });
+  }
+
+  private publish<T>(channel: Channel<T>, value: T, duplicate = false): void {
     if (this.disposed) return;
-    const event = Object.freeze({ sequence: ++this.sequence, value });
+    this.publishEnvelope(channel, this.envelope(value, duplicate));
+  }
+
+  private publishEnvelope<T>(channel: Channel<T>, event: LiveSessionEnvelope<T>): void {
+    if (this.disposed) return;
     this.pending.push(() => channel.emit(event, this.onListenerError));
     if (this.dispatching) return;
     this.dispatching = true;

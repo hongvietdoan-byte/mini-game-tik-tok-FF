@@ -12,6 +12,47 @@ import type { Store } from '@quiz/persistence';
 
 export const DEFAULT_CHARACTER_POOL = Array.from({ length: 12 }, (_, i) => `chibi-${String(i + 1).padStart(2, '0')}`);
 
+/** Shared player → latest chibi cache for Quiz and Cinema consumers. */
+export class Audience {
+  private readonly characters = new Map<string, string>();
+  private readonly missingCharacters = new Set<string>();
+
+  constructor(private readonly store: Pick<Store, 'latestCharacterOf'>) {}
+
+  getCharacter(playerId: string): string | undefined {
+    return this.characters.get(playerId);
+  }
+
+  rememberCharacter(playerId: string, characterId: string): void {
+    this.characters.set(playerId, characterId);
+    this.missingCharacters.delete(playerId);
+  }
+
+  /** Batch-load misses once; later lookups are direct Map reads until an assignment changes. */
+  latestCharacters(playerIds: readonly string[]): ReadonlyMap<string, string> {
+    const missing = [...new Set(playerIds)].filter((playerId) =>
+      !this.characters.has(playerId) && !this.missingCharacters.has(playerId));
+    if (missing.length) {
+      const assignments = this.store.latestCharacterOf(missing);
+      for (const playerId of missing) this.missingCharacters.add(playerId);
+      for (const [playerId, characterId] of assignments) {
+        this.characters.set(playerId, characterId);
+        this.missingCharacters.delete(playerId);
+      }
+    }
+    const result = new Map<string, string>();
+    for (const playerId of playerIds) {
+      const characterId = this.characters.get(playerId);
+      if (characterId) result.set(playerId, characterId);
+    }
+    return result;
+  }
+
+  get size(): number {
+    return this.characters.size;
+  }
+}
+
 /**
  * Vỏ có hiệu ứng quanh audience-engine (thuần): giữ trạng thái 30 ghế của vòng hiện tại,
  * gán nhân vật (lưu DB, không random lại), xếp ghế theo điểm ở REVEAL và dựng AudienceView công khai.
@@ -46,6 +87,7 @@ export class AudienceManager {
     private readonly store: Store,
     private readonly pool: readonly string[],
     private readonly seed: number,
+    private readonly sharedAudience: Audience = new Audience(store),
   ) {}
 
   get active() {
@@ -97,7 +139,7 @@ export class AudienceManager {
         const cached = this.chars.get(playerId);
         const proposed = cached ?? assignCharacter(playerId, roundId, this.pool, this.seed, [...this.assignedCharacterIds]);
         const assigned = this.store.assignCharacter(roundId, playerId, proposed, now);
-        this.chars.set(playerId, assigned);
+        this.rememberCharacter(playerId, assigned);
         this.assignedCharacterIds.add(assigned);
       }
       this.store.saveAudienceState(roundId, this.state.rotationId, this.compactState(), now);
@@ -197,6 +239,7 @@ export class AudienceManager {
     this.dirty = repairedState;
     this.lastFlushAtMs = now;
     this.chars = this.store.characterAssignments(roundId);
+    for (const [playerId, characterId] of this.chars) this.sharedAudience.rememberCharacter(playerId, characterId);
     this.assignedCharacterIds = new Set(this.chars.values());
     const joinOrder = this.state.joinOrder ?? [];
     const ids = [...Object.values(this.state.seats).flatMap((o) => (o ? [o.playerId] : []))];
@@ -212,7 +255,7 @@ export class AudienceManager {
     for (const playerId of ids) {
       if (this.chars.has(playerId)) continue;
       const assigned = this.assignRoundCharacter(playerId, now);
-      this.chars.set(playerId, assigned);
+      this.rememberCharacter(playerId, assigned);
       console.warn('Missing character assignment repaired from saved audience order.', { roundId, playerId, characterId: assigned });
     }
     this.joined = this.known.size;
@@ -235,7 +278,7 @@ export class AudienceManager {
     if (existing) return existing;
     const proposed = assignCharacter(playerId, this.roundId, this.pool, this.seed, [...this.assignedCharacterIds]);
     const assigned = this.store.assignCharacter(this.roundId, playerId, proposed, now);
-    this.chars.set(playerId, assigned);
+    this.rememberCharacter(playerId, assigned);
     this.assignedCharacterIds.add(assigned);
     return assigned;
   }
@@ -321,13 +364,13 @@ export class AudienceManager {
       const cached = this.chars.get(playerId);
       const proposed = cached ?? assignCharacter(playerId, this.roundId, this.pool, this.seed, [...this.assignedCharacterIds]);
       const assigned = cached ?? this.store.assignCharacter(this.roundId, playerId, proposed, now);
-      this.chars.set(playerId, assigned);
+      this.rememberCharacter(playerId, assigned);
       this.assignedCharacterIds.add(assigned);
     } else if (this.lobbyReservation && hasVacantSeat && !this.chars.has(playerId)) {
       // Sảnh chưa có roundId: gán tạm trong RAM (không ghi DB) để mỗi người có nhân vật riêng.
       this.lobbyKey ??= `lobby-${Math.floor(now)}`;
       const assigned = assignCharacter(playerId, this.lobbyKey, this.pool, this.seed, [...this.assignedCharacterIds]);
-      this.chars.set(playerId, assigned);
+      this.rememberCharacter(playerId, assigned);
       this.assignedCharacterIds.add(assigned);
     }
     this.dirty ||= hasVacantSeat;
@@ -628,7 +671,7 @@ export class AudienceManager {
     if (cached) return cached;
     const proposed = assignCharacter(playerId, roundId, this.pool, this.seed, [...this.assignedCharacterIds]);
     const assigned = this.store.assignCharacter(roundId, playerId, proposed, now);
-    this.chars.set(playerId, assigned);
+    this.rememberCharacter(playerId, assigned);
     this.assignedCharacterIds.add(assigned);
     return assigned;
   }
@@ -665,7 +708,7 @@ export class AudienceManager {
     const wasKnown = this.known.has(playerId);
     if (this.roundId) {
       const assigned = this.assignRoundCharacter(playerId, now);
-      this.chars.set(playerId, assigned);
+      this.rememberCharacter(playerId, assigned);
       this.known.add(playerId);
       this.joined = this.known.size;
       if (!wasKnown)
@@ -675,7 +718,7 @@ export class AudienceManager {
     if (this.lobbyReservation) {
       this.lobbyKey ??= `lobby-${Math.floor(now)}`;
       const assigned = assignCharacter(playerId, this.lobbyKey, this.pool, this.seed, [...this.assignedCharacterIds]);
-      this.chars.set(playerId, assigned);
+      this.rememberCharacter(playerId, assigned);
       this.assignedCharacterIds.add(assigned);
       this.known.add(playerId);
       this.joined = this.known.size;
@@ -684,5 +727,10 @@ export class AudienceManager {
       return assigned;
     }
     throw new Error(`Audience player ${playerId} has no character assignment outside a round or lobby.`);
+  }
+
+  private rememberCharacter(playerId: string, characterId: string): void {
+    this.chars.set(playerId, characterId);
+    this.sharedAudience.rememberCharacter(playerId, characterId);
   }
 }
