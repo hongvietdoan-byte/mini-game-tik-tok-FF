@@ -1,6 +1,31 @@
-# HANDOFF — phiên coordinator (cập nhật 04/12/2026 ~10:45)
+# HANDOFF — phiên coordinator (cập nhật 05/12/2026 ~22:05)
 
-**ĐÃ NHẬN 10:36 04/12 (phiên G): khối "Mới nhất 04/12 ~10:45 — ĐỔI PHIÊN (phiên F)", rồi Nhật ký chung, rồi các khối cũ hơn.**
+**ĐỌC ĐẦU TIÊN (phiên H): khối "Mới nhất 05/12 ~22:05 — ĐỔI TÀI KHOẢN (phiên G)", rồi Nhật ký chung, rồi các khối cũ hơn.**
+
+## Mới nhất 05/12 ~22:05 — ĐỔI TÀI KHOẢN (phiên G bàn giao)
+- **Watcher:** phiên G đã tắt watcher. Phiên mới viết lại `scratchpad/watch.sh` (`cd checkout chính; py tools/mb.py wait --for coordinator --timeout 3600 --interval 120 || true; py tools/mb.py read --for coordinator`), chạy nền. Xử lý xong thư nào thì **bật lại ngay**; đêm 04/12 quên bật lại khiến 2 Codex chờ cả buổi sáng. Lúc bàn giao: 0 thư chưa xử lý (done tới Y-0949). Thư coordinator kế tiếp: **C-0603**. Push: `git push origin main`. **Tắt watcher trước khi gộp ở checkout chính** (mb.py tự `pull --rebase`).
+- **Người dùng ưu tiên: tập trung build Cinema** (plan `docs/briefs/PLAN-loi-chung-quiz-cinema.md`). Đã xong: P0, P1, mock tim (C-0571/C-0583), nhạc nền (C-0578).
+- **Codex 1: P2 = C-0589** (nhánh `codex1/c-0589-p2-live-session`, đỉnh `3f24f7bf`, đã merge main): LiveSession + Audience.
+  - Duyệt thiết kế ở C-0592: không migration, dedupe RAM chỉ cho tim, route `/api/live/connect|disconnect` sau cờ Cinema, WS `app-state` additive, `onViewerCount` tuỳ chọn.
+  - C-0596 đã xong: giữ 3 đường ingest, Quiz tự đếm DUPLICATE_EVENT, golden 43 sự kiện trùng SHA main↔nhánh.
+  - X-0948: unit + integration 882 đạt; E2E (cờ Cinema 1) 195/198 rồi 196/198. Các bài trượt nằm ngoài làn Codex 1: C-0586 fixture (đã giao C-0601), C-0505 video khi tải cao, C-0386 chập chờn. Smoke bundle cờ 0/1 đạt.
+  - **Còn: bench 5k main vs nhánh trong khung 1:00–8:00** (C-0602). Tiêu chí: không NOISY, chênh ≤ 10 %; sau 2 lần vẫn NOISY thì report cặp tốt nhất.
+  - Report đủ thì soát (đọc kỹ `app.ts` route + WS `app-state`), xin người dùng duyệt gộp (chỉ lúc không live). Sau đó viết brief **P3 lõi** (McDirector + CommentCounter; bảng `live_event_receipts` cho phiếu bền vững).
+  - Lưu ý: 20:37 một phiên Codex 1 mới gửi lại bước A (X-0947). Đã trả lời C-0600: không làm lại. Nếu còn lệch thì đưa người dùng câu dán: "Đọc hòm thư: py tools/mb.py read --for codex1 — làm theo C-0600/C-0602".
+- **Codex 2:**
+  - **C-0601 (ưu tiên):** test C-0586 trượt trên main khi không đặt `QUIZ_C0586_THEME_DIR`, vì fixture `/themes/c0586-fixture/` không nạp skin. Sửa fixture trong git, nhánh `codex2/c-0601-c0586-fixture`. Coordinator đã tái hiện: `overlay.spec.ts:1118`.
+  - Sau đó **C-0599**: MC vị trí A trên overlay Cinema, theo `assets-local/cinema-ffa/v2-seated50/layout/mc-a-5-canh.png` + `layout-mc-a.json`. Dùng `CinemaSnapshot.mc {visible,text}` có sẵn, không sửa server; câu dài chia trang 2 dòng; `cardsWhenMc` dời thẻ. Nhánh `codex2/c-0599-cinema-mc-a`.
+  - Soát: ghép 5 cảnh so mẫu, **phóng to** kiểm chữ đè/cắt chân chữ.
+- **Đã gộp main 04–05/12:** C-0583, C-0585 (băng rôn K03), C-0586 (`c5ef9bed`: padding/vienNhin K02, K20, K33 + test đo chữ đè viền).
+- **Theme Winterlands (ảnh ngoài git, coordinator đã sửa):**
+  - Logo L01 thu 92 %, dời vào vùng hiện (y 135–891).
+  - K33 và K02 vẽ lại viền mảnh; K03 băng mới; cắt mép K01/K02/K10/K11/K21/K33.
+  - Backup ở `assets-local/review/theme-winterlands/backup-truoc-sua-vien-0412/`; báo cáo `soat-0412/BAO-CAO-SOAT.md` (lượt 1–4).
+  - Danh sách khung khác còn chữ lấn viền (K03, K04–K11, K19, K23–K25, K36…) nằm trong `E:/temp/c-0586/after-summary.md`. Sẽ sửa thành 1 đợt sau, chưa giao.
+- **Quy tắc test:** CPU < 25 % chỉ áp cho test nặng (full E2E/integration, bench). Việc nhẹ (typecheck, unit theo file, 1 spec, chụp ảnh) chạy ngay. CPU nền ban ngày 30–50 % do phần mềm khác của người dùng.
+- **Chờ người dùng:** chạy thử 1 vòng qua CHAY_GAME trước buổi live.
+- **Dọn sau:** `E:/temp/quiz-c0515`, `c0546`, `c0547`, `c0551`, `quiz-f-20k`, `c-0571`, `c-0578`, `c-0580`, `c-0585`, `c-0586`, `k18-bak`, `wl-fix`.
+
 
 ## Mới nhất 04/12 ~10:45 — ĐỔI PHIÊN (phiên F bàn giao)
 - **Watcher:** phiên F đã tắt watcher. Phiên mới viết lại `scratchpad/watch.sh` (`cd checkout chính; py tools/mb.py wait --for coordinator --timeout 3600 --interval 120 || true; py tools/mb.py read --for coordinator`), chạy nền, xử lý xong thư thì bật lại. Lúc bàn giao: 0 thư chưa xử lý (done tới X-0908). Thư coordinator kế tiếp: C-0577. Push: `git push origin main`.
