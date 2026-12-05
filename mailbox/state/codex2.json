@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 590,
-  "heartbeat": "2026-12-05T13:09:09+07:00",
+  "heartbeat": "2026-12-05T13:29:09+07:00",
   "state": "waiting",
   "task": "C-0586",
-  "note": "Inbox không có thư mới; chờ ảnh K02 vẽ lại theo Y-0931 để tiếp tục chạy E2E.",
+  "note": "Không có thư mới; chờ coordinator vẽ lại ảnh K02 theo Y-0931 để tiếp tục E2E.",
   "done": []
 }
