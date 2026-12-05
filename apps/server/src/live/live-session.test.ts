@@ -42,7 +42,7 @@ describe('LiveSession shared adapter boundary', () => {
     }
   });
 
-  it('deduplicates comment and like provider IDs centrally while allowing likes with no ID', async () => {
+  it('preserves duplicate comments for Quiz while deduplicating like IDs centrally', async () => {
     const adapter = new MockAdapter();
     const session = new LiveSession(adapter);
     const comments: LiveSessionEnvelope<RawComment>[] = [];
@@ -61,28 +61,31 @@ describe('LiveSession shared adapter boundary', () => {
       adapter.emitLike({ playerId: 'p2', displayName: 'P2', likeCount: 1 });
 
       expect(comments.map((entry) => entry.value.text)).toEqual(['A', 'duplicate']);
-      expect(comments.map((entry) => entry.duplicate)).toEqual([false, true]);
+      expect(comments.map((entry) => entry.duplicate)).toEqual([false, false]);
       expect(likes.map((entry) => entry.value.playerId)).toEqual(['p1', 'p1', 'p2', 'p2']);
       expect(likes.map((entry) => entry.duplicate)).toEqual([false, true, false, false]);
-      expect(session.metricsSnapshot()).toMatchObject({ duplicateEvents: 2, dedupeEntries: 2 });
+      expect(session.metricsSnapshot()).toMatchObject({ duplicateEvents: 1, dedupeEntries: 1 });
     } finally {
       await session.dispose();
     }
   });
 
-  it('bounds the in-memory LRU and refreshes a duplicate before evicting', async () => {
+  it('bounds the in-memory like LRU and refreshes a duplicate before evicting', async () => {
     const adapter = new MockAdapter();
     const session = new LiveSession(adapter, { dedupeCapacity: 2 });
     const received: Array<{ id: string; duplicate: boolean }> = [];
-    session.onComment((event) => received.push({ id: event.value.eventId ?? 'missing', duplicate: event.duplicate }));
+    session.onLike((event) => received.push({ id: event.value.eventId ?? 'missing', duplicate: event.duplicate }));
     await session.connect();
 
     try {
-      adapter.emit(comment('a'));
-      adapter.emit(comment('b'));
-      adapter.emit(comment('a'));
-      adapter.emit(comment('c'));
-      adapter.emit(comment('b'));
+      const emitLike = (eventId: string) => adapter.emitLike({
+        playerId: 'p1', displayName: 'P1', likeCount: 1, eventId,
+      });
+      emitLike('a');
+      emitLike('b');
+      emitLike('a');
+      emitLike('c');
+      emitLike('b');
 
       expect(received).toEqual([
         { id: 'a', duplicate: false },

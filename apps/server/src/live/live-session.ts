@@ -48,12 +48,14 @@ export type LiveSessionMetrics = Readonly<{
   viewerCount: number | null;
   status: ConnectionStatus;
   sequence: number;
+  /** Comment IDs are excluded; this is the RAM LRU retained for Cinema like events. */
   dedupeEntries: number;
+  /** Repeated Cinema like IDs observed; Quiz comment rejects are counted by Quiz telemetry. */
   duplicateEvents: number;
 }>;
 
 export type LiveSessionOptions = {
-  /** Maximum in-process event IDs retained for reconnect dedupe. Defaults to 200,000. */
+  /** Maximum Cinema like IDs retained in the in-process replay LRU. Defaults to 200,000. */
   dedupeCapacity?: number;
   /** Keep the Quiz-only runtime behavior when Cinema is disabled. */
   listenLikes?: boolean;
@@ -68,7 +70,8 @@ const DEFAULT_DEDUPE_CAPACITY = 200_000;
  * Owns one adapter's event listeners and connection lifecycle, independently of any game.
  * Consumers should subscribe to either an individual channel or its batch channel, not
  * both, because both channels intentionally describe the same accepted source items.
- * Quiz durable dedupe remains in the Quiz consumer/persistence transaction.
+ * Quiz comments stay unfiltered here so Quiz can preserve its durable DUPLICATE_EVENT
+ * accounting; the bounded RAM LRU marks repeated likes for Cinema to ignore.
  */
 export class LiveSession {
   private readonly adapter: ViewerCountAdapter;
@@ -123,6 +126,11 @@ export class LiveSession {
 
   get source(): LiveAdapter['source'] {
     return this.adapter.source;
+  }
+
+  /** Whether the source has a native comment batch fast path (as opposed to a synthesized single-item batch). */
+  get hasNativeCommentBatch(): boolean {
+    return this.adapter.onCommentBatch !== undefined;
   }
 
   get status(): ConnectionStatus {
@@ -238,10 +246,10 @@ export class LiveSession {
   private receiveComments(batch: readonly RawComment[]): void {
     if (batch.length === 0) return;
     this.addRate(this.commentRate, batch.length);
-    const items = Object.freeze(batch.map((comment) => this.envelope(
-      comment,
-      this.isDuplicate(comment.source, 'comment', comment.eventId),
-    )));
+    // Quiz owns durable comment-event dedupe and exposes DUPLICATE_EVENT telemetry.
+    // Keep the comment stream intact; LiveSession's RAM LRU is reserved for likes
+    // consumed by Cinema, which has no equivalent durable Quiz ingestion path.
+    const items = Object.freeze(batch.map((comment) => this.envelope(comment)));
     this.publishEnvelope(this.commentBatches, Object.freeze({
       sequence: items[0]!.sequence,
       value: Object.freeze({ sequence: items[0]!.sequence, items }),

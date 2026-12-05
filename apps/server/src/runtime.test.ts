@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CreateSessionRequestSchema, type CommandBody } from '@quiz/contracts';
-import { ManualScheduler, MockAdapter } from '@quiz/live-adapters';
+import { ManualScheduler, MockAdapter, type LiveAdapter } from '@quiz/live-adapters';
 import { Store } from '@quiz/persistence';
 import { evaluateRoundAchievementSummary, type EngineInput } from '@quiz/quiz-core';
 import { DEMO_PACK, DEMO_QUESTIONS } from '../../../fixtures/questions';
@@ -30,6 +30,7 @@ async function createFinalReveal(options: {
   scoringMode?: 'KAHOOT' | 'CLASSIC';
   speedBonusMax?: number;
   withNameFilter?: boolean;
+  withoutCommentBatch?: boolean;
 } = {}): Promise<RuntimeFixture> {
   vi.stubEnv('QUIZ_BENCH_LOAD_ENDPOINT', '1');
   vi.stubEnv('QUIZ_BENCH_PROFILE_STEPS', '1');
@@ -37,12 +38,21 @@ async function createFinalReveal(options: {
   const scheduler = new ManualScheduler();
   const store = new Store(join(dataDir, 'quiz.db'), { commentPersistenceMode: options.commentPersistenceMode });
   const adapter = new MockAdapter();
+  const runtimeAdapter: LiveAdapter = options.withoutCommentBatch ? {
+    source: adapter.source,
+    connect: () => adapter.connect(),
+    disconnect: () => adapter.disconnect(),
+    status: () => adapter.status(),
+    onComment: (callback) => adapter.onComment(callback),
+    onStatus: (callback) => adapter.onStatus(callback),
+    healthCheck: () => adapter.healthCheck(),
+  } : adapter;
   const nameFilter = options.withNameFilter ? new NameFilterStore(dataDir, { now: () => scheduler.now() }) : undefined;
   store.seedQuestions(DEMO_PACK, DEMO_QUESTIONS, scheduler.now());
   const runtime = await SessionRuntime.create({
     store,
     scheduler,
-    adapter,
+    adapter: runtimeAdapter,
     preflight: () => ({ checks: [{ id: 'runtime-test', status: 'PASS', reason: 'mock' }] }),
     ...(nameFilter ? { nameFilter } : {}),
   }, CreateSessionRequestSchema.parse({
@@ -287,6 +297,73 @@ function capturePublicSnapshots(runtime: SessionRuntime) {
   });
   return snapshots;
 }
+
+describe('Quiz ingest via LiveSession', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('uses ingest(c) for a sync runtime when the adapter has no native batch callback', async () => {
+    const fixture = await createFinalReveal({
+      stopAtFirstAccepting: true,
+      commentPersistenceMode: 'sync',
+      withoutCommentBatch: true,
+    });
+    const internal = fixture.runtime as unknown as {
+      ingestBatch(comments: unknown[]): void;
+      liveSession: { hasNativeCommentBatch: boolean };
+    };
+    const ingest = vi.spyOn(fixture.runtime, 'ingest');
+    const ingestBatch = vi.spyOn(internal, 'ingestBatch');
+    const receivedBefore = fixture.runtime.metrics.received;
+
+    try {
+      expect(fixture.runtime.engine.state).toBe('ACCEPTING');
+      expect(internal.liveSession.hasNativeCommentBatch).toBe(false);
+      fixture.adapter.emit({
+        eventId: 'sync-single-ingest',
+        userId: 'sync-single-ingest-player',
+        displayName: 'Viewer sync',
+        text: 'not an answer',
+      });
+
+      expect(ingest).toHaveBeenCalledOnce();
+      expect(ingestBatch).not.toHaveBeenCalled();
+      expect(fixture.runtime.metrics.received).toBe(receivedBefore + 1);
+    } finally {
+      fixture.runtime.dispose();
+      await fixture.store.closeAsync().catch(() => {});
+      await rm(fixture.dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('leaves duplicate comment accounting to Quiz so DUPLICATE_EVENT telemetry is preserved', async () => {
+    const fixture = await createFinalReveal({ stopAtFirstAccepting: true, commentPersistenceMode: 'sync' });
+    const internal = fixture.runtime as unknown as {
+      questionRows: Map<string, { snapshot: { correctOptionId: string } }>;
+      liveSession: { metricsSnapshot(): { duplicateEvents: number; dedupeEntries: number } };
+    };
+    const questionId = fixture.runtime.engine.round!.questionInstanceIds[fixture.runtime.engine.round!.questionIndex]!;
+    const question = internal.questionRows.get(questionId)!;
+    const comment = {
+      eventId: 'quiz-duplicate-event',
+      userId: 'quiz-duplicate-player',
+      displayName: 'Viewer duplicate',
+      text: question.snapshot.correctOptionId,
+    };
+    const rejectedBefore = fixture.runtime.metrics.rejected.DUPLICATE_EVENT;
+
+    try {
+      fixture.adapter.emit(comment);
+      fixture.adapter.emit(comment);
+
+      expect(fixture.runtime.metrics.rejected.DUPLICATE_EVENT).toBe(rejectedBefore + 1);
+      expect(internal.liveSession.metricsSnapshot()).toMatchObject({ duplicateEvents: 0, dedupeEntries: 0 });
+    } finally {
+      fixture.runtime.dispose();
+      await fixture.store.closeAsync().catch(() => {});
+      await rm(fixture.dataDir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('worker-backed REVEAL preparation', () => {
   afterEach(() => vi.unstubAllEnvs());

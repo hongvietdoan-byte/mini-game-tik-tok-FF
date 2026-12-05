@@ -648,8 +648,14 @@ export class SessionRuntime {
     const phase = effectiveState(this.engine);
     this.store.setCommentPersistenceCheckpointWindow(phase === 'LEADERBOARD' || phase === 'PREPARE');
     this.store.primeCommentIngestCache(this.scheduler.now());
-    this.unsubs.push(this.liveSession.onCommentBatch((batch) => this.safe(() =>
-      this.ingestBatch(batch.value.items.map((item) => item.value)))));
+    if (this.liveSession.hasNativeCommentBatch || this.store.usesCommentPersistenceWorker) {
+      this.unsubs.push(this.liveSession.onCommentBatch((batch) => this.safe(() =>
+        this.ingestBatch(batch.value.items.map((item) => item.value)))));
+    } else {
+      // Preserve legacy sync-adapter semantics: adapters without a native batch
+      // callback used to feed each comment directly through ingest(c).
+      this.unsubs.push(this.liveSession.onComment((event) => this.safe(() => this.ingest(event.value))));
+    }
     this.unsubs.push(this.liveSession.onStatus((event) => this.safe(() => this.onConnectionStatus(event.value))));
     this.beat();
     this.arm();
