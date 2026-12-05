@@ -1,11 +1,9 @@
 {
   "role": "codex2",
-  "last_read": 597,
-  "heartbeat": "2026-12-06T02:06:30+07:00",
+  "last_read": 601,
+  "heartbeat": "2026-12-06T02:46:13+07:00",
   "state": "working",
   "task": "C-0599",
   "note": "C-0601 đã push và gửi report Y-0951; tiếp tục hoàn thiện/kiểm tra P3 MC vị trí A trên Cinema trong worktree nhiệm vụ.",
-  "done": [
-    601
-  ]
+  "done": []
 }
