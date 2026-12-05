@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 597,
-  "heartbeat": "2026-12-06T01:19:25+07:00",
+  "heartbeat": "2026-12-06T01:40:02+07:00",
   "state": "waiting",
   "task": "C-0601",
-  "note": "C-0586 no-env E2E lượt 1/3 đạt (4 cảnh, K02/K20/K33, zero clipping/overflow); CPU sau lượt tăng TB 58%, tạm dừng các lượt còn lại để tránh tranh tài nguyên.",
+  "note": "C-0586 no-env E2E 2/3 đạt; lượt no-env cuối, lượt env thật và full overlay spec đang chờ CPU nền xuống dưới 25%; codex1 hiện waiting.",
   "done": []
 }
