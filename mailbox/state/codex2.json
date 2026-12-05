@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 597,
-  "heartbeat": "2026-12-05T23:17:43+07:00",
+  "heartbeat": "2026-12-05T23:37:46+07:00",
   "state": "waiting",
   "task": "C-0601",
-  "note": "Đã cập nhật worktree tới origin/main; C-0601 chờ khung 01:00–08:00 để chạy E2E theo C-0602. Không có thư mới.",
+  "note": "Fixture đã sẵn sàng; còn các lượt Playwright bắt buộc. Chờ khung 01:00–08:00 giờ Việt Nam theo C-0602 để tránh tranh CPU với Codex1.",
   "done": []
 }
