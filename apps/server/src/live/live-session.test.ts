@@ -1,0 +1,143 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { RawComment } from '@quiz/contracts';
+import { MockAdapter, type LiveLike } from '@quiz/live-adapters';
+import { LiveSession } from './live-session';
+
+function comment(eventId: string, text = 'A'): Omit<RawComment, 'source'> {
+  return { eventId, userId: `user-${eventId}`, displayName: `Viewer ${eventId}`, text };
+}
+
+describe('LiveSession shared adapter boundary', () => {
+  it('connects one adapter once and serializes ordered batch and individual publications', async () => {
+    const adapter = new MockAdapter();
+    const connect = vi.spyOn(adapter, 'connect');
+    const session = new LiveSession(adapter);
+    const batchEvents: Array<{ sequence: number; value: readonly RawComment[] }> = [];
+    const commentEvents: Array<{ sequence: number; value: RawComment }> = [];
+    const statusEvents: Array<{ sequence: number; value: string }> = [];
+    session.onCommentBatch((event) => batchEvents.push(event));
+    session.onComment((event) => commentEvents.push(event));
+    session.onStatus((event) => statusEvents.push(event));
+
+    try {
+      await Promise.all([session.connect(), session.connect()]);
+      adapter.emitBatch([comment('c-1'), comment('c-2')]);
+
+      expect(connect).toHaveBeenCalledTimes(1);
+      expect(statusEvents.map((event) => event.value)).toEqual(['CONNECTED']);
+      expect(batchEvents).toHaveLength(1);
+      expect(batchEvents[0]?.value.map((entry) => entry.eventId)).toEqual(['c-1', 'c-2']);
+      expect(commentEvents.map((event) => event.value.eventId)).toEqual(['c-1', 'c-2']);
+      const sequences = [statusEvents[0]?.sequence, batchEvents[0]?.sequence, ...commentEvents.map((event) => event.sequence)];
+      expect(sequences).toEqual([1, 2, 3, 4]);
+    } finally {
+      await session.dispose();
+    }
+  });
+
+  it('deduplicates comment and like provider IDs centrally while allowing likes with no ID', async () => {
+    const adapter = new MockAdapter();
+    const session = new LiveSession(adapter);
+    const comments: RawComment[] = [];
+    const likes: LiveLike[] = [];
+    session.onComment((event) => comments.push(event.value));
+    session.onLike((event) => likes.push(event.value));
+    await session.connect();
+
+    try {
+      adapter.emit(comment('comment-1'));
+      adapter.emit(comment('comment-1', 'duplicate'));
+      const likeWithId = { playerId: 'p1', displayName: 'P1', likeCount: 1, eventId: 'like-1' };
+      adapter.emitLikeBatch([likeWithId]);
+      adapter.emitLikeBatch([{ ...likeWithId, likeCount: 2 }]);
+      adapter.emitLike({ playerId: 'p2', displayName: 'P2', likeCount: 1 });
+      adapter.emitLike({ playerId: 'p2', displayName: 'P2', likeCount: 1 });
+
+      expect(comments.map((entry) => entry.text)).toEqual(['A']);
+      expect(likes.map((entry) => entry.playerId)).toEqual(['p1', 'p2', 'p2']);
+      expect(session.metricsSnapshot()).toMatchObject({ duplicateEvents: 2, dedupeEntries: 2 });
+    } finally {
+      await session.dispose();
+    }
+  });
+
+  it('bounds the in-memory LRU and refreshes a duplicate before evicting', async () => {
+    const adapter = new MockAdapter();
+    const session = new LiveSession(adapter, { dedupeCapacity: 2 });
+    const accepted: string[] = [];
+    session.onComment((event) => accepted.push(event.value.eventId ?? 'missing'));
+    await session.connect();
+
+    try {
+      adapter.emit(comment('a'));
+      adapter.emit(comment('b'));
+      adapter.emit(comment('a'));
+      adapter.emit(comment('c'));
+      adapter.emit(comment('b'));
+
+      expect(accepted).toEqual(['a', 'b', 'c', 'b']);
+      expect(session.metricsSnapshot()).toMatchObject({ dedupeEntries: 2, duplicateEvents: 1 });
+    } finally {
+      await session.dispose();
+    }
+  });
+
+  it('supports optional viewer-count adapters, exposes read-only metrics, and ignores invalid counts', async () => {
+    let onViewerCount: ((count: number | null) => void) | undefined;
+    const adapter = Object.assign(new MockAdapter(), {
+      onViewerCount(callback: (count: number | null) => void) {
+        onViewerCount = callback;
+        return () => { onViewerCount = undefined; };
+      },
+    });
+    let now = 10_000;
+    const session = new LiveSession(adapter, { now: () => now });
+    const counts: Array<number | null> = [];
+    session.onViewerCount((event) => counts.push(event.value));
+    await session.connect();
+
+    try {
+      onViewerCount?.(12);
+      onViewerCount?.(-1);
+      onViewerCount?.(12.5);
+      adapter.emitBatch([comment('metric-1'), comment('metric-2')]);
+      adapter.emitLike({ playerId: 'p1', displayName: 'P1', likeCount: 1 });
+      session.recordWriteQueueLatency(7.25);
+
+      expect(counts).toEqual([12]);
+      expect(session.currentViewerCount).toBe(12);
+      expect(session.metricsSnapshot()).toMatchObject({
+        commentsPerSecond: 0.2,
+        likesPerSecond: 0.1,
+        lastWriteQueueLatencyMs: 7.25,
+        viewerCount: 12,
+      });
+
+      now += 10_000;
+      expect(session.metricsSnapshot()).toMatchObject({ commentsPerSecond: 0, likesPerSecond: 0 });
+      onViewerCount?.(null);
+      expect(session.currentViewerCount).toBeNull();
+    } finally {
+      await session.dispose();
+    }
+  });
+
+  it('isolates throwing consumers, removes adapter listeners on dispose, and rejects reconnect after close', async () => {
+    const adapter = new MockAdapter();
+    const listenerError = vi.fn();
+    const session = new LiveSession(adapter, { onListenerError: listenerError });
+    const accepted: string[] = [];
+    session.onComment(() => { throw new Error('consumer failure'); });
+    session.onComment((event) => accepted.push(event.value.eventId ?? 'missing'));
+    await session.connect();
+    adapter.emit(comment('before-close'));
+    expect(accepted).toEqual(['before-close']);
+    expect(listenerError).toHaveBeenCalledOnce();
+
+    await session.dispose();
+    adapter.emit(comment('after-close'));
+    expect(accepted).toEqual(['before-close']);
+    expect(adapter.status()).toBe('DISCONNECTED');
+    await expect(session.connect()).rejects.toThrow('LiveSession đã đóng');
+  });
+});
