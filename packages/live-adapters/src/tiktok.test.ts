@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ConnectionStatus, RawComment } from '@quiz/contracts';
+import type { LiveLike } from './adapter';
 import { ManualScheduler } from './scheduler';
 import { hashTikTokUserId, TikTokLiveAdapter, mapTikTokChat, mapTikTokLike, normalizeTikTokUsername, type TikTokConnectionLike } from './tiktok';
 
@@ -39,12 +40,14 @@ function setup(conns: FakeConn[], reconnect = { baseMs: 1_000, maxMs: 8_000, max
     reconnect,
   });
   const comments: RawComment[] = [];
-  const likes: Array<{ playerId: string; displayName: string; likeCount: number; receivedAtMs: number }> = [];
+  const likes: LiveLike[] = [];
+  const viewerCounts: Array<number | null> = [];
   const statuses: ConnectionStatus[] = [];
   adapter.onComment((c) => comments.push(c));
   adapter.onLike((like) => likes.push(like));
+  adapter.onViewerCount((count) => viewerCounts.push(count));
   adapter.onStatus((s) => statuses.push(s));
-  return { adapter, scheduler, comments, likes, statuses };
+  return { adapter, scheduler, comments, likes, viewerCounts, statuses };
 }
 
 const chat = (over: any = {}) => ({
@@ -89,6 +92,26 @@ describe('TikTokLiveAdapter (không chính thức, chỉ đọc)', () => {
     expect(likes).toHaveLength(1);
     expect(likes[0]).toMatchObject({ playerId: hashTikTokUserId('7123'), displayName: 'Rồng Lửa', likeCount: 3 });
     expect(JSON.stringify(likes)).not.toContain('7123');
+    await adapter.disconnect();
+  });
+
+  it('giữ msgId nguồn làm metadata dedupe nội bộ và phát số người xem hợp lệ', async () => {
+    const connection = new FakeConn();
+    const { adapter, likes, viewerCounts } = setup([connection]);
+    await adapter.connect();
+    connection.emit('like', {
+      common: { msgId: 'like-msg-1' },
+      user: { id: 'private-user-5', nickname: 'Người xem' },
+      likeCount: 2,
+    });
+    connection.emit('like', { user: { id: 'private-user-6' }, likeCount: 1 });
+    connection.emit('roomUser', { viewerCount: 321, ranksList: [] });
+    connection.emit('roomUser', { viewerCount: -1, ranksList: [] });
+    connection.emit('roomUser', { viewerCount: 2.5, ranksList: [] });
+
+    expect(likes.map((like) => like.eventId ?? null)).toEqual(['like-msg-1', null]);
+    expect(JSON.stringify(likes)).not.toContain('private-user-5');
+    expect(viewerCounts).toEqual([321]);
     await adapter.disconnect();
   });
 
