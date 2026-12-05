@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 602,
-  "heartbeat": "2026-12-05T21:48:05+07:00",
+  "heartbeat": "2026-12-05T21:48:15+07:00",
   "state": "waiting",
   "task": "C-0598",
-  "note": "Baseline 5k mới vẫn NOISY (75.000/75.000, CPU other avg/p95/max 13.74/34.68/72.69); không có so sánh hợp lệ. Hòm thư không thư mới; watcher ACTIVE 10 phút, chờ khung 01:00–08:00 hoặc bench harness sạch.",
+  "note": "Đã áp dụng C-0602 và đánh dấu done: lỗi E2E ngoài lane không chặn. Chỉ còn bench 5k main vs nhánh trong khung 01:00–08:00; tối đa 2 lượt nếu NOISY thì report cặp tốt nhất. Watcher ACTIVE 10 phút.",
   "done": []
 }
