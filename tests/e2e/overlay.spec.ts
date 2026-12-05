@@ -1096,6 +1096,22 @@ test('C-0586 đo text lấn vùng border-image của mọi skin theo cảnh', as
     edge: string;
     overlapPx: number;
   }> = [];
+  const textClippingFailures: Array<{
+    scene: string;
+    target: string;
+    elementIndex: number;
+    text: string;
+    edge: string;
+    overflowPx: number;
+    clipAncestor: string;
+    clipOverflow: { x: string; y: string };
+  }> = [];
+  const bubbleScrollFailures: Array<{
+    scene: string;
+    elementIndex: number;
+    scrollHeight: number;
+    clientHeight: number;
+  }> = [];
   for (const entry of scenesToMeasure) {
     const { stage } = await openScene(page, entry.mock, entry.scene);
     await expect(page.locator('html')).toHaveAttribute('data-theme-id', winterlands.id);
@@ -1112,6 +1128,8 @@ test('C-0586 đo text lấn vùng border-image của mọi skin theo cảnh', as
         bounds: { width: number; height: number; offsetWidth: number; offsetHeight: number; scaleX: number; scaleY: number };
       }> = [];
       const violations: Array<{ target: string; elementIndex: number; text: string; edge: string; overlapPx: number }> = [];
+      const clippingViolations: Array<{ target: string; elementIndex: number; text: string; edge: string; overflowPx: number; clipAncestor: string; clipOverflow: { x: string; y: string } }> = [];
+      const bubbleOverflows: Array<{ target: string; elementIndex: number; scrollHeight: number; clientHeight: number }> = [];
       for (const target of activeTargets) {
         if (!target.scenes.includes(scene)) continue;
         const elements = Array.from(root.querySelectorAll<HTMLElement>(target.selector));
@@ -1120,6 +1138,8 @@ test('C-0586 đo text lấn vùng border-image của mọi skin theo cảnh', as
           const skinSource = `${style.borderImageSource} ${style.backgroundImage}`;
           const bounds = element.getBoundingClientRect();
           if (!skinSource.includes(themePrefix) || style.display === 'none' || style.visibility === 'hidden' || bounds.width <= 0 || bounds.height <= 0) return;
+          if (target.id === 'K20' && element.scrollHeight > element.clientHeight)
+            bubbleOverflows.push({ target: target.id, elementIndex, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight });
           const scaleX = bounds.width / Math.max(element.offsetWidth, 1);
           const scaleY = bounds.height / Math.max(element.offsetHeight, 1);
           const edges = {
@@ -1138,6 +1158,42 @@ test('C-0586 đo text lấn vùng border-image của mọi skin theo cảnh', as
               range.selectNodeContents(textNode);
               const rects = Array.from(range.getClientRects()).filter((rect) => rect.width > 0 && rect.height > 0);
               if (rects.length) visibleTextNodes += 1;
+              if (rects.length && ['K02', 'K20', 'K33'].includes(target.id)) {
+                let clipAncestor = textNode.parentElement;
+                while (clipAncestor) {
+                  const clipStyle = getComputedStyle(clipAncestor);
+                  if (clipStyle.overflowX !== 'visible' || clipStyle.overflowY !== 'visible') break;
+                  clipAncestor = clipAncestor.parentElement;
+                }
+                if (clipAncestor) {
+                  const clipStyle = getComputedStyle(clipAncestor);
+                  const clipBounds = clipAncestor.getBoundingClientRect();
+                  const clipBox = {
+                    top: clipBounds.top + (Number.parseFloat(clipStyle.borderTopWidth) || 0),
+                    right: clipBounds.right - (Number.parseFloat(clipStyle.borderRightWidth) || 0),
+                    bottom: clipBounds.bottom - (Number.parseFloat(clipStyle.borderBottomWidth) || 0),
+                    left: clipBounds.left + (Number.parseFloat(clipStyle.borderLeftWidth) || 0),
+                  };
+                  const textBounds = range.getBoundingClientRect();
+                  const textStyle = getComputedStyle(textNode.parentElement ?? element);
+                  const fontSize = Number.parseFloat(textStyle.fontSize) || 16;
+                  const clippedX = clipStyle.overflowX !== 'visible';
+                  const clippedY = clipStyle.overflowY !== 'visible';
+                  const clipChecks = [
+                    ...(clippedX ? [
+                      { edge: 'left', overflowPx: clipBox.left - textBounds.left },
+                      { edge: 'right', overflowPx: textBounds.right - clipBox.right },
+                    ] : []),
+                    ...(clippedY ? [
+                      { edge: 'top', overflowPx: clipBox.top - textBounds.top },
+                      { edge: 'bottom+0.25em', overflowPx: textBounds.bottom + fontSize * 0.25 - clipBox.bottom },
+                    ] : []),
+                  ].filter((check) => check.overflowPx > 0);
+                  const ancestorLabel = `${clipAncestor.tagName.toLowerCase()}${clipAncestor.id ? `#${clipAncestor.id}` : ''}${typeof clipAncestor.className === 'string' && clipAncestor.className.trim() ? `.${clipAncestor.className.trim().replace(/\s+/gu, '.')}` : ''}`;
+                  for (const check of clipChecks)
+                    clippingViolations.push({ target: target.id, elementIndex, text, edge: check.edge, overflowPx: Math.round(check.overflowPx * 10) / 10, clipAncestor: ancestorLabel, clipOverflow: { x: clipStyle.overflowX, y: clipStyle.overflowY } });
+                }
+              }
               for (const rect of rects) {
                 const overlaps = [
                   { edge: 'top', px: edges.top - rect.top },
@@ -1166,9 +1222,15 @@ test('C-0586 đo text lấn vùng border-image của mọi skin theo cảnh', as
           });
         });
       }
-      return { inspected, violations };
+      return { inspected, violations, clippingViolations, bubbleOverflows };
     }, { activeTargets: targets, scene: entry.scene, themePrefix: themeUrlPrefix });
-    const report = { scene: entry.mock, inspected: measurement.inspected, violations: measurement.violations };
+    const report = {
+      scene: entry.mock,
+      inspected: measurement.inspected,
+      violations: measurement.violations,
+      clippingViolations: measurement.clippingViolations,
+      bubbleOverflows: measurement.bubbleOverflows,
+    };
     writeFileSync(measurementFile, `${JSON.stringify(report)}\n`, { flag: 'a' });
     console.log(`C-0586 ${process.env.QUIZ_C0586_BASELINE === '1' ? 'baseline ' : ''}${entry.mock}: ${JSON.stringify(report)}`);
     if (process.env.QUIZ_C0586_BASELINE !== '1') {
@@ -1177,6 +1239,10 @@ test('C-0586 đo text lấn vùng border-image của mọi skin theo cảnh', as
         .filter((violation) => blockingTargetIds.has(violation.target)
           && !(violation.target === 'K02' && violation.overlapPx <= 4))
         .map((violation) => ({ scene: entry.mock, ...violation })));
+      textClippingFailures.push(...measurement.clippingViolations.map((violation) => ({ scene: entry.mock, ...violation })));
+      bubbleScrollFailures.push(...measurement.bubbleOverflows
+        .filter((overflow) => overflow.target === 'K20')
+        .map(({ elementIndex, scrollHeight, clientHeight }) => ({ scene: entry.mock, elementIndex, scrollHeight, clientHeight })));
     }
     if (entry.mock === 'lobby-queue' || entry.mock === 'question') {
       await page.screenshot({ path: join(screenshotOutput, entry.mock === 'question' ? 'winterlands-question.png' : 'winterlands-lobby.png'), animations: 'disabled' });
@@ -1203,6 +1269,10 @@ test('C-0586 đo text lấn vùng border-image của mọi skin theo cảnh', as
   if (actualThemeDirectory) expect([...closeupsCaptured].sort()).toEqual(['K02', 'K20:question', 'K20:top3-throne-held-short-reveal', 'K33']);
   if (process.env.QUIZ_C0586_BASELINE !== '1')
     expect(blockingViolationsForTest, 'K02/K20/K33 text must stay at least 2px inside each visible skin border').toEqual([]);
+  if (process.env.QUIZ_C0586_BASELINE !== '1') {
+    expect(textClippingFailures, 'K02/K20/K33 text and 0.25em descender safety margin must fit in the nearest overflow clip').toEqual([]);
+    expect(bubbleScrollFailures, 'K20 bubble content must fit without vertical scrolling').toEqual([]);
+  }
 });
 
 test('H01 chỉ hiện với skin có pixel, giữ đúng bbox CSS và không đẩy khung khác', async ({ page }) => {
