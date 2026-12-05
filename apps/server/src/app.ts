@@ -294,7 +294,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     setTimeout: (fn, delayMs) => scheduler.setTimeout(fn, delayMs),
     clearTimeout: (handle) => scheduler.clearTimeout(handle),
     adapter: () => currentAdapter,
-    sessionOpen: () => liveSession?.status === 'CONNECTED',
+    sessionOpen: () => rt?.engine.sessionStatus === 'OPEN' || liveSession?.status === 'CONNECTED',
     cinemaMode: () => cinema.mode === 'CINEMA',
   });
   const voicePlayerIdentities = () => {
