@@ -1040,6 +1040,241 @@ test('C-0581 theme texts cập nhật theo themeVersion, nhưng HUD đã sửa l
   await expect(ribbon).toHaveText('ĐẤU TRƯỜNG BÃO TỐ');
 });
 
+test('C-0586 đo text lấn vùng border-image của mọi skin theo cảnh', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  const configuredDirectory = process.env.QUIZ_C0586_THEME_DIR?.trim();
+  const actualThemeDirectory = configuredDirectory && existsSync(join(configuredDirectory, 'theme.json'))
+    ? resolve(configuredDirectory)
+    : null;
+  const themeDirectory = actualThemeDirectory ?? resolve(process.cwd(), 'fixtures/themes/default');
+  const screenshotOutput = resolve(process.env.QUIZ_C0586_SCREENSHOT_DIR?.trim() || join(getE2eTempDirectory(), 'screenshots', 'c0586'));
+  mkdirSync(screenshotOutput, { recursive: true });
+  const measurementFile = join(screenshotOutput, process.env.QUIZ_C0586_BASELINE === '1' ? 'baseline-violations.jsonl' : 'after-violations.jsonl');
+  writeFileSync(measurementFile, '');
+  const manifest = ThemeManifestSchema.parse(JSON.parse(readFileSync(join(themeDirectory, 'theme.json'), 'utf8')));
+  const testManifest = actualThemeDirectory ? manifest : ThemeManifestSchema.parse({ ...manifest, id: 'c0586-fixture', name: 'C-0586 fixture' });
+  const winterlands = resolvedManifestTheme(testManifest, 1, themeDirectory);
+  const themeUrlPrefix = `/themes/${encodeURIComponent(winterlands.id)}/`;
+  const targets = THEME_SKIN_TARGETS.flatMap((target) => {
+    if (!winterlands.skinAssets?.[target.id]) return [];
+    const nineSlice = winterlands.skinSlots?.slots.find((slot) => slot.id === target.id)?.nineSlice ?? target.nineSlice;
+    return [{
+      id: target.id,
+      selector: target.selector,
+      scenes: target.scenes,
+      vienNhin: target.vienNhin ?? nineSlice ?? { tren: 0, phai: 0, duoi: 0, trai: 0 },
+    }];
+  });
+  let activeHud: HudConfig = structuredClone(DEFAULT_HUD_CONFIG);
+  await page.route('**/api/theme', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(winterlands) }));
+  await page.route('**/api/hud', (route) => route.fulfill({ status: 200, json: activeHud }));
+  await page.route(`**/themes/${encodeURIComponent(winterlands.id)}/**`, (route) => {
+    const pathname = new URL(route.request().url()).pathname;
+    const segments = pathname.split('/').slice(3).map(decodeURIComponent);
+    if (segments.some((part) => !part || part === '.' || part === '..' || part.includes('/') || part.includes('\\')))
+      return route.fulfill({ status: 400, body: '' });
+    const target = resolve(themeDirectory, ...segments);
+    const relativeTarget = relative(themeDirectory, target);
+    if (relativeTarget === '..' || relativeTarget.startsWith(`..${sep}`) || !existsSync(target))
+      return route.fulfill({ status: 404, body: '' });
+    return route.fulfill({ status: 200, contentType: themeAssetMime(target), body: readFileSync(target) });
+  });
+
+  const scenesToMeasure = [
+    { mock: 'lobby-queue', scene: 'LOBBY' },
+    { mock: 'lobby-30-countdown', scene: 'LOBBY' },
+    { mock: 'question', scene: 'QUESTION' },
+    { mock: 'top3-throne-held-short-reveal', scene: 'REVEAL' },
+  ];
+  const closeupsCaptured = new Set<string>();
+  const blockingViolationsForTest: Array<{
+    scene: string;
+    target: string;
+    elementIndex: number;
+    text: string;
+    edge: string;
+    overlapPx: number;
+  }> = [];
+  const textClippingFailures: Array<{
+    scene: string;
+    target: string;
+    elementIndex: number;
+    text: string;
+    edge: string;
+    overflowPx: number;
+    clipAncestor: string;
+    clipOverflow: { x: string; y: string };
+  }> = [];
+  const bubbleScrollFailures: Array<{
+    scene: string;
+    elementIndex: number;
+    scrollHeight: number;
+    clientHeight: number;
+  }> = [];
+  for (const entry of scenesToMeasure) {
+    const { stage } = await openScene(page, entry.mock, entry.scene);
+    await expect(page.locator('html')).toHaveAttribute('data-theme-id', winterlands.id);
+    await expect.poll(() => page.locator('style[data-theme-skins]').textContent(), { timeout: 15_000 }).toContain(themeUrlPrefix);
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise<void>((resolveFrame) => requestAnimationFrame(() => requestAnimationFrame(() => resolveFrame())));
+    });
+    const measurement = await stage.evaluate((root, { activeTargets, scene, themePrefix }) => {
+      const inspected: Array<{
+        target: string;
+        elementIndex: number;
+        textNodes: number;
+        bounds: { width: number; height: number; offsetWidth: number; offsetHeight: number; scaleX: number; scaleY: number };
+      }> = [];
+      const violations: Array<{ target: string; elementIndex: number; text: string; edge: string; overlapPx: number }> = [];
+      const clippingViolations: Array<{ target: string; elementIndex: number; text: string; edge: string; overflowPx: number; clipAncestor: string; clipOverflow: { x: string; y: string } }> = [];
+      const bubbleOverflows: Array<{ target: string; elementIndex: number; scrollHeight: number; clientHeight: number }> = [];
+      for (const target of activeTargets) {
+        if (!target.scenes.includes(scene)) continue;
+        const elements = Array.from(root.querySelectorAll<HTMLElement>(target.selector));
+        elements.forEach((element, elementIndex) => {
+          const style = getComputedStyle(element);
+          const skinSource = `${style.borderImageSource} ${style.backgroundImage}`;
+          const bounds = element.getBoundingClientRect();
+          if (!skinSource.includes(themePrefix) || style.display === 'none' || style.visibility === 'hidden' || bounds.width <= 0 || bounds.height <= 0) return;
+          if (target.id === 'K20' && element.scrollHeight > element.clientHeight)
+            bubbleOverflows.push({ target: target.id, elementIndex, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight });
+          const scaleX = bounds.width / Math.max(element.offsetWidth, 1);
+          const scaleY = bounds.height / Math.max(element.offsetHeight, 1);
+          const edges = {
+          top: bounds.top + target.vienNhin.tren * scaleY,
+          right: bounds.right - target.vienNhin.phai * scaleX,
+          bottom: bounds.bottom - target.vienNhin.duoi * scaleY,
+          left: bounds.left + target.vienNhin.trai * scaleX,
+          };
+          const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+          let textNode = walker.nextNode();
+          let visibleTextNodes = 0;
+          while (textNode) {
+            const text = textNode.nodeValue?.replace(/\s+/gu, ' ').trim() ?? '';
+            if (text) {
+              const range = document.createRange();
+              range.selectNodeContents(textNode);
+              const rects = Array.from(range.getClientRects()).filter((rect) => rect.width > 0 && rect.height > 0);
+              if (rects.length) visibleTextNodes += 1;
+              if (rects.length && ['K02', 'K20', 'K33'].includes(target.id)) {
+                let clipAncestor = textNode.parentElement;
+                while (clipAncestor) {
+                  const clipStyle = getComputedStyle(clipAncestor);
+                  if (clipStyle.overflowX !== 'visible' || clipStyle.overflowY !== 'visible') break;
+                  clipAncestor = clipAncestor.parentElement;
+                }
+                if (clipAncestor) {
+                  const clipStyle = getComputedStyle(clipAncestor);
+                  const clipBounds = clipAncestor.getBoundingClientRect();
+                  const clipBox = {
+                    top: clipBounds.top + (Number.parseFloat(clipStyle.borderTopWidth) || 0),
+                    right: clipBounds.right - (Number.parseFloat(clipStyle.borderRightWidth) || 0),
+                    bottom: clipBounds.bottom - (Number.parseFloat(clipStyle.borderBottomWidth) || 0),
+                    left: clipBounds.left + (Number.parseFloat(clipStyle.borderLeftWidth) || 0),
+                  };
+                  const textBounds = range.getBoundingClientRect();
+                  const textStyle = getComputedStyle(textNode.parentElement ?? element);
+                  const fontSize = Number.parseFloat(textStyle.fontSize) || 16;
+                  const clippedX = clipStyle.overflowX !== 'visible';
+                  const clippedY = clipStyle.overflowY !== 'visible';
+                  const clipChecks = [
+                    ...(clippedX ? [
+                      { edge: 'left', overflowPx: clipBox.left - textBounds.left },
+                      { edge: 'right', overflowPx: textBounds.right - clipBox.right },
+                    ] : []),
+                    ...(clippedY ? [
+                      { edge: 'top', overflowPx: clipBox.top - textBounds.top },
+                      { edge: 'bottom+0.25em', overflowPx: textBounds.bottom + fontSize * 0.25 - clipBox.bottom },
+                    ] : []),
+                  ].filter((check) => check.overflowPx > 0);
+                  const ancestorLabel = `${clipAncestor.tagName.toLowerCase()}${clipAncestor.id ? `#${clipAncestor.id}` : ''}${typeof clipAncestor.className === 'string' && clipAncestor.className.trim() ? `.${clipAncestor.className.trim().replace(/\s+/gu, '.')}` : ''}`;
+                  for (const check of clipChecks)
+                    clippingViolations.push({ target: target.id, elementIndex, text, edge: check.edge, overflowPx: Math.round(check.overflowPx * 10) / 10, clipAncestor: ancestorLabel, clipOverflow: { x: clipStyle.overflowX, y: clipStyle.overflowY } });
+                }
+              }
+              for (const rect of rects) {
+                const overlaps = [
+                  { edge: 'top', px: edges.top - rect.top },
+                  { edge: 'right', px: rect.right - edges.right },
+                  { edge: 'bottom', px: rect.bottom - edges.bottom },
+                  { edge: 'left', px: edges.left - rect.left },
+                ].filter((overlap) => overlap.px > 2);
+                for (const overlap of overlaps)
+                  violations.push({ target: target.id, elementIndex, text, edge: overlap.edge, overlapPx: Math.round(overlap.px * 10) / 10 });
+              }
+            }
+            textNode = walker.nextNode();
+          }
+          inspected.push({
+            target: target.id,
+            elementIndex,
+            textNodes: visibleTextNodes,
+            bounds: {
+              width: bounds.width,
+              height: bounds.height,
+              offsetWidth: element.offsetWidth,
+              offsetHeight: element.offsetHeight,
+              scaleX,
+              scaleY,
+            },
+          });
+        });
+      }
+      return { inspected, violations, clippingViolations, bubbleOverflows };
+    }, { activeTargets: targets, scene: entry.scene, themePrefix: themeUrlPrefix });
+    const report = {
+      scene: entry.mock,
+      inspected: measurement.inspected,
+      violations: measurement.violations,
+      clippingViolations: measurement.clippingViolations,
+      bubbleOverflows: measurement.bubbleOverflows,
+    };
+    writeFileSync(measurementFile, `${JSON.stringify(report)}\n`, { flag: 'a' });
+    console.log(`C-0586 ${process.env.QUIZ_C0586_BASELINE === '1' ? 'baseline ' : ''}${entry.mock}: ${JSON.stringify(report)}`);
+    if (process.env.QUIZ_C0586_BASELINE !== '1') {
+      const blockingTargetIds = new Set(['K02', 'K20', 'K33']);
+      blockingViolationsForTest.push(...measurement.violations
+        .filter((violation) => blockingTargetIds.has(violation.target)
+          && !(violation.target === 'K02' && violation.overlapPx <= 4))
+        .map((violation) => ({ scene: entry.mock, ...violation })));
+      textClippingFailures.push(...measurement.clippingViolations.map((violation) => ({ scene: entry.mock, ...violation })));
+      bubbleScrollFailures.push(...measurement.bubbleOverflows
+        .filter((overflow) => overflow.target === 'K20')
+        .map(({ elementIndex, scrollHeight, clientHeight }) => ({ scene: entry.mock, elementIndex, scrollHeight, clientHeight })));
+    }
+    if (entry.mock === 'lobby-queue' || entry.mock === 'question') {
+      await page.screenshot({ path: join(screenshotOutput, entry.mock === 'question' ? 'winterlands-question.png' : 'winterlands-lobby.png'), animations: 'disabled' });
+    }
+    for (const target of targets) {
+      const captureKey = target.id === 'K20' ? `${target.id}:${entry.mock}` : target.id;
+      const shouldCaptureK20 = target.id !== 'K20' || ['question', 'top3-throne-held-short-reveal'].includes(entry.mock);
+      if (closeupsCaptured.has(captureKey) || !['K02', 'K20', 'K33'].includes(target.id) || !target.scenes.includes(entry.scene) || !shouldCaptureK20) continue;
+      const selector = stage.locator(target.selector);
+      const candidateIndex = await selector.evaluateAll((elements, themePrefix) => elements.findIndex((element) => {
+        const style = getComputedStyle(element);
+        const bounds = element.getBoundingClientRect();
+        return `${style.borderImageSource} ${style.backgroundImage}`.includes(themePrefix)
+          && style.display !== 'none' && style.visibility !== 'hidden' && bounds.width > 0 && bounds.height > 0;
+      }), themeUrlPrefix);
+      if (candidateIndex < 0) continue;
+      await selector.nth(candidateIndex).screenshot({
+        path: join(screenshotOutput, `winterlands-${entry.mock}-${target.id.toLowerCase()}.png`),
+        animations: 'disabled',
+      });
+      closeupsCaptured.add(captureKey);
+    }
+  }
+  if (actualThemeDirectory) expect([...closeupsCaptured].sort()).toEqual(['K02', 'K20:question', 'K20:top3-throne-held-short-reveal', 'K33']);
+  if (process.env.QUIZ_C0586_BASELINE !== '1')
+    expect(blockingViolationsForTest, 'K02/K20/K33 text must stay at least 2px inside each visible skin border').toEqual([]);
+  if (process.env.QUIZ_C0586_BASELINE !== '1') {
+    expect(textClippingFailures, 'K02/K20/K33 text and 0.25em descender safety margin must fit in the nearest overflow clip').toEqual([]);
+    expect(bubbleScrollFailures, 'K20 bubble content must fit without vertical scrolling').toEqual([]);
+  }
+});
+
 test('H01 chỉ hiện với skin có pixel, giữ đúng bbox CSS và không đẩy khung khác', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-11-22T04:00:00.000Z') });
   const pngs = await page.evaluate(() => {
