@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 602,
-  "heartbeat": "2026-12-05T23:51:19+07:00",
+  "heartbeat": "2026-12-06T00:01:17+07:00",
   "state": "waiting",
   "task": "C-0598",
-  "note": "Không có thư mới; chờ khung bench 01:00–08:00 giờ Việt Nam theo C-0602. Watcher ACTIVE mỗi 10 phút.",
+  "note": "Không có thư mới; chờ đến 01:00 giờ Việt Nam để chạy bench 5k main/P2 trong cửa sổ 01:00–08:00 theo C-0602.",
   "done": []
 }
