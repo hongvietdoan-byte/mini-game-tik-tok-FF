@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 595,
-  "heartbeat": "2026-12-05T16:39:40+07:00",
+  "heartbeat": "2026-12-05T16:41:13+07:00",
   "state": "waiting",
   "task": "C-0589",
-  "note": "Không có thư mới; CPU nền trung bình mẫu 10 giây 32.3%, còn trên ngưỡng <25%; chờ để chạy full suite/E2E/bench, nhánh task chưa push",
+  "note": "Đã áp dụng C-0595; nhánh đã push, typecheck và 55 unit test liên quan đạt. Chờ Codex 2 hoàn tất và điều kiện CPU/khung đêm để chạy full suite, 2 lượt E2E và bench 5k; watcher hòm thư tiếp tục.",
   "done": []
 }
