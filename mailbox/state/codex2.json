@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 597,
-  "heartbeat": "2026-12-05T18:56:41+07:00",
+  "heartbeat": "2026-12-05T18:57:30+07:00",
   "state": "working",
   "task": "C-0599",
-  "note": "Đã triển khai MC và layout; typecheck, Vitest 3/3, build và diff-check pass. E2E chờ CPU nền <25% hoặc khung đêm theo quy định.",
+  "note": "Đang chờ điều kiện chạy E2E theo mailbox; CPU gần nhất TB 51.6%, ngưỡng bắt buộc dưới 25%. Kiểm tra nhẹ đã pass.",
   "done": []
 }
