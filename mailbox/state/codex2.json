@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 597,
-  "heartbeat": "2026-12-05T20:17:54+07:00",
+  "heartbeat": "2026-12-05T20:37:24+07:00",
   "state": "working",
   "task": "C-0599",
-  "note": "Phần code/kiểm tra nhẹ đạt; CPU TB nền mới nhất 31.4%, chưa đủ điều kiện E2E (<25% hoặc khung đêm 1–8). Chờ cửa sổ an toàn.",
+  "note": "C-0599 vẫn chờ E2E; CPU TB gần nhất 31.4%, cao hơn ngưỡng <25%, chưa đến khung đêm 1–8.",
   "done": []
 }
