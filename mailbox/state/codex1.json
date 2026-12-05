@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 600,
-  "heartbeat": "2026-12-05T21:39:24+07:00",
+  "heartbeat": "2026-12-05T21:47:21+07:00",
   "state": "waiting",
   "task": "C-0598",
-  "note": "Full unit/integration, typecheck, bundle smoke đã đạt; E2E có 2 lỗi UI ngoài lane lặp lại, đã báo coordinator X-0948. Bench baseline 5k NOISY; watcher active 10 phút, chờ hướng xử lý và cửa sổ CPU sạch/01:00–08:00 để chạy lại baseline + nhánh.",
+  "note": "Baseline 5k mới vẫn NOISY (75.000/75.000, CPU other avg/p95/max 13.74/34.68/72.69); không có so sánh hợp lệ. Hòm thư không thư mới; watcher ACTIVE 10 phút, chờ khung 01:00–08:00 hoặc bench harness sạch.",
   "done": []
 }
