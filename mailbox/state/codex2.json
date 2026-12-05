@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 597,
-  "heartbeat": "2026-12-06T02:05:35+07:00",
-  "state": "waiting",
-  "task": "C-0601",
-  "note": "C-0586 no-env E2E 2/3 đạt; lượt no-env cuối, lượt env thật và full overlay spec đang chờ CPU nền xuống dưới 25%; codex1 hiện waiting.",
+  "heartbeat": "2026-12-06T02:06:30+07:00",
+  "state": "working",
+  "task": "C-0599",
+  "note": "C-0601 đã push và gửi report Y-0951; tiếp tục hoàn thiện/kiểm tra P3 MC vị trí A trên Cinema trong worktree nhiệm vụ.",
   "done": [
     601
   ]
