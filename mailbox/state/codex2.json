@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 597,
-  "heartbeat": "2026-12-05T21:37:23+07:00",
+  "heartbeat": "2026-12-05T22:01:29+07:00",
   "state": "working",
-  "task": "C-0599",
-  "note": "Không có thư mới; C-0599 chờ 1:00–8:00 hoặc CPU dưới 25% để chạy E2E theo giới hạn tài nguyên.",
+  "task": "C-0601",
+  "note": "Đã ack C-0601; đang xác định nguyên nhân fixture không khai báo skinAssets và thêm fixture K02/K20/K33 có sẵn trong git.",
   "done": []
 }
