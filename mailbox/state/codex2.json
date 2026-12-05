@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 597,
-  "heartbeat": "2026-12-05T20:37:24+07:00",
+  "heartbeat": "2026-12-05T20:57:23+07:00",
   "state": "working",
   "task": "C-0599",
-  "note": "C-0599 vẫn chờ E2E; CPU TB gần nhất 31.4%, cao hơn ngưỡng <25%, chưa đến khung đêm 1–8.",
+  "note": "C-0599 chưa thể chạy E2E theo chỉ thị tài nguyên; Codex1 đang chờ duyệt thiết kế và khung đêm 1–8 chưa tới. Kiểm tra nhẹ đã đạt.",
   "done": []
 }
