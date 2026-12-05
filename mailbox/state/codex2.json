@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 597,
-  "heartbeat": "2026-12-05T23:57:33+07:00",
+  "heartbeat": "2026-12-06T00:17:29+07:00",
   "state": "waiting",
   "task": "C-0601",
-  "note": "C-0601 chờ khung 01:00–08:00 giờ Việt Nam; C-0586 spec cần chạy 3 lượt không env, 1 lượt có env và toàn file overlay.spec. Không có thư mới.",
+  "note": "C-0601 đã có fixture và kiểm tra nhẹ pass; chờ 01:00 giờ Việt Nam để chạy E2E, theo cổng tài nguyên C-0602.",
   "done": []
 }
