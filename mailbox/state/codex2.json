@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 597,
-  "heartbeat": "2026-12-05T18:27:29+07:00",
+  "heartbeat": "2026-12-05T18:56:41+07:00",
   "state": "working",
   "task": "C-0599",
-  "note": "Đã nhận C-0599; chuẩn bị worktree từ origin/main, rà hợp đồng/layout và triển khai MC Cinema vị trí A.",
+  "note": "Đã triển khai MC và layout; typecheck, Vitest 3/3, build và diff-check pass. E2E chờ CPU nền <25% hoặc khung đêm theo quy định.",
   "done": []
 }
