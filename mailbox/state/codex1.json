@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 589,
-  "heartbeat": "2026-12-05T14:11:21+07:00",
+  "heartbeat": "2026-12-05T14:12:31+07:00",
   "state": "waiting",
-  "task": null,
-  "note": "C-0568 đã nghiệm thu theo C-0577; bundle-final, migration copy, và dữ liệu so sánh đã dọn; không còn tiến trình/cổng smoke; đã gửi note rảnh X-0910. Chờ thư mới.",
+  "task": "C-0589",
+  "note": "Đã gửi note thiết kế bước A X-0933; chờ coordinator duyệt trước khi code. Watcher hòm thư đã bật lại, kiểm tra định kỳ 10 phút.",
   "done": []
 }
