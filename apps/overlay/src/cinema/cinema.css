@@ -307,9 +307,9 @@
   transition: opacity 250ms ease, visibility 0s linear 250ms;
 }
 .cinema-mc-layer[data-visible="true"] { opacity: 1; visibility: visible; transition: opacity 250ms ease, visibility 0s; }
-.cinema-mc-avatar { position: absolute; left: 896px; top: 725px; width: 148px; height: 203px; overflow: visible; }
-.cinema-mc-avatar .mc-pose-transition { position: absolute; inset: 0; overflow: visible; }
-.cinema-mc-avatar .mc-sequence { display: block; width: 100%; height: 100%; object-fit: contain; object-position: center bottom; }
+.cinema-mc-avatar { position: absolute; left: 896px; top: 725px; width: 148px; height: 203px; overflow: hidden; }
+.cinema-mc-avatar .mc-pose-transition { position: absolute; inset: 0; overflow: hidden; }
+.cinema-mc-avatar .mc-sequence { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center top; }
 .cinema-mc-bubble {
   position: absolute;
   left: 52px;
