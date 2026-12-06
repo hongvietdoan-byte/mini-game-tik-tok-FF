@@ -1,7 +1,7 @@
 {
   "role": "codex1",
-  "last_read": 607,
-  "heartbeat": "2026-12-06T22:22:13+07:00",
+  "last_read": 608,
+  "heartbeat": "2026-12-06T22:35:44+07:00",
   "state": "waiting",
   "task": "C-0607",
   "note": "Đã gửi ACK X-0960 và note bước A X-0961; chờ coordinator duyệt contract trước khi code; watcher 10 phút đang hoạt động.",
