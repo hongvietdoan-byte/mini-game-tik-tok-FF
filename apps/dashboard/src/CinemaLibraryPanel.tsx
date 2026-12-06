@@ -1,0 +1,237 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import type { CinemaMediaRecord } from '@quiz/contracts';
+import { cinemaApi, type CinemaMediaCommandInput } from './cinemaApi';
+import type { P3CinemaJobView } from './mock/p3Fixtures';
+
+type FileJob = {
+  id: string;
+  source: 'FILE';
+  fileName: string;
+  file: File;
+  state: 'QUEUED' | 'DOWNLOADING' | 'FAILED';
+  receivedBytes: number;
+  totalBytes: number;
+  error: string | null;
+};
+type LibraryJob = P3CinemaJobView | FileJob;
+
+const MAX_VIDEO_BYTES = 2 * 1024 * 1024 * 1024;
+const UNSUPPORTED_HOSTS = ['youtube.com', 'youtu.be', 'tiktok.com', 'facebook.com', 'drive.google.com'];
+const UNSUPPORTED_LINK_MESSAGE = 'Link phải trỏ thẳng tới file .mp4 hoặc .webm. Link trang YouTube/TikTok chưa hỗ trợ.';
+
+export function validateDirectVideoUrl(raw: string) {
+  let url: URL;
+  try { url = new URL(raw.trim()); } catch { return 'Dán đường dẫn http(s) tới video.'; }
+  if (!['http:', 'https:'].includes(url.protocol)) return 'Dán đường dẫn http(s) tới video.';
+  if (UNSUPPORTED_HOSTS.some((domain) => url.hostname === domain || url.hostname.endsWith(`.${domain}`))) return UNSUPPORTED_LINK_MESSAGE;
+  return null;
+}
+
+function formatBytes(bytes: number) {
+  const unit = bytes >= 1_000_000_000 ? 'GB' : 'MB';
+  const value = bytes / (unit === 'GB' ? 1_000_000_000 : 1_000_000);
+  return `${value.toLocaleString('vi-VN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ${unit}`;
+}
+
+function mediaDuration(durationMs: number | null) {
+  if (durationMs === null) return 'Chưa rõ thời lượng';
+  const seconds = Math.floor(durationMs / 1_000);
+  return `${Math.floor(seconds / 60)} phút ${String(seconds % 60).padStart(2, '0')} giây`;
+}
+
+export function CinemaLibraryPanel({
+  token, media, remoteJobs, selectedMediaId, canControl, onSelect, onRefresh, onToast,
+}: {
+  token: string;
+  media: CinemaMediaRecord[];
+  remoteJobs: P3CinemaJobView[];
+  selectedMediaId: string | null;
+  canControl: boolean;
+  onSelect: (command: CinemaMediaCommandInput) => void;
+  onRefresh: () => Promise<void>;
+  onToast: (message: string, kind?: 'success' | 'error' | 'info') => void;
+}) {
+  const fileInput = useRef<HTMLInputElement>(null);
+  const queue = useRef<FileJob[]>([]);
+  const aborters = useRef(new Map<string, AbortController>());
+  const cancelled = useRef(new Set<string>());
+  const uploading = useRef(false);
+  const priorRemoteJobs = useRef(remoteJobs);
+  const [fileJobs, setFileJobs] = useState<FileJob[]>([]);
+  const [url, setUrl] = useState('');
+  const [linkError, setLinkError] = useState('');
+  const [busyLink, setBusyLink] = useState(false);
+  const [actionError, setActionError] = useState('');
+
+  useEffect(() => {
+    const previous = priorRemoteJobs.current;
+    const current = new Set(remoteJobs.map((job) => job.id));
+    for (const job of previous) {
+      if (current.has(job.id) || cancelled.current.has(job.id)) continue;
+      const finished = media.find((item) => item.fileName === job.fileName || item.label === job.label);
+      if (finished) onToast(`Đã thêm “${finished.label}” vào thư viện.`);
+    }
+    priorRemoteJobs.current = remoteJobs;
+  }, [media, onToast, remoteJobs]);
+
+  const updateFileJob = useCallback((id: string, update: Partial<FileJob>) => {
+    setFileJobs((current) => current.map((job) => job.id === id ? { ...job, ...update } : job));
+  }, []);
+
+  const drainUploads = useCallback(async () => {
+    if (uploading.current) return;
+    uploading.current = true;
+    try {
+      while (queue.current.length) {
+        const job = queue.current.shift()!;
+        if (cancelled.current.delete(job.id)) continue;
+        const controller = new AbortController();
+        aborters.current.set(job.id, controller);
+        updateFileJob(job.id, { state: 'DOWNLOADING', error: null });
+        try {
+          const added = await cinemaApi.importMedia(token, job.file, (receivedBytes, totalBytes) => {
+            updateFileJob(job.id, { receivedBytes, totalBytes });
+          }, controller.signal);
+          setFileJobs((current) => current.filter((item) => item.id !== job.id));
+          onToast(`Đã thêm “${added.label}” vào thư viện.`);
+          await onRefresh();
+        } catch (cause) {
+          if (cancelled.current.delete(job.id) || (cause instanceof DOMException && cause.name === 'AbortError')) {
+            setFileJobs((current) => current.filter((item) => item.id !== job.id));
+          } else {
+            updateFileJob(job.id, { state: 'FAILED', error: cause instanceof Error ? cause.message : 'Không nhập được video.' });
+          }
+        } finally { aborters.current.delete(job.id); }
+      }
+    } finally { uploading.current = false; }
+  }, [onRefresh, onToast, token, updateFileJob]);
+
+  const addFiles = (files: FileList | File[]) => {
+    const accepted: FileJob[] = [];
+    const invalid: FileJob[] = [];
+    for (const file of Array.from(files)) {
+      const job: FileJob = { id: `file-${crypto.randomUUID()}`, source: 'FILE', fileName: file.name, file, state: 'QUEUED', receivedBytes: 0, totalBytes: file.size, error: '' };
+      if (!/\.(mp4|webm)$/iu.test(file.name)) invalid.push({ ...job, state: 'FAILED', error: 'Chỉ nhận video .mp4 hoặc .webm.' });
+      else if (file.size > MAX_VIDEO_BYTES) invalid.push({ ...job, state: 'FAILED', error: 'Video vượt giới hạn 2 GB.' });
+      else accepted.push(job);
+    }
+    if (invalid.length) setFileJobs((current) => [...current, ...invalid]);
+    if (accepted.length) {
+      setFileJobs((current) => [...current, ...accepted]);
+      queue.current.push(...accepted);
+      void drainUploads();
+    }
+  };
+
+  async function addLink(event: FormEvent) {
+    event.preventDefault();
+    const error = validateDirectVideoUrl(url);
+    if (error) { setLinkError(error); return; }
+    setBusyLink(true); setLinkError('');
+    try {
+      await cinemaApi.addLink(token, url.trim());
+      setUrl('');
+      await onRefresh();
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Không thêm được link video.';
+      setLinkError(message);
+      onToast(message, 'error');
+    } finally { setBusyLink(false); }
+  }
+
+  async function cancelJob(job: LibraryJob) {
+    setActionError('');
+    if (job.source === 'FILE' && 'file' in job) {
+      cancelled.current.add(job.id);
+      queue.current = queue.current.filter((item) => item.id !== job.id);
+      aborters.current.get(job.id)?.abort();
+      setFileJobs((current) => current.filter((item) => item.id !== job.id));
+      return;
+    }
+    cancelled.current.add(job.id);
+    try { await cinemaApi.cancelJob(token, job.id); await onRefresh(); }
+    catch (cause) { setActionError(cause instanceof Error ? cause.message : 'Không huỷ được việc tải link.'); cancelled.current.delete(job.id); }
+  }
+
+  async function retryJob(job: LibraryJob) {
+    if (job.source === 'FILE' && 'file' in job) {
+      cancelled.current.delete(job.id);
+      updateFileJob(job.id, { state: 'QUEUED', error: null, receivedBytes: 0 });
+      queue.current.push(job);
+      void drainUploads();
+      return;
+    }
+    try { await cinemaApi.retryJob(token, job.id); await onRefresh(); }
+    catch (cause) { setActionError(cause instanceof Error ? cause.message : 'Không thử lại được link.'); }
+  }
+
+  async function removeFailed(job: LibraryJob) {
+    if (job.source === 'FILE' && 'file' in job) { setFileJobs((current) => current.filter((item) => item.id !== job.id)); return; }
+    await cancelJob(job);
+  }
+
+  const jobs: LibraryJob[] = [...remoteJobs, ...fileJobs];
+  return <section className="cinema-card" data-p3="library" data-testid="cinema-library">
+    <div className="cinema-p3-head"><div><span className="eyebrow">THƯ VIỆN</span><h2>Video</h2></div><span className="cinema-p3-pill mute">{media.length} VIDEO</span></div>
+    <form className="cinema-p3-block" onSubmit={(event) => void addLink(event)}>
+      <label className="cinema-p3-label" htmlFor="cinema-video-url">Gắn link video</label>
+      <div className="cinema-p3-add-grid">
+        <input id="cinema-video-url" className={`cinema-p3-input ${linkError ? 'is-invalid' : ''}`} aria-invalid={Boolean(linkError)} aria-describedby={linkError ? 'cinema-link-error' : 'cinema-link-help'}
+          placeholder="https://…/video.mp4" value={url} onChange={(event) => { setUrl(event.target.value); setLinkError(''); }} />
+        <button className="cinema-p3-btn primary" type="submit" disabled={busyLink}>Thêm link</button>
+      </div>
+      {linkError ? <p id="cinema-link-error" className="cinema-p3-error" role="alert">{linkError}</p>
+        : <p id="cinema-link-help" className="cinema-p3-help">Link trực tiếp tới file .mp4 / .webm. Máy tải về thư viện rồi mới phát, live không phụ thuộc mạng.</p>}
+    </form>
+    <div className="cinema-p3-or"><span>HOẶC</span></div>
+    <div className="cinema-p3-file-row">
+      <button type="button" className="cinema-p3-btn" onClick={() => fileInput.current?.click()}>Mở từ máy…</button>
+      <input ref={fileInput} className="sr-only" type="file" multiple accept="video/mp4,video/webm,.mp4,.webm" aria-label="Chọn video từ máy" onChange={(event) => {
+        if (event.currentTarget.files) addFiles(event.currentTarget.files);
+        event.currentTarget.value = '';
+      }} />
+      <p className="cinema-p3-help">MP4 / WebM, tối đa 2 GB. Chọn được nhiều file.</p>
+    </div>
+    {actionError && <p className="cinema-p3-error" role="alert">{actionError}</p>}
+    {jobs.length > 0 && <div className="cinema-p3-block">
+      <span className="cinema-p3-label">Đang thêm · {jobs.length}</span>
+      <ul className="cinema-p3-jobs">
+        {jobs.map((job) => {
+          const failed = job.state === 'FAILED';
+          const downloading = job.state === 'DOWNLOADING';
+          const totalBytes = job.totalBytes;
+          const percent = totalBytes ? Math.min(100, Math.round(job.receivedBytes / totalBytes * 100)) : 0;
+          const status = failed ? job.error ?? 'Không tải được video.' : job.state === 'QUEUED' ? 'Đang chờ' : job.source === 'LINK'
+            ? job.state === 'PROBING' ? 'Đang kiểm tra codec…' : `Link · ${formatBytes(job.receivedBytes)}${totalBytes ? ` / ${formatBytes(totalBytes)} · ${percent}%` : ''}`
+            : `Từ máy · ${formatBytes(job.receivedBytes)} / ${formatBytes(job.totalBytes ?? 0)} · ${percent}%`;
+          return <li className={`cinema-p3-job ${failed ? 'is-failed' : ''} ${downloading && !totalBytes ? 'is-indeterminate' : ''}`} key={job.id} data-testid="cinema-media-job" data-source={job.source} data-status={job.state}>
+            <b title={job.fileName}>{job.fileName}</b>
+            <div className="cinema-p3-row-actions">
+              {failed ? <><button type="button" className="cinema-p3-btn ghost" onClick={() => void retryJob(job)}>Thử lại</button><button type="button" className="cinema-p3-btn ghost" aria-label={`Xoá ${job.fileName}`} onClick={() => void removeFailed(job)}>Xoá</button></>
+                : <button type="button" className="cinema-p3-btn ghost" onClick={() => void cancelJob(job)}>Huỷ</button>}
+            </div>
+            <small>{status}</small>
+            {!failed && <div className="cinema-p3-job-progress" aria-label={`Tiến độ ${percent}%`}><i style={totalBytes ? { width: `${percent}%` } : undefined} /></div>}
+          </li>;
+        })}
+      </ul>
+    </div>}
+    <div className="cinema-p3-block">
+      <span className="cinema-p3-label">Trong thư viện</span>
+      {media.length > 0 ? <ul className="cinema-p3-media">
+        {media.map((item) => {
+          const selected = item.id === selectedMediaId;
+          const source = (item as CinemaMediaRecord & { source?: 'FILE' | 'LINK' }).source ?? (item.id.includes('link') ? 'LINK' : 'FILE');
+          return <li className={`cinema-p3-mrow ${selected ? 'is-selected' : ''}`} key={item.id} data-testid="cinema-media-row">
+            <span className="cinema-p3-source">{source === 'LINK' ? 'Link' : 'Từ máy'}</span>
+            <div><b title={item.label}>{item.label}</b><small>{item.mimeType === 'video/mp4' ? 'MP4' : 'WebM'} · {mediaDuration(item.durationMs)} · {item.videoCodec ?? 'codec chưa rõ'}</small>
+              {item.warning && <small className="cinema-warning">{item.warning}</small>}</div>
+            <button type="button" className={`cinema-p3-btn ${selected ? '' : 'ghost'}`} disabled={!canControl} title={!canControl ? 'Chỉ chọn được video khi có mã quản trị và Cinema đang hoạt động.' : undefined}
+              onClick={() => onSelect({ type: 'SELECT', mediaId: item.id })}>{selected ? 'Đang chọn' : 'Chọn'}</button>
+          </li>;
+        })}
+      </ul> : <p className="cinema-empty">Thư viện chưa có video.</p>}
+    </div>
+  </section>;
+}

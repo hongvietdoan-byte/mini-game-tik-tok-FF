@@ -1,9 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CINEMA_WAITING_MUSIC_TRACKS } from '@quiz/contracts';
-import type { CinemaAudioCommand, CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceSettings, CinemaWaitingMusicTrackId } from '@quiz/contracts';
+import type { AdminSnapshot, CinemaAudioCommand, CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceSettings, CinemaWaitingMusicTrackId } from '@quiz/contracts';
 import { ApiError } from './api/client';
+import type { DashboardClient } from './api/client';
 import { cinemaApi, type CinemaLikeLeader, type CinemaMediaCommandInput, type CinemaStateResponse } from './cinemaApi';
 import './cinema.css';
+import './cinemaP3.css';
+import { CinemaLibraryPanel } from './CinemaLibraryPanel';
+import { CinemaMcPanel } from './CinemaMcPanel';
+import { CinemaPollPanel } from './CinemaPollPanel';
+import { LoadBoard } from './load/LoadBoard';
+import { useLoadBoard } from './load/useLoadBoard';
+import type { P3McDirector } from './mock/p3Fixtures';
 
 function dateTimeLocal(value: number) {
   const date = new Date(value - new Date().getTimezoneOffset() * 60_000);
@@ -42,9 +50,10 @@ function MutedPreview({ state, media }: { state: CinemaStateResponse | null; med
   </div>;
 }
 
-export function CinemaPage({ token }: { token: string }) {
+export function CinemaPage({ token, client, snapshot, isMock }: { token: string; client: DashboardClient; snapshot: AdminSnapshot; isMock: boolean }) {
   const [state, setState] = useState<CinemaStateResponse | null>(null);
   const [media, setMedia] = useState<CinemaMediaRecord[]>([]);
+  const [mediaJobs, setMediaJobs] = useState<NonNullable<Awaited<ReturnType<typeof cinemaApi.listMedia>>['jobs']>>([]);
   const [scheduleValue, setScheduleValue] = useState(() => dateTimeLocal(Date.now() + 10_000));
   const [seekValue, setSeekValue] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -54,22 +63,32 @@ export function CinemaPage({ token }: { token: string }) {
   const [likeLeaders, setLikeLeaders] = useState<CinemaLikeLeader[]>([]);
   const [seatPaceDraft, setSeatPaceDraft] = useState<CinemaSeatPaceSettings | null>(null);
   const [likeCountsApproximate, setLikeCountsApproximate] = useState(true);
-  const fileInput = useRef<HTMLInputElement>(null);
+  const [messageKind, setMessageKind] = useState<'success' | 'error' | 'info'>('success');
+  const toastTimer = useRef<number | null>(null);
+  const isP3Mock = isMock && new URLSearchParams(location.search).get('p3') !== null;
+  const notify = useCallback((text: string, kind: 'success' | 'error' | 'info' = 'success') => {
+    setMessage(text);
+    setMessageKind(kind);
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    toastTimer.current = kind === 'error' ? null : window.setTimeout(() => setMessage(''), 4_000);
+  }, []);
+  useEffect(() => () => { if (toastTimer.current !== null) window.clearTimeout(toastTimer.current); }, []);
 
   const refresh = useCallback(async () => {
     try {
       const [next, list, likes] = await Promise.all([
-        cinemaApi.getState(), token ? cinemaApi.listMedia(token) : Promise.resolve({ media: [] }), cinemaApi.getTopLikes(),
+        cinemaApi.getState(), token || isP3Mock ? cinemaApi.listMedia(token) : Promise.resolve({ media: [], jobs: [] }), cinemaApi.getTopLikes(),
       ]);
       setState(next);
       setMedia(list.media);
+      setMediaJobs(list.jobs ?? []);
       setLikeLeaders(likes.leaders);
       setLikeCountsApproximate(likes.approximate);
       setSeekValue(next.cinema.media.positionMs);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Không tải được trạng thái Cinema.');
+      notify(error instanceof Error ? error.message : 'Không tải được trạng thái Cinema.', 'error');
     }
-  }, [token]);
+  }, [isP3Mock, notify, token]);
 
   useEffect(() => {
     void refresh();
@@ -79,7 +98,11 @@ export function CinemaPage({ token }: { token: string }) {
 
   const selected = media.find((item) => item.id === state?.cinema.media.mediaId) ?? null;
   const mediaState = state?.cinema.media;
-  const canControl = Boolean(token && state?.appMode === 'CINEMA' && !busy);
+  const canControl = Boolean((token || isP3Mock) && state?.appMode === 'CINEMA' && !busy);
+  const loadView = useLoadBoard(snapshot, cinemaApi.getP3Fixture()?.load ?? null);
+  const mcDirector: P3McDirector = state?.cinema.mc ?? { visible: false, mode: 'AUTO', text: null, pose: 'IDLE', cueId: null, autoHideAfterMs: 4_000 };
+  const pollState = state?.cinema.poll ?? { state: 'IDLE' as const };
+  const pageStatus = !state || mediaState?.state === 'LOADING' ? 'ĐANG TẢI' : selected ? mediaState?.state ?? 'SẴN SÀNG' : 'CHƯA CHỌN VIDEO';
   const fx = state?.cinema.fx;
   const lightsOn = !fx || !state ? true : fx.lightsMode === 'MANUAL' ? fx.manualLightsOn : state.cinema.lighting !== 'PLAYING';
   const autoLightsReason = state?.cinema.lighting === 'PLAYING' ? 'đang chiếu' : state?.cinema.lighting === 'RESULT' ? 'đang hiện kết quả' : 'đang chờ';
@@ -98,15 +121,15 @@ export function CinemaPage({ token }: { token: string }) {
   }, [state?.revision]);
 
   async function runCommand(command: CinemaMediaCommandInput) {
-    if (!state || !token) return;
+    if (!state || (!token && !isP3Mock)) return;
     setBusy(true);
     setMessage('');
     try {
       const ack = await cinemaApi.command(token, command, state.revision);
       if (!ack.ok) throw new Error(ack.message ?? 'Lệnh video bị từ chối.');
-      setMessage('Đã nhận lệnh video.');
+      notify('Đã nhận lệnh video.');
       await refresh();
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'Không thực hiện được lệnh video.'); }
+    } catch (error) { notify(error instanceof Error ? error.message : 'Không thực hiện được lệnh video.', 'error'); }
     finally { setBusy(false); }
   }
 
@@ -138,9 +161,9 @@ export function CinemaPage({ token }: { token: string }) {
     };
     try {
       await send(state.revision, false);
-      setMessage('Đã cập nhật cài đặt Cinema.');
+      notify('Đã cập nhật cài đặt Cinema.');
       await refresh();
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'Không cập nhật được đèn và hiệu ứng Cinema.'); }
+    } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được đèn và hiệu ứng Cinema.', 'error'); }
     finally { setBusy(false); }
   }
 
@@ -177,9 +200,9 @@ export function CinemaPage({ token }: { token: string }) {
     };
     try {
       await send(state.revision, false);
-      setMessage('Đã gửi lệnh nhạc nền đến màn phát.');
+      notify('Đã gửi lệnh nhạc nền đến màn phát.');
       await refresh();
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'Không điều khiển được nhạc nền.'); }
+    } catch (error) { notify(error instanceof Error ? error.message : 'Không điều khiển được nhạc nền.', 'error'); }
     finally { setBusy(false); }
   }
 
@@ -191,9 +214,9 @@ export function CinemaPage({ token }: { token: string }) {
       const ack = await cinemaApi.setSeatPace(token, nextPace, state.revision);
       if (!ack.ok) throw new Error(ack.message ?? 'Không lưu được nhịp đổi ghế.');
       setSeatPaceDraft(nextPace);
-      setMessage('Nhịp đổi ghế đã được áp dụng từ tick kế tiếp.');
+      notify('Nhịp đổi ghế đã được áp dụng từ tick kế tiếp.');
       await refresh();
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'Không lưu được nhịp đổi ghế.'); }
+    } catch (error) { notify(error instanceof Error ? error.message : 'Không lưu được nhịp đổi ghế.', 'error'); }
     finally { setBusy(false); }
   }
 
@@ -210,55 +233,35 @@ export function CinemaPage({ token }: { token: string }) {
       : { manualLightsOn: !lightsOn });
   }
 
-  async function importVideo(file?: File) {
-    if (!file || !token) return;
-    if (!/\.(mp4|webm)$/iu.test(file.name)) { setMessage('Chỉ nhận video .mp4 hoặc .webm.'); return; }
-    if (file.size > 2 * 1024 * 1024 * 1024) { setMessage('Video vượt giới hạn 2 GB.'); return; }
-    setBusy(true);
-    setMessage('Đang nhập video và kiểm tra codec…');
-    try {
-      const added = await cinemaApi.importMedia(token, file);
-      setMessage(added.warning ?? `Đã thêm “${added.label}” vào thư viện.`);
-      await refresh();
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'Không nhập được video.'); }
-    finally {
-      setBusy(false);
-      if (fileInput.current) fileInput.current.value = '';
-    }
-  }
-
   async function resetLikes() {
     if (!state || !token) return;
     setBusy(true);
     try {
       const ack = await cinemaApi.resetLikes(token, state.revision);
       if (!ack.ok) throw new Error(ack.message ?? 'Không đặt lại được buổi xem.');
-      setMessage('Đã đặt lại bảng tim cho buổi xem hiện tại.');
+      notify('Đã đặt lại bảng tim cho buổi xem hiện tại.');
       await refresh();
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'Không đặt lại được buổi xem.'); }
+    } catch (error) { notify(error instanceof Error ? error.message : 'Không đặt lại được buổi xem.', 'error'); }
     finally { setBusy(false); }
   }
 
   return <main className="cinema-dashboard" data-testid="cinema-dashboard">
     <section className="cinema-page-heading">
       <div><span className="eyebrow">CINEMA · FFA AWARDS</span><h1>Điều khiển màn chiếu</h1><p>Video phát trên Overlay chương trình. Preview Dashboard luôn tắt tiếng.</p></div>
-      <span className={`cinema-state-pill cinema-state-${mediaState?.state.toLowerCase() ?? 'empty'}`}>{mediaState?.state ?? 'ĐANG TẢI'}</span>
+      <span className={`cinema-state-pill cinema-state-${pageStatus === 'ĐANG TẢI' ? 'loading' : selected ? mediaState?.state.toLowerCase() : 'empty'}`}>{pageStatus}</span>
     </section>
-    {message && <div className="cinema-message" role="status">{message}</div>}
-    {state?.appMode !== 'CINEMA' && <div className="cinema-mode-notice" role="note">Đổi sang Cinema bằng nút trên cùng để phát và điều khiển video.</div>}
+    {message && <div className={`cinema-toast cinema-toast-${messageKind}`} role={messageKind === 'error' ? 'alert' : 'status'}>
+      <span>{message}</span><button type="button" aria-label="Đóng thông báo" onClick={() => setMessage('')}>×</button>
+    </div>}
+    {state?.appMode !== 'CINEMA' && <div className="cinema-toast cinema-toast-info" role="note">Đổi sang Cinema bằng nút trên cùng để phát và điều khiển video.</div>}
+    <LoadBoard view={loadView} variant="cinema" />
     <div className="cinema-dashboard-grid">
-      <section className="cinema-card cinema-library-card">
-        <div className="cinema-card-title"><div><span className="eyebrow">THƯ VIỆN CỤC BỘ</span><h2>Video</h2></div><button type="button" className="primary-button" disabled={!token || busy} onClick={() => fileInput.current?.click()}>Nhập video</button>
-          <input ref={fileInput} className="sr-only" type="file" accept="video/mp4,video/webm,.mp4,.webm" onChange={(event) => void importVideo(event.currentTarget.files?.[0])} />
-        </div>
-        <p className="cinema-hint">Chỉ nhận MP4 / WebM. Video được lưu trong data/cinema/media, ngoài Git.</p>
-        <div className="cinema-media-list">
-          {media.length ? media.map((item) => <article className={`cinema-media-row ${selected?.id === item.id ? 'is-selected' : ''}`} key={item.id}>
-            <div><b>{item.label}</b><small>{item.mimeType} · {item.durationMs ? `${Math.round(item.durationMs / 1000)} giây` : 'Chưa rõ thời lượng'} · {item.videoCodec ?? 'codec chưa rõ'}</small>{item.warning && <small className="cinema-warning">{item.warning}</small>}</div>
-            <button type="button" disabled={!canControl} onClick={() => void runCommand({ type: 'SELECT', mediaId: item.id })}>{selected?.id === item.id ? 'Đang chọn' : 'Chọn'}</button>
-          </article>) : <p className="cinema-empty">Thư viện chưa có video.</p>}
-        </div>
-      </section>
+      <div className="cinema-p3-col">
+        <CinemaLibraryPanel token={token} media={media} remoteJobs={mediaJobs} selectedMediaId={selected?.id ?? null} canControl={canControl}
+          onSelect={(command) => void runCommand(command)} onRefresh={refresh} onToast={notify} />
+        <CinemaMcPanel client={client} token={token} snapshot={snapshot} director={mcDirector} canControl={canControl} onRefresh={refresh} />
+        <CinemaPollPanel token={token} poll={pollState} serverTimeMs={state?.serverTimeMs ?? Date.now()} loadView={loadView} canControl={canControl} onRefresh={refresh} />
+      </div>
 
       <section className="cinema-card cinema-control-card">
         <div className="cinema-card-title"><div><span className="eyebrow">ĐIỀU KHIỂN PHÁT</span><h2>{selected?.label ?? 'Chưa chọn video'}</h2></div></div>
@@ -361,7 +364,6 @@ export function CinemaPage({ token }: { token: string }) {
           {!likeLeaders.length && <p className="cinema-empty">Chưa nhận được lượt tim trong buổi xem này.</p>}
           <small>{likeCountsApproximate ? 'Làm mới theo nhịp 5 giây · điểm đang giữ trong RAM.' : ''}</small>
         </section>
-        <p className="cinema-poll-state">Bình chọn: <b>IDLE</b> · Phase 1 không nhận comment.</p>
       </section>
     </div>
   </main>;

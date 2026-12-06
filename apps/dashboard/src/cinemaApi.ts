@@ -1,6 +1,6 @@
 import { DEFAULT_CINEMA_FX, type AppMode, type CinemaAudioCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaMediaRecord, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot } from '@quiz/contracts';
 import { ApiError } from './api/client';
-import { p3CinemaFixture, type P3CinemaFixture, type P3CinemaMediaJob, type P3McDirector, type P3Poll } from './mock/p3Fixtures';
+import { p3CinemaFixture, type P3CinemaFixture, type P3CinemaJobView, type P3CinemaMediaJob, type P3McDirector, type P3Poll } from './mock/p3Fixtures';
 
 export type CinemaStateResponse = {
   appMode: AppMode;
@@ -12,7 +12,7 @@ export type CinemaStateResponse = {
   serverTimeMs: number;
 };
 
-export type CinemaMediaListResponse = { media: CinemaMediaRecord[]; jobs?: P3CinemaMediaJob[] };
+export type CinemaMediaListResponse = { media: CinemaMediaRecord[]; jobs?: P3CinemaJobView[] };
 export type CinemaPollOpenInput = { title: string; subtitle?: string | null; options: string[]; durationSec: number; allowChange: boolean; display: 'FULL' | 'COMPACT' };
 
 export type CinemaLikeLeader = {
@@ -209,13 +209,36 @@ export const cinemaApi = {
       method: 'POST', body: JSON.stringify({ commandId: crypto.randomUUID(), expectedRevision: revision }),
     });
   },
-  async importMedia(token: string, file: File) {
-    const headers = new Headers({ 'Content-Type': 'application/x-cinema-video', 'X-File-Name': encodeURIComponent(file.name), 'X-Media-Label': encodeURIComponent(file.name) });
-    if (token) headers.set('Authorization', `Bearer ${token}`);
-    const response = await fetch('/api/cinema/media/import', { method: 'POST', headers, body: file });
-    const body = await response.json().catch(() => ({})) as { ok?: boolean; media?: CinemaMediaRecord; code?: string; message?: string };
-    if (!response.ok || !body.media) throw new ApiError(body.message ?? `Không nhập được video (${response.status}).`, response.status, body.code, body);
-    return body.media;
+  importMedia(token: string, file: File, onProgress?: (received: number, total: number) => void, signal?: AbortSignal) {
+    return new Promise<CinemaMediaRecord>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      const cleanup = () => signal?.removeEventListener('abort', abort);
+      const abort = () => xhr.abort();
+      xhr.open('POST', '/api/cinema/media/import');
+      xhr.setRequestHeader('Content-Type', 'application/x-cinema-video');
+      xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+      xhr.setRequestHeader('X-Media-Label', encodeURIComponent(file.name));
+      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable) onProgress?.(event.loaded, event.total);
+        else onProgress?.(event.loaded, file.size);
+      };
+      xhr.onerror = () => { cleanup(); reject(new ApiError('Mất kết nối khi tải video.', 0)); };
+      xhr.onabort = () => { cleanup(); reject(new DOMException('Đã huỷ tải video.', 'AbortError')); };
+      xhr.onload = () => {
+        cleanup();
+        let body: { media?: CinemaMediaRecord; code?: string; message?: string } = {};
+        try { body = JSON.parse(xhr.responseText) as typeof body; } catch { /* keep the normal response error below */ }
+        if (xhr.status < 200 || xhr.status >= 300 || !body.media) {
+          reject(new ApiError(body.message ?? `Không nhập được video (${xhr.status}).`, xhr.status, body.code, body));
+          return;
+        }
+        resolve(body.media);
+      };
+      if (signal?.aborted) { abort(); return; }
+      signal?.addEventListener('abort', abort, { once: true });
+      xhr.send(file);
+    });
   },
 };
 
