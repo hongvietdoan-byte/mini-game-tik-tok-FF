@@ -12,6 +12,7 @@ import { CinemaPollPanel } from './CinemaPollPanel';
 import { LoadBoard } from './load/LoadBoard';
 import { useLoadBoard } from './load/useLoadBoard';
 import type { P3McDirector } from './mock/p3Fixtures';
+import { cinemaPageStatus } from './p3Ui';
 
 function dateTimeLocal(value: number) {
   const date = new Date(value - new Date().getTimezoneOffset() * 60_000);
@@ -102,7 +103,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const loadView = useLoadBoard(snapshot, cinemaApi.getP3Fixture()?.load ?? null);
   const mcDirector: P3McDirector = state?.cinema.mc ?? { visible: false, mode: 'AUTO', text: null, pose: 'IDLE', cueId: null, autoHideAfterMs: 4_000 };
   const pollState = state?.cinema.poll ?? { state: 'IDLE' as const };
-  const pageStatus = !state || mediaState?.state === 'LOADING' ? 'ĐANG TẢI' : selected ? mediaState?.state ?? 'SẴN SÀNG' : 'CHƯA CHỌN VIDEO';
+  const pageStatus = cinemaPageStatus(mediaState?.state, Boolean(selected));
   const fx = state?.cinema.fx;
   const lightsOn = !fx || !state ? true : fx.lightsMode === 'MANUAL' ? fx.manualLightsOn : state.cinema.lighting !== 'PLAYING';
   const autoLightsReason = state?.cinema.lighting === 'PLAYING' ? 'đang chiếu' : state?.cinema.lighting === 'RESULT' ? 'đang hiện kết quả' : 'đang chờ';
@@ -255,7 +256,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     </div>}
     {state?.appMode !== 'CINEMA' && <div className="cinema-toast cinema-toast-info" role="note">Đổi sang Cinema bằng nút trên cùng để phát và điều khiển video.</div>}
     <LoadBoard view={loadView} variant="cinema" />
-    <div className="cinema-dashboard-grid">
+    <div className="cinema-dashboard-grid" data-p3-mock={isP3Mock ? 'true' : undefined}>
       <div className="cinema-p3-col">
         <CinemaLibraryPanel token={token} media={media} remoteJobs={mediaJobs} selectedMediaId={selected?.id ?? null} canControl={canControl}
           onSelect={(command) => void runCommand(command)} onRefresh={refresh} onToast={notify} />
@@ -263,7 +264,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
         <CinemaPollPanel token={token} poll={pollState} serverTimeMs={state?.serverTimeMs ?? Date.now()} loadView={loadView} canControl={canControl} onRefresh={refresh} />
       </div>
 
-      <section className="cinema-card cinema-control-card">
+      <section className="cinema-card cinema-control-card" data-testid="cinema-playback-card">
         <div className="cinema-card-title"><div><span className="eyebrow">ĐIỀU KHIỂN PHÁT</span><h2>{selected?.label ?? 'Chưa chọn video'}</h2></div></div>
         <MutedPreview state={state} media={selected} />
         {selected?.warning && <p className="cinema-warning cinema-warning-panel">{selected.warning}</p>}
@@ -358,7 +359,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
           </div>
         </section>
         <section className="cinema-like-leaderboard" data-testid="cinema-like-leaderboard" aria-label="Top 20 thả tim">
-          <div className="cinema-card-title"><div><span className="eyebrow">BUỔI XEM HIỆN TẠI</span><h3>Top 20 thả tim</h3></div><button type="button" disabled={!canControl} onClick={() => void resetLikes()}>Đặt lại buổi xem</button></div>
+          <div className="cinema-card-title"><div><span className="eyebrow">BUỔI XEM HIỆN TẠI</span><h3>Top 20 thả tim</h3></div><button type="button" className="cinema-p3-btn ghost" disabled={!canControl} onClick={() => void resetLikes()}>Đặt lại buổi xem</button></div>
           <p className="cinema-hint">Số tim gần đúng vì TikTok gộp và lấy mẫu sự kiện khi phòng đông.</p>
           <ol>{likeLeaders.map((leader) => <li key={`${leader.rank}-${leader.safeDisplayName}`}><b>{leader.safeDisplayName}</b><span className="cinema-like-score">Điểm {leader.score.toFixed(1)}</span><span>♥ {leader.countedLikes.toLocaleString('vi-VN')}</span><small>{leader.seatLabel}</small></li>)}</ol>
           {!likeLeaders.length && <p className="cinema-empty">Chưa nhận được lượt tim trong buổi xem này.</p>}

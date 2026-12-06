@@ -39,7 +39,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .page-nav button.is-active { border-color: rgba(140,200,251,.18); color: var(--blue); background: rgba(140,200,251,.07); }
 .mode-pill, .socket-pill { padding: 7px 11px; border: 1px solid var(--line); border-radius: 999px; color: #c1c6d8; font-size: 11px; font-weight: 800; letter-spacing: 1px; }
 .mode-mock { color: var(--gold); border-color: rgba(255,204,88,.32); background: rgba(255,204,88,.07); }
-.socket-pill { display: flex; align-items: center; gap: 7px; letter-spacing: 0; }
+.socket-pill { display: flex; align-items: center; gap: 7px; letter-spacing: 0; white-space: nowrap; }
 .socket-pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
 .socket-connected i { background: var(--green); box-shadow: 0 0 9px var(--green); }
 .socket-reconnecting i, .socket-connecting i { background: var(--gold); }
