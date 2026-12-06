@@ -11,6 +11,7 @@ import {
 } from './cinemaAudience';
 import { calculateCinemaResult, CINEMA_COPY, normalizeCinemaText } from './cinemaText';
 import { CinemaFxLayer } from './CinemaFxLayer';
+import { CinemaMc } from './CinemaMc';
 import './cinema.css';
 
 export type CinemaStateResponse = {
@@ -193,7 +194,7 @@ function CinemaNameplates({ snapshot }: { snapshot: CinemaSnapshot }) {
   </section>;
 }
 
-function CinemaScreen({ state, viewState, clockOffsetMs, spillRef }: { state: CinemaStateResponse; viewState: CinemaViewState; clockOffsetMs: number; spillRef: RefObject<HTMLDivElement> }) {
+function CinemaScreen({ state, viewState, clockOffsetMs, spillRef, mcVisible }: { state: CinemaStateResponse; viewState: CinemaViewState; clockOffsetMs: number; spillRef: RefObject<HTMLDivElement>; mcVisible: boolean }) {
   const video = useRef<HTMLVideoElement>(null);
   const spillCanvas = useRef<HTMLCanvasElement | null>(null);
   const warnedSpill = useRef(false);
@@ -312,7 +313,7 @@ function CinemaScreen({ state, viewState, clockOffsetMs, spillRef }: { state: Ci
       <span>{normalizeCinemaText('Thả nhiều nhất ngồi ghế VIP')}</span>
     </span>
   </div>;
-  if (viewState === 'RESULT') return <div className="cinema-screen-result" data-layer="9" data-testid="cinema-screen-result">
+  if (viewState === 'RESULT') return <div className={`cinema-screen-result ${mcVisible ? 'is-mc-visible' : ''}`} data-layer="9" data-testid="cinema-screen-result">
     <i className="cinema-screen-dim" data-testid="cinema-screen-dim" aria-hidden="true" />
     <div className="cinema-result-card" data-testid="cinema-result-card-shell">
       <b className="cinema-result-heading" data-testid="cinema-result-heading">{normalizeCinemaText(CINEMA_COPY.resultHeading)}</b>
@@ -328,7 +329,7 @@ function CinemaScreen({ state, viewState, clockOffsetMs, spillRef }: { state: Ci
       <footer className="cinema-result-footer" data-testid="cinema-result-footer">{normalizeCinemaText(resultFooter)}</footer>
     </div>
   </div>;
-  if (viewState === 'POLL' || viewState === 'POLLC') return <div className={`cinema-screen-poll ${viewState === 'POLLC' ? 'is-compact' : ''}`} data-layer="9" data-testid="cinema-screen-poll">
+  if (viewState === 'POLL' || viewState === 'POLLC') return <div className={`cinema-screen-poll ${viewState === 'POLLC' ? 'is-compact' : ''} ${mcVisible ? 'is-mc-visible' : ''}`} data-layer="9" data-testid="cinema-screen-poll">
     {viewState === 'POLL' && <i className="cinema-screen-dim" data-testid="cinema-screen-dim" aria-hidden="true" />}
     {viewState === 'POLLC' && videoElement}
     <div className={`cinema-poll-card ${viewState === 'POLLC' ? 'is-compact' : ''}`} data-testid="cinema-poll-card">
@@ -384,7 +385,7 @@ export function CinemaStage({ state, clockOffsetMs = 0 }: { state: CinemaStateRe
     style={stageFxStyle}
   >
     <div className="cinema-theater-background" data-layer="0" data-testid="cinema-background" style={{ backgroundImage: `url(${CINEMA_A01_ASSET})` }} />
-    <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} viewState={viewState} clockOffsetMs={clockOffsetMs} spillRef={spillRef} /></div>
+    <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} viewState={viewState} clockOffsetMs={clockOffsetMs} spillRef={spillRef} mcVisible={state.cinema.mc.visible} /></div>
     <i className="cinema-under-screen" data-layer="4" data-testid="cinema-under-screen" aria-hidden="true" />
     <div className="cinema-logo" data-layer="3" data-testid="cinema-logo"><img src={CINEMA_LOGO_ASSET} alt="FREE FIRE AWARDS" /></div>
     <CinemaFloor />
@@ -396,6 +397,7 @@ export function CinemaStage({ state, clockOffsetMs = 0 }: { state: CinemaStateRe
     <CinemaFxLayer dimOpacity={houseLights.dimOpacity} transitionMs={houseLights.transitionMs} lightsOn={houseLights.lightsOn}
       sparkleEnabled={state.cinema.fx.sparkleEnabled} videoSpillEnabled={state.cinema.fx.videoSpillEnabled} spillRef={spillRef} />
     <CinemaNameplates snapshot={state.cinema} />
+    <CinemaMc snapshot={state.cinema} viewState={viewState} />
     <div className="cinema-cue-layer" data-layer="12" aria-hidden="true" />
   </div>;
 }

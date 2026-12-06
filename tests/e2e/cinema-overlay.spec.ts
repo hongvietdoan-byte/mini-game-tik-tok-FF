@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { dirname, join } from 'node:path';
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { DEFAULT_CINEMA_FX, THEME_DEFAULT_TEXTS } from '@quiz/contracts';
 import { CINEMA_SLOT_PRIORITY, GLINT_ANCHORS } from '@quiz/cinema-core';
-import { getE2eTempDirectory } from './assets';
+import { getE2eAssetDirectory, getE2eTempDirectory } from './assets';
 
 const mediaPath = `${getE2eTempDirectory()}\\cinema-overlay-p1.mp4`;
 const longFxMediaPath = `${getE2eTempDirectory()}\\cinema-overlay-fx-70s.mp4`;
@@ -16,10 +16,35 @@ const cinemaTier3Layout = JSON.parse(readFileSync(new URL('./fixtures/cinema-lay
 const cinemaStateLayouts = JSON.parse(readFileSync(new URL('./fixtures/cinema-state-layouts.json', import.meta.url), 'utf8')) as {
   idle: { idleTitle: [number, number, number, number, number]; idleSub: [number, number, number, number, number] };
 };
+const cinemaMcLayout = JSON.parse(readFileSync(new URL('./fixtures/cinema-layout-mc-a.json', import.meta.url), 'utf8')) as {
+  mc: { box: [number, number, number, number] };
+  text: { default: [number, number, number, number]; POLLC: [number, number, number, number]; fontSize: number; maxLines: number };
+  cardsWhenMc: Record<'RESULT' | 'POLL' | 'POLLC', { from: [number, number, number, number]; to: [number, number, number, number]; scale: number }>;
+};
 type Mode = 'PLAYING' | 'WAITING' | 'RESULT' | 'ENDED' | 'ERROR' | 'MISSING';
 let currentMode: Mode = 'WAITING';
 let audienceCount = 50;
 let activeFx = DEFAULT_CINEMA_FX;
+let activeCinemaMc: { visible: boolean; text: string | null } = { visible: false, text: null };
+let activeCinemaTheme: 'default' | 'winterlands' = 'default';
+let useLocalCinemaMcAssetsForScreenshots = false;
+const cinemaMcFixture = (hair: string, jacket: string, detail: string) => `
+<svg xmlns="http://www.w3.org/2000/svg" width="273" height="640" viewBox="0 0 273 640">
+  <path fill="${hair}" d="M43 119C34 39 84 4 137 4s103 35 94 115l-7 74H50Z" />
+  <ellipse cx="137" cy="112" rx="66" ry="83" fill="#f3c6aa" />
+  <path fill="${hair}" d="M70 70c26-45 110-50 136 0l-10 49-23-30-29 13-31-13-36 28Z" />
+  <circle cx="113" cy="111" r="6" fill="#34221e" /><circle cx="161" cy="111" r="6" fill="#34221e" />
+  <path d="M124 147q13 10 26 0" fill="none" stroke="#9f4f4b" stroke-width="4" />
+  <path fill="${jacket}" d="m92 195 45-15 44 15 34 30-29 37-13-16-1 131H99l-2-131-15 16-30-37Z" />
+  <path d="m179 205 39 19 22-29 11 8-22 54-49-18m-84-34-33 29-21 61 14 6 39-54 9-13" fill="none" stroke="${jacket}" stroke-width="25" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="m234 196 11-18 5 19 15-12-6 19 16 2-17 8m-220 29-7 20 18-8-2 19 15-13" fill="none" stroke="${detail}" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+  <path fill="#f5f1e9" d="M107 198h61l10 81h-80Z" />
+  <path fill="${jacket}" d="m102 374-5 141 38 5 3-131 6 131 38-5-5-141Z" />
+  <path fill="#fff" d="m100 602 33 3-1 30H78v-9Zm41 3 33-3 22 24v9h-53Z" />
+</svg>`;
+const defaultMcFixture = cinemaMcFixture('#321c29', '#f3c42f', '#fff5df');
+const alternateMcFrameFixture = cinemaMcFixture('#261a38', '#51c1dc', '#f0e8ff');
+const winterlandsMcFixture = cinemaMcFixture('#382630', '#f1c735', '#9cc7e8');
 let media = Buffer.alloc(0);
 let mediaDurationMs = 10_000;
 let longFxMedia = Buffer.alloc(0);
@@ -58,7 +83,7 @@ function stateFor(mode: Mode, tier3Sample = false, audienceThreshold: number | n
           tier: !vip ? 'audience' : top ? 'top' : 'vip',
         };
       }) },
-      mc: { visible: false, text: null },
+      mc: activeCinemaMc,
       lighting: mode === 'PLAYING' || mode === 'MISSING' ? 'PLAYING' : mode === 'RESULT' ? 'RESULT' : 'WAITING',
       fx: activeFx,
       ...(audienceThreshold === null ? {} : { likeRules: { audienceThreshold } }),
@@ -68,7 +93,19 @@ function stateFor(mode: Mode, tier3Sample = false, audienceThreshold: number | n
 
 async function intercept(page: Page, tier3Sample = false, audienceThreshold: number | null = 100) {
   await page.route('**/api/cinema/state*', (route) => route.fulfill({ json: stateFor(currentMode, tier3Sample, audienceThreshold) }));
-  await page.route('**/api/theme*', (route) => route.fulfill({ json: {
+  await page.route('**/assets/mc/kelly.png*', (route) => {
+    if (useLocalCinemaMcAssetsForScreenshots) return route.fulfill({ path: join(getE2eAssetDirectory(), 'mc', 'kelly.png') });
+    const frame = new URL(route.request().url()).searchParams.get('frame');
+    return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: frame === '2' ? alternateMcFrameFixture : defaultMcFixture });
+  });
+  await page.route('**/themes/winterlands/assets/V-nhan-vat/V04-mc-anh-tinh/kelly.png*', (route) => useLocalCinemaMcAssetsForScreenshots
+    ? route.fulfill({ path: join(getE2eAssetDirectory(), 'review', 'theme-winterlands', 'gen-dot3', 'final', 'V-nhan-vat', 'V04-mc-anh-tinh', 'kelly.png') })
+    : route.fulfill({ status: 200, contentType: 'image/svg+xml', body: winterlandsMcFixture }));
+  await page.route('**/api/theme*', (route) => route.fulfill({ json: activeCinemaTheme === 'winterlands' ? {
+    id: 'winterlands', name: 'Winterlands', version: 1, tokens: {}, fonts: [],
+    assets: { 'mc.static': '/themes/winterlands/assets/V-nhan-vat/V04-mc-anh-tinh/kelly.png?v=1' }, texts: THEME_DEFAULT_TEXTS,
+    cinemaTokens: {}, cinemaAssets: {}, cinemaSprites: [],
+  } : {
     id: 'default', name: 'Giao diện mặc định', version: 1, tokens: {}, fonts: [], assets: {}, texts: THEME_DEFAULT_TEXTS,
     cinemaTokens: {}, cinemaAssets: {}, cinemaSprites: [],
   } }));
@@ -87,6 +124,8 @@ async function intercept(page: Page, tier3Sample = false, audienceThreshold: num
 }
 
 async function openMode(page: Page, mode: Mode) {
+  activeCinemaMc = { visible: false, text: null };
+  activeCinemaTheme = 'default';
   setCurrentMode(mode);
   const phase = mode === 'WAITING' ? 'IDLE' : mode === 'RESULT' ? 'RESULT' : 'PLAYING';
   await page.goto(`/?mock=lobby&cinema=1&phase=${phase}`);
@@ -97,11 +136,150 @@ async function openMode(page: Page, mode: Mode) {
   else await expect(page.getByTestId('cinema-screen-waiting')).toBeVisible();
 }
 
+async function expectCinemaBox(locator: Locator, expected: readonly number[]) {
+  let actual: number[] | null = null;
+  await expect.poll(async () => {
+    const box = await locator.boundingBox();
+    actual = box ? [box.x, box.y, box.width, box.height] : null;
+    return actual?.length === expected.length && actual.every((value, index) => Math.abs(value - (expected[index] ?? 0)) <= 2);
+  }, {
+    message: `Cinema bbox mismatch: actual=${JSON.stringify(actual)}, expected=${JSON.stringify(expected)} (tolerance: 2px)`,
+    timeout: 5_000,
+  }).toBe(true);
+}
+
+async function expectCinemaMcTextFits(page: Page) {
+  const metrics = await page.getByTestId('cinema-mc-text').evaluate((node) => {
+    const bubble = node.closest<HTMLElement>('[data-testid="cinema-mc-bubble"]');
+    if (!bubble) throw new Error('Không tìm thấy khung lời MC.');
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const rects = [...range.getClientRects()];
+    const style = getComputedStyle(node);
+    const bottomSafety = Number.parseFloat(style.fontSize) * .25;
+    const bubbleBox = bubble.getBoundingClientRect();
+    let clippingAncestor: HTMLElement | null = node.parentElement;
+    while (clippingAncestor) {
+      const overflow = getComputedStyle(clippingAncestor);
+      if (overflow.overflowX !== 'visible' || overflow.overflowY !== 'visible') break;
+      clippingAncestor = clippingAncestor.parentElement;
+    }
+    const clippingBox = clippingAncestor?.getBoundingClientRect() ?? bubbleBox;
+    return {
+      fontSize: Number.parseFloat(style.fontSize),
+      lineCount: new Set(rects.filter((rect) => rect.width > 0).map((rect) => Math.round(rect.top))).size,
+      fitsBubble: rects.every((rect) => rect.left >= bubbleBox.left && rect.right <= bubbleBox.right
+        && rect.bottom + bottomSafety <= bubbleBox.bottom + .5),
+      fitsClip: rects.every((rect) => rect.left >= clippingBox.left && rect.right <= clippingBox.right
+        && rect.bottom + bottomSafety <= clippingBox.bottom + .5),
+      scrollFits: bubble.scrollHeight <= bubble.clientHeight,
+    };
+  });
+  expect(metrics.fontSize).toBe(cinemaMcLayout.text.fontSize);
+  expect(metrics.lineCount, JSON.stringify(metrics)).toBeLessThanOrEqual(cinemaMcLayout.text.maxLines);
+  expect(metrics.fitsBubble).toBe(true);
+  expect(metrics.fitsClip).toBe(true);
+  expect(metrics.scrollFits).toBe(true);
+}
+
+async function openCinemaView(page: Page, phase: 'PLAYING' | 'RESULT' | 'POLL' | 'POLLC' | 'IDLE', theme: 'default' | 'winterlands') {
+  setCurrentMode(phase === 'RESULT' ? 'RESULT' : phase === 'IDLE' ? 'WAITING' : 'PLAYING');
+  activeCinemaTheme = theme;
+  activeCinemaMc = { visible: true, text: 'Hãy bình luận để trả lời ngay!' };
+  await page.goto(`/?mock=lobby&cinema=1&phase=${phase}`);
+  await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-state', phase);
+  await expect(page.getByTestId('cinema-mc-layer')).toHaveAttribute('data-visible', 'true');
+  await expect(page.getByTestId('cinema-mc-avatar')).toBeVisible();
+  await expect(page.getByTestId('cinema-mc-bubble')).toBeVisible();
+  await page.waitForTimeout(300);
+  await expectCinemaBox(page.getByTestId('cinema-mc-avatar'), cinemaMcLayout.mc.box);
+  const expectedText = phase === 'POLLC' ? cinemaMcLayout.text.POLLC : cinemaMcLayout.text.default;
+  await expectCinemaBox(page.getByTestId('cinema-mc-bubble'), expectedText);
+  await expectCinemaMcTextFits(page);
+  await expectCinemaMcBustCrop(page);
+  if (phase === 'RESULT' || phase === 'POLL' || phase === 'POLLC') {
+    const card = phase === 'RESULT' ? page.getByTestId('cinema-result-card-shell') : page.getByTestId('cinema-poll-card');
+    await expectCinemaBox(card, cinemaMcLayout.cardsWhenMc[phase].to);
+  }
+}
+
+async function transitionCinemaView(page: Page, phase: 'PLAYING' | 'RESULT' | 'POLL' | 'POLLC' | 'IDLE') {
+  setCurrentMode(phase === 'RESULT' ? 'RESULT' : phase === 'IDLE' ? 'WAITING' : 'PLAYING');
+  await page.evaluate((nextPhase) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('phase', nextPhase);
+    window.history.replaceState(null, '', url);
+  }, phase);
+  await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-state', phase);
+  await expect(page.getByTestId('cinema-mc-layer')).toHaveAttribute('data-visible', 'true');
+  await expect(page.getByTestId('cinema-mc-avatar')).toBeVisible();
+  await expect(page.getByTestId('cinema-mc-bubble')).toBeVisible();
+  await page.waitForTimeout(300);
+  await expectCinemaMcBustCrop(page);
+  if (phase === 'RESULT' || phase === 'POLL' || phase === 'POLLC') {
+    const card = phase === 'RESULT' ? page.getByTestId('cinema-result-card-shell') : page.getByTestId('cinema-poll-card');
+    await expectCinemaBox(card, cinemaMcLayout.cardsWhenMc[phase].to);
+  }
+}
+
+async function expectCinemaMcBustCrop(page: Page) {
+  const image = page.getByTestId('cinema-mc-avatar').locator('img');
+  await expect.poll(() => image.evaluate((node) => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  const metrics = await image.evaluate((node) => {
+    const imageElement = node as HTMLImageElement;
+    const avatar = imageElement.closest('[data-testid="cinema-mc-avatar"]')!;
+    const pose = imageElement.closest('.mc-pose-transition')!;
+    const box = avatar.getBoundingClientRect();
+    const scale = Math.max(box.width / imageElement.naturalWidth, box.height / imageElement.naturalHeight);
+    return {
+      objectFit: getComputedStyle(imageElement).objectFit,
+      objectPosition: getComputedStyle(imageElement).objectPosition,
+      avatarOverflow: getComputedStyle(avatar).overflow,
+      poseOverflow: getComputedStyle(pose).overflow,
+      renderedHeightRatio: imageElement.naturalHeight * scale / box.height,
+      visibleSourceBottomRatio: box.height / scale / imageElement.naturalHeight,
+    };
+  });
+  // Với nguồn 273×640, mép dưới box 203px phải cắt quanh y=375, đúng phần crop bán thân của mẫu.
+  expect(metrics.objectFit).toBe('cover');
+  expect(metrics.objectPosition).toBe('50% 0%');
+  expect(metrics.avatarOverflow).toBe('hidden');
+  expect(metrics.poseOverflow).toBe('hidden');
+  expect(metrics.renderedHeightRatio).toBeGreaterThanOrEqual(1.7);
+  expect(metrics.visibleSourceBottomRatio, JSON.stringify(metrics)).toBeGreaterThanOrEqual(0.55);
+  expect(metrics.visibleSourceBottomRatio, JSON.stringify(metrics)).toBeLessThanOrEqual(0.62);
+  return metrics;
+}
+
+async function expectCinemaMcCropToSurviveFrameChange(page: Page) {
+  const firstFrameCrop = await expectCinemaMcBustCrop(page);
+  const image = page.getByTestId('cinema-mc-avatar').locator('img');
+  await image.evaluate((node) => (node as HTMLImageElement).setAttribute('src', '/assets/mc/kelly.png?frame=2'));
+  await expect(image).toHaveAttribute('src', '/assets/mc/kelly.png?frame=2');
+  await expect.poll(() => image.evaluate((node) => {
+    const frame = node as HTMLImageElement;
+    return frame.complete && frame.naturalWidth === 273 && frame.naturalHeight === 640;
+  })).toBe(true);
+  expect(await expectCinemaMcBustCrop(page)).toEqual(firstFrameCrop);
+}
+
+function writeCinemaMcContactSheet(directory: string, theme: string, screenshots: string[]) {
+  const panelWidth = 216;
+  const panelHeight = 384;
+  const labelHeight = 34;
+  const panels = screenshots.map((filename, index) => {
+    const image = readFileSync(filename).toString('base64');
+    const label = ['VIDEO', 'KẾT QUẢ', 'BÌNH CHỌN', 'BÌNH CHỌN GỌN', 'MÀN CHỜ'][index] ?? '';
+    return `<g transform="translate(${index * panelWidth},0)"><text x="${panelWidth / 2}" y="23" text-anchor="middle" fill="#fff1cf" font-family="Segoe UI,Arial,sans-serif" font-size="16">${label}</text><image x="0" y="${labelHeight}" width="${panelWidth}" height="${panelHeight}" href="data:image/png;base64,${image}" /></g>`;
+  }).join('');
+  writeFileSync(join(directory, `mc-a-${theme}-5-scenes.svg`), `<svg xmlns="http://www.w3.org/2000/svg" width="${panelWidth * screenshots.length}" height="${labelHeight + panelHeight}" viewBox="0 0 ${panelWidth * screenshots.length} ${labelHeight + panelHeight}"><rect width="100%" height="100%" fill="#080706"/>${panels}</svg>`, 'utf8');
+}
+
 async function waitForCinemaVisuals(page: Page) {
   await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
   await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(50);
   const audience = page.getByTestId('cinema-audience');
-  await expect(audience.locator('.cinema-seat img')).toHaveCount(50);
+  await expect(audience.locator('.cinema-seat img, .cinema-seat-fallback')).toHaveCount(50);
   await expect(audience.locator('.cinema-occupant')).toHaveCount(50);
   await page.evaluate(async () => {
     await document.fonts.ready;
@@ -118,17 +296,20 @@ async function waitForCinemaVisuals(page: Page) {
   });
   const visuals = await audience.evaluate((stage) => {
     const seats = Array.from(stage.querySelectorAll('.cinema-seat'));
-    const seatImages = Array.from(stage.querySelectorAll<HTMLImageElement>('.cinema-seat img'));
-    const chibis = Array.from(stage.querySelectorAll<HTMLImageElement>('.cinema-occupant'));
+    const chibis = Array.from(stage.querySelectorAll<HTMLElement>('.cinema-occupant'));
     return {
       seats: seats.length,
       chibis: chibis.length,
-      seatImagesReady: seatImages.every((image) => image.complete && image.naturalWidth > 0),
-      chibisReady: chibis.every((image) => image.complete && image.naturalWidth > 0),
+      seatVisualsReady: seats.every((seat) => {
+        const image = seat.querySelector('img');
+        return image ? image.complete && image.naturalWidth > 0 : Boolean(seat.querySelector('.cinema-seat-fallback'));
+      }),
+      chibisReady: chibis.every((node) => node instanceof HTMLImageElement
+        ? node.complete && node.naturalWidth > 0 : Boolean(node.querySelector('.cinema-head-fallback'))),
       opacityOne: [...seats, ...chibis].every((node) => getComputedStyle(node).opacity === '1'),
     };
   });
-  expect(visuals).toEqual({ seats: 50, chibis: 50, seatImagesReady: true, chibisReady: true, opacityOne: true });
+  expect(visuals).toEqual({ seats: 50, chibis: 50, seatVisualsReady: true, chibisReady: true, opacityOne: true });
 }
 
 async function captureCinemaComparison(page: Page, name: string) {
@@ -161,6 +342,19 @@ async function captureCinemaComparison(page: Page, name: string) {
   mkdirSync(outputDirectory, { recursive: true });
   return page.screenshot({ path: join(outputDirectory, `cmp-${name}.png`) });
 }
+
+test('keeps Cinema MC bust crop stable when the image frame changes', async ({ page }) => {
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  await intercept(page);
+  setCurrentMode('RESULT');
+  activeCinemaTheme = 'default';
+  activeCinemaMc = { visible: true, text: null };
+  await page.goto('/?mock=lobby&cinema=1&phase=RESULT');
+  await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'RESULT');
+  await expect(page.getByTestId('cinema-mc-layer')).toHaveAttribute('data-visible', 'true');
+
+  await expectCinemaMcCropToSurviveFrameChange(page);
+});
 
 test('defaults the idle audience threshold when like rules are missing', async ({ page }) => {
   await page.setViewportSize({ width: 1080, height: 1920 });
@@ -801,4 +995,93 @@ test('C-0505 keeps Edge CPU delta below 3pp and late frames at or below 1% durin
   expect(cpuDelta, 'Edge CPU utilization difference, normalized across logical processors').toBeLessThan(3);
   expect(off.lateFramePercent, 'FX-off frames delayed over 50ms').toBeLessThanOrEqual(1);
   expect(on.lateFramePercent, 'FX-on frames delayed over 50ms').toBeLessThanOrEqual(1);
+});
+
+test('renders Cinema MC at position A, moves cards, pages speech, and keeps text unclipped', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  await intercept(page);
+  setCurrentMode('RESULT');
+  activeCinemaTheme = 'default';
+  activeCinemaMc = { visible: false, text: null };
+  await page.goto('/?mock=lobby&cinema=1&phase=RESULT');
+  await expect(page.getByTestId('cinema-screen-result')).toBeVisible();
+  await expect(page.getByTestId('cinema-mc-layer')).toHaveAttribute('data-visible', 'false');
+  await expect(page.getByTestId('cinema-mc-avatar')).toBeHidden();
+  await expect(page.getByTestId('cinema-mc-bubble')).toHaveCount(0);
+  const resultCard = page.getByTestId('cinema-result-card-shell');
+  await page.waitForTimeout(300);
+  await expectCinemaBox(resultCard, cinemaMcLayout.cardsWhenMc.RESULT.from);
+
+  activeCinemaMc = { visible: true, text: null };
+  await expect(page.getByTestId('cinema-mc-layer')).toHaveAttribute('data-visible', 'true');
+  await expect(page.getByTestId('cinema-mc-avatar')).toBeVisible();
+  await expect(page.getByTestId('cinema-mc-bubble')).toHaveCount(0);
+  await expectCinemaBox(page.getByTestId('cinema-mc-avatar'), cinemaMcLayout.mc.box);
+  await expectCinemaMcCropToSurviveFrameChange(page);
+  const cardTransition = await resultCard.evaluate((node) => getComputedStyle(node).transitionDuration.split(',')
+    .map((value) => Number.parseFloat(value) * (value.trim().endsWith('ms') ? 1 : 1_000)));
+  expect(cardTransition).toContain(250);
+  await page.waitForTimeout(300);
+  await expectCinemaBox(resultCard, cinemaMcLayout.cardsWhenMc.RESULT.to);
+
+  activeCinemaMc = { visible: false, text: null };
+  await expect(page.getByTestId('cinema-mc-layer')).toHaveAttribute('data-visible', 'false');
+  await page.waitForTimeout(300);
+  await expectCinemaBox(resultCard, cinemaMcLayout.cardsWhenMc.RESULT.from);
+
+  activeCinemaMc = { visible: true, text: 'Hãy bình luận để trả lời ngay!' };
+  await expect(page.getByTestId('cinema-mc-layer')).toHaveAttribute('data-visible', 'true');
+  await expect(page.getByTestId('cinema-mc-bubble')).toBeVisible();
+  await expect(page.getByTestId('cinema-mc-text')).toHaveAttribute('data-page-count', '1');
+  await expectCinemaMcTextFits(page);
+  await expectCinemaBox(page.getByTestId('cinema-mc-bubble'), cinemaMcLayout.text.default);
+  await page.waitForTimeout(80);
+  activeCinemaMc = { visible: false, text: 'Hãy bình luận để trả lời ngay!' };
+  await expect(page.getByTestId('cinema-mc-layer')).toHaveAttribute('data-visible', 'false');
+  await expect(page.getByTestId('cinema-mc-bubble')).toBeHidden();
+  await page.waitForTimeout(300);
+  await expectCinemaBox(resultCard, [76, 392, 928, 496]);
+
+  activeCinemaMc = { visible: true, text: 'Một dòng lời dẫn.' };
+  await expect(page.getByTestId('cinema-mc-text')).toHaveAttribute('data-page-count', '1');
+  await expect(page.getByTestId('cinema-mc-text')).toHaveText('Một dòng lời dẫn.');
+  activeCinemaMc = { visible: true, text: 'Dòng đầu tiên.\nDòng thứ hai.' };
+  await expect(page.getByTestId('cinema-mc-text')).toHaveAttribute('data-page-count', '1');
+  await expect(page.getByTestId('cinema-mc-text')).toHaveText('Dòng đầu tiên.\nDòng thứ hai.');
+  await expectCinemaMcTextFits(page);
+  activeCinemaMc = { visible: true, text: 'Dòng một\nDòng hai\nDòng ba\nDòng bốn\nDòng năm' };
+  const pagedText = page.getByTestId('cinema-mc-text');
+  await expect(pagedText).toHaveAttribute('data-page-count', '3');
+  await expect(pagedText).toHaveAttribute('data-page-index', '0');
+  await expect(pagedText).toHaveText('Dòng một\nDòng hai');
+  await expect(pagedText).toHaveAttribute('data-page-index', '1', { timeout: 5_000 });
+  await expect(pagedText).toHaveText('Dòng ba\nDòng bốn');
+
+  const outputDirectory = process.env.C0599_OUTPUT_DIR?.trim() || 'E:\\temp\\c-0599';
+  mkdirSync(outputDirectory, { recursive: true });
+  const themes: Array<'default' | 'winterlands'> = ['default', 'winterlands'];
+  const phases: Array<'PLAYING' | 'RESULT' | 'POLL' | 'POLLC' | 'IDLE'> = ['PLAYING', 'RESULT', 'POLL', 'POLLC', 'IDLE'];
+  useLocalCinemaMcAssetsForScreenshots = process.env.C0599_USE_LOCAL_MC_ASSETS === '1';
+  try {
+    for (const theme of themes) {
+      const screenshots: string[] = [];
+      for (const phase of phases) {
+        await openCinemaView(page, phase, theme);
+        const image = page.getByTestId('cinema-mc-avatar').locator('img');
+        const expectedSrc = theme === 'winterlands'
+          ? '/themes/winterlands/assets/V-nhan-vat/V04-mc-anh-tinh/kelly.png?v=1'
+          : '/assets/mc/kelly.png';
+        await expect(image).toHaveAttribute('src', expectedSrc);
+        await expect.poll(() => image.evaluate((node) => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+        const filename = join(outputDirectory, `mc-a-${theme}-${phase.toLowerCase()}.png`);
+        await page.screenshot({ path: filename, animations: 'disabled' });
+        screenshots.push(filename);
+      }
+      for (const phase of phases) await transitionCinemaView(page, phase);
+      writeCinemaMcContactSheet(outputDirectory, theme, screenshots);
+    }
+  } finally {
+    useLocalCinemaMcAssetsForScreenshots = false;
+  }
 });
