@@ -80,6 +80,30 @@ describe('McDirector voice priority policy', () => {
     director.dispose();
   });
 
+  it('publishes Cinema visibility and automatically hides event text after its cue', async () => {
+    const { director, scheduler } = makeDirector();
+    expect(director.snapshotState()).toMatchObject({ visible: false, mode: 'AUTO', text: null, pose: 'IDLE' });
+    expect(director.setVisibilityMode('MANUAL_SHOW')).toMatchObject({ visible: true, mode: 'MANUAL_SHOW' });
+    director.setVisibilityMode('AUTO');
+
+    const event = { type: 'WELCOME', scriptId: 'cinema-poll-opened' } as const;
+    expect(director.speakAutomatic('cinema.poll.opened', event, 'Bình chọn đã mở.')).toBe(true);
+    await Promise.resolve();
+    scheduler.advance(80);
+    expect(director.snapshotState()).toMatchObject({ visible: true, mode: 'AUTO', text: 'Bình chọn đã mở.', pose: 'TALKING' });
+
+    director.sendMcChat({ text: 'Câu MC mới', speak: false });
+    scheduler.advance(480);
+    expect(director.snapshotState()).toMatchObject({ visible: true, mode: 'AUTO', text: 'Câu MC mới', pose: 'TALKING' });
+
+    scheduler.advance(3_920);
+    expect(director.snapshotState()).toMatchObject({ visible: true, mode: 'AUTO', text: 'Câu MC mới', pose: 'TALKING' });
+    scheduler.advance(1_080);
+    expect(director.snapshotState()).toMatchObject({ visible: false, mode: 'AUTO', text: null, pose: 'IDLE' });
+    expect(director.setVisibilityMode('MANUAL_HIDE')).toMatchObject({ visible: false, mode: 'MANUAL_HIDE' });
+    director.dispose();
+  });
+
   it('holds OPERATOR until tracked Quiz SYSTEM speech finishes, then resumes it', async () => {
     const { director, scheduler } = makeDirector();
     let finishSystem!: () => void;

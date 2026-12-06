@@ -20,7 +20,7 @@ function snapshot(playerIds: string[]): CinemaSnapshot {
         safeDisplayName: `Player ${index + 1}`, likeCount: 10, rank: index + 1, tier: 'audience' as const,
       })),
     },
-    likeRules: { audienceThreshold: 100 }, mc: { visible: false, text: null }, lighting: 'WAITING', fx: DEFAULT_CINEMA_FX,
+    likeRules: { audienceThreshold: 100 }, mc: { visible: false, mode: 'AUTO', text: null, pose: 'IDLE', cueId: null, autoHideAfterMs: 4_000 }, lighting: 'WAITING', fx: DEFAULT_CINEMA_FX,
     audio: { seq: 0, command: null, playback: null },
   };
 }

@@ -6,10 +6,56 @@ import { describe, expect, it, vi } from 'vitest';
 import { Store } from '@quiz/persistence';
 import { DEFAULT_CINEMA_FX } from '@quiz/contracts';
 import { CINEMA_LAYOUT, DEFAULT_CINEMA_SEAT_PACE, type CinemaLikePlayer, type CinemaLikeSeat } from '@quiz/cinema-core';
+import { ManualScheduler, MockAdapter } from '@quiz/live-adapters';
 import { CinemaRuntime, updateCinemaTopTiers } from './cinema-runtime';
 import { CinemaMediaLibrary } from './media-library';
+import { LiveSession } from '../live/live-session';
 
 describe('Cinema runtime mode epochs and media ACKs', () => {
+  it('opens a persisted poll, tallies comments from LiveSession, restores dedupe state, and closes to results', async () => {
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(10_000);
+    const adapter = new MockAdapter();
+    const live = new LiveSession(adapter, { now: () => scheduler.now() });
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null, undefined, undefined,
+      (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+    try {
+      await live.connect();
+      runtime.attachLiveSession(live);
+      runtime.changeMode({ commandId: 'poll-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      const opened = runtime.openPoll({ title: 'Chọn đội', options: ['A', 'B'], durationSec: 10, allowChange: true, display: 'FULL' });
+      expect(opened.ok).toBe(true);
+      if (!opened.ok) throw new Error('poll did not open');
+      const questionId = opened.poll.state === 'OPEN' ? opened.poll.questionId : '';
+
+      adapter.emit({ userId: 'p1', displayName: 'One', text: '1', eventId: 'poll-e1' });
+      adapter.emit({ userId: 'p2', displayName: 'Two', text: 'khác', eventId: 'poll-e2' });
+      expect(store.loadCounterBallots(questionId)).toHaveLength(2);
+
+      runtime.attachLiveSession(null);
+      const restored = new CinemaRuntime(store, library, () => scheduler.now(), () => null, undefined, undefined,
+        (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+      restored.attachLiveSession(live);
+      expect(restored.snapshot().poll).toMatchObject({ state: 'OPEN', questionId, title: 'Chọn đội' });
+      adapter.emit({ userId: 'p1', displayName: 'One', text: '2', eventId: 'poll-e1' });
+      adapter.emit({ userId: 'p3', displayName: 'Three', text: 'A' });
+      scheduler.advance(1_000);
+
+      const closed = restored.closePoll();
+      expect(closed).toMatchObject({ ok: true, poll: {
+        state: 'RESULT', questionId, validVotes: 2, otherCount: 1,
+        options: [{ index: 0, votes: 2, percent: 67 }, { index: 1, votes: 0, percent: 0 }], otherPercent: 33,
+      } });
+      expect(store.loadCounterBallots(questionId)).toHaveLength(3);
+      restored.dispose();
+    } finally {
+      runtime.dispose();
+      await live.dispose();
+      store.close();
+    }
+  });
+
   it('persists validated FX settings, merges partial commands, remembers duplicates, and rejects stale revisions', () => {
     const store = new Store(':memory:');
     const library = new CinemaMediaLibrary(store, 'unused');
