@@ -1,6 +1,11 @@
 # HANDOFF — phiên coordinator (cập nhật 05/12/2026 ~22:05)
 
-**ĐỌC ĐẦU TIÊN (phiên H): khối "Mới nhất 05/12 ~22:05 — ĐỔI TÀI KHOẢN (phiên G)", rồi Nhật ký chung, rồi các khối cũ hơn.**
+**ĐÃ NHẬN 06/12 13:52 (phiên H): khối "Mới nhất 05/12 ~22:05 — ĐỔI TÀI KHOẢN (phiên G)", rồi Nhật ký chung, rồi các khối cũ hơn.**
+
+## Phiên H 06/12 06/12 13:52
+- Đã xử lý X-0950…X-0955 (0 thư tồn). Gửi C-0603: Codex 1 không làm lại bước A; chấp nhận bench P2 (cặp 1 P2 CLEAN p99 115 ms vs main 122 ms), chờ soát + duyệt gộp.
+- Codex 2 xong C-0601 (`e9b3e72f`, nhánh codex2/c-0601-c0586-fixture) và C-0599 (`f2309d89`, nhánh codex2/c-0599-cinema-mc-a; ảnh E:/temp/c-0599/cinema-mc-a-run2/ khớp bố cục mẫu). Codex 2 đang rảnh. Chờ người dùng duyệt gộp C-0601, C-0599, P2.
+- Thư coordinator kế tiếp: C-0604.
 
 ## Mới nhất 05/12 ~22:05 — ĐỔI TÀI KHOẢN (phiên G bàn giao)
 - **Watcher:** phiên G đã tắt watcher. Phiên mới viết lại `scratchpad/watch.sh` (`cd checkout chính; py tools/mb.py wait --for coordinator --timeout 3600 --interval 120 || true; py tools/mb.py read --for coordinator`), chạy nền. Xử lý xong thư nào thì **bật lại ngay**; đêm 04/12 quên bật lại khiến 2 Codex chờ cả buổi sáng. Lúc bàn giao: 0 thư chưa xử lý (done tới Y-0949). Thư coordinator kế tiếp: **C-0603**. Push: `git push origin main`. **Tắt watcher trước khi gộp ở checkout chính** (mb.py tự `pull --rebase`).
