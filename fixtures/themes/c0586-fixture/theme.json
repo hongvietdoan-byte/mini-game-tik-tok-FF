@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "c0586-fixture",
+  "name": "C-0586 minimal skin fixture",
+  "description": "Khung PNG tối giản, trong suốt ở giữa, dùng ổn định cho đo viền K02/K20/K33 khi không có theme ngoài repo.",
+  "tokens": {},
+  "fonts": [],
+  "assets": {},
+  "skinAssets": {
+    "K02": "skins/K02",
+    "K20": "skins/K20",
+    "K33": "skins/K33"
+  }
+}
