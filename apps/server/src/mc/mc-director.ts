@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { MAX_MC_CHAT_TEXT_CHARS, MAX_MC_CHAT_VOICE_ASSET_MS, McChatRequestSchema,
-  type McChatQueueItem, type McVoiceEvent } from '@quiz/contracts';
+  type McChatQueueItem, type McDirectorState, type McMode, type McVoiceEvent } from '@quiz/contracts';
 import type { Scheduler } from '@quiz/live-adapters';
 
 export type McVoiceAsset = { assetId: string; durationMs: number };
@@ -62,6 +62,8 @@ export class McDirector {
   private countdownVoiceTailAt = 0;
   private systemVoicePending = 0;
   private activeVoice: (McVoiceWindow & { endsAtServerMs: number }) | null = null;
+  private visibilityMode: McMode = 'AUTO';
+  private publicCue: { cueId: string; text: string; startsAtServerMs: number; endsAtServerMs: number } | null = null;
   private pendingCues = new Map<unknown, PendingCue>();
   private automaticLastAt = new Map<string, number>();
   private sessionGeneration = 0;
@@ -75,6 +77,34 @@ export class McDirector {
   set countdownVoiceTailAtMs(value: number) { this.countdownVoiceTailAt = value; }
   get voiceHandles() { return this.handles; }
   get mcChatBubble() { return this.bubble; }
+
+  setVisibilityMode(mode: McMode): McDirectorState {
+    this.visibilityMode = mode;
+    const state = this.snapshotState();
+    this.deps.emitAdmin();
+    this.deps.emitPublicSnapshot();
+    return state;
+  }
+
+  snapshotState(now = this.deps.scheduler.now()): McDirectorState {
+    const cue = this.publicCue && this.publicCue.endsAtServerMs + 4_000 > now ? this.publicCue : null;
+    const chat = this.bubble && this.bubble.endsAtServerMs > now ? this.bubble : null;
+    const activeChat = chat ? {
+      cueId: chat.chatId, text: chat.text, startsAtServerMs: chat.startsAtServerMs, endsAtServerMs: chat.endsAtServerMs,
+    } : null;
+    const active = cue && activeChat
+      ? (cue.startsAtServerMs >= activeChat.startsAtServerMs ? cue : activeChat)
+      : cue ?? activeChat;
+    const visible = this.visibilityMode === 'MANUAL_SHOW' || (this.visibilityMode === 'AUTO' && active !== null);
+    return {
+      visible,
+      mode: this.visibilityMode,
+      text: active?.text ?? null,
+      pose: active ? 'TALKING' : 'IDLE',
+      cueId: active?.cueId ?? null,
+      autoHideAfterMs: 4_000,
+    };
+  }
 
   private isDisposed() { return this.disposed || this.deps.isDisposed(); }
 
@@ -246,6 +276,18 @@ export class McDirector {
       }
       if (this.voiceTailAt === scheduledTailAtMs) this.voiceTailAt = actualStartAtMs + durationMs;
       this.activeVoice = { priority, interruptible, endsAtServerMs: actualStartAtMs + durationMs };
+      if (bubbleText) {
+        const cueId = randomUUID();
+        this.publicCue = { cueId, text: bubbleText, startsAtServerMs: actualStartAtMs, endsAtServerMs: actualStartAtMs + durationMs };
+        const hideHandle = this.deps.scheduler.setTimeout(() => this.deps.guard(() => {
+          this.handles.delete(hideHandle);
+          if (this.publicCue?.cueId !== cueId) return;
+          this.publicCue = null;
+          this.deps.emitPublicSnapshot();
+        }), Math.max(0, actualStartAtMs + durationMs + 4_000 - this.deps.scheduler.now()));
+        this.handles.add(hideHandle);
+        this.deps.emitPublicSnapshot();
+      }
       onStarted?.(actualStartAtMs);
       this.deps.emitVoiceCue(eventType, assetId, durationMs, actualStartAtMs, bubbleText);
     }), startsAtServerMs - now);
@@ -301,6 +343,7 @@ export class McDirector {
     this.handles.clear();
     this.pendingCues.clear();
     this.activeVoice = null;
+    this.publicCue = null;
     for (const item of this.queue) {
       for (const handle of [item.generationTimeout, item.startTimeout, item.finishTimeout])
         if (handle !== null) this.deps.scheduler.clearTimeout(handle);
@@ -329,6 +372,7 @@ export class McDirector {
     this.systemVoicePending = 0;
     this.activeVoice = null;
     this.bubble = null;
+    this.publicCue = null;
     this.automaticLastAt.clear();
   }
 

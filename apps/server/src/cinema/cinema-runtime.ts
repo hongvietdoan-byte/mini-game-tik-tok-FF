@@ -1,9 +1,13 @@
+import { randomUUID } from 'node:crypto';
 import { CinemaFxSettingsSchema, CinemaSeatPaceSchema, DEFAULT_CINEMA_FX } from '@quiz/contracts';
-import type { AppMode, ChangeAppMode, CinemaAudioCommandRequest, CinemaAudioPlayback, CinemaAudioSequencedCommand, CinemaAudioStatus, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaLighting, CinemaLikeReset, CinemaMediaCommand, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot } from '@quiz/contracts';
+import type { AppMode, ChangeAppMode, CinemaAudioCommandRequest, CinemaAudioPlayback, CinemaAudioSequencedCommand, CinemaAudioStatus, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaLighting, CinemaLikeReset, CinemaMediaCommand, CinemaPoll, CinemaPollDisplay, CinemaPollOpenRequest, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot, McDirectorState, McMode } from '@quiz/contracts';
 import { applyCinemaLikeEvent, CINEMA_CROWD_VARIANTS, CINEMA_LIKE_RULES, CINEMA_LAYOUT, CINEMA_SLOT_PRIORITY, DEFAULT_CINEMA_SEAT_PACE, cinemaLikeScore, emptyCinemaLikeSeatState, emptyMediaState, isMediaEpochCurrent, mediaPositionAt, transitionMedia, updateCinemaLikeSeats, type CinemaLikePlayer, type CinemaLikeSeat, type CinemaLikeSeatState, type MediaState, type ScoredCinemaLikePlayer } from '@quiz/cinema-core';
+import { CommentCounter, type CounterQuestion } from '@quiz/quiz-core';
 import type { LiveLike } from '@quiz/live-adapters';
 import type { Store } from '@quiz/persistence';
-import type { LiveSession } from '../live/live-session';
+import type { LiveSession, LiveSessionEnvelope } from '../live/live-session';
+import type { McDirector } from '../mc/mc-director';
+import type { RawComment } from '@quiz/contracts';
 import { CinemaMediaError, CinemaMediaLibrary } from './media-library';
 import { deserializeCinemaLikeState, serializeCinemaLikeState } from './cinema-like-state';
 
@@ -92,6 +96,13 @@ export class CinemaRuntime {
   private audioCommand: CinemaAudioSequencedCommand | null = null;
   private audioPlayback: CinemaAudioPlayback | null = null;
   private unsubscribeLiveLikes: (() => void) | null = null;
+  private unsubscribeLiveComments: (() => void) | null = null;
+  private mcDirector: McDirector | null = null;
+  private poll: CinemaPoll = { state: 'IDLE' };
+  private pollCounter: CommentCounter | null = null;
+  private pollTimer: unknown | null = null;
+  private pollSnapshotTimer: unknown | null = null;
+  private lastPollSnapshotAtMs: number | null = null;
 
   constructor(
     private readonly store: Store,
@@ -114,6 +125,7 @@ export class CinemaRuntime {
     if (enabled && store.getJsonSetting('app_mode') === undefined) store.setJsonSetting('app_mode', this.currentMode, now());
     if (enabled && store.getJsonSetting('mode_epoch') === undefined) store.setJsonSetting('mode_epoch', this.currentEpoch, now());
     this.restoreLikeState();
+    this.restorePoll();
     if (enabled && this.currentMode === 'CINEMA') this.scheduleLikeRefresh();
   }
 
@@ -122,12 +134,85 @@ export class CinemaRuntime {
   get revision(): number { return this.currentRevision; }
   getSeatPace(): CinemaSeatPaceSettings { return { ...this.seatPace }; }
 
+  setMcDirector(director: McDirector): void { this.mcDirector = director; }
+
+  setMcVisibility(mode: McMode): McDirectorState {
+    const state = this.mcDirector?.setVisibilityMode(mode) ?? {
+      visible: mode === 'MANUAL_SHOW', mode, text: null, pose: 'IDLE', cueId: null, autoHideAfterMs: 4_000,
+    };
+    this.currentRevision += 1;
+    this.onLikeSnapshot();
+    return state;
+  }
+
+  openPoll(request: CinemaPollOpenRequest): { ok: true; poll: CinemaPoll; revision: number } | { ok: false; code: string; message: string; poll: CinemaPoll; revision: number } {
+    if (this.currentMode !== 'CINEMA') return this.pollFailure('APP_MODE_NOT_CINEMA', 'Chuyển sang Cinema trước khi mở bình chọn.');
+    if (this.poll.state === 'OPEN') return this.pollFailure('CINEMA_POLL_ALREADY_OPEN', 'Đang có bình chọn mở. Hãy đóng trước khi mở câu mới.');
+    const now = Math.floor(this.now());
+    const question: CounterQuestion = {
+      id: randomUUID(), title: request.title, options: request.options.map((label, index) => ({ index, label })),
+      allowChange: request.allowChange, openedAtMs: now, closesAtMs: now + request.durationSec * 1_000,
+    };
+    this.store.createCounterQuestion(question, 'CINEMA');
+    this.pollCounter = new CommentCounter(question);
+    this.poll = {
+      state: 'OPEN', questionId: question.id, title: question.title, subtitle: request.subtitle ?? null,
+      options: question.options.map((option) => ({ ...option })), openedAtMs: question.openedAtMs,
+      closesAtMs: question.closesAtMs, display: request.display,
+    };
+    this.lastPollSnapshotAtMs = null;
+    this.pollCounter.snapshot(now);
+    this.schedulePollClose(question.closesAtMs - now);
+    this.currentRevision += 1;
+    this.speakCinema('cinema.poll.opened', 'cinema-poll-opened', `Bình chọn “${question.title}” đã mở.`);
+    this.onLikeSnapshot();
+    return { ok: true, poll: this.poll, revision: this.currentRevision };
+  }
+
+  closePoll(): { ok: true; poll: CinemaPoll; revision: number } | { ok: false; code: string; message: string; poll: CinemaPoll; revision: number } {
+    if (this.poll.state !== 'OPEN' || !this.pollCounter) return this.pollFailure('CINEMA_POLL_NOT_OPEN', 'Không có bình chọn đang mở.');
+    const poll = this.poll;
+    const closedAtMs = Math.min(Math.floor(this.now()), poll.closesAtMs);
+    const result = this.pollCounter.result(closedAtMs);
+    this.store.closeCounterQuestion(poll.questionId, closedAtMs, result);
+    this.clearPollTimers();
+    this.pollCounter = null;
+    this.poll = {
+      state: 'RESULT', questionId: result.questionId, title: result.title, options: result.options.map((option) => ({ ...option })),
+      validVotes: result.validVotes, otherCount: result.otherCount, otherPercent: result.otherPercent, closedAtMs: result.closedAtMs,
+    };
+    this.currentRevision += 1;
+    this.speakCinema('cinema.poll.closed', 'cinema-poll-closed', `Bình chọn đã đóng với ${result.validVotes} phiếu hợp lệ.`);
+    this.onLikeSnapshot();
+    return { ok: true, poll: this.poll, revision: this.currentRevision };
+  }
+
+  setPollDisplay(display: CinemaPollDisplay): { ok: true; poll: CinemaPoll; revision: number } | { ok: false; code: string; message: string; poll: CinemaPoll; revision: number } {
+    if (this.poll.state !== 'OPEN') return this.pollFailure('CINEMA_POLL_NOT_OPEN', 'Chỉ đổi cách hiển thị khi bình chọn đang mở.');
+    this.poll = { ...this.poll, display };
+    this.currentRevision += 1;
+    this.onLikeSnapshot();
+    return { ok: true, poll: this.poll, revision: this.currentRevision };
+  }
+
+  clearPoll(): { ok: true; poll: CinemaPoll; revision: number } {
+    if (this.poll.state === 'OPEN') this.closePoll();
+    this.clearPollTimers();
+    this.pollCounter = null;
+    this.poll = { state: 'IDLE' };
+    this.currentRevision += 1;
+    this.onLikeSnapshot();
+    return { ok: true, poll: this.poll, revision: this.currentRevision };
+  }
+
   /** Adapter events are consumed through the app-owned source boundary, never directly. */
   attachLiveSession(session: LiveSession | null): void {
     this.unsubscribeLiveLikes?.();
+    this.unsubscribeLiveComments?.();
     this.unsubscribeLiveLikes = session?.onLike((event) => {
       if (!event.duplicate) this.ingestLike(event.value);
     }) ?? null;
+    this.unsubscribeLiveComments = session?.onComment((event) => this.ingestPollComment(event)) ?? null;
   }
 
   modeLockReason(target: AppMode): string | null {
@@ -151,6 +236,7 @@ export class CinemaRuntime {
       return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'QUIZ_ROUND_RUNNING', message: lockReason });
     }
 
+    if (command.appMode === 'QUIZ' && this.poll.state === 'OPEN') this.closePoll();
     this.currentMode = command.appMode;
     this.currentEpoch += 1;
     this.store.setJsonSetting('app_mode', this.currentMode, this.now());
@@ -208,7 +294,11 @@ export class CinemaRuntime {
     if (next === this.media) return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'CINEMA_MEDIA_TRANSITION_INVALID', message: 'Lệnh không phù hợp với trạng thái video hiện tại.' });
     const mediaChanged = next.mediaId !== this.media.mediaId;
     this.media = next;
-    if (mediaChanged) this.resetLikeSession(false);
+    if (mediaChanged) {
+      this.resetLikeSession(false);
+      const title = next.mediaId ? this.library.get(next.mediaId)?.label : null;
+      this.speakCinema('cinema.video.changed', 'cinema-video-changed', title ? `Đã chọn video ${title}.` : 'Video Cinema đã được đổi.');
+    }
     this.currentRevision += 1;
     return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
   }
@@ -342,11 +432,16 @@ export class CinemaRuntime {
 
   dispose() {
     this.stopLikeRefresh();
+    this.clearPollTimers();
     this.unsubscribeLiveLikes?.();
     this.unsubscribeLiveLikes = null;
+    this.unsubscribeLiveComments?.();
+    this.unsubscribeLiveComments = null;
   }
 
   snapshot(variant: CinemaCrowdVariant = this.audienceVariant): CinemaSnapshot {
+    if (this.poll.state === 'OPEN' && this.now() >= this.poll.closesAtMs) this.closePoll();
+    this.refreshPollSnapshot();
     const rankedSlots = this.likeSeats[variant].flatMap((seat) => {
       const player = this.likePlayers.get(seat.playerId);
       if (!player) return [];
@@ -379,10 +474,10 @@ export class CinemaRuntime {
         startsAtServerMs: this.media.startsAtServerMs,
         error: this.media.error,
       },
-      poll: { state: 'IDLE' },
+      poll: this.poll,
       audience: { variant, slots: rankedSlots },
       likeRules: { audienceThreshold: this.likeSeatState.audienceThreshold },
-      mc: { visible: false, text: null },
+      mc: this.mcDirector?.snapshotState(now) ?? { visible: false, mode: 'AUTO', text: null, pose: 'IDLE', cueId: null, autoHideAfterMs: 4_000 },
       lighting,
       fx: this.fx,
       audio: { seq: this.audioCommandSeq, command: this.audioCommand, playback: this.audioPlayback },
@@ -466,6 +561,88 @@ export class CinemaRuntime {
     }
     this.store.setJsonSetting('cinema_like_state', serialized.value, nowMs);
     this.lastLikeStateSaveAtMs = nowMs;
+  }
+
+  private pollFailure(code: string, message: string) {
+    return { ok: false as const, code, message, poll: this.poll, revision: this.currentRevision };
+  }
+
+  private restorePoll(): void {
+    const questions = this.store.listOpenCounterQuestions().filter((question) => question.mode === 'CINEMA');
+    const question = questions.at(-1);
+    for (const stale of questions.slice(0, -1)) {
+      const staleQuestion: CounterQuestion = { ...stale };
+      const staleCounter = new CommentCounter(staleQuestion, this.store.loadCounterBallots(stale.id), this.store.loadCounterEventIds(stale.id));
+      const result = staleCounter.result(Math.min(this.now(), stale.closesAtMs));
+      this.store.closeCounterQuestion(stale.id, result.closedAtMs, result);
+    }
+    if (!question) return;
+    const restored: CounterQuestion = { ...question };
+    this.pollCounter = new CommentCounter(restored, this.store.loadCounterBallots(restored.id), this.store.loadCounterEventIds(restored.id));
+    this.poll = {
+      state: 'OPEN', questionId: restored.id, title: restored.title, subtitle: null,
+      options: restored.options.map((option) => ({ ...option })), openedAtMs: restored.openedAtMs,
+      closesAtMs: restored.closesAtMs, display: 'FULL',
+    };
+    this.pollCounter.snapshot(this.now());
+    if (restored.closesAtMs <= this.now()) this.closePoll();
+    else this.schedulePollClose(restored.closesAtMs - this.now());
+  }
+
+  private ingestPollComment(event: LiveSessionEnvelope<RawComment>): void {
+    if (this.currentMode !== 'CINEMA' || this.poll.state !== 'OPEN' || !this.pollCounter) return;
+    const comment = event.value;
+    if (comment.eventId && this.store.hasCounterEventReceipt(comment.source, comment.eventId)) return;
+    const accepted = this.pollCounter.ingest({
+      source: comment.source, eventId: comment.eventId, userId: comment.userId, text: comment.text,
+      sequence: event.sequence, receivedAtMs: this.now(),
+    });
+    if (!accepted.accepted) return;
+    this.store.recordCounterEvents([accepted.event]);
+    if (accepted.countsChanged) this.schedulePollSnapshotRefresh();
+  }
+
+  private schedulePollClose(delayMs: number): void {
+    this.clearPollCloseTimer();
+    this.pollTimer = this.schedule(() => {
+      this.pollTimer = null;
+      if (this.poll.state === 'OPEN') this.closePoll();
+    }, Math.max(0, delayMs));
+  }
+
+  private schedulePollSnapshotRefresh(): void {
+    if (this.pollSnapshotTimer !== null || this.poll.state !== 'OPEN') return;
+    const delay = this.lastPollSnapshotAtMs === null ? 0 : Math.max(0, 1_000 - (this.now() - this.lastPollSnapshotAtMs));
+    this.pollSnapshotTimer = this.schedule(() => {
+      this.pollSnapshotTimer = null;
+      this.refreshPollSnapshot();
+    }, delay);
+  }
+
+  private refreshPollSnapshot(): void {
+    if (this.poll.state !== 'OPEN' || !this.pollCounter) return;
+    const now = this.now();
+    const snapshot = this.pollCounter.snapshot(now);
+    if (!snapshot) return;
+    this.lastPollSnapshotAtMs = now;
+    this.currentRevision += 1;
+    this.onLikeSnapshot();
+  }
+
+  private clearPollCloseTimer(): void {
+    if (this.pollTimer !== null) this.cancelSchedule(this.pollTimer);
+    this.pollTimer = null;
+  }
+
+  private clearPollTimers(): void {
+    this.clearPollCloseTimer();
+    if (this.pollSnapshotTimer !== null) this.cancelSchedule(this.pollSnapshotTimer);
+    this.pollSnapshotTimer = null;
+  }
+
+  private speakCinema(eventKey: string, scriptId: string, text: string): void {
+    const event = { type: 'WELCOME', scriptId } as const;
+    this.mcDirector?.speakAutomatic(eventKey, event, text);
   }
 
   private remember(ack: CinemaAck): CinemaAck {

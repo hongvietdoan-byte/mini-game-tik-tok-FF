@@ -9,7 +9,7 @@ const snapshot = {
   },
   poll: { state: 'IDLE' },
   audience: { slots: [] },
-  mc: { visible: false, text: null },
+  mc: { visible: false, mode: 'AUTO', text: null, pose: 'IDLE', cueId: null, autoHideAfterMs: 4_000 },
   lighting: 'WAITING',
   fx: DEFAULT_CINEMA_FX,
 } as const;

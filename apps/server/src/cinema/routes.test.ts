@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Store } from '@quiz/persistence';
+import { ManualScheduler } from '@quiz/live-adapters';
 import { CinemaRuntime } from './cinema-runtime';
 import { CinemaMediaLibrary } from './media-library';
 import type { CinemaMockLikesStartResult, CinemaMockLikesState } from './mock-like-load';
@@ -21,6 +22,45 @@ afterEach(async () => {
 });
 
 describe('Cinema routes', () => {
+  it('guards and drives Cinema poll lifecycle, visibility, auto-close, and clear through admin routes', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-poll-routes-'));
+    directories.push(directory);
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(1_000);
+    const library = new CinemaMediaLibrary(store, directory);
+    const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null, undefined, undefined,
+      (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+    const app = Fastify();
+    const broadcast = vi.fn();
+    await registerCinemaRoutes({ app, runtime, library, sameOrigin: () => true, now: () => scheduler.now(), guard: () => true, broadcast, mockLikes: noMockLikes() });
+    try {
+      const mode = await app.inject({ method: 'PATCH', url: '/api/cinema/mode', payload: {
+        commandId: 'poll-to-cinema', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA',
+      } });
+      expect(mode.statusCode).toBe(200);
+      const invalid = await app.inject({ method: 'POST', url: '/api/cinema/poll/open', payload: {
+        title: 'Chọn', options: ['A'], durationSec: 10, allowChange: true, display: 'FULL',
+      } });
+      expect(invalid.statusCode).toBe(422);
+
+      const opened = await app.inject({ method: 'POST', url: '/api/cinema/poll/open', payload: {
+        title: 'Chọn đội', subtitle: 'Bình chọn', options: ['Đỏ', 'Xanh'], durationSec: 10, allowChange: true, display: 'FULL',
+      } });
+      expect(opened.statusCode).toBe(200);
+      expect(opened.json().poll).toMatchObject({ state: 'OPEN', title: 'Chọn đội', display: 'FULL' });
+      const display = await app.inject({ method: 'POST', url: '/api/cinema/poll/display', payload: { display: 'COMPACT' } });
+      expect(display.json().poll).toMatchObject({ state: 'OPEN', display: 'COMPACT' });
+      scheduler.advance(10_000);
+      expect((await app.inject('/api/cinema/state')).json().cinema.poll).toMatchObject({ state: 'RESULT', validVotes: 0, otherCount: 0 });
+
+      const visibility = await app.inject({ method: 'POST', url: '/api/mc/visibility', payload: { mode: 'MANUAL_SHOW' } });
+      expect(visibility.json().mc).toMatchObject({ visible: true, mode: 'MANUAL_SHOW' });
+      const cleared = await app.inject({ method: 'POST', url: '/api/cinema/poll/clear' });
+      expect(cleared.json().poll).toEqual({ state: 'IDLE' });
+      expect(broadcast).toHaveBeenCalledTimes(5);
+    } finally { await app.close(); runtime.dispose(); store.close(); }
+  });
+
   it('sequences audio commands and accepts playback reports only from an explicit same-origin overlay', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-audio-routes-'));
     directories.push(directory);

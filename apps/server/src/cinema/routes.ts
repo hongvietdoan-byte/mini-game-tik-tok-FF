@@ -1,7 +1,8 @@
 import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema, CinemaMockLikesSchema, CinemaSeatPaceCommandSchema } from '@quiz/contracts';
+import { z } from 'zod';
+import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema, CinemaMockLikesSchema, CinemaPollDisplayRequestSchema, CinemaPollOpenRequestSchema, CinemaSeatPaceCommandSchema, McVisibilityRequestSchema } from '@quiz/contracts';
 import type { CinemaSnapshot } from '@quiz/contracts';
 import type { CinemaRuntime } from './cinema-runtime';
 import type { CinemaMockLikeLoad } from './mock-like-load';
@@ -41,6 +42,54 @@ export async function registerCinemaRoutes(options: {
       mockLikes: mockLikes.snapshot(),
       serverTimeMs: now(),
     };
+  });
+
+  app.post('/api/cinema/poll/open', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    const parsed = CinemaPollOpenRequestSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Thông tin bình chọn không hợp lệ.' });
+    const result = runtime.openPoll(parsed.data);
+    if (!result.ok) return reply.code(409).send(result);
+    broadcast();
+    return reply.code(200).send(result);
+  });
+
+  app.post('/api/cinema/poll/close', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    if (!z.object({}).strict().safeParse(request.body ?? {}).success)
+      return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Lệnh đóng bình chọn không hợp lệ.' });
+    const result = runtime.closePoll();
+    if (!result.ok) return reply.code(409).send(result);
+    broadcast();
+    return reply.code(200).send(result);
+  });
+
+  app.post('/api/cinema/poll/display', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    const parsed = CinemaPollDisplayRequestSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Cách hiển thị bình chọn không hợp lệ.' });
+    const result = runtime.setPollDisplay(parsed.data.display);
+    if (!result.ok) return reply.code(409).send(result);
+    broadcast();
+    return reply.code(200).send(result);
+  });
+
+  app.post('/api/cinema/poll/clear', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    if (!z.object({}).strict().safeParse(request.body ?? {}).success)
+      return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Lệnh xoá bình chọn không hợp lệ.' });
+    const result = runtime.clearPoll();
+    broadcast();
+    return reply.code(200).send(result);
+  });
+
+  app.post('/api/mc/visibility', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    const parsed = McVisibilityRequestSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Chế độ hiện MC không hợp lệ.' });
+    const mc = runtime.setMcVisibility(parsed.data.mode);
+    broadcast();
+    return reply.code(200).send({ ok: true, mc });
   });
 
   app.get<{ Querystring: { limit?: string } }>('/api/cinema/likes/top', async (request, reply) => {

@@ -81,7 +81,7 @@ function stateFor() {
           rank: index + 1,
         })),
       },
-      mc: { visible: false, text: null },
+      mc: { visible: false, mode: 'AUTO', text: null, pose: 'IDLE', cueId: null, autoHideAfterMs: 4_000 },
       lighting: currentView === 'RESULT' ? 'RESULT' : currentView === 'POLL' ? 'WAITING' : 'PLAYING',
       fx: DEFAULT_CINEMA_FX,
     },

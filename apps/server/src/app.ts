@@ -278,6 +278,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   let liveSession: LiveSession | null = null;
   let liveSessionConfigKey: string | null = null;
   let unsubscribeLiveStatus: (() => void) | null = null;
+  let appDisposed = false;
   let appStateSequence = 0;
   const audience = new Audience(store);
   const cinemaMedia = new CinemaMediaLibrary(store, opts.cinemaMediaDir ?? join(dirname(store.path), 'cinema', 'media'), () => scheduler.now());
@@ -395,25 +396,68 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   // The active Quiz runtime supplies its mode policy and side-effect adapters.
   const mcDirector = new McDirector({
     scheduler,
-    isDisposed: () => mcDirectorRuntime?.getMcDirectorDependencies().isDisposed() ?? false,
+    isDisposed: () => appDisposed,
     guard: (work) => {
+      if (appDisposed) return;
       const host = mcDirectorRuntime?.getMcDirectorDependencies();
-      if (host) return host.guard(work);
+      if (host && cinema.mode !== 'CINEMA') return host.guard(work);
       try { work(); } catch (error) { console.warn('[mc-director] callback failed:', error); }
     },
-    sessionIsOpen: () => mcDirectorRuntime?.getMcDirectorDependencies().sessionIsOpen() ?? false,
-    voiceEnabled: () => mcDirectorRuntime?.getMcDirectorDependencies().voiceEnabled() ?? false,
-    canSpeak: (priority, now) => mcDirectorRuntime?.getMcDirectorDependencies().canSpeak(priority, now) ?? false,
-    safetyFailure: (text) => mcDirectorRuntime?.getMcDirectorDependencies().safetyFailure(text) ?? null,
-    voiceAsset: (event, text) => mcDirectorRuntime?.getMcDirectorDependencies().voiceAsset(event, text) ?? Promise.resolve(null),
+    sessionIsOpen: () => cinema.mode === 'CINEMA' || (mcDirectorRuntime?.getMcDirectorDependencies().sessionIsOpen() ?? false),
+    voiceEnabled: () => cinema.mode === 'CINEMA' ? mcVoiceRuntime !== undefined
+      : mcDirectorRuntime?.getMcDirectorDependencies().voiceEnabled() ?? false,
+    canSpeak: (priority, now) => cinema.mode === 'CINEMA' && priority !== 'SYSTEM' ? true
+      : mcDirectorRuntime?.getMcDirectorDependencies().canSpeak(priority, now) ?? false,
+    safetyFailure: (text) => {
+      const host = mcDirectorRuntime?.getMcDirectorDependencies();
+      if (cinema.mode === 'CINEMA') {
+        if (containsPlayerIdentity(text, voicePlayerIdentities()))
+          return { code: 'MC_VOICE_UNSAFE_CONTENT', message: 'Câu MC có thể chứa tên hoặc ID người chơi.' };
+        if (!host) {
+          const spoken = voiceService?.prepareSynthesisText(text) ?? text;
+          const matches = [text, spoken].flatMap((value) => nameFilter.findTextMatches(value)).filter((match) => {
+            const termHasVietnameseAccent = /\p{M}/u.test(match.term.normalize('NFD'));
+            if (!termHasVietnameseAccent) return true;
+            const foldPunctuation = (value: string) => value.normalize('NFD').toLocaleLowerCase('vi').replace(/[^\p{L}\p{M}]/gu, '');
+            return foldPunctuation(match.term) === foldPunctuation(match.matchedText);
+          });
+          const blockedTerms = [...new Set(matches.map((match) => match.matchedText))];
+          if (blockedTerms.length) return {
+            code: 'MC_CHAT_UNSAFE_CONTENT',
+            message: `Câu MC có từ bị chặn: ${blockedTerms.map((term) => `“${term}”`).join(', ')}. Hãy sửa câu rồi gửi lại.`,
+          };
+        }
+      }
+      return host?.safetyFailure(text) ?? null;
+    },
+    voiceAsset: async (event, text) => {
+      const host = mcDirectorRuntime?.getMcDirectorDependencies();
+      if (cinema.mode !== 'CINEMA' || event.type !== 'WELCOME' || !event.scriptId.startsWith('cinema-'))
+        return host?.voiceAsset(event, text) ?? null;
+      if (!voiceService || !voiceProfile) return null;
+      const identities = voicePlayerIdentities();
+      const speechText = voiceService.prepareSynthesisText(text);
+      if (containsPlayerIdentity(text, identities) || containsPlayerIdentity(speechText, identities)) return null;
+      const voiceSettings = mcVoiceSettingsForEvent(voiceProfile, event.type);
+      const descriptor = {
+        text, voicePolicyVersion: MC_VOICE_POLICY_VERSION, voiceKey: voiceProfile.voiceKey, provider: 'clipai' as const,
+        model: voiceProfile.model, voiceSettings, rate: voiceProfile.rate, format: 'mp3' as const,
+      };
+      try {
+        const { asset } = await voiceService.getOrCreate(descriptor,
+          { text, voiceKey: voiceProfile.voiceKey, voiceSettings, rate: voiceProfile.rate, format: 'mp3' as const });
+        return { assetId: asset.assetId, durationMs: asset.durationMs };
+      } catch { return null; }
+    },
     recordAction: (operatorId, commandType, accepted, result, now) =>
       mcDirectorRuntime?.getMcDirectorDependencies().recordAction(operatorId, commandType, accepted, result, now),
-    emitAdmin: () => mcDirectorRuntime?.getMcDirectorDependencies().emitAdmin(),
+    emitAdmin: () => { mcDirectorRuntime?.getMcDirectorDependencies().emitAdmin(); pushCinemaSnapshots(); },
     emitVoiceCue: (eventType, assetId, durationMs, startsAtServerMs, bubbleText) =>
       mcDirectorRuntime?.getMcDirectorDependencies().emitVoiceCue(eventType, assetId, durationMs, startsAtServerMs, bubbleText),
-    emitPublicSnapshot: () => mcDirectorRuntime?.getMcDirectorDependencies().emitPublicSnapshot(),
+    emitPublicSnapshot: () => { mcDirectorRuntime?.getMcDirectorDependencies().emitPublicSnapshot(); pushCinemaSnapshots(); },
     telemetry: (reason, eventType) => mcDirectorRuntime?.getMcDirectorDependencies().telemetry(reason, eventType),
   });
+  cinema.setMcDirector(mcDirector);
 
   function liveSourceKey(config: SessionConfig): string {
     return `${config.mode}:${config.mode === 'TIKTOK' ? (config.tiktokUsername ?? '').trim().toLowerCase() : ''}`;
@@ -1690,6 +1734,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
       return r;
     },
     async close() {
+      appDisposed = true;
       unsubscribeLiveStatus?.();
       unsubscribeLiveStatus = null;
       mockLikes.dispose();
