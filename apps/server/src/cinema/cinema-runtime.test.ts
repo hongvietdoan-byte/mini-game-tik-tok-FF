@@ -27,6 +27,10 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       const opened = runtime.openPoll({ title: 'Chọn đội', options: ['A', 'B'], durationSec: 10, allowChange: true, display: 'FULL' });
       expect(opened.ok).toBe(true);
       if (!opened.ok) throw new Error('poll did not open');
+      expect(opened.poll).toMatchObject({ state: 'OPEN', tally: {
+        options: [{ index: 0, votes: 0, percent: 0 }, { index: 1, votes: 0, percent: 0 }],
+        validVotes: 0, otherCount: 0, otherPercent: 0,
+      } });
       const questionId = opened.poll.state === 'OPEN' ? opened.poll.questionId : '';
 
       adapter.emit({ userId: 'p1', displayName: 'One', text: '1', eventId: 'poll-e1' });
@@ -40,7 +44,12 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       expect(restored.snapshot().poll).toMatchObject({ state: 'OPEN', questionId, title: 'Chọn đội' });
       adapter.emit({ userId: 'p1', displayName: 'One', text: '2', eventId: 'poll-e1' });
       adapter.emit({ userId: 'p3', displayName: 'Three', text: 'A' });
+      expect(restored.snapshot().poll).toMatchObject({ state: 'OPEN', tally: { validVotes: 1, otherCount: 1 } });
       scheduler.advance(1_000);
+      expect(restored.snapshot().poll).toMatchObject({ state: 'OPEN', tally: {
+        options: [{ index: 0, votes: 2, percent: 67 }, { index: 1, votes: 0, percent: 0 }],
+        validVotes: 2, otherCount: 1, otherPercent: 33,
+      } });
 
       const closed = restored.closePoll();
       expect(closed).toMatchObject({ ok: true, poll: {
