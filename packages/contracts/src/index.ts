@@ -278,6 +278,27 @@ export const McVoiceCueSchema = z.object({
 });
 export type McVoiceCue = z.infer<typeof McVoiceCueSchema>;
 
+export const McModeSchema = z.enum(['AUTO', 'MANUAL_SHOW', 'MANUAL_HIDE']);
+export type McMode = z.infer<typeof McModeSchema>;
+
+/** Public MC state. Defaults keep older Cinema snapshots readable during the additive rollout. */
+export const McDirectorStateSchema = z.object({
+  visible: z.boolean(),
+  mode: McModeSchema.default('AUTO'),
+  text: z.string().nullable(),
+  pose: z.string().default('IDLE'),
+  cueId: z.string().nullable().default(null),
+  autoHideAfterMs: z.number().int().nonnegative().default(4_000),
+}).strict();
+export type McDirectorState = z.infer<typeof McDirectorStateSchema>;
+
+export const McVisibilityRequestSchema = z.object({ mode: McModeSchema }).strict();
+export type McVisibilityRequest = z.infer<typeof McVisibilityRequestSchema>;
+
+/** Stable namespace for MC automation rules; legacy Quiz event names map to quiz.<name>. */
+export const McEventKeySchema = z.string().regex(/^(quiz|cinema)\.[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)*$/);
+export type McEventKey = z.infer<typeof McEventKeySchema>;
+
 export const McChatTextSchema = z.string().trim().min(1).max(MAX_MC_CHAT_TEXT_CHARS);
 export const McChatRequestSchema = z.object({ text: McChatTextSchema, speak: z.boolean().default(true) }).strict();
 export const McChatPresetRequestSchema = z.object({ text: McChatTextSchema }).strict();
@@ -1243,6 +1264,56 @@ export const CinemaFxCommandSchema = CinemaFxSettingsSchema.partial().extend({
   expectedRevision: z.number().int().nonnegative(),
 }).strict();
 export type CinemaFxCommand = z.infer<typeof CinemaFxCommandSchema>;
+
+export const CinemaPollDisplaySchema = z.enum(['FULL', 'COMPACT']);
+export type CinemaPollDisplay = z.infer<typeof CinemaPollDisplaySchema>;
+
+const CinemaPollOptionSchema = z.object({
+  index: z.number().int().nonnegative(),
+  label: z.string().min(1),
+}).strict();
+
+export const CinemaPollSchema = z.discriminatedUnion('state', [
+  z.object({ state: z.literal('IDLE') }).strict(),
+  z.object({
+    state: z.literal('OPEN'),
+    questionId: z.string().min(1),
+    title: z.string().min(1),
+    subtitle: z.string().nullable(),
+    options: z.array(CinemaPollOptionSchema).min(2).max(6),
+    openedAtMs: z.number().int().nonnegative(),
+    closesAtMs: z.number().int().nonnegative(),
+    display: CinemaPollDisplaySchema,
+  }).strict(),
+  z.object({
+    state: z.literal('RESULT'),
+    questionId: z.string().min(1),
+    title: z.string().min(1),
+    options: z.array(CinemaPollOptionSchema.extend({
+      votes: z.number().int().nonnegative(),
+      percent: z.number().finite().min(0).max(100),
+    }).strict()).min(2).max(6),
+    validVotes: z.number().int().nonnegative(),
+    otherCount: z.number().int().nonnegative(),
+    otherPercent: z.number().finite().min(0).max(100),
+    closedAtMs: z.number().int().nonnegative(),
+  }).strict(),
+]);
+export type CinemaPoll = z.infer<typeof CinemaPollSchema>;
+
+export const CinemaPollOpenRequestSchema = z.object({
+  title: z.string().trim().min(1),
+  subtitle: z.string().nullable().optional(),
+  options: z.array(z.string().trim().min(1)).min(2).max(6),
+  durationSec: z.number().int().min(10).max(600),
+  allowChange: z.boolean(),
+  display: CinemaPollDisplaySchema,
+}).strict();
+export type CinemaPollOpenRequest = z.infer<typeof CinemaPollOpenRequestSchema>;
+
+export const CinemaPollDisplayRequestSchema = z.object({ display: CinemaPollDisplaySchema }).strict();
+export type CinemaPollDisplayRequest = z.infer<typeof CinemaPollDisplayRequestSchema>;
+
 export const CinemaSnapshotSchema = z.object({
   revision: z.number().int().nonnegative(),
   media: z.object({
@@ -1255,7 +1326,7 @@ export const CinemaSnapshotSchema = z.object({
     startsAtServerMs: z.number().int().nonnegative().nullable(),
     error: z.string().nullable(),
   }).strict(),
-  poll: z.object({ state: z.literal('IDLE') }).strict(),
+  poll: CinemaPollSchema,
   audience: z.object({
     variant: CinemaCrowdVariantSchema.default('A'),
     slots: z.array(z.object({
@@ -1268,7 +1339,7 @@ export const CinemaSnapshotSchema = z.object({
     }).strict()),
   }).strict(),
   likeRules: z.object({ audienceThreshold: z.number().int().min(100).max(1000) }).strict().default({ audienceThreshold: 100 }),
-  mc: z.object({ visible: z.boolean(), text: z.string().nullable() }).strict(),
+  mc: McDirectorStateSchema,
   lighting: CinemaLightingSchema,
   fx: CinemaFxSettingsSchema,
   audio: CinemaAudioSnapshotSchema.default({ seq: 0, command: null, playback: null }),
