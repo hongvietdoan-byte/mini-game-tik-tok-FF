@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 610,
-  "heartbeat": "2026-12-07T03:09:20+07:00",
+  "heartbeat": "2026-12-07T03:19:17+07:00",
   "state": "waiting",
   "task": "C-0607",
-  "note": "Hòm thư trống; C-0607 chờ CPU nền dưới 25% trước integration/E2E/benchmark. Mẫu CPU 44.3–64.2% (TB 54.3%).",
+  "note": "Hòm thư trống; C-0607 chờ CPU nền dưới 25% trước integration/E2E/benchmark. Mẫu CPU 41.7–65.5% (TB 53%).",
   "done": []
 }
