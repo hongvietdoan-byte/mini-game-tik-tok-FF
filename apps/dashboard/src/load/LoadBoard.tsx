@@ -44,11 +44,12 @@ export function LoadBoard({ view, variant = 'cinema' }: { view: LoadBoardView | 
   const forceLevel = (_level: LoadBoardView['activeLevel']) => {
     // P5
   };
-  const title = view.level === 'bad' ? `${view.activeLevel} · ${LOAD_LABELS.bad}` : LOAD_LABELS[view.level];
+  const appliedLevel = view.appliedLevel ?? view.activeLevel;
+  const title = view.level === 'bad' ? `${appliedLevel} · ${LOAD_LABELS.bad}` : LOAD_LABELS[view.level];
   const advice = view.level === 'warn'
     ? 'Phòng đang đông dần. Hạn chế mở bình chọn, cân nhắc giảm tương tác.'
     : view.level === 'bad'
-      ? `Đang giảm tải ${view.activeLevel}. Tạm hạn chế tương tác thêm.`
+      ? `Đang giảm tải ${appliedLevel}. Tạm hạn chế tương tác thêm.`
       : null;
   const head = <div className="load-board-head">
     <div><span className="eyebrow">TẢI HỆ THỐNG · 5 PHÚT GẦN NHẤT</span><h2>Đo tải</h2></div>

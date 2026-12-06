@@ -11,6 +11,7 @@ export type LoadMetricView = {
 export type LoadBoardView = {
   level: LoadLevel;
   activeLevel: LoadStage;
+  appliedLevel?: Exclude<LoadStage, 'AUTO'>;
   source: 'mock' | 'live';
   metrics: LoadMetricView[];
 };

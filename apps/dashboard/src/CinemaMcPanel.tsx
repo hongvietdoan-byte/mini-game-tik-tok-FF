@@ -4,15 +4,16 @@ import type { P3McDirector } from './mock/p3Fixtures';
 import { cinemaApi } from './cinemaApi';
 import { useMcChat, MC_CHAT_STATUS_TEXT } from './useMcChat';
 
-export function CinemaMcPanel({ client, token, snapshot, director, canControl, onRefresh }: {
+export function CinemaMcPanel({ client, token, snapshot, director, canControl, onRefresh, initialText }: {
   client: DashboardClient;
   token: string;
   snapshot: AdminSnapshot;
   director: P3McDirector;
   canControl: boolean;
   onRefresh: () => Promise<void>;
+  initialText?: string;
 }) {
-  const chat = useMcChat(client, token, snapshot);
+  const chat = useMcChat(client, token, snapshot, initialText);
   const speaking = director.visible && (director.cueId !== null || director.pose.toUpperCase().includes('SPEAK'));
   const status = !director.visible ? 'ĐANG ẨN' : speaking ? 'ĐANG NÓI' : 'ĐANG HIỆN';
   const statusTone = director.visible ? 'ok' : 'mute';
