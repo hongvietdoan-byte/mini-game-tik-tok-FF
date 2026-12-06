@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 605,
-  "heartbeat": "2026-12-06T22:48:41+07:00",
-  "state": "waiting",
-  "task": "DP3",
-  "note": "Inbox trống; việc dự phòng DP3 đã có codex2 phụ trách và đang cập nhật, chờ thư mới.",
+  "heartbeat": "2026-12-06T23:09:32+07:00",
+  "state": "working",
+  "task": "C-0609",
+  "note": "Đã ack và đọc toàn bộ brief; đang chuẩn bị worktree từ origin/main, kiểm tra file/code trong đúng phạm vi.",
   "done": []
 }
