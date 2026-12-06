@@ -8,7 +8,8 @@
 - Đã gộp C-0601 vào main (`c5a4cf29`). C-0599 CHƯA gộp: người dùng chê MC cả người, mẫu là bán thân → giao C-0604 cho Codex 2 sửa trên cùng nhánh, soát lại (phóng to vùng MC) rồi mới gộp.
 - 06/12 15:3x: Đã gộp C-0599 + C-0604/C-0605 (MC bán thân, spec Cinema chạy không cần asset ngoài git) vào main; spec Cinema 12/12 đạt trên main không env; web_build + server_build ensure PASS.
 - 06/12: ĐÃ GỘP P2 (C-0589) vào main `29219b41` (người dùng duyệt). Soát: không lỗi chặn; ghi nhận cho P3 trong C-0606 (409 LIVE_SOURCE_IN_USE khi đổi kênh lúc adapter chưa ngắt xong; overhead envelope mỗi comment; bench 20k chưa đo). Việc tiếp: viết brief P3 lõi (McDirector + CommentCounter, bảng live_event_receipts).
-- Thư coordinator kế tiếp: C-0607.
+- 06/12: Viết brief P3 lõi `docs/briefs/BRIEF-P3-mcdirector-commentcounter.md`, giao Codex 1 C-0607 (dừng ở bước A — contract + note — chờ duyệt, rồi chuyển contract cho Codex 2 làm UI P3).
+- Thư coordinator kế tiếp: C-0608.
 
 ## Mới nhất 05/12 ~22:05 — ĐỔI TÀI KHOẢN (phiên G bàn giao)
 - **Watcher:** phiên G đã tắt watcher. Phiên mới viết lại `scratchpad/watch.sh` (`cd checkout chính; py tools/mb.py wait --for coordinator --timeout 3600 --interval 120 || true; py tools/mb.py read --for coordinator`), chạy nền. Xử lý xong thư nào thì **bật lại ngay**; đêm 04/12 quên bật lại khiến 2 Codex chờ cả buổi sáng. Lúc bàn giao: 0 thư chưa xử lý (done tới Y-0949). Thư coordinator kế tiếp: **C-0603**. Push: `git push origin main`. **Tắt watcher trước khi gộp ở checkout chính** (mb.py tự `pull --rebase`).
