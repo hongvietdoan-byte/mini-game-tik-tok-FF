@@ -8,6 +8,26 @@ function comment(eventId: string, text = 'A'): Omit<RawComment, 'source'> {
 }
 
 describe('LiveSession shared adapter boundary', () => {
+  it('does not allocate comment envelopes or dispatch channels without listeners', async () => {
+    const adapter = new MockAdapter();
+    const session = new LiveSession(adapter);
+    const envelope = vi.spyOn(session as unknown as { envelope: (value: unknown, duplicate?: boolean) => unknown }, 'envelope');
+    await session.connect();
+    try {
+      adapter.emitBatch([comment('unobserved')]);
+      expect(envelope).not.toHaveBeenCalled();
+
+      const batches: Array<LiveSessionBatchEnvelope<RawComment>> = [];
+      session.onCommentBatch((event) => batches.push(event.value));
+      adapter.emitBatch([comment('batch-1'), comment('batch-2')]);
+      expect(envelope).toHaveBeenCalledTimes(2);
+      expect(batches[0]?.items.map((item) => item.sequence)).toEqual([3, 4]);
+      expect(session.metricsSnapshot().sequence).toBe(4);
+    } finally {
+      await session.dispose();
+    }
+  });
+
   it('connects one adapter once and serializes ordered batch and individual publications', async () => {
     const adapter = new MockAdapter();
     const connect = vi.spyOn(adapter, 'connect');

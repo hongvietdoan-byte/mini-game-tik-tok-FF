@@ -278,6 +278,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   let liveSession: LiveSession | null = null;
   let liveSessionConfigKey: string | null = null;
   let unsubscribeLiveStatus: (() => void) | null = null;
+  let liveSourceLifecycle = Promise.resolve();
   let appDisposed = false;
   let appStateSequence = 0;
   const audience = new Audience(store);
@@ -463,24 +464,47 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     return `${config.mode}:${config.mode === 'TIKTOK' ? (config.tiktokUsername ?? '').trim().toLowerCase() : ''}`;
   }
 
-  function getOrCreateLiveSession(config: SessionConfig): { session: LiveSession; adapter: LiveAdapter } | null {
-    const key = liveSourceKey(config);
-    if (liveSession && liveSessionConfigKey === key) return { session: liveSession, adapter: currentAdapter! };
-    if (liveSession && (liveSession.status !== 'DISCONNECTED' || rt?.engine.sessionStatus === 'OPEN')) return null;
-    if (liveSession) {
-      unsubscribeLiveStatus?.();
-      unsubscribeLiveStatus = null;
-      cinema.attachLiveSession(null);
-      void liveSession.dispose();
-    }
-    const adapter = adapterFactory(config.mode, config);
-    const session = new LiveSession(adapter, { now: () => scheduler.now(), listenLikes: cinemaEnabled });
-    liveSession = session;
-    currentAdapter = adapter;
-    liveSessionConfigKey = key;
-    if (cinemaEnabled) cinema.attachLiveSession(session);
-    unsubscribeLiveStatus = session.onStatus(() => pushCinemaSnapshots());
-    return { session, adapter };
+  function getOrCreateLiveSession(config: SessionConfig): Promise<{ session: LiveSession; adapter: LiveAdapter } | null> {
+    const operation = liveSourceLifecycle.then(async () => {
+      const key = liveSourceKey(config);
+      if (liveSession && liveSessionConfigKey === key) return { session: liveSession, adapter: currentAdapter! };
+
+      if (liveSession && liveSession.status !== 'DISCONNECTED') {
+        // Without Cinema, a stopped Quiz no longer owns its source. Dispose it before
+        // creating a different configured source; Cinema-enabled apps keep the old 409.
+        if (cinemaEnabled || rt?.engine.sessionStatus === 'OPEN') return null;
+        const previous = liveSession;
+        liveSession = null;
+        currentAdapter = null;
+        liveSessionConfigKey = null;
+        unsubscribeLiveStatus?.();
+        unsubscribeLiveStatus = null;
+        cinema.attachLiveSession(null);
+        try { await previous.dispose(); } catch { return null; }
+      }
+
+      if (liveSession && rt?.engine.sessionStatus === 'OPEN') return null;
+      if (liveSession) {
+        const previous = liveSession;
+        liveSession = null;
+        currentAdapter = null;
+        liveSessionConfigKey = null;
+        unsubscribeLiveStatus?.();
+        unsubscribeLiveStatus = null;
+        cinema.attachLiveSession(null);
+        try { await previous.dispose(); } catch { return null; }
+      }
+      const adapter = adapterFactory(config.mode, config);
+      const session = new LiveSession(adapter, { now: () => scheduler.now(), listenLikes: cinemaEnabled });
+      liveSession = session;
+      currentAdapter = adapter;
+      liveSessionConfigKey = key;
+      if (cinemaEnabled) cinema.attachLiveSession(session);
+      unsubscribeLiveStatus = session.onStatus(() => pushCinemaSnapshots());
+      return { session, adapter };
+    });
+    liveSourceLifecycle = operation.then(() => undefined, () => undefined);
+    return operation;
   }
 
   function attachRuntime(next: SessionRuntime) {
@@ -1271,7 +1295,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
         message: 'Đang có phiên mở — dừng phiên đó trước khi tạo phiên mới',
         sessionId: rt.id,
       });
-    const sharedSource = getOrCreateLiveSession(parsed.data.config);
+    const sharedSource = await getOrCreateLiveSession(parsed.data.config);
     if (!sharedSource) return reply.code(409).send({
       ok: false,
       code: 'LIVE_SOURCE_IN_USE',
@@ -1305,7 +1329,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
       if (!guard(req, reply, true)) return reply;
       const parsed = CreateSessionRequestSchema.safeParse(req.body ?? {});
       if (!parsed.success) return badRequest(reply, parsed.error);
-      const sharedSource = getOrCreateLiveSession(parsed.data.config);
+      const sharedSource = await getOrCreateLiveSession(parsed.data.config);
       if (!sharedSource) return reply.code(409).send({
         ok: false,
         code: 'LIVE_SOURCE_IN_USE',
@@ -1710,7 +1734,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     async recover() {
       const row = store.latestOpenSession();
       if (!row) return null;
-      const sharedSource = getOrCreateLiveSession(row.config);
+      const sharedSource = await getOrCreateLiveSession(row.config);
       if (!sharedSource) throw new Error('Nguồn LIVE đang hoạt động với cấu hình khác; không tự ngắt khi khôi phục Quiz.');
       const r = await SessionRuntime.recover(
         {
