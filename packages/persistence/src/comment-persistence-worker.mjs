@@ -110,6 +110,18 @@ const specs = {
   },
 };
 
+const insertCounterReceipt = db.prepare(
+  'INSERT INTO live_event_receipts (source, event_id, question_id, received_at_ms) VALUES (?, ?, ?, ?) ON CONFLICT (source, event_id) DO NOTHING',
+);
+const upsertCounterVote = db.prepare(
+  `INSERT INTO counter_votes (question_id, user_id, option_index, event_seq, received_at_ms) VALUES (?, ?, ?, ?, ?)
+   ON CONFLICT (question_id, user_id) DO UPDATE SET
+     option_index = excluded.option_index,
+     event_seq = excluded.event_seq,
+     received_at_ms = excluded.received_at_ms
+   WHERE excluded.event_seq > counter_votes.event_seq`,
+);
+
 function statementLabel(table, rows) {
   const sql = table === 'touches' ? 'UPDATE players FROM updates'
     : table === 'round_player_scores' ? 'UPDATE round_players FROM updates'
@@ -130,6 +142,14 @@ const applyRowsBody = ({ table, rows }) => {
 
   if (table === 'database_ops') {
     for (const [sql, paramsJson] of rows) db.prepare(String(sql)).run(...JSON.parse(String(paramsJson)));
+    return;
+  }
+
+  if (table === 'counter_events') {
+    for (const [source, eventId, questionId, userId, optionIndex, eventSeq, receivedAtMs, applyVote] of rows) {
+      if (eventId !== null && insertCounterReceipt.run(source, eventId, questionId, receivedAtMs).changes === 0) continue;
+      if (Number(applyVote) === 1) upsertCounterVote.run(questionId, userId, optionIndex, eventSeq, receivedAtMs);
+    }
     return;
   }
 

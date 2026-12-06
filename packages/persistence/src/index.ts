@@ -26,7 +26,7 @@ import {
   type RankingSnapshotEntries,
   type SessionConfig,
 } from '@quiz/contracts';
-import type { EngineState, LedgerEntry, PlayerTotals } from '@quiz/quiz-core';
+import type { CommentCounterResult, CounterBallot, CounterEvent, CounterQuestion, EngineState, LedgerEntry, PlayerTotals } from '@quiz/quiz-core';
 import * as schema from './schema';
 import { instrumentSqliteConnection } from './sqlite-bench-profile';
 export { reportMainConnectionSqlCounts, withSqlProfilePhase } from './sqlite-bench-profile';
@@ -874,6 +874,98 @@ export class Store {
     return seq;
   }
 
+  private persistCounterEventRows(rows: (string | number | null)[][]) {
+    const insertReceipt = this.raw.prepare(
+      'INSERT INTO live_event_receipts (source, event_id, question_id, received_at_ms) VALUES (?, ?, ?, ?) ON CONFLICT (source, event_id) DO NOTHING',
+    );
+    const upsertVote = this.raw.prepare(
+      `INSERT INTO counter_votes (question_id, user_id, option_index, event_seq, received_at_ms) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (question_id, user_id) DO UPDATE SET option_index = excluded.option_index,
+         event_seq = excluded.event_seq, received_at_ms = excluded.received_at_ms
+       WHERE excluded.event_seq > counter_votes.event_seq`,
+    );
+    for (const row of rows) {
+      if (row.length !== 8) throw new Error('Invalid counter event row width.');
+      const [source, eventId, questionId, userId, optionIndex, eventSeq, receivedAtMs, applyVote] = row;
+      if (eventId !== null && insertReceipt.run(source, eventId, questionId, receivedAtMs).changes === 0) continue;
+      if (Number(applyVote) === 1) upsertVote.run(questionId, userId, optionIndex, eventSeq, receivedAtMs);
+    }
+  }
+
+  private writeCounterControl(sql: string, params: (string | number | null)[]) {
+    if (this.usesCommentPersistenceWorker || this.stagedWorkerPayload) {
+      this.transaction(() => {
+        this.enqueueWorkerPayload({ database_ops: [[sql, JSON.stringify(params)]] });
+      }, { atomicWorkerPayload: true });
+      return;
+    }
+    this.raw.prepare(sql).run(...params);
+  }
+
+  createCounterQuestion(question: CounterQuestion, mode = 'CINEMA') {
+    this.writeCounterControl(
+      `INSERT INTO counter_questions
+        (id, mode, title, options_json, allow_change, opened_at_ms, closes_at_ms, closed_at_ms, result_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)`,
+      [question.id, mode, question.title, JSON.stringify(question.options), question.allowChange ? 1 : 0,
+        Math.floor(question.openedAtMs), Math.floor(question.closesAtMs)],
+    );
+  }
+
+  listOpenCounterQuestions(): Array<CounterQuestion & { mode: string }> {
+    const rows = this.raw.prepare(
+      `SELECT id, mode, title, options_json AS optionsJson, allow_change AS allowChange,
+        opened_at_ms AS openedAtMs, closes_at_ms AS closesAtMs
+       FROM counter_questions WHERE closed_at_ms IS NULL ORDER BY opened_at_ms, id`,
+    ).all() as Array<{ id: string; mode: string; title: string; optionsJson: string; allowChange: number; openedAtMs: number; closesAtMs: number }>;
+    return rows.map((row) => ({
+      id: row.id, mode: row.mode, title: row.title,
+      options: JSON.parse(row.optionsJson) as CounterQuestion['options'],
+      allowChange: row.allowChange !== 0,
+      openedAtMs: row.openedAtMs, closesAtMs: row.closesAtMs,
+    }));
+  }
+
+  loadCounterBallots(questionId: string): CounterBallot[] {
+    return this.raw.prepare(
+      `SELECT user_id AS userId, option_index AS optionIndex, event_seq AS eventSeq, received_at_ms AS receivedAtMs
+       FROM counter_votes WHERE question_id = ? ORDER BY user_id`,
+    ).all(questionId) as CounterBallot[];
+  }
+
+  loadCounterEventIds(questionId: string): string[] {
+    const rows = this.raw.prepare(
+      'SELECT source, event_id AS eventId FROM live_event_receipts WHERE question_id = ?',
+    ).all(questionId) as Array<{ source: string; eventId: string }>;
+    return rows.map((row) => `${row.source}\u0000${row.eventId}`);
+  }
+
+  hasCounterEventReceipt(source: string, eventId: string): boolean {
+    return this.raw.prepare('SELECT 1 FROM live_event_receipts WHERE source = ? AND event_id = ? LIMIT 1')
+      .get(source, eventId) !== undefined;
+  }
+
+  recordCounterEvents(events: readonly CounterEvent[]) {
+    if (!events.length) return;
+    const rows = events.map((event) => [
+      event.source, event.eventId ?? null, event.questionId, event.userId,
+      event.optionIndex, event.eventSeq, Math.floor(event.receivedAtMs), event.applyVote ? 1 : 0,
+    ]);
+    this.transaction(() => {
+      if (this.usesCommentPersistenceWorker || this.stagedWorkerPayload)
+        this.enqueueWorkerPayload({ counter_events: rows });
+      else
+        this.persistCounterEventRows(rows);
+    }, { atomicWorkerPayload: true });
+  }
+
+  closeCounterQuestion(questionId: string, closedAtMs: number, result: CommentCounterResult) {
+    this.writeCounterControl(
+      'UPDATE counter_questions SET closed_at_ms = ?, result_json = ? WHERE id = ? AND closed_at_ms IS NULL',
+      [Math.floor(closedAtMs), JSON.stringify(result), questionId],
+    );
+  }
+
   private persistCommentPayload(payload: CommentWriteBatch) {
     for (const [table, rows] of commentWriteEntries(payload)) {
       if (!rows?.length) continue;
@@ -905,6 +997,9 @@ export class Store {
         case 'audience_states':
           this.insertCommentRows('audience_states', 'round_id, rotation_id, state_json, updated_at_ms', 4, rows,
             'ON CONFLICT (round_id) DO UPDATE SET rotation_id = excluded.rotation_id, state_json = excluded.state_json, updated_at_ms = excluded.updated_at_ms');
+          break;
+        case 'counter_events':
+          this.persistCounterEventRows(rows);
           break;
         case 'round_player_scores':
           this.updateRoundPlayerScores(rows);
