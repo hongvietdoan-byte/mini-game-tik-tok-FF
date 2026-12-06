@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 608,
-  "heartbeat": "2026-12-06T23:19:04+07:00",
+  "heartbeat": "2026-12-06T23:47:12+07:00",
   "state": "working",
   "task": "C-0607",
-  "note": "B đã push 843b66cb; baseline giọng trước McDirector đã push 2df5fae1 và pass 3 lượt. C-0610 đã ACK X-0964, sẽ làm F1/F2 sau E. Đang chuẩn bị C.",
+  "note": "C: đã chuyển hàng đợi/voice clock sang McDirector; đang hoàn thiện ưu tiên/cooldown và test, sau đó typecheck rồi push riêng bước C",
   "done": []
 }
