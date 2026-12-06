@@ -97,6 +97,16 @@ describe('app-owned LiveSession without a Quiz runtime', () => {
       expect(adapter.status()).toBe('CONNECTED');
       expect(factory).toHaveBeenCalledTimes(1);
 
+      const mismatchedQuiz = await quiz.app.inject({ method: 'POST', url: '/api/sessions', headers: AUTH, payload: {
+        name: 'Do not replace Cinema source', config: {
+          mode: 'TIKTOK', tiktokUsername: '@differentroom', packId: 'cinema-live-session', questionsPerRound: 10,
+        },
+      } });
+      expect(mismatchedQuiz.statusCode, mismatchedQuiz.body).toBe(409);
+      expect(mismatchedQuiz.json()).toMatchObject({ code: 'LIVE_SOURCE_IN_USE' });
+      expect(adapter.status()).toBe('CONNECTED');
+      expect(factory).toHaveBeenCalledTimes(1);
+
       const createdQuiz = await quiz.app.inject({ method: 'POST', url: '/api/sessions', headers: AUTH, payload: {
         name: 'Quiz shares the Cinema source', config,
       } });

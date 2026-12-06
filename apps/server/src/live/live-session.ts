@@ -16,6 +16,8 @@ type Listener<T> = (event: LiveSessionEnvelope<T>) => void;
 class Channel<T> {
   private readonly listeners = new Set<Listener<T>>();
 
+  get hasListeners(): boolean { return this.listeners.size > 0; }
+
   subscribe(listener: Listener<T>): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -249,30 +251,46 @@ export class LiveSession {
     // Quiz owns durable comment-event dedupe and exposes DUPLICATE_EVENT telemetry.
     // Keep the comment stream intact; LiveSession's RAM LRU is reserved for likes
     // consumed by Cinema, which has no equivalent durable Quiz ingestion path.
+    const hasBatchListeners = this.commentBatches.hasListeners;
+    const hasIndividualListeners = this.comments.hasListeners;
+    if (!hasBatchListeners && !hasIndividualListeners) {
+      this.sequence += batch.length;
+      return;
+    }
     const items = Object.freeze(batch.map((comment) => this.envelope(comment)));
-    this.publishEnvelope(this.commentBatches, Object.freeze({
+    if (hasBatchListeners) this.publishEnvelope(this.commentBatches, Object.freeze({
       sequence: items[0]!.sequence,
       value: Object.freeze({ sequence: items[0]!.sequence, items }),
       duplicate: false,
     }));
-    for (const item of items) this.publishEnvelope(this.comments, item);
+    if (hasIndividualListeners) for (const item of items) this.publishEnvelope(this.comments, item);
   }
 
   private receiveLikes(batch: readonly LiveLike[]): void {
     if (batch.length === 0) return;
     this.addRate(this.likeRate, batch.length);
+    const hasBatchListeners = this.likeBatches.hasListeners;
+    const hasIndividualListeners = this.likes.hasListeners;
+    if (!hasBatchListeners && !hasIndividualListeners) {
+      for (const like of batch) {
+        const event = like as LiveLikeEvent;
+        this.isDuplicate(this.adapter.source, 'like', event.eventId);
+        this.sequence += 1;
+      }
+      return;
+    }
     const items: LiveSessionEnvelope<LiveLikeEvent>[] = [];
     for (const like of batch) {
       const event = like as LiveLikeEvent;
       items.push(this.envelope(event, this.isDuplicate(this.adapter.source, 'like', event.eventId)));
     }
     const stableItems = Object.freeze(items);
-    this.publishEnvelope(this.likeBatches, Object.freeze({
+    if (hasBatchListeners) this.publishEnvelope(this.likeBatches, Object.freeze({
       sequence: stableItems[0]!.sequence,
       value: Object.freeze({ sequence: stableItems[0]!.sequence, items: stableItems }),
       duplicate: false,
     }));
-    for (const item of stableItems) this.publishEnvelope(this.likes, item);
+    if (hasIndividualListeners) for (const item of stableItems) this.publishEnvelope(this.likes, item);
   }
 
   private receiveViewerCount(count: number | null): void {
@@ -321,11 +339,15 @@ export class LiveSession {
 
   private publish<T>(channel: Channel<T>, value: T, duplicate = false): void {
     if (this.disposed) return;
+    if (!channel.hasListeners) {
+      this.sequence += 1;
+      return;
+    }
     this.publishEnvelope(channel, this.envelope(value, duplicate));
   }
 
   private publishEnvelope<T>(channel: Channel<T>, event: LiveSessionEnvelope<T>): void {
-    if (this.disposed) return;
+    if (this.disposed || !channel.hasListeners) return;
     this.pending.push(() => channel.emit(event, this.onListenerError));
     if (this.dispatching) return;
     this.dispatching = true;
