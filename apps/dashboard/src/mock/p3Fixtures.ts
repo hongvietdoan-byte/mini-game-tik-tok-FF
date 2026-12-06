@@ -34,7 +34,7 @@ export type P3McDirector = {
 };
 export type P3CinemaMediaJob = {
   id: string;
-  source: 'LINK' | 'FILE';
+  source: 'LINK';
   label: string;
   fileName: string;
   state: 'QUEUED' | 'DOWNLOADING' | 'PROBING' | 'FAILED';
@@ -43,6 +43,8 @@ export type P3CinemaMediaJob = {
   error: string | null;
   createdAtMs: number;
 };
+export type P3CinemaFileFixtureJob = Omit<P3CinemaMediaJob, 'source'> & { source: 'FILE' };
+export type P3CinemaJobView = P3CinemaMediaJob | P3CinemaFileFixtureJob;
 export type P3LoadMetric = {
   id: 'viewers' | 'commentsPerSecond' | 'likesPerSecond' | 'processingP99Ms' | 'writeQueueSeconds' | 'ramMb';
   label: string;
@@ -61,7 +63,7 @@ export type P3CinemaFixture = {
   scene: 1 | 2 | 3 | 4;
   load: P3LoadScenario;
   media: CinemaMediaRecord[];
-  jobs: P3CinemaMediaJob[];
+  jobs: P3CinemaJobView[];
   mc: P3McDirector;
   mcPresets: McChatPreset[];
   mcQueue: McChatQueueItem[];
@@ -115,8 +117,19 @@ export function p3LoadScenario(level: P3LoadLevel): P3LoadScenario {
     level,
     activeLevel: level === 'bad' ? 'L1' : 'AUTO',
     source: 'mock',
-    metrics: rows.map((row, index) => ({ ...row, ...series[level][index]! })),
+    metrics: rows.map((row, index) => ({ ...row, ...series[level][index]!, points: resample(series[level][index]!.points, 300) })),
   };
+}
+
+function resample(points: number[], count: number): number[] {
+  if (points.length < 2) return Array.from({ length: count }, () => points[0] ?? 0);
+  return Array.from({ length: count }, (_, index) => {
+    const position = index * (points.length - 1) / (count - 1);
+    const left = Math.floor(position);
+    const right = Math.min(points.length - 1, left + 1);
+    const fraction = position - left;
+    return points[left]! + (points[right]! - points[left]!) * fraction;
+  });
 }
 
 function pollResult(state: 'OPEN' | 'RESULT', now: number): P3Poll {

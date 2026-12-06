@@ -24,6 +24,8 @@ import { ThemePage } from './ThemePage';
 import { WinnersPage } from './WinnersPage';
 import { CinemaPage } from './CinemaPage';
 import { ModeSwitch } from './ModeSwitch';
+import { LoadBoard } from './load/LoadBoard';
+import { useLoadBoard } from './load/useLoadBoard';
 import { isSetupComplete, SETUP_DONE_KEY } from './setupWizardLogic';
 import { approvedQuestionCount, buildSessionConfig, canCreateTikTokSession, displayTikTokUsername, isValidTikTokUsername, maxRoundScore } from './tiktokSessionLogic';
 import {
@@ -81,6 +83,7 @@ function App() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<AdminSnapshot | null>(null);
   const cinemaEnabled = snapshot?.public.features?.cinema === true;
+  const loadBoardView = useLoadBoard(snapshot);
   const sessionEnded = snapshot?.sessionStatus !== undefined && snapshot.sessionStatus !== 'OPEN';
   const [timerAnchor, setTimerAnchor] = useState({ serverTimeMs: Date.now(), offsetMs: 0 });
   const [now, setNow] = useState(Date.now());
@@ -597,7 +600,7 @@ function App() {
       onConnectToken={connectWizardToken}
       onFinish={completeSetupWizard}
       onDismiss={() => setWizardOpen(false)}
-    /> : page === 'cinema' && cinemaEnabled ? <CinemaPage token={token.trim()} /> : page === 'winners' ? <WinnersPage client={client} token={token.trim()} /> : snapshot && sessionId ? <>
+    /> : page === 'cinema' && cinemaEnabled && snapshot ? <CinemaPage token={token.trim()} client={client} snapshot={snapshot} isMock={isMock} /> : page === 'winners' ? <WinnersPage client={client} token={token.trim()} /> : snapshot && sessionId ? <>
       <section className="session-heading">
         <div><span className="eyebrow">ĐIỀU KHIỂN PHIÊN</span><h1>{snapshot.config.mode === 'MOCK' ? 'Phiên MOCK' : 'Phiên LIVE'}</h1></div>
         <div className="session-meta"><span>ID <b>{sessionId}</b></span><span>Phiên bản <b>{snapshot.public.stateVersion}</b></span><span>Round <b>{snapshot.public.round?.roundNumber ?? '—'}</b></span><span>Điểm tối đa/vòng <b>{maxRoundScore(snapshot.config.questionsPerRound, snapshot.config.speedBonusMax, snapshot.config.scoringMode).toLocaleString('vi-VN')}</b></span></div>
@@ -733,6 +736,7 @@ function App() {
         </div>
 
         <aside className="side-column">
+          {loadBoardView && <LoadBoard view={loadBoardView} variant="quiz" />}
           <section className="panel leaderboard-panel"><div className="panel-title"><div><span className="eyebrow">{leaderboardLabel(snapshot.public.state, snapshot.public.scene, snapshot.public.leaderboard?.kind)}</span><h2>Top 10</h2></div><span className="muted">{snapshot.public.leaderboard?.entries.length ?? 0} người</span></div>
             {snapshot.public.leaderboard?.entries.length ? <div className="dashboard-leaderboard">{snapshot.public.leaderboard.entries.slice(0, 10).map((entry) => <div className="dashboard-leaderboard-row" key={entry.playerId}><b>{entry.rank}{entry.tied && <small>ĐỒNG HẠNG</small>}</b><span>{entry.safeDisplayName}</span><strong>{entry.score.toLocaleString('vi-VN')}<small>{entry.correctCount} đúng</small></strong></div>)}</div> : <p className="empty-state">Bảng xếp hạng xuất hiện sau khi bắt đầu chơi.</p>}
             <div className="overlay-links"><a href={overlayUrl} target="_blank" rel="noreferrer">Mở overlay ↗</a><a href={`${overlayUrl}?guides=1`} target="_blank" rel="noreferrer">Overlay + lưới ↗</a></div>
