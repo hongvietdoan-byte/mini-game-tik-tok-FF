@@ -116,6 +116,10 @@ test('đo bbox 5 cảnh P3 trong ±2 px và lưu ảnh bản dựng ngoài repo'
         primaryButton: poll.locator('.cinema-p3-btn.primary'), optionRows: poll.locator('.cinema-p3-option'), addOption: poll.locator('.cinema-p3-add'),
         barRows: poll.locator('.cinema-p3-bar'), totalLine: page.getByTestId('cinema-poll-total'),
       });
+      if (scene === 2 || scene === 3) {
+        const barWidths = await poll.locator('.cinema-p3-fill').evaluateAll((fills) => fills.map((fill) => (fill as HTMLElement).style.width));
+        expect(barWidths).toEqual(['100%', '62.5%', '37.5%', '25%', '25%']);
+      }
       const modal = page.locator('[data-p3="modal"]');
       if (layout.modal) {
         await assertSection(page, 'modal', modal, layout, {

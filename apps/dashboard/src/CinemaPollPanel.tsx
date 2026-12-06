@@ -19,13 +19,14 @@ function PollBars({ poll, updatedLabel }: { poll: Extract<P3Poll, { state: 'OPEN
     ...options.map((option) => ({ index: String(option.index), label: option.label, count: option.votes, percent: option.percent, lead: option.index === 1, other: false })),
     { index: '–', label: 'Khác', count: tally.otherCount, percent: tally.otherPercent, lead: false, other: true },
   ];
+  const maxCount = Math.max(1, ...rows.map((row) => row.count));
   const validVotes = tally.validVotes;
   const total = validVotes + tally.otherCount;
   return <>
     <div className="cinema-p3-bars" data-testid="cinema-poll-bars">
       {rows.map((row) => <div className={`cinema-p3-bar ${row.lead ? 'lead' : ''} ${row.other ? 'other' : ''}`} key={row.other ? 'other' : row.index} data-testid="cinema-poll-bar-row">
         <span>{row.index}</span>
-        <div className="cinema-p3-track"><div className="cinema-p3-fill" style={{ width: `${row.percent}%` }} /><b title={row.label}>{row.label}</b></div>
+        <div className="cinema-p3-track"><div className="cinema-p3-fill" style={{ width: `${(row.count / maxCount) * 100}%` }} /><b title={row.label}>{row.label}</b></div>
         <span className="cinema-p3-num">{row.count.toLocaleString('vi-VN')}</span>
         <span className="cinema-p3-pct">{row.percent}%</span>
       </div>)}
