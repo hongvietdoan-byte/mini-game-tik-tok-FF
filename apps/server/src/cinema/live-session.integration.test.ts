@@ -1,0 +1,116 @@
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import WebSocket from 'ws';
+import { describe, expect, it, vi } from 'vitest';
+import { ManualScheduler, MockAdapter } from '@quiz/live-adapters';
+import { Store } from '@quiz/persistence';
+import { removeTestTempRootAsync, testTempRootAsync } from '../../../../tests/support/repoTemp';
+import { buildApp } from '../app';
+
+const TOKEN = 'cinema-live-session-integration-token';
+const AUTH = { authorization: `Bearer ${TOKEN}` };
+
+function nextAppState(socket: WebSocket): Promise<{ type: string; payload: { appMode: string; modeEpoch: number; features: { cinema: boolean; liveConnected: boolean } } }> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { cleanup(); reject(new Error('Timeout waiting for app-state.')); }, 3_000);
+    const onMessage = (data: WebSocket.RawData) => {
+      const message = JSON.parse(String(data)) as { type?: string; payload?: unknown };
+      if (message.type !== 'app-state') return;
+      cleanup();
+      resolve(message as { type: string; payload: { appMode: string; modeEpoch: number; features: { cinema: boolean; liveConnected: boolean } } });
+    };
+    const onError = (error: Error) => { cleanup(); reject(error); };
+    function cleanup() {
+      clearTimeout(timer);
+      socket.off('message', onMessage);
+      socket.off('error', onError);
+    }
+    socket.on('message', onMessage);
+    socket.on('error', onError);
+  });
+}
+
+describe('app-owned LiveSession without a Quiz runtime', () => {
+  it('connects once, emits app-state, dedupes Cinema likes, and is reused by a matching Quiz session', async () => {
+    const root = await testTempRootAsync('quiz-live-session-app-');
+    const store = new Store(join(root, 'data', 'quiz.db'));
+    const scheduler = new ManualScheduler(10_000);
+    const adapter = new MockAdapter();
+    const factory = vi.fn(() => adapter);
+    const connect = vi.spyOn(adapter, 'connect');
+    const listenLikes = vi.spyOn(adapter, 'onLike');
+    const listenLikeBatches = vi.spyOn(adapter, 'onLikeBatch');
+    const quiz = await buildApp({
+      store, scheduler, adminToken: TOKEN, cinemaEnabled: true, adapterFactory: factory,
+    });
+    let socket: WebSocket | null = null;
+    try {
+      await quiz.app.listen({ host: '127.0.0.1', port: 0 });
+      const port = (quiz.app.server.address() as AddressInfo).port;
+      socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+      await new Promise<void>((resolve, reject) => {
+        socket!.once('open', resolve);
+        socket!.once('error', reject);
+      });
+      const initialState = nextAppState(socket);
+      socket.send(JSON.stringify({ type: 'HELLO', role: 'overlay' }));
+      expect((await initialState).payload).toEqual({
+        appMode: 'QUIZ', modeEpoch: 0, features: { cinema: true, liveConnected: false },
+      });
+
+      const config = { mode: 'MOCK', packId: 'cinema-live-session', allowDemoQuestions: true };
+      const connectedState = nextAppState(socket);
+      const connected = await quiz.app.inject({ method: 'POST', url: '/api/live/connect', headers: AUTH, payload: { config } });
+      expect(connected.statusCode).toBe(200);
+      expect(await connectedState).toMatchObject({ payload: { features: { cinema: true, liveConnected: true } } });
+      expect(quiz.runtime()).toBeNull();
+      expect(factory).toHaveBeenCalledTimes(1);
+      expect(connect).toHaveBeenCalledTimes(1);
+      expect(listenLikes).not.toHaveBeenCalled();
+      expect(listenLikeBatches).toHaveBeenCalledTimes(1);
+
+      const cinemaState = await quiz.app.inject('/api/cinema/state');
+      const modeState = nextAppState(socket);
+      const switched = await quiz.app.inject({ method: 'PATCH', url: '/api/cinema/mode', headers: AUTH, payload: {
+        commandId: 'switch-to-cinema', expectedRevision: cinemaState.json().modeEpoch, appMode: 'CINEMA',
+      } });
+      expect(switched.statusCode).toBe(200);
+      expect(await modeState).toMatchObject({ payload: { appMode: 'CINEMA', modeEpoch: 1 } });
+
+      const like = { playerId: 'opaque-player-1', displayName: 'Viewer 1', likeCount: 60, receivedAtMs: scheduler.now(), eventId: 'provider-like-1' };
+      adapter.emitLike(like);
+      adapter.emitLike(like);
+      scheduler.advance(5_000);
+      adapter.emitLike({ ...like, receivedAtMs: scheduler.now(), eventId: 'provider-like-2' });
+      scheduler.advance(5_000);
+      adapter.emitLike({ ...like, receivedAtMs: scheduler.now(), eventId: 'provider-like-3' });
+      scheduler.advance(10_000);
+      const top = await quiz.app.inject({ url: '/api/cinema/likes/top', headers: AUTH });
+      expect(top.json().leaders).toContainEqual(expect.objectContaining({ likeCount: 120 }));
+      expect((await quiz.app.inject('/api/cinema/state')).json().cinema.audience.slots)
+        .toContainEqual(expect.objectContaining({ playerId: 'opaque-player-1' }));
+
+      const mismatch = await quiz.app.inject({ method: 'POST', url: '/api/live/connect', headers: AUTH, payload: {
+        config: { mode: 'TIKTOK', tiktokUsername: '@differentroom', packId: 'cinema-live-session', questionsPerRound: 10 },
+      } });
+      expect(mismatch.statusCode, mismatch.body).toBe(409);
+      expect(adapter.status()).toBe('CONNECTED');
+      expect(factory).toHaveBeenCalledTimes(1);
+
+      const createdQuiz = await quiz.app.inject({ method: 'POST', url: '/api/sessions', headers: AUTH, payload: {
+        name: 'Quiz shares the Cinema source', config,
+      } });
+      expect(createdQuiz.statusCode, createdQuiz.body).toBe(201);
+      expect(quiz.runtime()).not.toBeNull();
+      expect(factory).toHaveBeenCalledTimes(1);
+      expect(connect).toHaveBeenCalledTimes(1);
+    } finally {
+      if (socket && socket.readyState !== WebSocket.CLOSED) {
+        await new Promise<void>((resolve) => { socket!.once('close', resolve); socket!.close(); });
+      }
+      await quiz.close();
+      store.close();
+      await removeTestTempRootAsync(root);
+    }
+  });
+});

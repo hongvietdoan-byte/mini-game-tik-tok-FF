@@ -28,9 +28,8 @@ function stableHash(value: string): number {
   return hash >>> 0;
 }
 
-/** Adds back-facing character IDs to at most 50 occupied seats, caching DB reads for 5 s. */
+/** Adds back-facing character IDs to at most 50 occupied seats using the shared Audience cache. */
 export class CinemaCharacterEnricher {
-  private cache: { updatedAtMs: number; playerIds: string[]; assignments: ReadonlyMap<string, string> } | null = null;
   private readonly backIds = new Set<string>();
   private readonly backIdByCharacterId = new Map<string, string>();
 
@@ -41,20 +40,18 @@ export class CinemaCharacterEnricher {
     }
   }
 
-  decorate(snapshot: CinemaSnapshot, nowMs: number): CinemaSnapshot {
+  decorate(snapshot: CinemaSnapshot, _nowMs: number): CinemaSnapshot {
     const slots = snapshot.audience.slots.slice(0, 50);
     if (!slots.length || !this.backSpriteIds.length) return snapshot;
     const playerIds = slots.flatMap((slot) => slot.playerId ? [slot.playerId] : []);
-    const samePlayers = this.cache?.playerIds.length === playerIds.length
-      && this.cache.playerIds.every((playerId, index) => playerId === playerIds[index]);
-    if (!this.cache || !samePlayers || nowMs - this.cache.updatedAtMs >= 5_000) {
-      this.cache = { updatedAtMs: nowMs, playerIds: [...playerIds], assignments: playerIds.length ? this.lookup(playerIds) : new Map() };
-    }
+    // Audience owns the RAM cache; read the current assignments each render so a chibi change
+    // is visible immediately instead of waiting for a second 5-second cache to expire.
+    const assignments = playerIds.length ? this.lookup(playerIds) : new Map<string, string>();
 
     const used = new Set<string>();
     const enriched = slots.map((slot) => {
       const playerKey = slot.playerId ?? slot.slotId;
-      const characterId = slot.playerId ? this.cache!.assignments.get(slot.playerId) : undefined;
+      const characterId = slot.playerId ? assignments.get(slot.playerId) : undefined;
       const preferred = characterId ? this.backIdByCharacterId.get(characterId.replace(/-back$/, '')) : undefined;
       const start = preferred && this.backIds.has(preferred)
         ? this.backSpriteIds.indexOf(preferred)

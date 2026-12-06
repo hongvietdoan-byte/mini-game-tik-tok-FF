@@ -99,7 +99,7 @@ describe('Cinema mock likes integration', () => {
     expect(scheduler.pending).toBe(pendingWithSession);
   });
 
-  it('stops the pump when the MOCK session itself is stopped', async () => {
+  it('keeps Cinema likes flowing after the Quiz session stops in Cinema mode', async () => {
     const h = await bootCinema(10);
     close = async () => { await h.quiz.close(); h.store.close(); };
     const session = await createSession(h);
@@ -112,10 +112,19 @@ describe('Cinema mock likes integration', () => {
       viewers: 500, likesPerSecond: 100, durationSec: 60, seed: 59,
     } });
     expect(started.statusCode).toBe(202);
-    expect((await command(session, { type: 'STOP', reason: 'Dừng phiên để kiểm tra timer Cinema.' })).status).toBe(200);
-    expect((await h.quiz.app.inject({ url: '/api/cinema/state' })).json().mockLikes).toMatchObject({ active: false, stopReason: 'session-stopped' });
+    expect((await command(session, { type: 'STOP', reason: 'Dừng Quiz nhưng giữ Cinema LIVE.' })).status).toBe(200);
+    expect((await h.quiz.app.inject({ url: '/api/cinema/state' })).json().mockLikes).toMatchObject({ active: true });
+    h.scheduler.advance(1_000);
+    const afterStop = (await h.quiz.app.inject({ url: '/api/cinema/state' })).json();
+    expect(afterStop.mockLikes.totalEmitted).toBeGreaterThan(0);
+    h.adapter.emitLike({ playerId: 'cinema-after-quiz-stop', displayName: 'Cinema Viewer', likeCount: 60, receivedAtMs: h.scheduler.now(), eventId: 'cinema-after-quiz-stop-1' });
     h.scheduler.advance(5_000);
-    expect((await h.quiz.app.inject({ url: '/api/cinema/state' })).json().mockLikes.totalEmitted).toBe(0);
+    h.adapter.emitLike({ playerId: 'cinema-after-quiz-stop', displayName: 'Cinema Viewer', likeCount: 60, receivedAtMs: h.scheduler.now(), eventId: 'cinema-after-quiz-stop-2' });
+    h.scheduler.advance(5_000);
+    h.adapter.emitLike({ playerId: 'cinema-after-quiz-stop', displayName: 'Cinema Viewer', likeCount: 60, receivedAtMs: h.scheduler.now(), eventId: 'cinema-after-quiz-stop-3' });
+    h.scheduler.advance(10_000);
+    const top = await h.quiz.app.inject({ url: '/api/cinema/likes/top', headers: AUTH });
+    expect(top.json().leaders).toContainEqual(expect.objectContaining({ safeDisplayName: 'Cinema Viewer', likeCount: 120 }));
   });
 
   it('matches Cinema core VIP assignments at 60s and 120s and keeps qualified VIP seats full', async () => {

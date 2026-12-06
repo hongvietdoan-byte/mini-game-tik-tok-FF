@@ -90,11 +90,13 @@ export function mapTikTokLike(data: any, receivedAtMs = Date.now()): LiveLike | 
   const userId = str(user.id ?? user.userId);
   const likeCount = Number(data?.likeCount);
   if (!userId || userId === '0' || !Number.isFinite(likeCount) || likeCount <= 0) return null;
+  const eventId = str(data?.common?.msgId ?? data?.msgId);
   return {
     playerId: hashTikTokUserId(userId),
     displayName: str(user.nickname).trim().slice(0, 120),
     likeCount: Math.min(1_000_000, Math.floor(likeCount)),
     receivedAtMs,
+    ...(eventId && eventId !== '0' ? { eventId } : {}),
   };
 }
 
@@ -105,6 +107,7 @@ export class TikTokLiveAdapter implements LiveAdapter {
   private conn: TikTokConnectionLike | null = null;
   private commentSubs = new Set<(c: RawComment) => void>();
   private likeSubs = new Set<(like: LiveLike) => void>();
+  private viewerCountSubs = new Set<(count: number | null) => void>();
   private statusSubs = new Set<(s: ConnectionStatus) => void>();
   private manualStop = false;
   private connectedOnce = false;
@@ -149,6 +152,10 @@ export class TikTokLiveAdapter implements LiveAdapter {
   onLike(cb: (like: LiveLike) => void) {
     this.likeSubs.add(cb);
     return () => void this.likeSubs.delete(cb);
+  }
+  onViewerCount(cb: (count: number | null) => void) {
+    this.viewerCountSubs.add(cb);
+    return () => void this.viewerCountSubs.delete(cb);
   }
   onStatus(cb: (s: ConnectionStatus) => void) {
     this.statusSubs.add(cb);
@@ -228,6 +235,7 @@ export class TikTokLiveAdapter implements LiveAdapter {
       : await defaultConnection(this.username, this.opts.signApiKey);
     conn.on('chat', (data: any) => this.handleChat(data));
     conn.on('like', (data: any) => this.handleLike(data));
+    conn.on('roomUser', (data: any) => this.handleViewerCount(data));
     conn.on('disconnected', (info: any) => this.handleDisconnected(info));
     conn.on('streamEnd', () => {
       this.lastError = 'Buổi LIVE đã kết thúc';
@@ -287,6 +295,13 @@ export class TikTokLiveAdapter implements LiveAdapter {
     if (!like) return;
     if (this.st === 'CONNECTED') this.markConnectionStable();
     for (const cb of [...this.likeSubs]) cb(like);
+  }
+
+  private handleViewerCount(data: any) {
+    const count = Number(data?.viewerCount);
+    if (!Number.isSafeInteger(count) || count < 0) return;
+    if (this.st === 'CONNECTED') this.markConnectionStable();
+    for (const cb of [...this.viewerCountSubs]) cb(count);
   }
 
   private handleDisconnected(info: any) {

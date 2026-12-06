@@ -1,6 +1,6 @@
 import type { ConnectionStatus, LiveSource, RawComment } from '@quiz/contracts';
 
-export type LiveLike = { playerId: string; displayName: string; likeCount: number; receivedAtMs: number };
+export type LiveLike = { playerId: string; displayName: string; likeCount: number; receivedAtMs: number; eventId?: string };
 type MockLiveLikeInput = Omit<LiveLike, 'receivedAtMs'> & { receivedAtMs?: number };
 
 /** Hợp đồng adapter nguồn comment LIVE (mục 4 đặc tả). */
@@ -17,6 +17,8 @@ export interface LiveAdapter {
   /** Optional read-only TikTok/mock like feed. playerId is opaque and provider IDs are never exposed. */
   onLike?(cb: (like: LiveLike) => void): () => void;
   onLikeBatch?(cb: (likes: LiveLike[]) => void): () => void;
+  /** Optional provider viewer-count updates. `null` means the source has no current value. */
+  onViewerCount?(cb: (count: number | null) => void): () => void;
   onStatus(cb: (status: ConnectionStatus) => void): () => void;
   healthCheck(): Promise<{ ok: boolean; detail: string }>;
   /** Lỗi/ghi chú gần nhất của nguồn (tuỳ chọn) — hiển thị ở Connection Manager. */
@@ -47,6 +49,7 @@ export class MockAdapter implements LiveAdapter {
   private commentBatches = new Emitter<RawComment[]>();
   private likes = new Emitter<LiveLike>();
   private likeBatches = new Emitter<LiveLike[]>();
+  private viewerCounts = new Emitter<number | null>();
   private statuses = new Emitter<ConnectionStatus>();
   /** Số comment bị mất do đang mất kết nối (mô phỏng giới hạn của connector thật). */
   dropped = 0;
@@ -72,6 +75,9 @@ export class MockAdapter implements LiveAdapter {
   }
   onLikeBatch(cb: (likes: LiveLike[]) => void) {
     return this.likeBatches.on(cb);
+  }
+  onViewerCount(cb: (count: number | null) => void) {
+    return this.viewerCounts.on(cb);
   }
   onStatus(cb: (s: ConnectionStatus) => void) {
     return this.statuses.on(cb);
@@ -108,6 +114,12 @@ export class MockAdapter implements LiveAdapter {
     for (const like of batch) this.likes.emit(like);
     return true;
   }
+  emitViewerCount(count: number | null) {
+    if (this.st !== 'CONNECTED') return false;
+    if (count !== null && (!Number.isSafeInteger(count) || count < 0)) return false;
+    this.viewerCounts.emit(count);
+    return true;
+  }
   /** Stable heavy-tail stream: a small set of hot viewers receives most likes. */
   emitSkewedLikeLoad(viewerCount: number, eventCount = 120_000, seed = 1) {
     if (!Number.isInteger(viewerCount) || viewerCount < 500 || viewerCount > 20_000)
@@ -120,6 +132,7 @@ export class MockAdapter implements LiveAdapter {
       return ((value ^ (value >>> 14)) >>> 0) / 0x1_0000_0000;
     };
     const now = Date.now();
+    this.emitViewerCount(viewerCount);
     const batch = Array.from({ length: Math.max(0, Math.floor(eventCount)) }, () => {
       const index = Math.floor(random() ** 3 * viewerCount);
       return { playerId: `mock-viewer-${index}`, displayName: `Mock Viewer ${index + 1}`, likeCount: 1 + Math.floor(random() * 4), receivedAtMs: now };

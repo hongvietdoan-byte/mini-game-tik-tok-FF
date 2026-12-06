@@ -3,6 +3,7 @@ import type { AppMode, ChangeAppMode, CinemaAudioCommandRequest, CinemaAudioPlay
 import { applyCinemaLikeEvent, CINEMA_CROWD_VARIANTS, CINEMA_LIKE_RULES, CINEMA_LAYOUT, CINEMA_SLOT_PRIORITY, DEFAULT_CINEMA_SEAT_PACE, cinemaLikeScore, emptyCinemaLikeSeatState, emptyMediaState, isMediaEpochCurrent, mediaPositionAt, transitionMedia, updateCinemaLikeSeats, type CinemaLikePlayer, type CinemaLikeSeat, type CinemaLikeSeatState, type MediaState, type ScoredCinemaLikePlayer } from '@quiz/cinema-core';
 import type { LiveLike } from '@quiz/live-adapters';
 import type { Store } from '@quiz/persistence';
+import type { LiveSession } from '../live/live-session';
 import { CinemaMediaError, CinemaMediaLibrary } from './media-library';
 import { deserializeCinemaLikeState, serializeCinemaLikeState } from './cinema-like-state';
 
@@ -90,6 +91,7 @@ export class CinemaRuntime {
   private audioCommandSeq = 0;
   private audioCommand: CinemaAudioSequencedCommand | null = null;
   private audioPlayback: CinemaAudioPlayback | null = null;
+  private unsubscribeLiveLikes: (() => void) | null = null;
 
   constructor(
     private readonly store: Store,
@@ -119,6 +121,14 @@ export class CinemaRuntime {
   get modeEpoch(): number { return this.currentEpoch; }
   get revision(): number { return this.currentRevision; }
   getSeatPace(): CinemaSeatPaceSettings { return { ...this.seatPace }; }
+
+  /** Adapter events are consumed through the app-owned source boundary, never directly. */
+  attachLiveSession(session: LiveSession | null): void {
+    this.unsubscribeLiveLikes?.();
+    this.unsubscribeLiveLikes = session?.onLike((event) => {
+      if (!event.duplicate) this.ingestLike(event.value);
+    }) ?? null;
+  }
 
   modeLockReason(target: AppMode): string | null {
     if (target === this.currentMode) return null;
@@ -332,6 +342,8 @@ export class CinemaRuntime {
 
   dispose() {
     this.stopLikeRefresh();
+    this.unsubscribeLiveLikes?.();
+    this.unsubscribeLiveLikes = null;
   }
 
   snapshot(variant: CinemaCrowdVariant = this.audienceVariant): CinemaSnapshot {

@@ -8,8 +8,11 @@ describe('MockSimulator sau khi khởi động lại', () => {
     const adapter = new MockAdapter();
     await adapter.connect();
     let batch: Array<{ playerId: string; likeCount: number }> = [];
+    let viewerCount: number | null = null;
     adapter.onLikeBatch((likes) => { batch = likes; });
+    adapter.onViewerCount((count) => { viewerCount = count; });
     expect(adapter.emitSkewedLikeLoad(20_000, 20_000, 20261130)).toBe(true);
+    expect(viewerCount).toBe(20_000);
     expect(batch).toHaveLength(20_000);
     expect(batch.every((like) => like.likeCount >= 1 && like.likeCount <= 4)).toBe(true);
     const counts = new Map<string, number>();
