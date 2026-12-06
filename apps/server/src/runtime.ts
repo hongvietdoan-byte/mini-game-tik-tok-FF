@@ -7,9 +7,7 @@ import {
   DEFAULT_MC_READING_MS,
   INITIAL_TEST_SAFE_ZONE,
   MAX_MC_READING_MS,
-  MAX_MC_CHAT_TEXT_CHARS,
   MAX_MC_CHAT_VOICE_ASSET_MS,
-  McChatRequestSchema,
   MC_VOICE_POLICY_VERSION,
   DEFAULT_PRIORITY_SHARE,
   DEFAULT_PRIORITY_TOPIC_NAMES,
@@ -18,7 +16,6 @@ import {
   McVoiceCueSchema,
   McVoiceEventSchema,
   type McVoiceCue,
-  type McChatQueueItem,
   type McVoiceCountdownSchedule,
   type McVoiceEvent,
   type AdminSnapshot,
@@ -110,6 +107,7 @@ import { mcVoiceSettingsForEvent, type McVoiceProfile } from './voice/types';
 import { planQuestionCueSchedule, questionVoiceScripts } from './voice/question-script';
 import { containsPlayerIdentity } from './voice/safety';
 import { lobbyKeywordMatcher } from './lobby-keyword';
+import { McDirector, type McDirectorDeps } from './mc/mc-director';
 
 const COUNTDOWN_SCRIPT: Readonly<Record<number, string>> = {
   10: 'Còn 10 giây!',
@@ -184,9 +182,6 @@ function ledgerRowsForPersistence(
 
 const SPAM_REMINDER_TEXT = 'Nhắc nhẹ nè: mỗi người chỉ một đáp án, bình luận đầu tiên mới được tính nhé!';
 const COUNTDOWN_SECONDS = [10, 5, 4, 3, 2, 1] as const;
-const MC_CHAT_QUEUE_LIMIT = 5;
-const MC_CHAT_GENERATION_TIMEOUT_MS = 40_000;
-const MC_CHAT_TEXT_DURATION_MS = 5_000;
 const STAGE_ACHIEVEMENT_IDS = ACHIEVEMENT_REGISTRY
   .filter((definition) => definition.scope === 'STAGE' && definition.policy !== 'REUSE_PHASE1')
   .map((definition) => definition.id);
@@ -241,15 +236,6 @@ type PendingRoundStart = {
 type RoundVoicePreparation = { signature: string; promise: Promise<void> };
 type SpamAttempt = { atMs: number; reason: SpamWarningReason };
 type SpamWarning = NonNullable<AdminSnapshot['spamWarnings']>[number];
-type McChatEntry = McChatQueueItem & {
-  asset: { assetId: string; durationMs: number } | null;
-  generationTimeout: unknown | null;
-  startTimeout: unknown | null;
-  finishTimeout: unknown | null;
-  scheduled: boolean;
-  previousVoiceTailAtMs: number | null;
-  scheduledVoiceTailAtMs: number | null;
-};
 type EventLoopDelayStats = { resolutionMs: number; samples: number; p50Ms: number; p95Ms: number; p99Ms: number; maxMs: number; meanMs: number };
 type SpamAttemptState = {
   source: string;
@@ -340,6 +326,9 @@ export type RuntimeDeps = {
   nameFilter?: NameFilterStore;
   /** Runtime MC được cấp ngoài app; thiếu cấu hình/credential thì game chạy im lặng. */
   mcVoice?: { service: McVoiceService; profile: McVoiceProfile };
+  /** The app owns one director shared with Cinema; standalone tests may omit it. */
+  mcDirector?: McDirector;
+  onMcDirectorRuntimeCreated?: (runtime: SessionRuntime) => void;
 };
 
 export class SessionRuntime {
@@ -358,16 +347,10 @@ export class SessionRuntime {
   private pendingRoundStart: PendingRoundStart | null = null;
   private readyQuestionVoiceKeys = new Set<string>();
   private roundVoicePreparation: RoundVoicePreparation | null = null;
-  private voiceHandles = new Set<unknown>();
   private countdownSchedule: McVoiceCountdownSchedule | null = null;
   private countdownScheduleGeneration = 0;
   private reminderCues = new Set<string>();
-  private voiceTailAtMs = 0;
-  private countdownVoiceTailAtMs = 0;
-  private systemVoicePending = 0;
-  private mcChatQueue: McChatEntry[] = [];
-  private mcChatBubble: NonNullable<PublicSnapshot['mcChatBubble']> | null = null;
-  private mcChatPumpHandle: unknown = null;
+  private readonly mcDirector: McDirector;
   private welcomeCueRequested = false;
   private lobbyOpenedAtMs: number | null = null;
   private lobbyCountdownEndsAtMs: number | null = null;
@@ -475,9 +458,11 @@ export class SessionRuntime {
   private readonly audience: AudienceManager;
   private readonly liveSession: LiveSession;
   private readonly ownsLiveSession: boolean;
+  private readonly ownsMcDirector: boolean;
   private audienceChanged = false;
   /** Tên gốc chỉ giữ trong RAM để role admin duyệt; DB và public WS luôn nhận tên đã lọc. */
   private playerNames = new Map<string, { originalName: string; result: FilteredPlayerName }>();
+  private readonly mcDirectorDependencies: McDirectorDeps;
 
   private constructor(
     private readonly deps: RuntimeDeps,
@@ -518,8 +503,47 @@ export class SessionRuntime {
       cfg.seed !== undefined ? cfg.seed >>> 0 : hashSeed(session.id),
       deps.audience,
     );
+    this.ownsMcDirector = deps.mcDirector === undefined;
+    this.mcDirectorDependencies = this.createMcDirectorDependencies();
+    this.mcDirector = deps.mcDirector ?? new McDirector(this.mcDirectorDependencies);
     this.reloadStreamDelaySamples();
   }
+
+  private createMcDirectorDependencies(): McDirectorDeps {
+    return {
+      scheduler: this.deps.scheduler,
+      isDisposed: () => this.disposed,
+      guard: (work) => this.safe(work),
+      sessionIsOpen: () => this.engine.sessionStatus === 'OPEN',
+      voiceEnabled: () => this.config.mcVoiceEnabled === true,
+      canSpeak: (priority, now) => priority === 'SYSTEM'
+        ? this.engine.sessionStatus === 'OPEN'
+        : priority === 'OPERATOR' && this.chatPlaybackAllowed(now),
+      safetyFailure: (text) => this.mcChatSafetyFailure(text),
+      voiceAsset: (event, text) => this.voiceAsset(event, text),
+      recordAction: (operatorId, commandType, accepted, result, now) =>
+        this.recordMcChatAction(operatorId, commandType, accepted, result, now),
+      emitAdmin: () => this.emitAdmin(),
+      emitVoiceCue: (eventType, assetId, durationMs, startsAtServerMs, bubbleText) =>
+        this.emitVoiceCue(eventType, assetId, durationMs, startsAtServerMs, bubbleText),
+      emitPublicSnapshot: () => this.emit([
+        { audience: 'public', message: this.wrap('STATE_SNAPSHOT', this.publicSnapshot()) },
+      ]),
+      telemetry: (reason, eventType) => this.telemetry(reason, eventType),
+    };
+  }
+
+  /** Adapter callbacks used by the app-owned McDirector while this session is active. */
+  getMcDirectorDependencies(): McDirectorDeps {
+    return this.mcDirectorDependencies;
+  }
+
+  private get voiceHandles() { return this.mcDirector.voiceHandles; }
+  private get voiceTailAtMs() { return this.mcDirector.voiceTailAtMs; }
+  private set voiceTailAtMs(value: number) { this.mcDirector.voiceTailAtMs = value; }
+  private get countdownVoiceTailAtMs() { return this.mcDirector.countdownVoiceTailAtMs; }
+  private set countdownVoiceTailAtMs(value: number) { this.mcDirector.countdownVoiceTailAtMs = value; }
+  private get mcChatBubble() { return this.mcDirector.mcChatBubble; }
 
   get id() {
     return this.session.id;
@@ -610,6 +634,8 @@ export class SessionRuntime {
     });
     deps.store.transaction(() => deps.store.saveGameSnapshot(engine, sceneFor(engine), null, now));
     const rt = new SessionRuntime(deps, deps.store.getSession(id)!, engine);
+    if (deps.mcDirector) deps.mcDirector.resetSession();
+    deps.onMcDirectorRuntimeCreated?.(rt);
     await rt.attach();
     return rt;
   }
@@ -624,6 +650,8 @@ export class SessionRuntime {
     // Trạng thái kết nối là sự thật của tiến trình cũ — tiến trình mới chưa kết nối gì.
     const engine: EngineState = { ...stored, autoStartWhenAudienceFull: stored.autoStartWhenAudienceFull ?? false, connectionOk: false };
     const rt = new SessionRuntime(deps, row, engine);
+    if (deps.mcDirector) deps.mcDirector.resetSession();
+    deps.onMcDirectorRuntimeCreated?.(rt);
     deps.store.primeCommentIngestCache(deps.scheduler.now());
     deps.store.primeRoundCommentIngestCache(
       engine.round?.roundId ?? null,
@@ -868,17 +896,10 @@ export class SessionRuntime {
       this.countsHandle,
       this.spamCleanupHandle,
       this.spamSnapshotHandle,
-      ...this.voiceHandles,
     ])
       if (h !== null) this.scheduler.clearTimeout(h);
     this.timerHandle = this.heartbeatHandle = this.countsHandle = this.spamCleanupHandle = this.spamSnapshotHandle = null;
-    this.voiceHandles.clear();
-    for (const item of this.mcChatQueue) {
-      for (const handle of [item.generationTimeout, item.startTimeout, item.finishTimeout])
-        if (handle !== null) this.scheduler.clearTimeout(handle);
-    }
-    if (this.mcChatPumpHandle !== null) this.scheduler.clearTimeout(this.mcChatPumpHandle);
-    this.mcChatPumpHandle = null;
+    if (this.ownsMcDirector) this.mcDirector.dispose();
     this.cancelCountdownSchedule();
     this.simulator?.stop();
     this.simulator = null;
@@ -1767,22 +1788,12 @@ export class SessionRuntime {
       }
     }
     void input;
-    this.pumpMcChatQueue();
+    this.mcDirector.pump();
   }
 
   private trackSystemVoice<T>(work: () => Promise<T>): Promise<T | null> {
-    this.systemVoicePending += 1;
-    try {
-      // Kick off synchronously: beginQuestionReading sets the fallback timer before its first await.
-      return work().catch(() => null).finally(() => {
-        this.systemVoicePending = Math.max(0, this.systemVoicePending - 1);
-        this.pumpMcChatQueue();
-      });
-    } catch {
-      this.systemVoicePending = Math.max(0, this.systemVoicePending - 1);
-      this.pumpMcChatQueue();
-      return Promise.resolve(null);
-    }
+    // Kick off synchronously: beginQuestionReading sets its fallback timer before its first await.
+    return this.mcDirector.trackSystemVoice(work);
   }
 
   // -------------------------------------------------------------------------
@@ -1959,11 +1970,6 @@ export class SessionRuntime {
     return null;
   }
 
-  private publicMcChatItem(item: McChatEntry): McChatQueueItem {
-    const { id, text, speak, status, createdAtMs, updatedAtMs, errorMessage } = item;
-    return { id, text, speak, status, createdAtMs, updatedAtMs, ...(errorMessage ? { errorMessage } : {}) };
-  }
-
   private recordMcChatAction(operatorId: string, commandType: string, accepted: boolean, result: Record<string, unknown>, now: number) {
     this.store.transaction(() => this.store.recordAction({
       commandId: randomUUID(), sessionId: this.id, operatorId, commandType, reason: null,
@@ -1976,170 +1982,26 @@ export class SessionRuntime {
     this.recordMcChatAction('operator', commandType, true, result, this.scheduler.now());
   }
 
-  private updateMcChat(item: McChatEntry, status: McChatQueueItem['status'], errorMessage?: string) {
-    if (['DONE', 'CANCELLED'].includes(item.status)) return;
-    item.status = status;
-    item.updatedAtMs = this.scheduler.now();
-    if (errorMessage) item.errorMessage = errorMessage;
-    else delete item.errorMessage;
-  }
-
   sendMcChat(input: unknown, operatorId = 'operator') {
-    const parsed = McChatRequestSchema.safeParse(input);
-    if (!parsed.success) return { status: 400, result: { ok: false, code: 'MC_CHAT_INVALID', message: `Câu MC phải có từ 1 đến ${MAX_MC_CHAT_TEXT_CHARS} ký tự.` } };
-    if (this.engine.sessionStatus !== 'OPEN')
-      return { status: 409, result: { ok: false, code: 'SESSION_CLOSED', message: 'Phiên đã đóng, không thể gửi câu MC.' } };
-    const { text } = parsed.data;
-    const now = this.scheduler.now();
-    const safetyFailure = this.mcChatSafetyFailure(text);
-    if (safetyFailure) {
-      this.recordMcChatAction(operatorId, 'MC_CHAT_SEND', false, { ok: false, code: safetyFailure.code }, now);
-      return { status: 422, result: { ok: false, ...safetyFailure } };
-    }
-    const active = this.mcChatQueue.filter((item) => !['DONE', 'CANCELLED'].includes(item.status));
-    if (active.length >= MC_CHAT_QUEUE_LIMIT) {
-      this.recordMcChatAction(operatorId, 'MC_CHAT_SEND', false, { ok: false, code: 'MC_CHAT_QUEUE_FULL' }, now);
-      return { status: 429, result: { ok: false, code: 'MC_CHAT_QUEUE_FULL', message: 'Hàng chờ MC đã đủ 5 câu. Hãy chờ hoặc huỷ một câu chưa phát.' } };
-    }
-    const speak = parsed.data.speak && this.config.mcVoiceEnabled === true;
-    const item: McChatEntry = {
-      id: randomUUID(), text, speak, status: speak ? 'GENERATING' : 'QUEUED',
-      createdAtMs: now, updatedAtMs: now, asset: null, generationTimeout: null,
-      startTimeout: null, finishTimeout: null, scheduled: false,
-      previousVoiceTailAtMs: null, scheduledVoiceTailAtMs: null,
-    };
-    this.mcChatQueue.push(item);
-    this.recordMcChatAction(operatorId, 'MC_CHAT_SEND', true, { ok: true, queueId: item.id, speak }, now);
-    if (speak) {
-      item.generationTimeout = this.scheduler.setTimeout(() => this.safe(() => {
-        if (item.status !== 'GENERATING') return;
-        item.generationTimeout = null;
-        this.updateMcChat(item, 'ERROR', 'Tạo giọng quá 40 giây. Chọn “Chỉ hiện chữ” hoặc huỷ câu.');
-        this.emitAdmin();
-      }), MC_CHAT_GENERATION_TIMEOUT_MS);
-      void this.voiceAsset({ type: 'OPERATOR_CHAT', chatId: item.id }, text).then((asset) => {
-        if (this.disposed || item.status !== 'GENERATING') return;
-        if (item.generationTimeout !== null) this.scheduler.clearTimeout(item.generationTimeout);
-        item.generationTimeout = null;
-        if (!asset) this.updateMcChat(item, 'ERROR', 'Không tạo được giọng. Chọn “Chỉ hiện chữ” hoặc huỷ câu.');
-        else {
-          item.asset = asset;
-          this.updateMcChat(item, 'QUEUED');
-        }
-        this.emitAdmin();
-        this.pumpMcChatQueue();
-      });
-    }
-    this.emitAdmin();
-    this.pumpMcChatQueue();
-    return { status: 202, result: { ok: true, item: this.publicMcChatItem(item) } };
+    return this.mcDirector.sendMcChat(input, operatorId);
   }
 
   useMcChatTextFallback(id: string, operatorId = 'operator') {
-    const item = this.mcChatQueue.find((candidate) => candidate.id === id);
-    if (!item || item.status !== 'ERROR')
-      return { status: 409, result: { ok: false, code: 'MC_CHAT_NOT_FALLBACK_READY', message: 'Câu MC không ở trạng thái lỗi giọng để chuyển sang chữ.' } };
-    const now = this.scheduler.now();
-    item.speak = false;
-    item.asset = null;
-    this.updateMcChat(item, 'QUEUED');
-    this.recordMcChatAction(operatorId, 'MC_CHAT_TEXT_FALLBACK', true, { ok: true, queueId: id }, now);
-    this.emitAdmin();
-    this.pumpMcChatQueue();
-    return { status: 202, result: { ok: true, item: this.publicMcChatItem(item) } };
+    return this.mcDirector.useMcChatTextFallback(id, operatorId);
   }
 
   cancelMcChat(id: string, operatorId = 'operator') {
-    const item = this.mcChatQueue.find((candidate) => candidate.id === id);
-    if (!item || !['GENERATING', 'QUEUED', 'ERROR'].includes(item.status))
-      return { status: 409, result: { ok: false, code: 'MC_CHAT_ALREADY_STARTED', message: 'Chỉ huỷ được câu MC chưa phát.' } };
-    const now = this.scheduler.now();
-    if (item.generationTimeout !== null) this.scheduler.clearTimeout(item.generationTimeout);
-    if (item.startTimeout !== null) {
-      this.scheduler.clearTimeout(item.startTimeout);
-      this.voiceHandles.delete(item.startTimeout);
-      if (item.scheduledVoiceTailAtMs !== null && this.voiceTailAtMs === item.scheduledVoiceTailAtMs)
-        this.voiceTailAtMs = item.previousVoiceTailAtMs ?? now;
-    }
-    if (item.finishTimeout !== null) this.scheduler.clearTimeout(item.finishTimeout);
-    item.generationTimeout = item.startTimeout = item.finishTimeout = null;
-    item.scheduled = false;
-    this.updateMcChat(item, 'CANCELLED');
-    this.recordMcChatAction(operatorId, 'MC_CHAT_CANCEL', true, { ok: true, queueId: id }, now);
-    this.emitAdmin();
-    this.pumpMcChatQueue();
-    return { status: 200, result: { ok: true, item: this.publicMcChatItem(item) } };
+    return this.mcDirector.cancelMcChat(id, operatorId);
   }
 
-  private chatPlaybackAllowed() {
+  private chatPlaybackAllowed(_now = this.scheduler.now()) {
     return this.engine.sessionStatus === 'OPEN' && ['LOBBY', 'REVEAL', 'LEADERBOARD', 'INTERMISSION', 'ROUND_END', 'VICTORY']
       .includes(effectiveState(this.engine));
   }
 
+  /** Internal compatibility hook used by legacy tests; queue state remains in McDirector. */
   private pumpMcChatQueue() {
-    if (this.disposed || this.mcChatQueue.some((item) => item.status === 'PLAYING' || item.scheduled)) return;
-    if (!this.chatPlaybackAllowed() || this.systemVoicePending > 0) return;
-    const item = this.mcChatQueue.find((candidate) => candidate.status === 'QUEUED');
-    if (!item) return;
-    const now = this.scheduler.now();
-    const freeAtMs = Math.max(this.voiceTailAtMs, this.countdownVoiceTailAtMs);
-    if (freeAtMs > now) {
-      if (this.mcChatPumpHandle !== null) this.scheduler.clearTimeout(this.mcChatPumpHandle);
-      this.mcChatPumpHandle = this.scheduler.setTimeout(() => this.safe(() => {
-        this.mcChatPumpHandle = null;
-        this.pumpMcChatQueue();
-      }), freeAtMs - now);
-      return;
-    }
-    item.scheduled = true;
-    if (item.speak && item.asset) {
-      const schedule = this.scheduleVoiceCue('OPERATOR_CHAT', item.asset.assetId, item.asset.durationMs,
-        () => item.status === 'QUEUED' && this.chatPlaybackAllowed() && this.systemVoicePending === 0,
-        0, item.text, Number.POSITIVE_INFINITY,
-        (startsAtServerMs) => this.startMcChat(item, startsAtServerMs, item.asset!.durationMs),
-        () => {
-          item.scheduled = false;
-          item.startTimeout = null;
-          item.previousVoiceTailAtMs = item.scheduledVoiceTailAtMs = null;
-          this.pumpMcChatQueue();
-        });
-      item.startTimeout = schedule.handle;
-      item.previousVoiceTailAtMs = schedule.previousVoiceTailAtMs;
-      item.scheduledVoiceTailAtMs = schedule.scheduledVoiceTailAtMs;
-      return;
-    }
-    const startsAtServerMs = now + 80;
-    item.startTimeout = this.scheduler.setTimeout(() => this.safe(() => {
-      item.startTimeout = null;
-      if (item.status !== 'QUEUED' || !this.chatPlaybackAllowed()) {
-        item.scheduled = false;
-        this.pumpMcChatQueue();
-        return;
-      }
-      this.startMcChat(item, startsAtServerMs, MC_CHAT_TEXT_DURATION_MS);
-      this.emit([{ audience: 'public', message: this.wrap('STATE_SNAPSHOT', this.publicSnapshot()) }]);
-    }), startsAtServerMs - now);
-  }
-
-  private startMcChat(item: McChatEntry, startsAtServerMs: number, durationMs: number) {
-    item.scheduled = false;
-    item.startTimeout = null;
-    item.previousVoiceTailAtMs = item.scheduledVoiceTailAtMs = null;
-    this.mcChatBubble = {
-      chatId: item.id, text: item.text, startsAtServerMs, endsAtServerMs: startsAtServerMs + durationMs,
-    };
-    this.updateMcChat(item, 'PLAYING');
-    this.emitAdmin();
-    item.finishTimeout = this.scheduler.setTimeout(() => this.safe(() => {
-      item.finishTimeout = null;
-      this.updateMcChat(item, 'DONE');
-      if (this.mcChatBubble?.chatId === item.id) {
-        this.mcChatBubble = null;
-        this.emit([{ audience: 'public', message: this.wrap('STATE_SNAPSHOT', this.publicSnapshot()) }]);
-      }
-      this.emitAdmin();
-      this.pumpMcChatQueue();
-    }), Math.max(0, startsAtServerMs + durationMs - this.scheduler.now()));
+    this.mcDirector.pump();
   }
 
   private questionVoiceKey(snap: QuestionSnapshot) {
@@ -2384,29 +2246,10 @@ export class SessionRuntime {
     eventType: McVoiceEvent['type'], assetId: string, durationMs: number,
     isCurrent: () => boolean, delayMs = 0, bubbleText?: string, mustFinishByMs = Number.POSITIVE_INFINITY,
     onStarted?: (startsAtServerMs: number) => void, onSkipped?: () => void,
+    priority: 'SYSTEM' | 'OPERATOR' | 'AMBIENT' = 'SYSTEM', interruptible = false,
   ): { handle: unknown; previousVoiceTailAtMs: number; scheduledVoiceTailAtMs: number } {
-    const now = this.scheduler.now();
-    const startsAtServerMs = Math.max(now + 80 + Math.max(0, delayMs), this.voiceTailAtMs);
-    const previousVoiceTailAtMs = this.voiceTailAtMs;
-    const scheduledTailAtMs = startsAtServerMs + durationMs;
-    this.voiceTailAtMs = scheduledTailAtMs;
-    const handle = this.scheduler.setTimeout(() => {
-      this.voiceHandles.delete(handle);
-      const actualStartAtMs = Math.max(startsAtServerMs, this.scheduler.now());
-      const current = !this.disposed && isCurrent();
-      if (!current || actualStartAtMs + durationMs > mustFinishByMs) {
-        if (this.voiceTailAtMs === scheduledTailAtMs) this.voiceTailAtMs = previousVoiceTailAtMs;
-        if (current && actualStartAtMs + durationMs > mustFinishByMs)
-          this.telemetry('LATE_AUDIO', eventType);
-        onSkipped?.();
-        return;
-      }
-      if (this.voiceTailAtMs === scheduledTailAtMs) this.voiceTailAtMs = actualStartAtMs + durationMs;
-      onStarted?.(actualStartAtMs);
-      this.emitVoiceCue(eventType, assetId, durationMs, actualStartAtMs, bubbleText);
-    }, startsAtServerMs - now);
-    this.voiceHandles.add(handle);
-    return { handle, previousVoiceTailAtMs, scheduledVoiceTailAtMs: scheduledTailAtMs };
+    return this.mcDirector.scheduleVoiceCue(eventType, assetId, durationMs, isCurrent, delayMs, bubbleText,
+      mustFinishByMs, onStarted, onSkipped, priority, interruptible);
   }
 
   private async beginQuestionReading() {
@@ -2468,17 +2311,8 @@ export class SessionRuntime {
   }
 
   private cancelNonQuestionVoiceForReading() {
-    for (const handle of this.voiceHandles) this.scheduler.clearTimeout(handle);
-    this.voiceHandles.clear();
-    for (const item of this.mcChatQueue) {
-      if (item.startTimeout === null) continue;
-      item.scheduled = false;
-      item.startTimeout = null;
-      item.previousVoiceTailAtMs = item.scheduledVoiceTailAtMs = null;
-    }
+    this.mcDirector.cancelNonQuestionVoiceForReading();
     this.cancelCountdownSchedule();
-    this.countdownVoiceTailAtMs = this.scheduler.now();
-    this.voiceTailAtMs = this.scheduler.now();
   }
 
   private answerRevealVoice(snap: QuestionSnapshot) {
@@ -4575,7 +4409,7 @@ export class SessionRuntime {
         durationMs: this.startRoundVoiceWaitMs(),
         remainingMs: Math.max(0, this.pendingRoundStart.deadlineMs - now),
       } : null,
-      mcChatQueue: this.mcChatQueue.slice(-20).map((item) => this.publicMcChatItem(item)),
+      mcChatQueue: this.mcDirector.snapshotQueue(),
       pool: this.pool(now),
       simulator: this.simulator ? { running: this.simulator.running, players: this.simulator.opts.players.length } : null,
       error: e.error ?? this.notice,

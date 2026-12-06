@@ -60,6 +60,7 @@ import { McVoicePreGenerateManager } from './voice/pre-generate';
 import { EnvironmentMcVoiceCredentialStore, mcVoiceSettingsForEvent, McVoiceProviderError, type McVoiceAuthCheckResult, type McVoiceCredentialStore, type McVoiceProfile } from './voice/types';
 import { McVoiceService } from './voice/service';
 import { McChatPresetStore } from './mc-chat-presets';
+import { McDirector } from './mc/mc-director';
 import { questionVoiceScripts } from './voice/question-script';
 import { containsPlayerIdentity } from './voice/safety';
 import { traceBenchOperation } from './bench-profiler';
@@ -272,6 +273,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   await app.register(websocket, { options: { maxPayload: 16 * 1024 } });
 
   let rt: SessionRuntime | null = null;
+  let mcDirectorRuntime: SessionRuntime | null = null;
   let currentAdapter: LiveAdapter | null = null;
   let liveSession: LiveSession | null = null;
   let liveSessionConfigKey: string | null = null;
@@ -388,6 +390,30 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     const adminMessage = JSON.stringify(rt.wrap('ADMIN_SNAPSHOT', adminSnapshot));
     for (const ws of adminClients) if (ws.readyState === 1) ws.send(adminMessage);
   }
+
+  // One queue/clock is owned by the app and survives Quiz session replacement.
+  // The active Quiz runtime supplies its mode policy and side-effect adapters.
+  const mcDirector = new McDirector({
+    scheduler,
+    isDisposed: () => mcDirectorRuntime?.getMcDirectorDependencies().isDisposed() ?? false,
+    guard: (work) => {
+      const host = mcDirectorRuntime?.getMcDirectorDependencies();
+      if (host) return host.guard(work);
+      try { work(); } catch (error) { console.warn('[mc-director] callback failed:', error); }
+    },
+    sessionIsOpen: () => mcDirectorRuntime?.getMcDirectorDependencies().sessionIsOpen() ?? false,
+    voiceEnabled: () => mcDirectorRuntime?.getMcDirectorDependencies().voiceEnabled() ?? false,
+    canSpeak: (priority, now) => mcDirectorRuntime?.getMcDirectorDependencies().canSpeak(priority, now) ?? false,
+    safetyFailure: (text) => mcDirectorRuntime?.getMcDirectorDependencies().safetyFailure(text) ?? null,
+    voiceAsset: (event, text) => mcDirectorRuntime?.getMcDirectorDependencies().voiceAsset(event, text) ?? Promise.resolve(null),
+    recordAction: (operatorId, commandType, accepted, result, now) =>
+      mcDirectorRuntime?.getMcDirectorDependencies().recordAction(operatorId, commandType, accepted, result, now),
+    emitAdmin: () => mcDirectorRuntime?.getMcDirectorDependencies().emitAdmin(),
+    emitVoiceCue: (eventType, assetId, durationMs, startsAtServerMs, bubbleText) =>
+      mcDirectorRuntime?.getMcDirectorDependencies().emitVoiceCue(eventType, assetId, durationMs, startsAtServerMs, bubbleText),
+    emitPublicSnapshot: () => mcDirectorRuntime?.getMcDirectorDependencies().emitPublicSnapshot(),
+    telemetry: (reason, eventType) => mcDirectorRuntime?.getMcDirectorDependencies().telemetry(reason, eventType),
+  });
 
   function liveSourceKey(config: SessionConfig): string {
     return `${config.mode}:${config.mode === 'TIKTOK' ? (config.tiktokUsername ?? '').trim().toLowerCase() : ''}`;
@@ -1220,6 +1246,8 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
         preflight: (session) => makePreflight(session),
         warn: (message) => console.warn(message),
         mcVoice: mcVoiceRuntime,
+        mcDirector,
+        onMcDirectorRuntimeCreated: (created) => { mcDirectorRuntime = created; },
       },
       parsed.data,
     );
@@ -1653,6 +1681,8 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
           preflight: (session) => makePreflight(session),
           warn: (message) => console.warn(message),
           mcVoice: mcVoiceRuntime,
+          mcDirector,
+          onMcDirectorRuntimeCreated: (created) => { mcDirectorRuntime = created; },
         },
         row,
       );
@@ -1668,6 +1698,8 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
       const closingRuntime = rt;
       rt?.dispose();
       rt = null;
+      mcDirectorRuntime = null;
+      mcDirector.dispose();
       await closingRuntime?.flushCommentPersistence(30_000, 'server-shutdown', true);
       await liveSession?.dispose();
       liveSession = null;
