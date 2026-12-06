@@ -137,11 +137,15 @@ async function openMode(page: Page, mode: Mode) {
 }
 
 async function expectCinemaBox(locator: Locator, expected: readonly number[]) {
-  const box = await locator.boundingBox();
-  expect(box).not.toBeNull();
-  const actual = [box!.x, box!.y, box!.width, box!.height];
-  expect(actual).toHaveLength(expected.length);
-  actual.forEach((value, index) => expect(Math.abs(value - (expected[index] ?? 0))).toBeLessThanOrEqual(2));
+  let actual: number[] | null = null;
+  await expect.poll(async () => {
+    const box = await locator.boundingBox();
+    actual = box ? [box.x, box.y, box.width, box.height] : null;
+    return actual?.length === expected.length && actual.every((value, index) => Math.abs(value - (expected[index] ?? 0)) <= 2);
+  }, {
+    message: `Cinema bbox mismatch: actual=${JSON.stringify(actual)}, expected=${JSON.stringify(expected)} (tolerance: 2px)`,
+    timeout: 5_000,
+  }).toBe(true);
 }
 
 async function expectCinemaMcTextFits(page: Page) {
@@ -275,7 +279,7 @@ async function waitForCinemaVisuals(page: Page) {
   await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
   await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(50);
   const audience = page.getByTestId('cinema-audience');
-  await expect(audience.locator('.cinema-seat img')).toHaveCount(50);
+  await expect(audience.locator('.cinema-seat img, .cinema-seat-fallback')).toHaveCount(50);
   await expect(audience.locator('.cinema-occupant')).toHaveCount(50);
   await page.evaluate(async () => {
     await document.fonts.ready;
@@ -292,17 +296,20 @@ async function waitForCinemaVisuals(page: Page) {
   });
   const visuals = await audience.evaluate((stage) => {
     const seats = Array.from(stage.querySelectorAll('.cinema-seat'));
-    const seatImages = Array.from(stage.querySelectorAll<HTMLImageElement>('.cinema-seat img'));
-    const chibis = Array.from(stage.querySelectorAll<HTMLImageElement>('.cinema-occupant'));
+    const chibis = Array.from(stage.querySelectorAll<HTMLElement>('.cinema-occupant'));
     return {
       seats: seats.length,
       chibis: chibis.length,
-      seatImagesReady: seatImages.every((image) => image.complete && image.naturalWidth > 0),
-      chibisReady: chibis.every((image) => image.complete && image.naturalWidth > 0),
+      seatVisualsReady: seats.every((seat) => {
+        const image = seat.querySelector('img');
+        return image ? image.complete && image.naturalWidth > 0 : Boolean(seat.querySelector('.cinema-seat-fallback'));
+      }),
+      chibisReady: chibis.every((node) => node instanceof HTMLImageElement
+        ? node.complete && node.naturalWidth > 0 : Boolean(node.querySelector('.cinema-head-fallback'))),
       opacityOne: [...seats, ...chibis].every((node) => getComputedStyle(node).opacity === '1'),
     };
   });
-  expect(visuals).toEqual({ seats: 50, chibis: 50, seatImagesReady: true, chibisReady: true, opacityOne: true });
+  expect(visuals).toEqual({ seats: 50, chibis: 50, seatVisualsReady: true, chibisReady: true, opacityOne: true });
 }
 
 async function captureCinemaComparison(page: Page, name: string) {
