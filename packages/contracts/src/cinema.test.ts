@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaMediaCommandSchema, CinemaSnapshotSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX } from './index';
+import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaMediaCommandSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaSnapshotSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, McEventKeySchema, McVisibilityRequestSchema } from './index';
 
 const snapshot = {
   revision: 2,
@@ -51,5 +51,40 @@ describe('Cinema P1 contracts', () => {
     expect(CinemaAudioCommandRequestSchema.safeParse({ commandId: 'audio-next', expectedRevision: 1, type: 'NEXT' }).success).toBe(true);
     expect(CinemaAudioCommandRequestSchema.safeParse({ commandId: 'audio-select', expectedRevision: 1, type: 'SELECT', trackId: 'cinema-waiting-3' }).success).toBe(false);
     expect(CinemaAudioStatusSchema.safeParse({ state: 'PLAYING', trackId: 'cinema-waiting-1', positionMs: 0, durationMs: null }).success).toBe(true);
+  });
+});
+
+describe('P3 Cinema poll and MC contracts', () => {
+  it('keeps legacy Cinema MC snapshots readable and defaults the additive public state', () => {
+    expect(CinemaSnapshotSchema.parse(snapshot).mc).toEqual({
+      visible: false, mode: 'AUTO', text: null, pose: 'IDLE', cueId: null, autoHideAfterMs: 4_000,
+    });
+  });
+
+  it('accepts aggregate public poll snapshots and requires a close timestamp for results', () => {
+    expect(CinemaPollSchema.safeParse({
+      state: 'OPEN', questionId: 'q1', title: 'Chọn đáp án', subtitle: null,
+      options: [{ index: 0, label: 'A' }, { index: 1, label: 'B' }],
+      openedAtMs: 10, closesAtMs: 20, display: 'FULL',
+    }).success).toBe(true);
+    const result = {
+      state: 'RESULT', questionId: 'q1', title: 'Chọn đáp án', closedAtMs: 21,
+      options: [{ index: 0, label: 'A', votes: 9, percent: 90 }, { index: 1, label: 'B', votes: 1, percent: 10 }],
+      validVotes: 10, otherCount: 0, otherPercent: 0,
+    } as const;
+    expect(CinemaPollSchema.safeParse(result).success).toBe(true);
+    const { closedAtMs: _closedAtMs, ...withoutClosedAt } = result;
+    expect(CinemaPollSchema.safeParse(withoutClosedAt).success).toBe(false);
+    expect(CinemaPollSchema.safeParse({ ...result, votes: [{ userId: 'private', optionIndex: 0 }] }).success).toBe(false);
+  });
+
+  it('validates bounded poll-open and namespaced MC controls', () => {
+    const request = { title: 'Câu hỏi', options: ['A', 'B'], durationSec: 30, allowChange: true, display: 'COMPACT' };
+    expect(CinemaPollOpenRequestSchema.safeParse(request).success).toBe(true);
+    expect(CinemaPollOpenRequestSchema.safeParse({ ...request, options: ['A'], durationSec: 9 }).success).toBe(false);
+    expect(McVisibilityRequestSchema.safeParse({ mode: 'MANUAL_HIDE' }).success).toBe(true);
+    expect(McEventKeySchema.safeParse('cinema.poll.opened').success).toBe(true);
+    expect(McEventKeySchema.safeParse('quiz.ROUND_START').success).toBe(true);
+    expect(McEventKeySchema.safeParse('poll.opened').success).toBe(false);
   });
 });
