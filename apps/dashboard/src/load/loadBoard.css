@@ -1,6 +1,7 @@
-.panel.load-board { padding: 20px 24px; border: 1px solid #343126; border-radius: 14px; color: #f1eee7; background: linear-gradient(145deg,#201f1a,#151613 65%); }
+.panel.load-board { padding: 20px 24px; border-radius: 14px; color: #f1eee7; }
+.panel.load-board.cinema-load { border: 1px solid #343126; background: linear-gradient(145deg,#201f1a,#151613 65%); }
 .load-board.cinema-load { min-height: 219px; margin-top: 18px; }
-.load-board.load-warn { border-color: #7a5f27; }
+.cinema-load.load-warn { border-color: #7a5f27; }
 .load-board.load-bad { border-color: #7d3b2e; }
 .load-board-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .load-board-head h2 { margin: 6px 0 0; font-size: 18px; }

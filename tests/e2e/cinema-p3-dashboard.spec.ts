@@ -148,6 +148,13 @@ test('đo bbox 5 cảnh P3 trong ±2 px và lưu ảnh bản dựng ngoài repo'
         metrics: page.locator('.quiz-load .load-board-metric'), advice: page.getByTestId('load-board-advice'),
       });
       const nextPanel = page.locator('.side-column > .leaderboard-panel');
+      const quizLoadStyle = await page.locator('.side-column > [data-p3="load"]').evaluate((element) => {
+        const style = getComputedStyle(element);
+        return { backgroundImage: style.backgroundImage, borderColor: style.borderTopColor };
+      });
+      const nextPanelBackground = await nextPanel.evaluate((element) => getComputedStyle(element).backgroundImage);
+      expect(quizLoadStyle.backgroundImage).toBe(nextPanelBackground);
+      expect(quizLoadStyle.borderColor).toBe('rgb(125, 59, 46)');
       await assertRect(nextPanel, (layout.nextPanel as SceneLayout).box, 'nextPanel.box');
     }
     await page.evaluate(() => window.scrollTo(0, 0));
