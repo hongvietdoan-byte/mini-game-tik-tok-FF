@@ -34,7 +34,7 @@ describe('Cinema Vietnamese text normalization', () => {
       { votes: 400, percent: 53, barPercent: 100 },
       { votes: 250, percent: 33, barPercent: 62.5 },
     ]);
-    expect(result.footer).toBe('750 phiếu hợp lệ • Khác: 100 (13%)');
+    expect(result.footer).toBe('750 người bình chọn · Khác 100 (13%)');
   });
 
   it('shows safe zero percentages when there are no valid votes', () => {
@@ -48,6 +48,6 @@ describe('Cinema Vietnamese text normalization', () => {
       { votes: 0, percent: 0, barPercent: 0 },
       { votes: 0, percent: 0, barPercent: 0 },
     ]);
-    expect(result.footer).toBe('0 phiếu hợp lệ • Khác: 0 (0%)');
+    expect(result.footer).toBe('0 người bình chọn · Khác 0 (0%)');
   });
 });

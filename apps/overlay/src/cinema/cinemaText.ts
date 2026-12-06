@@ -14,7 +14,7 @@ export function calculateCinemaResult(rows: readonly { name: string; votes: numb
       const votes = safeVotes[index] ?? 0;
       return { ...row, votes, percent: total > 0 ? Math.round(votes / total * 100) : 0, barPercent: top > 0 ? Math.min(100, votes / top * 100) : 0 };
     }),
-    footer: `${total.toLocaleString('vi-VN')} phiếu hợp lệ • Khác: ${other.toLocaleString('vi-VN')} (${total > 0 ? Math.round(other / total * 100) : 0}%)`,
+    footer: `${total.toLocaleString('vi-VN')} người bình chọn · Khác ${other.toLocaleString('vi-VN')} (${total > 0 ? Math.round(other / total * 100) : 0}%)`,
   };
 }
 
@@ -41,7 +41,7 @@ export const CINEMA_COPY = Object.freeze({
   resultKicker: 'FFA AWARDS • KẾT QUẢ GIẢ LẬP',
   resultHeading: 'KẾT QUẢ BÌNH CHỌN',
   resultQuestion: 'Bạn là fan của KOL nào?',
-  resultFooter: '1.000 phiếu hợp lệ • Khác: 100 (10%)',
+  resultFooter: '1.000 người bình chọn · Khác 100 (10%)',
   resultOtherVotes: 100,
   pollHeading: 'CÂU HỎI BÌNH CHỌN',
   pollQuestion: 'Bạn là fan của KOL nào?',
