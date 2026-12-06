@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaMediaCommandSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaSnapshotSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, McEventKeySchema, McVisibilityRequestSchema } from './index';
+import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaSnapshotSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, McEventKeySchema, McVisibilityRequestSchema } from './index';
 
 const snapshot = {
   revision: 2,
@@ -76,6 +76,28 @@ describe('P3 Cinema poll and MC contracts', () => {
     const { closedAtMs: _closedAtMs, ...withoutClosedAt } = result;
     expect(CinemaPollSchema.safeParse(withoutClosedAt).success).toBe(false);
     expect(CinemaPollSchema.safeParse({ ...result, votes: [{ userId: 'private', optionIndex: 0 }] }).success).toBe(false);
+  });
+
+  it('accepts an additive OPEN tally and keeps source optional for legacy media records', () => {
+    const open = {
+      state: 'OPEN', questionId: 'q1', title: 'Chọn', subtitle: null,
+      options: [{ index: 0, label: 'A' }, { index: 1, label: 'B' }],
+      openedAtMs: 10, closesAtMs: 20, display: 'FULL',
+      tally: { options: [{ index: 0, votes: 1, percent: 100 }, { index: 1, votes: 0, percent: 0 }], validVotes: 1, otherCount: 0, otherPercent: 0 },
+    } as const;
+    expect(CinemaPollSchema.safeParse(open).success).toBe(true);
+    expect(CinemaPollSchema.safeParse({ ...open, tally: { ...open.tally, unknown: true } }).success).toBe(false);
+    const media = {
+      id: 'media-1', label: 'File', fileName: 'movie.mp4', mimeType: 'video/mp4', sizeBytes: 12,
+      durationMs: 1000, videoCodec: 'h264', audioCodec: null, warning: null,
+    } as const;
+    expect(CinemaMediaRecordSchema.safeParse(media).success).toBe(true);
+    expect(CinemaMediaRecordSchema.safeParse({ ...media, source: 'LINK' }).success).toBe(true);
+    expect(CinemaMediaRecordSchema.safeParse({ ...media, source: 'REMOTE' }).success).toBe(false);
+    expect(CinemaMediaJobSchema.safeParse({
+      id: 'job-1', source: 'LINK', label: 'movie.mp4', fileName: 'movie.mp4', state: 'QUEUED',
+      receivedBytes: 0, totalBytes: null, error: null, createdAtMs: 1,
+    }).success).toBe(true);
   });
 
   it('validates bounded poll-open and namespaced MC controls', () => {

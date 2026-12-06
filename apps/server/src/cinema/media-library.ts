@@ -21,13 +21,13 @@ export class CinemaMediaError extends Error {
 }
 
 type ProbeResult = { durationMs: number; videoCodec: string | null; audioCodec: string | null };
-export type MediaProbe = (path: string) => Promise<ProbeResult>;
+export type MediaProbe = (path: string, signal?: AbortSignal) => Promise<ProbeResult>;
 
-async function ffprobe(path: string): Promise<ProbeResult> {
+async function ffprobe(path: string, signal?: AbortSignal): Promise<ProbeResult> {
   try {
     const { stdout } = await execFileAsync('ffprobe', [
       '-v', 'error', '-show_entries', 'format=duration:stream=codec_type,codec_name', '-of', 'json', path,
-    ], { timeout: 15_000, windowsHide: true, maxBuffer: 128 * 1024 });
+    ], { timeout: 15_000, windowsHide: true, maxBuffer: 128 * 1024, signal });
     const parsed = JSON.parse(stdout) as {
       format?: { duration?: string };
       streams?: Array<{ codec_type?: string; codec_name?: string }>;
@@ -47,7 +47,7 @@ async function ffprobe(path: string): Promise<ProbeResult> {
 
 type MediaRow = {
   id: string; label: string; file_rel_path: string; duration_ms: number | null;
-  video_codec: string | null; audio_codec: string | null; size_bytes: number;
+  video_codec: string | null; audio_codec: string | null; size_bytes: number; source?: string;
 };
 
 function toRecord(row: MediaRow): CinemaMediaRecord {
@@ -63,6 +63,7 @@ function toRecord(row: MediaRow): CinemaMediaRecord {
     videoCodec: row.video_codec,
     audioCodec: row.audio_codec,
     warning: hevc ? 'Video dùng HEVC/H.265; Edge hoặc LIVE Studio có thể không giải mã được. Nên chuyển sang H.264.' : null,
+    source: row.source === 'LINK' ? 'LINK' : 'FILE',
   };
 }
 
@@ -89,7 +90,7 @@ export class CinemaMediaLibrary {
   }
 
   async list(): Promise<CinemaMediaRecord[]> {
-    const rows = this.store.raw.prepare('SELECT id, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes FROM cinema_media ORDER BY created_at_ms, id').all() as MediaRow[];
+    const rows = this.store.raw.prepare('SELECT id, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes, source FROM cinema_media ORDER BY created_at_ms, id').all() as MediaRow[];
     const records: CinemaMediaRecord[] = [];
     for (const row of rows) {
       try { await stat(this.pathFor(row.file_rel_path)); records.push(toRecord(row)); }
@@ -101,7 +102,7 @@ export class CinemaMediaLibrary {
   }
 
   get(mediaId: string): CinemaMediaRecord | null {
-    const row = this.store.raw.prepare('SELECT id, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes FROM cinema_media WHERE id = ?').get(mediaId) as MediaRow | undefined;
+    const row = this.store.raw.prepare('SELECT id, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes, source FROM cinema_media WHERE id = ?').get(mediaId) as MediaRow | undefined;
     return row ? toRecord(row) : null;
   }
 
@@ -111,7 +112,7 @@ export class CinemaMediaLibrary {
     return this.pathFor(record.fileName);
   }
 
-  async addFromStream(fileNameInput: string, source: Readable, labelInput?: string): Promise<CinemaMediaRecord> {
+  async addFromStream(fileNameInput: string, source: Readable, labelInput?: string, mediaSource: 'FILE' | 'LINK' = 'FILE', signal?: AbortSignal): Promise<CinemaMediaRecord> {
     const { fileName, extension } = safeFileName(fileNameInput);
     const label = (labelInput?.trim() || fileName).slice(0, 255);
     await mkdir(this.directory, { recursive: true });
@@ -128,15 +129,16 @@ export class CinemaMediaLibrary {
       },
     });
     try {
-      await pipeline(source, count, createWriteStream(temp, { flags: 'wx' }));
+      await pipeline(source, count, createWriteStream(temp, { flags: 'wx' }), { signal });
       if (sizeBytes === 0) throw new CinemaMediaError('Tệp video rỗng.');
-      const metadata = await this.probe(temp);
+      const metadata = await this.probe(temp, signal);
+      if (signal?.aborted) throw signal.reason ?? new Error('Video import aborted');
       await rename(temp, destination);
       const now = Math.floor(this.now());
       this.store.raw.prepare(
-        `INSERT INTO cinema_media (id, kind, label, file_rel_path, duration_ms, codec_ok, video_codec, audio_codec, size_bytes, created_at_ms, updated_at_ms)
-         VALUES (?, 'LOCAL', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(id, label, storedName, metadata.durationMs, /^(?:hevc|h265)$/iu.test(metadata.videoCodec ?? '') ? 0 : 1,
+        `INSERT INTO cinema_media (id, kind, source, label, file_rel_path, duration_ms, codec_ok, video_codec, audio_codec, size_bytes, created_at_ms, updated_at_ms)
+         VALUES (?, 'LOCAL', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(id, mediaSource, label, storedName, metadata.durationMs, /^(?:hevc|h265)$/iu.test(metadata.videoCodec ?? '') ? 0 : 1,
         metadata.videoCodec, metadata.audioCodec, sizeBytes, now, now);
       const record = this.get(id);
       if (!record) throw new CinemaMediaError('Không lưu được video vào thư viện.', 500, 'CINEMA_MEDIA_SAVE_FAILED');

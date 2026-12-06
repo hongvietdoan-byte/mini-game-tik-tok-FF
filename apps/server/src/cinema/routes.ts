@@ -2,13 +2,14 @@ import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema, CinemaMockLikesSchema, CinemaPollDisplayRequestSchema, CinemaPollOpenRequestSchema, CinemaSeatPaceCommandSchema, McVisibilityRequestSchema } from '@quiz/contracts';
+import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema, CinemaMediaLinkRequestSchema, CinemaMockLikesSchema, CinemaPollDisplayRequestSchema, CinemaPollOpenRequestSchema, CinemaSeatPaceCommandSchema, McVisibilityRequestSchema } from '@quiz/contracts';
 import type { CinemaSnapshot } from '@quiz/contracts';
 import type { CinemaRuntime } from './cinema-runtime';
 import type { CinemaMockLikeLoad } from './mock-like-load';
 
 type CinemaMockLikesController = Pick<CinemaMockLikeLoad, 'snapshot' | 'start' | 'stop'>;
 import { CinemaMediaError, CinemaMediaLibrary, MAX_CINEMA_MEDIA_BYTES, parseByteRange } from './media-library';
+import type { CinemaMediaLinkJobs } from './media-link-jobs';
 
 type CinemaGuard = (request: FastifyRequest, reply: FastifyReply, mutating: boolean) => boolean;
 type CinemaOriginGuard = (request: FastifyRequest) => boolean;
@@ -17,6 +18,7 @@ export async function registerCinemaRoutes(options: {
   app: FastifyInstance;
   runtime: CinemaRuntime;
   library: CinemaMediaLibrary;
+  mediaJobs?: CinemaMediaLinkJobs;
   guard: CinemaGuard;
   sameOrigin: CinemaOriginGuard;
   now: () => number;
@@ -24,8 +26,9 @@ export async function registerCinemaRoutes(options: {
   mockLikes: CinemaMockLikesController;
   decorateSnapshot?: (snapshot: CinemaSnapshot, nowMs: number) => CinemaSnapshot;
 }) {
-  const { app, runtime, library, guard, sameOrigin, now, broadcast, decorateSnapshot } = options;
+  const { app, runtime, library, mediaJobs, guard, sameOrigin, now, broadcast, decorateSnapshot } = options;
   const { mockLikes } = options;
+  if (mediaJobs) app.addHook('onClose', async () => mediaJobs.dispose());
   app.addContentTypeParser('application/x-cinema-video', (_request, payload, done) => done(null, payload));
 
   app.get<{ Querystring: { crowd?: string } }>('/api/cinema/state', async (request) => {
@@ -110,7 +113,34 @@ export async function registerCinemaRoutes(options: {
 
   app.get('/api/cinema/media', async (request, reply) => {
     if (!guard(request, reply, false)) return reply;
-    return { media: await library.list() };
+    return { media: await library.list(), jobs: mediaJobs?.list() ?? [] };
+  });
+
+  app.post('/api/cinema/media/link', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    if (!mediaJobs) return reply.code(503).send({ ok: false, code: 'CINEMA_MEDIA_JOBS_UNAVAILABLE', message: 'Tải video từ liên kết hiện không khả dụng.' });
+    const parsed = CinemaMediaLinkRequestSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Thông tin liên kết video không hợp lệ.' });
+    try {
+      return reply.code(202).send({ ok: true, job: mediaJobs.create(parsed.data.url, parsed.data.label) });
+    } catch (error) {
+      return cinemaError(reply, error);
+    }
+  });
+
+  app.post<{ Params: { jobId: string } }>('/api/cinema/media/jobs/:jobId/cancel', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    if (!mediaJobs) return reply.code(503).send({ ok: false, code: 'CINEMA_MEDIA_JOBS_UNAVAILABLE', message: 'Tải video từ liên kết hiện không khả dụng.' });
+    if (!mediaJobs.cancel(request.params.jobId)) return reply.code(404).send({ ok: false, code: 'CINEMA_MEDIA_JOB_NOT_FOUND' });
+    return reply.code(200).send({ ok: true });
+  });
+
+  app.post<{ Params: { jobId: string } }>('/api/cinema/media/jobs/:jobId/retry', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    if (!mediaJobs) return reply.code(503).send({ ok: false, code: 'CINEMA_MEDIA_JOBS_UNAVAILABLE', message: 'Tải video từ liên kết hiện không khả dụng.' });
+    const job = mediaJobs.retry(request.params.jobId);
+    if (!job) return reply.code(404).send({ ok: false, code: 'CINEMA_MEDIA_JOB_NOT_RETRYABLE' });
+    return reply.code(202).send({ ok: true, job });
   });
 
   app.post<{ Headers: { 'x-file-name'?: string; 'x-media-label'?: string }; Body: Readable }>('/api/cinema/media/import', {
@@ -119,14 +149,19 @@ export async function registerCinemaRoutes(options: {
     if (!guard(request, reply, true)) return reply;
     const fileName = request.headers['x-file-name'];
     if (typeof fileName !== 'string') return reply.code(422).send({ ok: false, code: 'CINEMA_MEDIA_FILENAME_REQUIRED', message: 'Thiếu tên video.' });
+    const controller = new AbortController();
+    const abortImport = () => controller.abort(new Error('Video import aborted'));
+    request.raw.once('aborted', abortImport);
     try {
       const decodedName = decodeURIComponent(fileName);
       const labelHeader = request.headers['x-media-label'];
       const label = typeof labelHeader === 'string' ? decodeURIComponent(labelHeader) : undefined;
-      const media = await library.addFromStream(decodedName, request.body as unknown as Readable, label);
+      const media = await library.addFromStream(decodedName, request.body as unknown as Readable, label, 'FILE', controller.signal);
       return reply.code(201).send({ ok: true, media });
     } catch (error) {
       return cinemaError(reply, error);
+    } finally {
+      request.raw.removeListener('aborted', abortImport);
     }
   });
 

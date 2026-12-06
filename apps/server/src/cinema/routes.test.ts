@@ -8,6 +8,8 @@ import { Store } from '@quiz/persistence';
 import { ManualScheduler } from '@quiz/live-adapters';
 import { CinemaRuntime } from './cinema-runtime';
 import { CinemaMediaLibrary } from './media-library';
+import type { CinemaMediaJob } from '@quiz/contracts';
+import type { CinemaMediaLinkJobs } from './media-link-jobs';
 import type { CinemaMockLikesStartResult, CinemaMockLikesState } from './mock-like-load';
 import { registerCinemaRoutes } from './routes';
 
@@ -22,6 +24,49 @@ afterEach(async () => {
 });
 
 describe('Cinema routes', () => {
+  it('guards link import jobs and exposes additive job, cancel, and retry routes', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-media-link-routes-'));
+    directories.push(directory);
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory);
+    const runtime = new CinemaRuntime(store, library, () => 1000, () => null);
+    const app = Fastify();
+    const job: CinemaMediaJob = {
+      id: 'job-1', source: 'LINK', label: 'clip.mp4', fileName: 'clip.mp4', state: 'FAILED',
+      receivedBytes: 0, totalBytes: null, error: 'Retryable', createdAtMs: 1000,
+    };
+    const mediaJobs = {
+      list: vi.fn(() => [job]),
+      create: vi.fn(() => job),
+      cancel: vi.fn((id: string) => id === job.id),
+      retry: vi.fn((id: string) => id === job.id ? { ...job, state: 'QUEUED' as const, error: null } : null),
+      dispose: vi.fn(),
+    } as unknown as CinemaMediaLinkJobs;
+    await registerCinemaRoutes({
+      app, runtime, library, mediaJobs, sameOrigin: () => true, now: () => 1000, broadcast: () => undefined, mockLikes: noMockLikes(),
+      guard: (request, reply, _mutating) => {
+        if (request.headers.authorization === 'Bearer test-token') return true;
+        reply.code(401).send({ ok: false, code: 'UNAUTHORIZED' });
+        return false;
+      },
+    });
+    const headers = { authorization: 'Bearer test-token' };
+    try {
+      expect((await app.inject({ method: 'POST', url: '/api/cinema/media/link', payload: { url: 'https://media.example/clip.mp4' } })).statusCode).toBe(401);
+      expect((await app.inject({ method: 'POST', url: '/api/cinema/media/link', headers, payload: { url: 'ftp://media.example/clip.mp4' } })).statusCode).toBe(422);
+      const accepted = await app.inject({ method: 'POST', url: '/api/cinema/media/link', headers, payload: { url: 'https://media.example/clip.mp4' } });
+      expect(accepted.statusCode).toBe(202);
+      expect(accepted.json()).toMatchObject({ ok: true, job: { id: 'job-1', source: 'LINK' } });
+      expect((await app.inject({ url: '/api/cinema/media', headers })).json()).toMatchObject({ media: [], jobs: [{ id: 'job-1' }] });
+      expect((await app.inject({ method: 'POST', url: '/api/cinema/media/jobs/job-1/cancel', headers })).json()).toEqual({ ok: true });
+      expect((await app.inject({ method: 'POST', url: '/api/cinema/media/jobs/missing/cancel', headers })).statusCode).toBe(404);
+      const retried = await app.inject({ method: 'POST', url: '/api/cinema/media/jobs/job-1/retry', headers });
+      expect(retried.statusCode).toBe(202);
+      expect(retried.json()).toMatchObject({ ok: true, job: { id: 'job-1', state: 'QUEUED' } });
+      expect(mediaJobs.create).toHaveBeenCalledWith('https://media.example/clip.mp4', undefined);
+    } finally { await app.close(); runtime.dispose(); store.close(); }
+  });
+
   it('guards and drives Cinema poll lifecycle, visibility, auto-close, and clear through admin routes', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-poll-routes-'));
     directories.push(directory);

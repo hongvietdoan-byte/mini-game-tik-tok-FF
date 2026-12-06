@@ -1273,6 +1273,19 @@ const CinemaPollOptionSchema = z.object({
   label: z.string().min(1),
 }).strict();
 
+export const CinemaPollTallyOptionSchema = z.object({
+  index: z.number().int().nonnegative(),
+  votes: z.number().int().nonnegative(),
+  percent: z.number().finite().min(0).max(100),
+}).strict();
+export const CinemaPollTallySchema = z.object({
+  options: z.array(CinemaPollTallyOptionSchema).min(2).max(6),
+  validVotes: z.number().int().nonnegative(),
+  otherCount: z.number().int().nonnegative(),
+  otherPercent: z.number().finite().min(0).max(100),
+}).strict();
+export type CinemaPollTally = z.infer<typeof CinemaPollTallySchema>;
+
 export const CinemaPollSchema = z.discriminatedUnion('state', [
   z.object({ state: z.literal('IDLE') }).strict(),
   z.object({
@@ -1284,6 +1297,7 @@ export const CinemaPollSchema = z.discriminatedUnion('state', [
     openedAtMs: z.number().int().nonnegative(),
     closesAtMs: z.number().int().nonnegative(),
     display: CinemaPollDisplaySchema,
+    tally: CinemaPollTallySchema.optional(),
   }).strict(),
   z.object({
     state: z.literal('RESULT'),
@@ -1411,8 +1425,36 @@ export const CinemaMediaRecordSchema = z.object({
   videoCodec: z.string().nullable(),
   audioCodec: z.string().nullable(),
   warning: z.string().nullable(),
+  source: z.enum(['FILE', 'LINK']).optional(),
 }).strict();
 export type CinemaMediaRecord = z.infer<typeof CinemaMediaRecordSchema>;
+
+export const CinemaMediaJobSchema = z.object({
+  id: z.string().min(1).max(128),
+  source: z.literal('LINK'),
+  label: z.string().trim().min(1).max(255),
+  fileName: z.string().trim().min(1).max(255),
+  state: z.enum(['QUEUED', 'DOWNLOADING', 'PROBING', 'FAILED']),
+  receivedBytes: z.number().int().nonnegative(),
+  totalBytes: z.number().int().nonnegative().nullable(),
+  error: z.string().nullable(),
+  createdAtMs: z.number().int().nonnegative(),
+}).strict();
+export type CinemaMediaJob = z.infer<typeof CinemaMediaJobSchema>;
+
+export const CinemaMediaLinkRequestSchema = z.object({
+  url: z.string().trim().min(1).max(8_192),
+  label: z.string().trim().min(1).max(255).optional(),
+}).strict().superRefine((value, ctx) => {
+  try {
+    const url = new URL(value.url);
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname || url.username || url.password)
+      ctx.addIssue({ code: 'custom', path: ['url'], message: 'Chỉ chấp nhận liên kết HTTP/HTTPS không có thông tin đăng nhập.' });
+  } catch {
+    ctx.addIssue({ code: 'custom', path: ['url'], message: 'Liên kết video không hợp lệ.' });
+  }
+});
+export type CinemaMediaLinkRequest = z.infer<typeof CinemaMediaLinkRequestSchema>;
 
 export type PublicSnapshot = {
   contractVersion: number;

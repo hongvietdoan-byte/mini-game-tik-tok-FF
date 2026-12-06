@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CinemaFxSettingsSchema, CinemaSeatPaceSchema, DEFAULT_CINEMA_FX } from '@quiz/contracts';
-import type { AppMode, ChangeAppMode, CinemaAudioCommandRequest, CinemaAudioPlayback, CinemaAudioSequencedCommand, CinemaAudioStatus, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaLighting, CinemaLikeReset, CinemaMediaCommand, CinemaPoll, CinemaPollDisplay, CinemaPollOpenRequest, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot, McDirectorState, McMode } from '@quiz/contracts';
+import type { AppMode, ChangeAppMode, CinemaAudioCommandRequest, CinemaAudioPlayback, CinemaAudioSequencedCommand, CinemaAudioStatus, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaLighting, CinemaLikeReset, CinemaMediaCommand, CinemaPoll, CinemaPollDisplay, CinemaPollOpenRequest, CinemaPollTally, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot, McDirectorState, McMode } from '@quiz/contracts';
 import { applyCinemaLikeEvent, CINEMA_CROWD_VARIANTS, CINEMA_LIKE_RULES, CINEMA_LAYOUT, CINEMA_SLOT_PRIORITY, DEFAULT_CINEMA_SEAT_PACE, cinemaLikeScore, emptyCinemaLikeSeatState, emptyMediaState, isMediaEpochCurrent, mediaPositionAt, transitionMedia, updateCinemaLikeSeats, type CinemaLikePlayer, type CinemaLikeSeat, type CinemaLikeSeatState, type MediaState, type ScoredCinemaLikePlayer } from '@quiz/cinema-core';
 import { CommentCounter, type CounterQuestion } from '@quiz/quiz-core';
 import type { LiveLike } from '@quiz/live-adapters';
@@ -158,10 +158,10 @@ export class CinemaRuntime {
     this.poll = {
       state: 'OPEN', questionId: question.id, title: question.title, subtitle: request.subtitle ?? null,
       options: question.options.map((option) => ({ ...option })), openedAtMs: question.openedAtMs,
-      closesAtMs: question.closesAtMs, display: request.display,
+      closesAtMs: question.closesAtMs, display: request.display, tally: this.pollTally(now),
     };
-    this.lastPollSnapshotAtMs = null;
     this.pollCounter.snapshot(now);
+    this.lastPollSnapshotAtMs = now;
     this.schedulePollClose(question.closesAtMs - now);
     this.currentRevision += 1;
     this.speakCinema('cinema.poll.opened', 'cinema-poll-opened', `Bình chọn “${question.title}” đã mở.`);
@@ -582,9 +582,10 @@ export class CinemaRuntime {
     this.poll = {
       state: 'OPEN', questionId: restored.id, title: restored.title, subtitle: null,
       options: restored.options.map((option) => ({ ...option })), openedAtMs: restored.openedAtMs,
-      closesAtMs: restored.closesAtMs, display: 'FULL',
+      closesAtMs: restored.closesAtMs, display: 'FULL', tally: this.pollTally(this.now()),
     };
     this.pollCounter.snapshot(this.now());
+    this.lastPollSnapshotAtMs = this.now();
     if (restored.closesAtMs <= this.now()) this.closePoll();
     else this.schedulePollClose(restored.closesAtMs - this.now());
   }
@@ -624,9 +625,22 @@ export class CinemaRuntime {
     const now = this.now();
     const snapshot = this.pollCounter.snapshot(now);
     if (!snapshot) return;
+    this.poll = { ...this.poll, tally: this.pollTally(now) };
     this.lastPollSnapshotAtMs = now;
     this.currentRevision += 1;
     this.onLikeSnapshot();
+  }
+
+  private pollTally(nowMs: number): CinemaPollTally | undefined {
+    if (!this.pollCounter) return undefined;
+    const closedAtMs = Math.max(this.poll.state === 'OPEN' ? this.poll.openedAtMs : nowMs, Math.min(nowMs, this.poll.state === 'OPEN' ? this.poll.closesAtMs : nowMs));
+    const result = this.pollCounter.result(closedAtMs);
+    return {
+      options: result.options.map(({ index, votes, percent }) => ({ index, votes, percent })),
+      validVotes: result.validVotes,
+      otherCount: result.otherCount,
+      otherPercent: result.otherPercent,
+    };
   }
 
   private clearPollCloseTimer(): void {

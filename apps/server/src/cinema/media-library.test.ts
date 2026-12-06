@@ -1,7 +1,8 @@
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
+import { readdir } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Store } from '@quiz/persistence';
 import { CinemaMediaError, CinemaMediaLibrary, parseByteRange } from './media-library';
@@ -38,5 +39,22 @@ describe('Cinema media library', () => {
     expect(parseByteRange('bytes=-4', 10)).toEqual({ start: 6, end: 9 });
     expect(parseByteRange('bytes=10-', 10)).toBe(false);
     expect(parseByteRange('bytes=5-2', 10)).toBe(false);
+  });
+
+  it('removes partial import files and database rows when the request stream is aborted', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-media-abort-'));
+    directories.push(directory);
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory, Date.now, async () => ({ durationMs: 1_000, videoCodec: 'h264', audioCodec: null }));
+    const source = new PassThrough();
+    const controller = new AbortController();
+    try {
+      const importing = library.addFromStream('cancel.mp4', source, undefined, 'FILE', controller.signal);
+      source.write(Buffer.from('partial'));
+      controller.abort();
+      await expect(importing).rejects.toBeInstanceOf(CinemaMediaError);
+      expect(await readdir(directory)).toEqual([]);
+      expect(store.raw.prepare('SELECT COUNT(*) AS count FROM cinema_media').get()).toEqual({ count: 0 });
+    } finally { source.destroy(); store.close(); }
   });
 });

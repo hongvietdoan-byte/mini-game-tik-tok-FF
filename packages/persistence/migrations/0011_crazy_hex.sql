@@ -1,0 +1,1 @@
+ALTER TABLE `cinema_media` ADD `source` text DEFAULT 'FILE' NOT NULL;

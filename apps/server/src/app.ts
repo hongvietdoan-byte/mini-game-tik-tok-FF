@@ -79,6 +79,7 @@ import { CinemaRuntime } from './cinema/cinema-runtime';
 import { CinemaMockLikeLoad } from './cinema/mock-like-load';
 import { CinemaCharacterEnricher, loadCinemaBackSpriteIds } from './cinema/character-enrichment';
 import { CinemaMediaLibrary } from './cinema/media-library';
+import { CinemaMediaLinkJobs } from './cinema/media-link-jobs';
 import { registerCinemaRoutes } from './cinema/routes';
 import { Audience } from './audience';
 import { LiveSession } from './live/live-session';
@@ -283,6 +284,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   let appStateSequence = 0;
   const audience = new Audience(store);
   const cinemaMedia = new CinemaMediaLibrary(store, opts.cinemaMediaDir ?? join(dirname(store.path), 'cinema', 'media'), () => scheduler.now());
+  const cinemaMediaJobs = cinemaEnabled ? new CinemaMediaLinkJobs(cinemaMedia, () => scheduler.now()) : undefined;
   const cinemaCharacterEnricher = new CinemaCharacterEnricher(
     loadCinemaBackSpriteIds(opts.webRoots?.assets ?? join(opts.repositoryRoot ?? process.cwd(), 'assets-local')),
     (playerIds) => audience.latestCharacters(playerIds),
@@ -587,7 +589,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   }
 
   if (cinemaEnabled) await registerCinemaRoutes({
-    app, runtime: cinema, library: cinemaMedia, guard, now: () => scheduler.now(), broadcast: pushCinemaSnapshots,
+    app, runtime: cinema, library: cinemaMedia, mediaJobs: cinemaMediaJobs, guard, now: () => scheduler.now(), broadcast: pushCinemaSnapshots,
     mockLikes,
     sameOrigin: originOk,
     decorateSnapshot: (snapshot, nowMs) => cinemaCharacterEnricher.decorate(snapshot, nowMs),
