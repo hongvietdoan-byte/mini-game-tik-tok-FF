@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import type { CinemaMediaRecord } from '@quiz/contracts';
 import { cinemaApi, type CinemaMediaCommandInput } from './cinemaApi';
 import type { P3CinemaJobView } from './mock/p3Fixtures';
+import { formatBytes, validateDirectVideoUrl } from './p3Ui';
 
 type FileJob = {
   id: string;
@@ -17,23 +18,6 @@ type FileJob = {
 type LibraryJob = P3CinemaJobView | FileJob;
 
 const MAX_VIDEO_BYTES = 2 * 1024 * 1024 * 1024;
-const UNSUPPORTED_HOSTS = ['youtube.com', 'youtu.be', 'tiktok.com', 'facebook.com', 'drive.google.com'];
-const UNSUPPORTED_LINK_MESSAGE = 'Link phải trỏ thẳng tới file .mp4 hoặc .webm. Link trang YouTube/TikTok chưa hỗ trợ.';
-
-export function validateDirectVideoUrl(raw: string) {
-  let url: URL;
-  try { url = new URL(raw.trim()); } catch { return 'Dán đường dẫn http(s) tới video.'; }
-  if (!['http:', 'https:'].includes(url.protocol)) return 'Dán đường dẫn http(s) tới video.';
-  if (UNSUPPORTED_HOSTS.some((domain) => url.hostname === domain || url.hostname.endsWith(`.${domain}`))) return UNSUPPORTED_LINK_MESSAGE;
-  return null;
-}
-
-function formatBytes(bytes: number) {
-  const unit = bytes >= 1_000_000_000 ? 'GB' : 'MB';
-  const value = bytes / (unit === 'GB' ? 1_000_000_000 : 1_000_000);
-  return `${value.toLocaleString('vi-VN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ${unit}`;
-}
-
 function mediaDuration(durationMs: number | null) {
   if (durationMs === null) return 'Chưa rõ thời lượng';
   const seconds = Math.floor(durationMs / 1_000);
@@ -53,14 +37,15 @@ export function CinemaLibraryPanel({
   onToast: (message: string, kind?: 'success' | 'error' | 'info') => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
+  const fixture = cinemaApi.getP3Fixture();
   const queue = useRef<FileJob[]>([]);
   const aborters = useRef(new Map<string, AbortController>());
   const cancelled = useRef(new Set<string>());
   const uploading = useRef(false);
   const priorRemoteJobs = useRef(remoteJobs);
   const [fileJobs, setFileJobs] = useState<FileJob[]>([]);
-  const [url, setUrl] = useState('');
-  const [linkError, setLinkError] = useState('');
+  const [url, setUrl] = useState(() => fixture?.linkUrl ?? '');
+  const [linkError, setLinkError] = useState(() => fixture?.linkError ?? '');
   const [busyLink, setBusyLink] = useState(false);
   const [actionError, setActionError] = useState('');
 

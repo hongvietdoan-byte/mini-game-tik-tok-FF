@@ -4,31 +4,9 @@ import type { RefObject } from 'react';
 import type { P3Poll, P3PollDisplay } from './mock/p3Fixtures';
 import type { LoadBoardView } from './load/loadTypes';
 import { LoadMetricCards } from './load/LoadBoard';
+import { buildPollOpenInput, formatPollTime, pollRemainingMs, validatePollDraft } from './p3Ui';
 
 const INITIAL_DRAFT = { title: '', subtitle: '', options: ['', ''], durationSec: 60, display: 'FULL' as P3PollDisplay, allowChange: false };
-
-export function normalizePollOption(value: string) {
-  return value.normalize('NFD').replace(/[\u0300-\u036f]/gu, '').trim().toLocaleLowerCase('vi-VN').replace(/\s+/gu, ' ');
-}
-
-export function validatePollDraft(draft: { title: string; options: string[] }) {
-  if (!draft.title.trim()) return { title: 'Nhập câu hỏi bình chọn.', options: [] as Array<string | null> };
-  const errors: Array<string | null> = draft.options.map((option) => option.trim() ? null : 'Nhập lựa chọn.');
-  if (draft.options.length < 2) return { title: '', options: errors, form: 'Cần ít nhất 2 lựa chọn.' };
-  const seen = new Set<string>();
-  draft.options.forEach((option, index) => {
-    const key = normalizePollOption(option);
-    if (!key) return;
-    if (seen.has(key)) errors[index] = 'Lựa chọn bị trùng sau khi chuẩn hoá.';
-    else seen.add(key);
-  });
-  return { title: '', options: errors, form: draft.options.length > 6 ? 'Tối đa 6 lựa chọn.' : '' };
-}
-
-function formatTime(ms: number) {
-  const seconds = Math.max(0, Math.floor(ms / 1_000));
-  return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-}
 
 function formatClosedAt(ms: number) {
   return new Date(ms).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
@@ -105,7 +83,7 @@ export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canContro
   const dialogRef = useRef<HTMLDivElement>(null);
   const hadDialog = useRef(false);
   const serverOffsetMs = serverTimeMs - Date.now();
-  const remaining = poll.state === 'OPEN' ? Math.max(0, poll.closesAtMs - (now + serverOffsetMs)) : 0;
+  const remaining = poll.state === 'OPEN' ? pollRemainingMs(poll.closesAtMs, now, serverOffsetMs) : 0;
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 250);
@@ -128,7 +106,7 @@ export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canContro
     if (!force && loadView && loadView.level !== 'ok') { setSoftBlock(true); return; }
     setActionError('');
     try {
-      const ack = await cinemaApi.openPoll(token, { title: draft.title.trim(), subtitle: draft.subtitle.trim() || null, options: draft.options.map((option) => option.trim()), durationSec: draft.durationSec, allowChange: draft.allowChange, display: draft.display });
+      const ack = await cinemaApi.openPoll(token, buildPollOpenInput(draft));
       if (!ack.ok) throw new Error(ack.message ?? 'Không mở được bình chọn.');
       setSoftBlock(false);
       await onRefresh();
@@ -201,7 +179,7 @@ export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canContro
         </div>
       </> : <>
         <div className="cinema-p3-head"><div><span className="eyebrow">{poll.state === 'OPEN' ? 'BÌNH CHỌN' : 'BÌNH CHỌN · KẾT QUẢ'}</span><h2 title={poll.title}>{poll.title}</h2></div>
-          <span className={`cinema-p3-pill ${poll.state === 'OPEN' ? 'ok' : 'mute'}`}><i />{poll.state === 'OPEN' ? `ĐANG MỞ · ${formatTime(remaining)}` : 'ĐÃ ĐÓNG'}</span></div>
+          <span className={`cinema-p3-pill ${poll.state === 'OPEN' ? 'ok' : 'warn'}`}><i />{poll.state === 'OPEN' ? `ĐANG MỞ · ${formatPollTime(remaining)}` : 'ĐÃ ĐÓNG'}</span></div>
         {resultPoll && <div className="cinema-p3-block cinema-p3-poll-results"><PollBars poll={resultPoll} updatedLabel={closedLabel} /></div>}
         {actionError && <p className="cinema-p3-poll-error" role="alert">{actionError}</p>}
         <div className="cinema-p3-row cinema-p3-divider">

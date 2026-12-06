@@ -62,6 +62,8 @@ export type P3LoadScenario = {
 export type P3CinemaFixture = {
   scene: 1 | 2 | 3 | 4;
   load: P3LoadScenario;
+  linkUrl?: string;
+  linkError?: string;
   media: CinemaMediaRecord[];
   jobs: P3CinemaJobView[];
   mc: P3McDirector;
@@ -157,6 +159,7 @@ export function p3CinemaFixture(scene: 1 | 2 | 3 | 4, now = Date.now()): P3Cinem
   return {
     scene,
     load: p3LoadScenario(warn ? 'warn' : 'ok'),
+    ...(failed ? { linkUrl: 'https://www.youtube.com/watch?v=abc', linkError: 'Link phải trỏ thẳng tới file .mp4 hoặc .webm. Link trang YouTube/TikTok chưa hỗ trợ.' } : {}),
     media: media.map((item) => ({ ...item })),
     jobs: busy ? [
       { id: 'p3-link-download', source: 'LINK', label: 'trailer-ffa-awards.mp4', fileName: 'trailer-ffa-awards.mp4', state: 'DOWNLOADING', receivedBytes: 412_000_000, totalBytes: 890_000_000, error: null, createdAtMs: now - 8_000 },
