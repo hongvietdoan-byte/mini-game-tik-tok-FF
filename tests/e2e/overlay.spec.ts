@@ -1047,7 +1047,7 @@ test('C-0586 đo text lấn vùng border-image của mọi skin theo cảnh', as
   const actualThemeDirectory = configuredDirectory && existsSync(join(configuredDirectory, 'theme.json'))
     ? resolve(configuredDirectory)
     : null;
-  const themeDirectory = actualThemeDirectory ?? resolve(process.cwd(), 'fixtures/themes/default');
+  const themeDirectory = actualThemeDirectory ?? resolve(process.cwd(), 'fixtures/themes/c0586-fixture');
   const screenshotOutput = resolve(process.env.QUIZ_C0586_SCREENSHOT_DIR?.trim() || join(getE2eTempDirectory(), 'screenshots', 'c0586'));
   mkdirSync(screenshotOutput, { recursive: true });
   const measurementFile = join(screenshotOutput, process.env.QUIZ_C0586_BASELINE === '1' ? 'baseline-violations.jsonl' : 'after-violations.jsonl');
@@ -1066,6 +1066,7 @@ test('C-0586 đo text lấn vùng border-image của mọi skin theo cảnh', as
       vienNhin: target.vienNhin ?? nineSlice ?? { tren: 0, phai: 0, duoi: 0, trai: 0 },
     }];
   });
+  if (!actualThemeDirectory) expect(targets.map(({ id }) => id).sort()).toEqual(['K02', 'K20', 'K33']);
   let activeHud: HudConfig = structuredClone(DEFAULT_HUD_CONFIG);
   await page.route('**/api/theme', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(winterlands) }));
   await page.route('**/api/hud', (route) => route.fulfill({ status: 200, json: activeHud }));
