@@ -39,6 +39,7 @@ import {
   type ThemeAchievements,
 } from '@quiz/contracts';
 import { ApiError, type AdminThemeItem, type AdminThemesResponse, type AdminWinnersResponse, type CommandResponse, type DashboardClient, type HudImageUploadResponse, type SaveThemeAchievementsResponse, type SelfTestResponse, type SetActiveThemeResponse, type SocketStatus, type SourceControlAction, type StreamDelayMode, type StreamDelaySnapshot, type SystemChecksResponse, type ThemeAchievementsResponse, type UpdateStreamDelaySettings } from './client';
+import { p3CinemaFixture } from '../mock/p3Fixtures';
 
 const mockThemeImage = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><defs><linearGradient id="g"><stop stop-color="#161b4e"/><stop offset="1" stop-color="#7049f5"/></linearGradient></defs><rect width="640" height="360" fill="url(#g)"/><circle cx="500" cy="80" r="42" fill="#ffcc58"/></svg>')}`;
 const mockThemeDefinitions: Array<{ item: Omit<AdminThemeItem, 'active'>; tokens: Record<string, string>; assets: ResolvedTheme['assets'] }> = [
@@ -119,6 +120,7 @@ function makeLeaderboard(): PublicLeaderboardEntry[] {
 
 class MockDashboardClient implements DashboardClient {
   private cinemaEnabled = false;
+  private p3Scenario: number | null = null;
   private config = SessionConfigSchema.parse({ mode: 'MOCK', allowDemoQuestions: true });
   private hudConfig = HudConfigSchema.parse(DEFAULT_HUD_CONFIG);
   private priorityTopicSettings: PriorityTopicSettingsResponse = {
@@ -160,6 +162,20 @@ class MockDashboardClient implements DashboardClient {
   private listeners = new Set<(snapshot: AdminSnapshot, serverTimeMs: number) => void>();
 
   setCinemaEnabled(enabled: boolean) { this.cinemaEnabled = enabled; }
+  setP3Scenario(value: string | null) {
+    const scenario = Number(value);
+    this.p3Scenario = Number.isInteger(scenario) && scenario >= 1 && scenario <= 5 ? scenario : null;
+    if (this.p3Scenario !== null) {
+      this.cinemaEnabled = this.p3Scenario < 5;
+      this.sessionId = `mock-p3-session-${this.p3Scenario}`;
+      if (this.p3Scenario < 5) {
+        const fixture = p3CinemaFixture(this.p3Scenario as 1 | 2 | 3 | 4);
+        this.mcChatQueue = fixture.mcQueue;
+        this.mcChatPresets = fixture.mcPresets;
+      }
+    }
+  }
+  getP3Scenario() { return this.p3Scenario; }
   private statusListeners = new Set<(status: SocketStatus) => void>();
   private commandResults = new Map<string, CommandResponse>();
   private activeThemeId: string | null = 'neon-arena';

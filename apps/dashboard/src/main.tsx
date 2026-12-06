@@ -49,11 +49,15 @@ import './style.css';
 const TOKEN_KEY = 'quiz.adminToken';
 const TIKTOK_USERNAME_KEY = 'quiz.tiktokUsername';
 const isMock = new URLSearchParams(location.search).get('mock') === '1';
+const p3Scene = isMock ? new URLSearchParams(location.search).get('p3') : null;
 const client: DashboardClient = isMock ? mockClient : apiClient;
 if (isMock) {
   const seatCapacity = Number(new URLSearchParams(location.search).get('mockSeatCapacity'));
   mockClient.setLobbySeatCapacity(Number.isInteger(seatCapacity) && seatCapacity > 0 && seatCapacity <= 30 ? seatCapacity : 30);
-  mockClient.setCinemaEnabled(new URLSearchParams(location.search).get('cinema') === '1');
+  mockClient.setP3Scenario(p3Scene);
+  mockClient.setCinemaEnabled(p3Scene === null
+    ? new URLSearchParams(location.search).get('cinema') === '1'
+    : Number(p3Scene) < 5);
 }
 
 type RecoveryDecision = 'RESUME' | 'VOID' | 'STOP';
@@ -85,7 +89,7 @@ function App() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [needsSession, setNeedsSession] = useState(isMock);
-  const [page, setPage] = useState<'live' | 'checks' | 'obs' | 'questions' | 'moderation' | 'hud' | 'theme' | 'winners' | 'cinema'>('live');
+  const [page, setPage] = useState<'live' | 'checks' | 'obs' | 'questions' | 'moderation' | 'hud' | 'theme' | 'winners' | 'cinema'>(p3Scene && Number(p3Scene) < 5 ? 'cinema' : 'live');
   const [createMode, setCreateMode] = useState<'MOCK' | 'TIKTOK'>('MOCK');
   const [questionsPerRound, setQuestionsPerRound] = useState(15);
   const [speedBonusMax, setSpeedBonusMax] = useState(50);
