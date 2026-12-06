@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CreateSessionRequestSchema, MC_VOICE_POLICY_VERSION } from '@quiz/contracts';
+import { CreateSessionRequestSchema, MC_VOICE_POLICY_VERSION, type CommandBody } from '@quiz/contracts';
 import { ManualScheduler, MockAdapter } from '@quiz/live-adapters';
 import { Store } from '@quiz/persistence';
 import { DEMO_PACK, DEMO_QUESTIONS } from '../../../../fixtures/questions';
@@ -98,7 +98,7 @@ describe('golden giọng Quiz trước khi tách McDirector', () => {
       }
       throw new Error(`Timeout ${label} (state=${runtime.engine.state}, time=${scheduler.now()})`);
     };
-    const dispatch = (command: Parameters<SessionRuntime['dispatch']>[0]['command']) => runtime.dispatch({
+    const dispatch = (command: CommandBody) => runtime.dispatch({
       commandId: randomUUID(), expectedStateVersion: runtime.engine.stateVersion,
       operatorId: 'golden-test', requestedAtMs: scheduler.now(), command,
     });
