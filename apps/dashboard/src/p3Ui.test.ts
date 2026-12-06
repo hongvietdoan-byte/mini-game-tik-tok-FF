@@ -1,0 +1,41 @@
+import { describe, expect, it } from 'vitest';
+import { buildPollOpenInput, cinemaPageStatus, formatBytes, formatPollTime, pollRemainingMs, validateDirectVideoUrl, validatePollDraft } from './p3Ui';
+
+describe('P3 dashboard helpers', () => {
+  it('formats bytes with Vietnamese decimal punctuation and one digit', () => {
+    expect(formatBytes(1_200_000_000)).toBe('1,2 GB');
+    expect(formatBytes(412_000_000)).toBe('412,0 MB');
+  });
+
+  it('counts down using the server offset and stops at zero', () => {
+    const closesAtMs = 70_000;
+    const serverOffsetMs = 15_000;
+    expect(formatPollTime(pollRemainingMs(closesAtMs, 45_000, serverOffsetMs))).toBe('00:10');
+    expect(formatPollTime(pollRemainingMs(closesAtMs, 60_000, serverOffsetMs))).toBe('00:00');
+  });
+
+  it('rejects empty, short, overlong, and accent-insensitive duplicate options', () => {
+    expect(validatePollDraft({ title: '', options: ['A', 'B'] }).title).toBeTruthy();
+    expect(validatePollDraft({ title: 'Câu hỏi', options: ['A'] }).form).toBe('Cần ít nhất 2 lựa chọn.');
+    expect(validatePollDraft({ title: 'Câu hỏi', options: ['A', 'B', 'C', 'D', 'E', 'F', 'G'] }).form).toBe('Tối đa 6 lựa chọn.');
+    expect(validatePollDraft({ title: 'Câu hỏi', options: ['Bác Gấu', 'bac gau'] }).options[1]).toBe('Lựa chọn bị trùng sau khi chuẩn hoá.');
+  });
+
+  it('accepts direct MP4/WebM links and rejects YouTube pages', () => {
+    expect(validateDirectVideoUrl('https://media.example/live.mp4?token=abc')).toBeNull();
+    expect(validateDirectVideoUrl('https://media.example/live.webm')).toBeNull();
+    expect(validateDirectVideoUrl('https://youtu.be/example')).toContain('chưa hỗ trợ');
+    expect(validateDirectVideoUrl('https://media.example/watch?id=1')).toContain('trỏ thẳng');
+  });
+
+  it('includes allowChange in the open-poll request input', () => {
+    expect(buildPollOpenInput({ title: ' Câu hỏi ', subtitle: '', options: [' A ', 'B'], durationSec: 60, allowChange: true, display: 'FULL' }))
+      .toEqual({ title: 'Câu hỏi', subtitle: null, options: ['A', 'B'], durationSec: 60, allowChange: true, display: 'FULL' });
+  });
+
+  it('does not report loading before an empty media state is available', () => {
+    expect(cinemaPageStatus(undefined, false)).toBe('CHƯA CHỌN VIDEO');
+    expect(cinemaPageStatus('LOADING', false)).toBe('ĐANG TẢI');
+    expect(cinemaPageStatus('READY', false)).toBe('CHƯA CHỌN VIDEO');
+  });
+});
