@@ -111,6 +111,11 @@ test('đo bbox 5 cảnh P3 trong ±2 px và lưu ảnh bản dựng ngoài repo'
         statusPill: mc.locator('.cinema-p3-pill'), segmented: mc.getByRole('group', { name: 'Hiển thị MC' }), textarea: page.getByTestId('cinema-mc-input'),
         primaryButton: mc.getByRole('button', { name: 'Gửi', exact: true }), chips: mc.locator('.cinema-p3-chip'), queueItems: mc.getByTestId('cinema-mc-queue-item'),
       });
+      if (scene === 1) {
+        await expect(mc.getByTestId('cinema-mc-input')).toHaveValue('Cả nhà thả tim để có ghế VIP nhé!');
+        await expect(mc.getByTestId('cinema-mc-character-count')).toHaveText('33/120');
+        await expect(mc.getByRole('button', { name: 'Gửi', exact: true })).toBeEnabled();
+      }
       await assertSection(page, 'poll', poll, layout, {
         statusPill: poll.locator('.cinema-p3-pill'), segmented: poll.getByRole('group', { name: 'Kiểu hiển thị bình chọn' }),
         primaryButton: poll.locator('.cinema-p3-btn.primary'), optionRows: poll.locator('.cinema-p3-option'), addOption: poll.locator('.cinema-p3-add'),
@@ -130,6 +135,14 @@ test('đo bbox 5 cảnh P3 trong ±2 px và lưu ảnh bản dựng ngoài repo'
     } else {
       await expect(page.getByTestId('load-board')).toHaveAttribute('data-source', 'mock');
       await expect(page.locator('[data-p3]:not([data-p3="load"])')).toHaveCount(0);
+      const automatic = page.getByRole('group', { name: 'Bậc giảm tải' }).getByRole('button', { name: 'Tự động' });
+      await expect(automatic).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByTestId('load-board-status')).toHaveText('L1 · TẢI CAO');
+      const automaticStyle = await automatic.evaluate((button) => {
+        const style = getComputedStyle(button);
+        return { background: style.backgroundColor, color: style.color, opacity: style.opacity };
+      });
+      expect(automaticStyle).toEqual({ background: 'rgb(140, 200, 251)', color: 'rgb(21, 25, 52)', opacity: '1' });
       await assertSection(page, 'load', page.getByTestId('load-board'), layout, {
         statusPill: page.getByTestId('load-board-status'), segmented: page.getByRole('group', { name: 'Bậc giảm tải' }),
         metrics: page.locator('.quiz-load .load-board-metric'), advice: page.getByTestId('load-board-advice'),
@@ -203,4 +216,22 @@ test('YouTube page bị từ chối trước API; chặn mềm đóng bằng Esc
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Mở bình chọn' })).toBeFocused();
+});
+
+test('ô MC vẫn rỗng khi mở mock Cinema không có P3 fixture', async ({ page }) => {
+  await page.setViewportSize({ width: layouts.viewport[0], height: layouts.viewport[1] });
+  await page.addInitScript(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    localStorage.setItem('quiz.setupDone', '1');
+  });
+  await page.goto(`${dashboardUrl}/?mock=1&cinema=1`);
+  await page.getByRole('button', { name: 'Tạo phiên và mở Live Control' }).click();
+  const cinemaNavigation = page.getByRole('button', { name: 'Cinema', exact: true });
+  await expect(cinemaNavigation).toBeVisible();
+  await cinemaNavigation.click();
+  await expect(page.getByTestId('cinema-mc-panel')).toBeVisible();
+  await expect(page.getByTestId('cinema-mc-input')).toHaveValue('');
+  await expect(page.getByTestId('cinema-mc-character-count')).toHaveText('0/120');
+  await expect(page.getByTestId('cinema-mc-panel').getByRole('button', { name: 'Gửi', exact: true })).toBeDisabled();
 });

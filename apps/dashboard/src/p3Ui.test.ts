@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { p3LoadScenario } from './mock/p3Fixtures';
 import { buildPollOpenInput, cinemaPageStatus, formatBytes, formatPollTime, pollRemainingMs, validateDirectVideoUrl, validatePollDraft } from './p3Ui';
 
 describe('P3 dashboard helpers', () => {
@@ -37,5 +38,9 @@ describe('P3 dashboard helpers', () => {
     expect(cinemaPageStatus(undefined, false)).toBe('CHƯA CHỌN VIDEO');
     expect(cinemaPageStatus('LOADING', false)).toBe('ĐANG TẢI');
     expect(cinemaPageStatus('READY', false)).toBe('CHƯA CHỌN VIDEO');
+  });
+
+  it('keeps Quiz load mode automatic while showing the applied L1 level in the warning pill', () => {
+    expect(p3LoadScenario('bad')).toMatchObject({ level: 'bad', activeLevel: 'AUTO', appliedLevel: 'L1' });
   });
 });

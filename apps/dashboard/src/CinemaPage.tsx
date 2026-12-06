@@ -100,8 +100,10 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const selected = media.find((item) => item.id === state?.cinema.media.mediaId) ?? null;
   const mediaState = state?.cinema.media;
   const canControl = Boolean((token || isP3Mock) && state?.appMode === 'CINEMA' && !busy);
-  const loadView = useLoadBoard(snapshot, cinemaApi.getP3Fixture()?.load ?? null);
+  const p3Fixture = cinemaApi.getP3Fixture();
+  const loadView = useLoadBoard(snapshot, p3Fixture?.load ?? null);
   const mcDirector: P3McDirector = state?.cinema.mc ?? { visible: false, mode: 'AUTO', text: null, pose: 'IDLE', cueId: null, autoHideAfterMs: 4_000 };
+  const initialMcText = isP3Mock && p3Fixture?.scene === 1 ? p3Fixture.mc.text ?? undefined : undefined;
   const pollState = state?.cinema.poll ?? { state: 'IDLE' as const };
   const pageStatus = cinemaPageStatus(mediaState?.state, Boolean(selected));
   const fx = state?.cinema.fx;
@@ -260,7 +262,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       <div className="cinema-p3-col">
         <CinemaLibraryPanel token={token} media={media} remoteJobs={mediaJobs} selectedMediaId={selected?.id ?? null} canControl={canControl}
           onSelect={(command) => void runCommand(command)} onRefresh={refresh} onToast={notify} />
-        <CinemaMcPanel client={client} token={token} snapshot={snapshot} director={mcDirector} canControl={canControl} onRefresh={refresh} />
+        <CinemaMcPanel client={client} token={token} snapshot={snapshot} director={mcDirector} canControl={canControl} onRefresh={refresh} initialText={initialMcText} />
         <CinemaPollPanel token={token} poll={pollState} serverTimeMs={state?.serverTimeMs ?? Date.now()} loadView={loadView} canControl={canControl} onRefresh={refresh} />
       </div>
 

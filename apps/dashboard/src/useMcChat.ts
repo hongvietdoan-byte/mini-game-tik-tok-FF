@@ -11,9 +11,9 @@ export const MC_CHAT_STATUS_TEXT: Record<McChatQueueItem['status'], string> = {
   CANCELLED: 'Đã huỷ',
 };
 
-export function useMcChat(client: DashboardClient, token: string, snapshot: AdminSnapshot) {
+export function useMcChat(client: DashboardClient, token: string, snapshot: AdminSnapshot, initialText?: string) {
   const sessionId = snapshot.public.sessionId;
-  const [text, setText] = useState('');
+  const [text, setText] = useState(initialText ?? '');
   const [speak, setSpeak] = useState(true);
   const [presets, setPresets] = useState<McChatPreset[]>([]);
   const [busy, setBusy] = useState(false);

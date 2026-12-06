@@ -56,6 +56,7 @@ export type P3LoadMetric = {
 export type P3LoadScenario = {
   level: P3LoadLevel;
   activeLevel: 'AUTO' | 'L1' | 'L2' | 'L3';
+  appliedLevel?: 'L1' | 'L2' | 'L3';
   source: 'mock' | 'live';
   metrics: P3LoadMetric[];
 };
@@ -117,7 +118,8 @@ const series: Record<P3LoadLevel, Array<{ value: number; points: number[]; level
 export function p3LoadScenario(level: P3LoadLevel): P3LoadScenario {
   return {
     level,
-    activeLevel: level === 'bad' ? 'L1' : 'AUTO',
+    activeLevel: 'AUTO',
+    ...(level === 'bad' ? { appliedLevel: 'L1' as const } : {}),
     source: 'mock',
     metrics: rows.map((row, index) => ({ ...row, ...series[level][index]!, points: resample(series[level][index]!.points, 300) })),
   };
@@ -167,7 +169,7 @@ export function p3CinemaFixture(scene: 1 | 2 | 3 | 4, now = Date.now()): P3Cinem
     ] : failed ? [
       { id: 'p3-link-failed', source: 'LINK', label: 'video-highlight.mp4', fileName: 'video-highlight.mp4', state: 'FAILED', receivedBytes: 320_000_000, totalBytes: 840_000_000, error: 'Mất kết nối ở 38%. Bấm Thử lại.', createdAtMs: now - 20_000 },
     ] : [],
-    mc: { visible: busy, mode: 'AUTO', text: busy ? 'Bình chọn đã mở, bình luận tên KOL nhé!' : null, pose: busy ? 'SPEAKING' : 'IDLE', cueId: busy ? 'p3-speaking' : null, autoHideAfterMs: 4_000 },
+    mc: { visible: busy, mode: 'AUTO', text: scene === 1 ? 'Cả nhà thả tim để có ghế VIP nhé!' : busy ? 'Bình chọn đã mở, bình luận tên KOL nhé!' : null, pose: busy ? 'SPEAKING' : 'IDLE', cueId: busy ? 'p3-speaking' : null, autoHideAfterMs: 4_000 },
     mcPresets: [
       { id: '00000000-0000-4000-8000-000000000001', text: 'Chào mừng cả nhà!' },
       { id: '00000000-0000-4000-8000-000000000002', text: 'Thả tim để có ghế nhé' },
