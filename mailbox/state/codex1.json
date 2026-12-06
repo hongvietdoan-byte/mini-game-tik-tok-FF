@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 610,
-  "heartbeat": "2026-12-07T01:26:02+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-07T01:27:48+07:00",
+  "state": "waiting",
   "task": "C-0607",
-  "note": "Đã ACK C-0610; kiểm tra/triển khai F1 media link jobs và F2 tally poll trên worktree P3, commit riêng sau E",
+  "note": "C-0610 đã commit riêng 836eef98, push nhánh codex1/c-0607-p3-core và done; typecheck + 39 test mục tiêu đạt. Chờ CPU nền <25% để chạy full integration/E2E/bench theo brief C-0607 rồi gửi report cuối.",
   "done": []
 }
