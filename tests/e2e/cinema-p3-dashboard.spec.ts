@@ -11,6 +11,8 @@ const screenshotDirectory = 'E:/temp/c-0609';
 let dashboardUrl = '';
 let dashboardServer: ViteDevServer | undefined;
 const layoutMismatches: string[] = [];
+const maximumDeviationByScene: Record<string, number> = {};
+let activeScene = '';
 
 test.beforeAll(async ({}, workerInfo) => {
   const dashboardRoot = resolve(process.cwd(), 'apps/dashboard');
@@ -59,7 +61,9 @@ async function assertRect(locator: Locator, expected: unknown, label: string) {
   const actual = await measure(locator);
   const target = asRect(expected, label);
   for (let index = 0; index < 4; index += 1) {
-    if (Math.abs(actual[index]! - target[index]!) > 2)
+    const deviation = Math.abs(actual[index]! - target[index]!);
+    maximumDeviationByScene[activeScene] = Math.max(maximumDeviationByScene[activeScene] ?? 0, deviation);
+    if (deviation > 2)
       layoutMismatches.push(`${label} trục ${index}: actual=${actual.join(',')} expected=${target.join(',')}`);
   }
 }
@@ -87,6 +91,7 @@ test('đo bbox 5 cảnh P3 trong ±2 px và lưu ảnh bản dựng ngoài repo'
   test.setTimeout(120_000);
   layoutMismatches.length = 0;
   for (const scene of [1, 2, 3, 4, 5]) {
+    activeScene = String(scene);
     await openScene(page, scene);
     const layout = layouts.scenes[String(scene)]!;
     if (scene < 5) {
@@ -131,6 +136,7 @@ test('đo bbox 5 cảnh P3 trong ±2 px và lưu ảnh bản dựng ngoài repo'
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: join(screenshotDirectory, `scene-${scene}.png`), fullPage: true, animations: 'disabled' });
   }
+  console.log(`[P3 bbox] maximum absolute deviation by scene: ${JSON.stringify(maximumDeviationByScene)}`);
   expect(layoutMismatches, layoutMismatches.join('\n')).toEqual([]);
 });
 
