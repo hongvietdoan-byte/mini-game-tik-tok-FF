@@ -11,7 +11,8 @@
 - 06/12: Viết brief P3 lõi `docs/briefs/BRIEF-P3-mcdirector-commentcounter.md`, giao Codex 1 C-0607 (dừng ở bước A — contract + note — chờ duyệt, rồi chuyển contract cho Codex 2 làm UI P3).
 - 06/12 22:35: Duyệt bước A P3 (C-0608). Contract P3 đã push riêng: nhánh codex1/c-0607-p3-core `ecd4c9ab` (CinemaPoll IDLE/OPEN/RESULT + McDirectorState). Codex 1 đang làm bước B. UI P3 cho Codex 2 CHƯA giao — chờ người dùng chọn nguồn ảnh mẫu (dashboard Cinema panel MC/poll + bảng đo tải).
 - 06/12 23:2x: Người dùng thêm yêu cầu: thư viện video 2 cách chạy song song (gắn link + mở từ máy). Mẫu P3 dựng lại (assets-local/review/p3-ui-mau/, 5 cảnh + layout JSON + p3-mock.mjs). Brief `docs/briefs/BRIEF-P3-ui-codex2.md` (`9500053a`). Giao C-0609 (Codex 2: UI P3, nhánh codex2/c-0609-p3-ui) + C-0610 (Codex 1: route tải link + jobs, tally khi poll OPEN, làm sau bước E cùng nhánh c-0607).
-- Thư coordinator kế tiếp: C-0611.
+- 07/12 01:4x: Codex 2 xong C-0609 (`73da3508`), coordinator soát đạt, CHỜ người dùng duyệt gộp. Giao C-0611 sửa 2 điểm nhỏ cùng nhánh (fixture MC cảnh 1, segmented Quiz cảnh 5) — gộp sau khi có report C-0611.
+- Thư coordinator kế tiếp: C-0612.
 
 ## Mới nhất 05/12 ~22:05 — ĐỔI TÀI KHOẢN (phiên G bàn giao)
 - **Watcher:** phiên G đã tắt watcher. Phiên mới viết lại `scratchpad/watch.sh` (`cd checkout chính; py tools/mb.py wait --for coordinator --timeout 3600 --interval 120 || true; py tools/mb.py read --for coordinator`), chạy nền. Xử lý xong thư nào thì **bật lại ngay**; đêm 04/12 quên bật lại khiến 2 Codex chờ cả buổi sáng. Lúc bàn giao: 0 thư chưa xử lý (done tới Y-0949). Thư coordinator kế tiếp: **C-0603**. Push: `git push origin main`. **Tắt watcher trước khi gộp ở checkout chính** (mb.py tự `pull --rebase`).
