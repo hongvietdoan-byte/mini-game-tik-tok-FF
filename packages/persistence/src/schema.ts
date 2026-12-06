@@ -387,6 +387,41 @@ export const settings = sqliteTable('settings', {
   updatedAtMs: integer('updated_at_ms').notNull(),
 });
 
+/** Cinema poll state and durable aggregate inputs; public snapshots never expose vote identities. */
+export const counterQuestions = sqliteTable('counter_questions', {
+  id: text('id').primaryKey(),
+  mode: text('mode').notNull(),
+  title: text('title').notNull(),
+  optionsJson: text('options_json').notNull(),
+  allowChange: integer('allow_change', { mode: 'boolean' }).notNull(),
+  openedAtMs: integer('opened_at_ms').notNull(),
+  closesAtMs: integer('closes_at_ms').notNull(),
+  closedAtMs: integer('closed_at_ms'),
+  resultJson: text('result_json'),
+}, (t) => [index('counter_questions_open_idx').on(t.closedAtMs, t.closesAtMs)]);
+
+export const counterVotes = sqliteTable('counter_votes', {
+  questionId: text('question_id').notNull().references(() => counterQuestions.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull(),
+  /** NULL represents the single aggregate "Khác" ballot. */
+  optionIndex: integer('option_index'),
+  eventSeq: integer('event_seq').notNull(),
+  receivedAtMs: integer('received_at_ms').notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.questionId, t.userId] }),
+  index('counter_votes_question_seq_idx').on(t.questionId, t.eventSeq),
+]);
+
+export const liveEventReceipts = sqliteTable('live_event_receipts', {
+  source: text('source').notNull(),
+  eventId: text('event_id').notNull(),
+  questionId: text('question_id').notNull().references(() => counterQuestions.id, { onDelete: 'cascade' }),
+  receivedAtMs: integer('received_at_ms').notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.source, t.eventId] }),
+  index('live_event_receipts_question_idx').on(t.questionId, t.receivedAtMs),
+]);
+
 /** Cinema media metadata only; the file content remains under data/cinema/media outside Git. */
 export const cinemaMedia = sqliteTable('cinema_media', {
   id: text('id').primaryKey(),

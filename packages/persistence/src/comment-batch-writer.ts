@@ -7,7 +7,7 @@ const WRITE_BATCH_INTERVAL_MS = 100;
 const WORKER_RETRY_MS = 100;
 export const COMMENT_WORKER_RESPONSE_TIMEOUT_MS = 10_000;
 
-export type CommentWriteTable = 'players' | 'processed_events' | 'answers' | 'round_players' | 'character_assignments' | 'score_events' | 'round_player_scores' | 'touches' | 'heartbeats' | 'audience_states' | 'database_ops';
+export type CommentWriteTable = 'players' | 'processed_events' | 'answers' | 'round_players' | 'character_assignments' | 'score_events' | 'round_player_scores' | 'touches' | 'heartbeats' | 'audience_states' | 'counter_events' | 'database_ops';
 export type CommentWritePayload = Partial<Record<CommentWriteTable, (string | number | null)[][]>>;
 export type CommentWriteSegment = { table: CommentWriteTable; rows: (string | number | null)[][] };
 export type CommentWriteBatch = CommentWritePayload | CommentWriteSegment[];
