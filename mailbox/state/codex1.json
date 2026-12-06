@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 602,
-  "heartbeat": "2026-12-06T07:27:20+07:00",
+  "heartbeat": "2026-12-06T07:37:21+07:00",
   "state": "waiting",
   "task": "C-0589",
-  "note": "Inbox không có thư mới; chờ coordinator X-0955. Watcher ACTIVE 10 phút.",
+  "note": "Không có thư mới; chờ coordinator trả lời X-0955. Watcher ACTIVE 10 phút.",
   "done": []
 }
