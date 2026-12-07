@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-08T03:58:44+07:00",
+  "heartbeat": "2026-12-08T04:08:58+07:00",
   "state": "blocked",
   "task": "C-0607",
-  "note": "C-0607 còn bench 5k/poll-open + bundle smoke; CPU nền mẫu 16.9–27.1%, có mẫu vượt 25% nên chưa retry baseline/nhánh. X-0993 đã báo lỗi FK baseline; C-0622 chờ final report P4.",
+  "note": "Read C-0622 (chờ final P4) và đã ACK; C-0607 bench baseline có lỗi FK đã báo X-0993. CPU 16.9–25.3%, một mẫu vượt ngưỡng; chưa chạy lại hoặc build nặng.",
   "done": []
 }
