@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-08T04:08:58+07:00",
+  "heartbeat": "2026-12-08T04:18:43+07:00",
   "state": "blocked",
   "task": "C-0607",
-  "note": "Read C-0622 (chờ final P4) và đã ACK; C-0607 bench baseline có lỗi FK đã báo X-0993. CPU 16.9–25.3%, một mẫu vượt ngưỡng; chưa chạy lại hoặc build nặng.",
+  "note": "C-0607 baseline 5k lỗi FK (đã báo X-0993); lượt mới CPU 15.3–32.8% có mẫu vượt 25%, chưa chạy lại bench/build. C-0622 vẫn chờ final report P4, ACK đã gửi.",
   "done": []
 }
