@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-07T22:49:51+07:00",
+  "heartbeat": "2026-12-07T22:50:05+07:00",
   "state": "waiting",
   "task": "C-0620",
-  "note": "Không có thư mới ni câu trả lời Y-0990; C/D còn vướng 401 tại GET /api/cinema/likes/top, B chờ contract LOAD_BOARD. Chờ quyết định coordinator.",
+  "note": "Không có thư mới hay câu trả lời Y-0990; C/D còn vướng 401 tại GET /api/cinema/likes/top, B chờ contract LOAD_BOARD. Chờ quyết định coordinator.",
   "done": [
     623,
     624
