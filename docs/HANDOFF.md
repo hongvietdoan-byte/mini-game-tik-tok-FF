@@ -17,7 +17,8 @@
 - 07/12 09:3x: Codex 1 xong C-0607/C-0610 @ dc9538c (bench CLEAN: event-loop +1%, commitLag p99 101 vs 88 ms chấp nhận ở C-0616). Soát nhanh media-link-jobs đạt. CHỜ người dùng duyệt gộp P3 lõi + P3 UI. Codex 1, Codex 2 rảnh.
 - 07/12: ĐÃ GỘP P3 lõi (C-0607/C-0610) + P3 UI (C-0609/0611/0613) vào main (người dùng duyệt). Sau gộp: typecheck đạt (phải pnpm install --offline vì liên kết @quiz trỏ worktree c-0609/c-0607), unit+integration 927 đạt (lần 1 trượt 22 do tải, chạy lại sạch), web/server build ensure PASS, smoke bundle cờ 0/1 đạt. Codex 1, Codex 2 rảnh.
 - 07/12: Giao C-0617 (Codex 1: P4 WS chung, brief docs/briefs/BRIEF-P4-ws-chung.md, nhánh codex1/c-0617-p4-ws, dừng ở bước A chờ duyệt) + C-0618 (Codex 2: sửa C-0571 skip khi cờ 0, C-0505 helper chờ video có timeout, C-0578 chỉ đo latency — gốc rễ do P4; nhánh codex2/c-0618-e2e-fix).
-- Thư coordinator kế tiếp: C-0619.
+- 07/12 tối: Người dùng cần bản NGHIỆM THU trước 12/12. Chốt: P6 song song (C-0620 Codex 2, sau C-0618, gộp 10/12; brief BRIEF-P6-noi-du-lieu-that-codex2.md), P5 chỉ bench 5k+20k bỏ 50k (C-0622 Codex 1 sau P4, scope SCOPE-P5-codex1.md, report 11/12 sáng). C-0619 duyệt bước A P4; C-0621 thêm LOAD_BOARD vào P4. Lịch: P4 gộp 09/12, P6 10/12, P5 11/12, tối 11/12 bản nghiệm thu.
+- Thư coordinator kế tiếp: C-0623.
 
 ## Mới nhất 05/12 ~22:05 — ĐỔI TÀI KHOẢN (phiên G bàn giao)
 - **Watcher:** phiên G đã tắt watcher. Phiên mới viết lại `scratchpad/watch.sh` (`cd checkout chính; py tools/mb.py wait --for coordinator --timeout 3600 --interval 120 || true; py tools/mb.py read --for coordinator`), chạy nền. Xử lý xong thư nào thì **bật lại ngay**; đêm 04/12 quên bật lại khiến 2 Codex chờ cả buổi sáng. Lúc bàn giao: 0 thư chưa xử lý (done tới Y-0949). Thư coordinator kế tiếp: **C-0603**. Push: `git push origin main`. **Tắt watcher trước khi gộp ở checkout chính** (mb.py tự `pull --rebase`).
