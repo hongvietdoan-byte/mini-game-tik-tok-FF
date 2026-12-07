@@ -26,6 +26,13 @@ export function ModeSwitch({ token, enabled = true, onChanged }: { token: string
     setBusy(true);
     setMessage('');
     try {
+      if (target === 'CINEMA') {
+        const [poll, mc] = await Promise.all([
+          cinemaApi.clearPoll(token),
+          cinemaApi.setMcVisibility(token, 'MANUAL_HIDE'),
+        ]);
+        if (!poll.ok || !mc.ok) throw new Error(poll.message ?? mc.message ?? 'Không thể đặt lại trạng thái Cinema.');
+      }
       const ack = await cinemaApi.changeMode(token, target, state.modeEpoch);
       setState((previous) => previous ? { ...previous, appMode: ack.appMode, modeEpoch: ack.modeEpoch, revision: ack.revision } : previous);
       setMessage('Đã đổi chế độ.');
