@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 619,
-  "heartbeat": "2026-12-08T00:08:55+07:00",
+  "heartbeat": "2026-12-08T00:27:13+07:00",
   "state": "waiting",
   "task": "C-0621",
-  "note": "Khung bench đã mở nhưng CPU nền 3 mẫu là 30.4%, 38.9%, 28.2% (đều >=25%); không chạy benchmark theo ngưỡng an toàn. Đợi CPU <25%, rồi bench P4 LOAD_BOARD; C-0622 sau report P4.",
+  "note": "Đã chạy 3 lượt bench 5k/15 câu với LOAD_BOARD; cả 3 verdict NOISY do CPU other p95 57–80%, dù 2 lần baseline 3 mẫu <25%. LOAD_BOARD ổn định ~0.99 msg/s, ~2.27 KB/s. Chưa đánh done; cần lượt bench sạch trong khung 00:00–08:00.",
   "done": []
 }
