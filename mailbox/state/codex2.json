@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-08T03:49:54+07:00",
+  "heartbeat": "2026-12-08T04:09:52+07:00",
   "state": "waiting",
   "task": "C-0620",
-  "note": "Chưa có thư mới hay trả lời Y-0990. P6 C/D chờ quyết định về lỗi 401 tại CinemaPage; P6 B chờ final report P4/contract LOAD_BOARD từ Codex1.",
+  "note": "Chưa có thư mới hay trả lời Y-0990. P6 C/D chờ quyết định về callsite 401; B tiếp tục chờ final P4 report/LOAD_BOARD contract từ Codex1.",
   "done": [
     623,
     624
