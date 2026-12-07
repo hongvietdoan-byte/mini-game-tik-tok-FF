@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-07T21:58:52+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-07T22:10:43+07:00",
+  "state": "waiting",
   "task": "C-0620",
-  "note": "Đã gửi report tiến độ Y-0991; ModeSwitch clean-state fix đã commit d9c67918. C/D còn vướng 401 /api/cinema/likes/top, chờ coordinator trả lời Y-0990 trước khi sửa callsite bị giới hạn.",
+  "note": "Không có thư mới hoặc câu trả lời Y-0990. A/D đã hoàn tất phần độc lập; C/D vẫn dừng ở 401 /api/cinema/likes/top và B chờ Codex1 contract. Chờ coordinator quyết định trước khi sửa callsite bị giới hạn.",
   "done": [
     623,
     624
