@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-08T05:59:28+07:00",
+  "heartbeat": "2026-12-08T06:09:15+07:00",
   "state": "blocked",
   "task": "C-0607",
-  "note": "Đọc lại: chỉ còn C-0622; đã ACK, chờ report cuối P4 theo dependency. C-0607 chờ quyết định X-0995 và CPU nền ổn định <25%. C-0589 đã hoàn tất/duyệt, không làm trùng.",
+  "note": "Đọc lại hòm thư: chỉ C-0622; đã ACK, dependency report cuối P4 chưa hoàn tất. C-0607 chờ quyết định X-0995 và CPU nền ổn định <25%. C-0589 đã hoàn tất/duyệt.",
   "done": []
 }
