@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 619,
-  "heartbeat": "2026-12-07T22:18:38+07:00",
+  "heartbeat": "2026-12-07T22:28:36+07:00",
   "state": "waiting",
   "task": "C-0621",
-  "note": "Inbox không đổi: C-0621/C-0622; kiểm tra TypeScript và diff đã pass. Chờ cửa sổ 00:00–08:00, CPU nền <25% để đo LOAD_BOARD; C-0622 sau P4.",
+  "note": "Không có thư mới; C-0621/C-0622 giữ nguyên. Chờ khung 00:00–08:00 và CPU nền <25% để bench LOAD_BOARD; C-0622 sau báo cáo P4.",
   "done": []
 }
