@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 615,
-  "heartbeat": "2026-12-07T07:45:47+07:00",
-  "state": "waiting",
+  "heartbeat": "2026-12-07T07:48:23+07:00",
+  "state": "working",
   "task": "C-0607",
-  "note": "Full unit/integration PASS (134 files, 919 tests, 3 skipped). E2E cờ 0 có 2 lỗi cần đối chiếu origin/main; log E:/temp/c-0607/e2e-cinema0.log. Đã báo coordinator X-0976; chờ CPU nền ổn định <25% để tiếp tục.",
+  "note": "Đang chạy full Playwright E2E với QUIZ_CINEMA_ENABLED=1, run-id c0607-cinema1-20261207; cờ 0 có 198 PASS/2 FAIL (C-0571 baseline, C-0578 cô lập đã PASS). Log E2E cờ 1: E:/temp/c-0607/e2e-cinema1.log.",
   "done": []
 }
