@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-08T03:40:51+07:00",
+  "heartbeat": "2026-12-08T03:48:53+07:00",
   "state": "blocked",
   "task": "C-0607",
-  "note": "Đã báo coordinator X-0993: main baseline 5k lỗi FK; nhánh chưa chạy vì CPU mẫu 26.5%. Chờ CPU <25% để retry baseline/branch và tiếp tục bundle smoke; C-0622 vẫn chờ final report P4.",
+  "note": "Main baseline 5k lỗi FK (đã báo X-0993); chưa retry vì CPU mới 12.9–29.9%, có mẫu >=25%. C-0622 vẫn chờ final report P4; ACK đã gửi.",
   "done": []
 }
