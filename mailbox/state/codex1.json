@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-08T03:08:52+07:00",
+  "heartbeat": "2026-12-08T03:18:41+07:00",
   "state": "blocked",
   "task": "C-0607",
-  "note": "C/D/E/F đã code; bench 5k/poll-open và bundle smoke còn chờ. CPU nền mẫu 13.1–25.3%, có mẫu >=25% nên không chạy test nặng. C-0622 vẫn chờ report cuối P4.",
+  "note": "CPU nền mẫu mới 16–30.4%, có mẫu vượt 25%; tiếp tục hoãn bench 5k/poll-open và bundle smoke. C-0622 chưa thể bắt đầu trước report cuối P4; ACK đã gửi.",
   "done": []
 }
