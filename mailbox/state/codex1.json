@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 619,
-  "heartbeat": "2026-12-07T19:28:40+07:00",
+  "heartbeat": "2026-12-07T19:38:36+07:00",
   "state": "waiting",
   "task": "C-0621",
-  "note": "Không có thư mới; branch đã có code/probe. Chờ bench 5k trong 00:00–08:00 và CPU nền <25%; typecheck blocker riêng ở C-0617 đã báo.",
+  "note": "Inbox không đổi; implementation/probe đã push. Chờ bench 5k trong 00:00–08:00 với CPU nền <25%; C-0622 chờ báo cáo cuối P4.",
   "done": []
 }
