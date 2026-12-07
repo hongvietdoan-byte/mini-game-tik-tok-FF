@@ -156,6 +156,7 @@ test.afterEach(async ({ request }) => {
 });
 
 test('C-0571 MOCK likes fill Cinema seats at three scales and stop safely', async ({ page, request }) => {
+  test.skip(process.env.QUIZ_CINEMA_ENABLED !== '1', 'C-0571 cần Cinema bật để gọi API Cinema thật.');
   test.setTimeout(720_000);
   const created = await request.post(`${serverUrl}/api/sessions`, { headers: auth, data: {
     name: 'C-0571 Cinema mock likes', config: { mode: 'MOCK', packId: 'demo', questionsPerRound: 10, allowDemoQuestions: true, seed: 571 },
