@@ -40,6 +40,6 @@ F. Kiểm chứng cuối:
    - Full E2E 2 lượt: (Cinema 1, push 1) và (Cinema 0, push 0). Lỗi đã biết baseline: C-0571, C-0505 (Codex 2 đang sửa), C-0578 khi push 0.
    - **C-0578 với push 1 phải đạt trong full E2E**.
    - Bench 5k Cinema chỉ trong khung 00:00–08:00, CPU nền < 25 %: main vs nhánh (push 1); event-loop p99 không xấu hơn 10 %; số thông điệp WS tới overlay ≤ 10/s trung bình; ghi lại byte/s.
-   - Ghi riêng chi phí LOAD_BOARD: thông điệp/s và byte/s của admin; so sánh RSS/event-loop p99 khi bật/tắt phần phát này trong cửa sổ bench và dưới CPU nền < 25 %.
+   - Đo riêng chi phí LOAD_BOARD cùng vòng bench 5k: đặt `QUIZ_CINEMA_ENABLED=1`, thêm `--load-board-probe 1`; runner ghi số thông điệp định kỳ/s, byte JSON/s tới admin, RSS trung bình và event-loop p99 trung bình/cao nhất. Chỉ chạy trong khung giờ trên với CPU nền < 25 %; không thêm cờ tắt LOAD_BOARD vào production.
    - `py tools/web_build.py ensure`, `py tools/server_build.py ensure`; smoke bundle cờ Cinema 0/1 × push 0/1.
    - merge `origin/main` vào nhánh trước khi report; report kèm số liệu từng mục.
