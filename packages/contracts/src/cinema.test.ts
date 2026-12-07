@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChangeAppModeSchema, CinemaAdminPushPayloadSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaSnapshotSchema, CinemaStatePushPayloadSchema, CinemaStateViewSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, McEventKeySchema, McVisibilityRequestSchema } from './index';
+import { ChangeAppModeSchema, CinemaAdminPushPayloadSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaSnapshotSchema, CinemaStatePushPayloadSchema, CinemaStateViewSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, LoadBoardSnapshotSchema, McEventKeySchema, McVisibilityRequestSchema, WS_MESSAGE_TYPES } from './index';
 
 const snapshot = {
   revision: 2,
@@ -163,5 +163,21 @@ describe('P4 Cinema WebSocket contracts', () => {
     expect(CinemaAdminPushPayloadSchema.safeParse(payload).success).toBe(true);
     expect(CinemaAdminPushPayloadSchema.safeParse({ ...payload, likes: { ...payload.likes, leaders: [{ ...payload.likes.leaders[0], userId: 'provider-id' }] } }).success).toBe(false);
     expect(CinemaAdminPushPayloadSchema.safeParse({ ...payload, unexpected: true }).success).toBe(false);
+  });
+
+  it('defines the admin load board payload and caps its rolling history at 60 samples', () => {
+    const snapshotFields = {
+      viewers: null, commentsPerSec: 0, likesPerSec: 0,
+      eventLoopP99Ms: null, commentQueueLagMs: null, rssMb: 128.5, level: 'L0',
+    } as const;
+    const point = { atMs: 1_700_000_000_000, ...snapshotFields };
+    const payload = {
+      ...snapshotFields, forcedLevel: null, history: [point],
+    } as const;
+    expect(WS_MESSAGE_TYPES).toContain('LOAD_BOARD');
+    expect(LoadBoardSnapshotSchema.safeParse(payload).success).toBe(true);
+    expect(LoadBoardSnapshotSchema.safeParse({ ...payload, level: 'AUTO' }).success).toBe(false);
+    expect(LoadBoardSnapshotSchema.safeParse({ ...payload, history: Array.from({ length: 61 }, (_, i) => ({ ...point, atMs: point.atMs + i })) }).success).toBe(false);
+    expect(LoadBoardSnapshotSchema.safeParse({ ...payload, rssMb: -1 }).success).toBe(false);
   });
 });
