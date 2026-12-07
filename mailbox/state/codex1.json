@@ -1,9 +1,9 @@
 {
   "role": "codex1",
-  "last_read": 616,
-  "heartbeat": "2026-12-07T17:35:00+07:00",
+  "last_read": 619,
+  "heartbeat": "2026-12-07T17:52:38+07:00",
   "state": "working",
   "task": "C-0617",
-  "note": "Đã ACK X-0981, tạo worktree codex1/c-0617-p4-ws từ origin/main 2495e022; đang làm bước A: contract + note thiết kế, chưa code server/client.",
+  "note": "Đã áp dụng duyệt C-0619; tiếp tục P4 trên worktree codex1/c-0617-p4-ws, bắt đầu bước B",
   "done": []
 }
