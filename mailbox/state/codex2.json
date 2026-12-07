@@ -1,9 +1,9 @@
 {
   "role": "codex2",
-  "last_read": 605,
-  "heartbeat": "2026-12-06T23:09:32+07:00",
-  "state": "working",
-  "task": "C-0609",
-  "note": "Đã ack và đọc toàn bộ brief; đang chuẩn bị worktree từ origin/main, kiểm tra file/code trong đúng phạm vi.",
+  "last_read": 613,
+  "heartbeat": "2026-12-07T08:35:26+07:00",
+  "state": "waiting",
+  "task": "none",
+  "note": "Inbox codex2 trống; C-0613 đã report/push, DP3 đang có người cập nhật.",
   "done": []
 }
