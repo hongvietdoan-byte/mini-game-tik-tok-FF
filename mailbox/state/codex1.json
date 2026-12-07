@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-08T01:05:22+07:00",
+  "heartbeat": "2026-12-08T01:10:50+07:00",
   "state": "waiting",
   "task": "C-0622",
-  "note": "C-0621 đã done sau commit/push report bench 02b10cfd. C-0622 giữ hàng đến báo cáo cuối P4; chưa bắt đầu P5. Nhánh P4 còn các thay đổi C-0617 chưa hoàn tất; mọi bench chỉ trong 00:00–08:00, CPU nền <25%.",
+  "note": "C-0621 đã done. C-0622 chờ báo cáo cuối P4; chưa bắt đầu. P3 C-0607 bench/bundle nặng không chạy lúc này vì CPU nền 5 mẫu 27.1, 26.9, 30.3, 25.2, 36.5% (ngưỡng <25%).",
   "done": []
 }
