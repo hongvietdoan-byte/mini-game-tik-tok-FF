@@ -99,10 +99,15 @@ describe('Store: khởi tạo và câu hỏi', () => {
 
     const legacy = new Database(path);
     legacy.exec('ALTER TABLE players DROP COLUMN unique_id');
-    legacy.exec('DROP TABLE cinema_media');
+    // Rewind this fixture to immediately before migration 0007. Later migrations
+    // create these tables, so remove their objects before replaying the history.
+    legacy.exec('DROP TABLE IF EXISTS live_event_receipts');
+    legacy.exec('DROP TABLE IF EXISTS counter_votes');
+    legacy.exec('DROP TABLE IF EXISTS counter_questions');
+    legacy.exec('DROP TABLE IF EXISTS cinema_media');
     legacy.prepare("DELETE FROM settings WHERE key IN ('app_mode', 'mode_epoch')").run();
-    // Rewind unique_id compatibility (0007) plus the following index/Cinema migrations.
-    legacy.prepare('DELETE FROM __drizzle_migrations WHERE created_at IN (SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 3)').run();
+    // Rewind unique_id compatibility (0007) and all later migrations, including Cinema polls.
+    legacy.prepare('DELETE FROM __drizzle_migrations WHERE created_at > ?').run(1795020581441);
     legacy.close();
 
     const migrated = openStore(path);
