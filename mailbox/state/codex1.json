@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 619,
-  "heartbeat": "2026-12-07T21:10:04+07:00",
+  "heartbeat": "2026-12-07T21:20:33+07:00",
   "state": "waiting",
   "task": "C-0621",
-  "note": "Đã đọc inbox: chỉ còn C-0621/C-0622 đã ACK; tiếp tục P4, chờ khung bench 00:00–08:00 và CPU nền dưới 25%; C-0622 sau report cuối P4.",
+  "note": "Đã sửa kiểu trả về Cinema.topLikes thành CinemaLikeLeader[]; full repo TypeScript check và git diff --check đều pass. Chờ khung 00:00–08:00, CPU nền <25% để bench LOAD_BOARD; C-0622 tiếp tục sau report cuối P4.",
   "done": []
 }
