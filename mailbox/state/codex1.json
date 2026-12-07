@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-08T01:04:18+07:00",
+  "heartbeat": "2026-12-08T01:05:22+07:00",
   "state": "waiting",
-  "task": "C-0621",
-  "note": "4 lượt bench 5k đủ 75k/75k câu trả lời, LOAD_BOARD ~0.99 msg/s và ~2.27 KB/s; cả 4 verdict NOISY (CPU other p95 57–80%). CPU nền hiện có mẫu 30.8%, chờ ổn định rồi mới bench sạch; C-0622 sau report P4.",
+  "task": "C-0622",
+  "note": "C-0621 đã done sau commit/push report bench 02b10cfd. C-0622 giữ hàng đến báo cáo cuối P4; chưa bắt đầu P5. Nhánh P4 còn các thay đổi C-0617 chưa hoàn tất; mọi bench chỉ trong 00:00–08:00, CPU nền <25%.",
   "done": []
 }
