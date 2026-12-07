@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-07T21:16:10+07:00",
+  "heartbeat": "2026-12-07T21:31:54+07:00",
   "state": "working",
   "task": "C-0620",
-  "note": "P6 D đã có E2E server thật: mode Quiz↔Cinema, video phát trên overlay, live vẫn CONNECTED và lock lúc Quiz chạy đúng lý do. Test còn fail vì 4 lỗi console 401 từ /api/cinema/likes/top; đang chờ duyệt Y-0990 cho sửa tối thiểu ở vùng refresh bị giới hạn.",
+  "note": "C-0620 vẫn active. P6 D spec mới chạy qua toggle, play overlay, live CONNECTED và lock chính xác; E2E chỉ còn fail console 401 /api/cinema/likes/top như C. Đã gửi Y-0990 xin phép sửa callsite bị giới hạn, chưa có phản hồi; diff --check sạch.",
   "done": [
     623,
     624
