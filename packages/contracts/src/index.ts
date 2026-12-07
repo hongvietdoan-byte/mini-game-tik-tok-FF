@@ -1442,6 +1442,61 @@ export const CinemaMediaJobSchema = z.object({
 }).strict();
 export type CinemaMediaJob = z.infer<typeof CinemaMediaJobSchema>;
 
+/** Trạng thái bơm likes giả lập hiển thị trong khu vực admin Cinema. */
+export const CinemaMockLikesStateSchema = z.object({
+  active: z.boolean(),
+  totalEmitted: z.number().int().nonnegative(),
+  viewers: z.number().int().positive().nullable(),
+  likesPerSecond: z.number().int().positive().nullable(),
+  durationSec: z.number().int().positive().nullable(),
+  startedAtMs: z.number().int().nonnegative().nullable(),
+  endsAtMs: z.number().int().nonnegative().nullable(),
+  stoppedAtMs: z.number().int().nonnegative().nullable(),
+  stopReason: z.string().nullable(),
+}).strict();
+export type CinemaMockLikesState = z.infer<typeof CinemaMockLikesStateSchema>;
+
+/** Phần dữ liệu công khai của GET /api/cinema/state; revision và serverTimeMs ở payload WS bên ngoài. */
+export const CinemaStateViewSchema = z.object({
+  appMode: AppModeSchema,
+  modeEpoch: z.number().int().nonnegative(),
+  modeSwitchDisabledReason: z.string().nullable(),
+  cinema: CinemaSnapshotSchema,
+  seatPace: CinemaSeatPaceSchema,
+  mockLikes: CinemaMockLikesStateSchema,
+}).strict();
+export type CinemaStateView = z.infer<typeof CinemaStateViewSchema>;
+
+/** Payload mới trên envelope WsMessage chuẩn; chỉ schema contract, không đổi HTTP fallback. */
+export const CinemaStatePushPayloadSchema = z.object({
+  revision: z.number().int().nonnegative(),
+  serverTimeMs: z.number().int().nonnegative(),
+  state: CinemaStateViewSchema,
+}).strict();
+export type CinemaStatePushPayload = z.infer<typeof CinemaStatePushPayloadSchema>;
+
+export const CinemaLikeLeaderSchema = z.object({
+  rank: z.number().int().positive(),
+  safeDisplayName: z.string(),
+  likeCount: z.number().int().nonnegative(),
+  score: z.number().finite().nonnegative(),
+  countedLikes: z.number().int().nonnegative(),
+  seatLabel: z.enum(['Chờ', 'VIP', 'Khán giả']),
+}).strict();
+export type CinemaLikeLeader = z.infer<typeof CinemaLikeLeaderSchema>;
+
+/** Dữ liệu admin Cinema; role gate nằm ở server WebSocket, payload không gửi cho overlay. */
+export const CinemaAdminPushPayloadSchema = z.object({
+  revision: z.number().int().nonnegative(),
+  media: z.array(CinemaMediaRecordSchema),
+  jobs: z.array(CinemaMediaJobSchema),
+  likes: z.object({
+    leaders: z.array(CinemaLikeLeaderSchema).max(100),
+    approximate: z.boolean(),
+  }).strict(),
+}).strict();
+export type CinemaAdminPushPayload = z.infer<typeof CinemaAdminPushPayloadSchema>;
+
 export const CinemaMediaLinkRequestSchema = z.object({
   url: z.string().trim().min(1).max(8_192),
   label: z.string().trim().min(1).max(255).optional(),
@@ -1630,6 +1685,9 @@ export const WS_MESSAGE_TYPES = [
   'ERROR_PUBLIC',
   'AUDIENCE_UPDATED',
   'app-state',
+  // Cinema chỉ đẩy public state cho mọi client; admin payload role-gated ở server.
+  'CINEMA_STATE',
+  'CINEMA_ADMIN',
   // chỉ gửi tới kênh admin đã xác thực
   'ADMIN_SNAPSHOT',
 ] as const;
@@ -1648,6 +1706,8 @@ export type WsPayloads = {
   ERROR_PUBLIC: { code: string; message: string };
   AUDIENCE_UPDATED: AudienceView;
   'app-state': { appMode: AppMode; modeEpoch: number; features: { cinema: boolean; liveConnected: boolean } };
+  CINEMA_STATE: CinemaStatePushPayload;
+  CINEMA_ADMIN: CinemaAdminPushPayload;
   ADMIN_SNAPSHOT: AdminSnapshot;
 };
 
