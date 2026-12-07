@@ -1497,6 +1497,37 @@ export const CinemaAdminPushPayloadSchema = z.object({
 }).strict();
 export type CinemaAdminPushPayload = z.infer<typeof CinemaAdminPushPayloadSchema>;
 
+/** Load levels shared with the operator load board; P4 reports L0 until the P5 controller is wired. */
+export const LoadLevelSchema = z.enum(['L0', 'L1', 'L2', 'L3']);
+export type LoadLevel = z.infer<typeof LoadLevelSchema>;
+
+/** One 5-second sample retained by the admin load board for its rolling five-minute history. */
+export const LoadBoardHistoryPointSchema = z.object({
+  atMs: z.number().int().nonnegative(),
+  viewers: z.number().finite().nonnegative().nullable(),
+  commentsPerSec: z.number().finite().nonnegative(),
+  likesPerSec: z.number().finite().nonnegative(),
+  eventLoopP99Ms: z.number().finite().nonnegative().nullable(),
+  commentQueueLagMs: z.number().finite().nonnegative().nullable(),
+  rssMb: z.number().finite().nonnegative(),
+  level: LoadLevelSchema,
+}).strict();
+export type LoadBoardHistoryPoint = z.infer<typeof LoadBoardHistoryPointSchema>;
+
+/** Admin-only load measurements; history is sampled every 5 seconds and capped at 60 points. */
+export const LoadBoardSnapshotSchema = z.object({
+  viewers: z.number().int().nonnegative().nullable(),
+  commentsPerSec: z.number().finite().nonnegative(),
+  likesPerSec: z.number().finite().nonnegative(),
+  eventLoopP99Ms: z.number().finite().nonnegative().nullable(),
+  commentQueueLagMs: z.number().finite().nonnegative().nullable(),
+  rssMb: z.number().finite().nonnegative(),
+  level: LoadLevelSchema,
+  forcedLevel: LoadLevelSchema.nullable(),
+  history: z.array(LoadBoardHistoryPointSchema).max(60),
+}).strict();
+export type LoadBoardSnapshot = z.infer<typeof LoadBoardSnapshotSchema>;
+
 export const CinemaMediaLinkRequestSchema = z.object({
   url: z.string().trim().min(1).max(8_192),
   label: z.string().trim().min(1).max(255).optional(),
@@ -1688,6 +1719,7 @@ export const WS_MESSAGE_TYPES = [
   // Cinema chỉ đẩy public state cho mọi client; admin payload role-gated ở server.
   'CINEMA_STATE',
   'CINEMA_ADMIN',
+  'LOAD_BOARD',
   // chỉ gửi tới kênh admin đã xác thực
   'ADMIN_SNAPSHOT',
 ] as const;
@@ -1708,6 +1740,7 @@ export type WsPayloads = {
   'app-state': { appMode: AppMode; modeEpoch: number; features: { cinema: boolean; liveConnected: boolean } };
   CINEMA_STATE: CinemaStatePushPayload;
   CINEMA_ADMIN: CinemaAdminPushPayload;
+  LOAD_BOARD: LoadBoardSnapshot;
   ADMIN_SNAPSHOT: AdminSnapshot;
 };
 
