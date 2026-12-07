@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-07T20:28:21+07:00",
+  "heartbeat": "2026-12-07T20:30:52+07:00",
   "state": "working",
   "task": "C-0620",
-  "note": "A đã xong; E2E C xác nhận lỗi Cinema likes/top thiếu token làm refresh không cập nhật thư viện; đã hỏi coordinator xin ngoại lệ hẹp trong CinemaPage.refresh, đang tiếp tục phần độc lập",
+  "note": "P6 A đã xác minh: typecheck, 162 unit tests, E2E P3 đều đạt; C E2E tiếp tục bị chặn vì GET /api/cinema/likes/top 401 làm refresh không cập nhật state. Y-0990 xin coordinator duyệt thay đổi tối thiểu trong vùng refresh bị giới hạn; đang chờ phản hồi trước khi tiếp tục C/D.",
   "done": [
     623,
     624
