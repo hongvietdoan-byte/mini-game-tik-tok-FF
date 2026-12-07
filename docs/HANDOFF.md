@@ -14,7 +14,8 @@
 - 07/12 01:4x: Codex 2 xong C-0609 (`73da3508`), coordinator soát đạt, CHỜ người dùng duyệt gộp. Giao C-0611 sửa 2 điểm nhỏ cùng nhánh (fixture MC cảnh 1, segmented Quiz cảnh 5) — gộp sau khi có report C-0611.
 - 07/12 02:2x: C-0611 + C-0613 xong (nhánh codex2/c-0609-p3-ui @ `2a414385`), soát ảnh khớp mẫu. SẴN SÀNG GỘP, chờ người dùng duyệt (kiểm tra không live trước khi gộp). Codex 2 rảnh.
 - 07/12 08:1x: Codex 1 P3 lõi (C-0607/C-0610, nhánh codex1/c-0607-p3-core): unit+integration 919 đạt; E2E cờ 0/1 mỗi cờ 198/200, lỗi còn lại đều baseline/chập chờn (C-0571, C-0505, C-0578). Còn bench 5k + poll-open (đêm 08/12 khung 0–8h), bundle smoke. Chờ report cuối rồi soát.
-- Thư coordinator kế tiếp: C-0616.
+- 07/12 09:3x: Codex 1 xong C-0607/C-0610 @ dc9538c (bench CLEAN: event-loop +1%, commitLag p99 101 vs 88 ms chấp nhận ở C-0616). Soát nhanh media-link-jobs đạt. CHỜ người dùng duyệt gộp P3 lõi + P3 UI. Codex 1, Codex 2 rảnh.
+- Thư coordinator kế tiếp: C-0617.
 
 ## Mới nhất 05/12 ~22:05 — ĐỔI TÀI KHOẢN (phiên G bàn giao)
 - **Watcher:** phiên G đã tắt watcher. Phiên mới viết lại `scratchpad/watch.sh` (`cd checkout chính; py tools/mb.py wait --for coordinator --timeout 3600 --interval 120 || true; py tools/mb.py read --for coordinator`), chạy nền. Xử lý xong thư nào thì **bật lại ngay**; đêm 04/12 quên bật lại khiến 2 Codex chờ cả buổi sáng. Lúc bàn giao: 0 thư chưa xử lý (done tới Y-0949). Thư coordinator kế tiếp: **C-0603**. Push: `git push origin main`. **Tắt watcher trước khi gộp ở checkout chính** (mb.py tự `pull --rebase`).
