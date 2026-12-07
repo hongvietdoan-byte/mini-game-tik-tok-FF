@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 619,
-  "heartbeat": "2026-12-07T18:34:33+07:00",
+  "heartbeat": "2026-12-07T18:46:34+07:00",
   "state": "working",
   "task": "C-0621",
-  "note": "Contract LOAD_BOARD đã push 8dc1f58f và note Codex2 đã gửi; publisher/timer + integration test đang làm. Chờ CPU nền <25% để chạy integration/typecheck; chưa bench ngoài 00:00–08:00.",
+  "note": "LOAD_BOARD: contract/publisher 13 unit tests và WS integration 2/2 đã qua; typecheck chờ CPU nền dưới 25%, benchmark chờ khung 00:00–08:00.",
   "done": []
 }
