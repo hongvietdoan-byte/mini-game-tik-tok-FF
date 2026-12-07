@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CINEMA_WAITING_MUSIC_TRACKS } from '@quiz/contracts';
-import type { AdminSnapshot, CinemaAudioCommand, CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceSettings, CinemaWaitingMusicTrackId } from '@quiz/contracts';
+import type { AdminSnapshot, CinemaAudioCommand, CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceSettings, CinemaWaitingMusicTrackId, McDirectorState } from '@quiz/contracts';
 import { ApiError } from './api/client';
 import type { DashboardClient } from './api/client';
 import { cinemaApi, type CinemaLikeLeader, type CinemaMediaCommandInput, type CinemaStateResponse } from './cinemaApi';
@@ -11,7 +11,6 @@ import { CinemaMcPanel } from './CinemaMcPanel';
 import { CinemaPollPanel } from './CinemaPollPanel';
 import { LoadBoard } from './load/LoadBoard';
 import { useLoadBoard } from './load/useLoadBoard';
-import type { P3McDirector } from './mock/p3Fixtures';
 import { cinemaPageStatus } from './p3Ui';
 
 function dateTimeLocal(value: number) {
@@ -102,7 +101,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const canControl = Boolean((token || isP3Mock) && state?.appMode === 'CINEMA' && !busy);
   const p3Fixture = cinemaApi.getP3Fixture();
   const loadView = useLoadBoard(snapshot, p3Fixture?.load ?? null);
-  const mcDirector: P3McDirector = state?.cinema.mc ?? { visible: false, mode: 'AUTO', text: null, pose: 'IDLE', cueId: null, autoHideAfterMs: 4_000 };
+  const mcDirector: McDirectorState = state?.cinema.mc ?? { visible: false, mode: 'AUTO', text: null, pose: 'IDLE', cueId: null, autoHideAfterMs: 4_000 };
   const initialMcText = isP3Mock && p3Fixture?.scene === 1 ? p3Fixture.mc.text ?? undefined : undefined;
   const pollState = state?.cinema.poll ?? { state: 'IDLE' as const };
   const pageStatus = cinemaPageStatus(mediaState?.state, Boolean(selected));

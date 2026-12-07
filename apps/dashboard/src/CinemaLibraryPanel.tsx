@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { CinemaMediaRecord } from '@quiz/contracts';
+import type { CinemaMediaJob, CinemaMediaRecord } from '@quiz/contracts';
 import { cinemaApi, type CinemaMediaCommandInput } from './cinemaApi';
-import type { P3CinemaJobView } from './mock/p3Fixtures';
 import { formatBytes, validateDirectVideoUrl } from './p3Ui';
 
 type FileJob = {
@@ -15,7 +14,8 @@ type FileJob = {
   totalBytes: number;
   error: string | null;
 };
-type LibraryJob = P3CinemaJobView | FileJob;
+type FixtureFileJob = Omit<CinemaMediaJob, 'source'> & { source: 'FILE' };
+type LibraryJob = CinemaMediaJob | FixtureFileJob | FileJob;
 
 const MAX_VIDEO_BYTES = 2 * 1024 * 1024 * 1024;
 function mediaDuration(durationMs: number | null) {
@@ -29,7 +29,7 @@ export function CinemaLibraryPanel({
 }: {
   token: string;
   media: CinemaMediaRecord[];
-  remoteJobs: P3CinemaJobView[];
+  remoteJobs: Array<CinemaMediaJob | FixtureFileJob>;
   selectedMediaId: string | null;
   canControl: boolean;
   onSelect: (command: CinemaMediaCommandInput) => void;

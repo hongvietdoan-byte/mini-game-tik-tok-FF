@@ -1,19 +1,19 @@
-import { DEFAULT_CINEMA_FX, type AppMode, type CinemaAudioCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaMediaRecord, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot } from '@quiz/contracts';
+import { DEFAULT_CINEMA_FX, type AppMode, type CinemaAudioCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaMediaJob, type CinemaMediaRecord, type CinemaPollOpenRequest, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot, type McDirectorState } from '@quiz/contracts';
 import { ApiError } from './api/client';
-import { p3CinemaFixture, type P3CinemaFixture, type P3CinemaJobView, type P3CinemaMediaJob, type P3McDirector, type P3Poll } from './mock/p3Fixtures';
+import { p3CinemaFixture, type P3CinemaFixture, type P3CinemaJobView } from './mock/p3Fixtures';
 
 export type CinemaStateResponse = {
   appMode: AppMode;
   modeEpoch: number;
   revision: number;
   modeSwitchDisabledReason: string | null;
-  cinema: Omit<CinemaSnapshot, 'poll' | 'mc'> & { poll: P3Poll; mc: P3McDirector };
+  cinema: CinemaSnapshot;
   seatPace?: CinemaSeatPaceSettings;
   serverTimeMs: number;
 };
 
 export type CinemaMediaListResponse = { media: CinemaMediaRecord[]; jobs?: P3CinemaJobView[] };
-export type CinemaPollOpenInput = { title: string; subtitle?: string | null; options: string[]; durationSec: number; allowChange: boolean; display: 'FULL' | 'COMPACT' };
+export type CinemaPollOpenInput = CinemaPollOpenRequest;
 
 export type CinemaLikeLeader = {
   rank: number;
@@ -53,7 +53,7 @@ function p3Ack(): CinemaAck {
 
 function p3State(): CinemaStateResponse {
   if (!p3Fixture) throw new Error('P3 mock chưa được bật.');
-  const cinema = {
+  const cinema: CinemaSnapshot = {
     revision: p3Revision,
     media: { state: 'READY', mediaId: p3SelectedMediaId, kind: 'LOCAL', positionMs: 0, durationMs: 192_000, paused: true, startsAtServerMs: null, error: null },
     poll: p3Fixture.poll,
@@ -63,7 +63,7 @@ function p3State(): CinemaStateResponse {
     lighting: 'WAITING',
     fx: DEFAULT_CINEMA_FX,
     audio: { seq: 0, command: null, playback: null },
-  } as unknown as CinemaStateResponse['cinema'];
+  };
   return { appMode: 'CINEMA', modeEpoch: 1, revision: p3Revision, modeSwitchDisabledReason: null, cinema, seatPace: { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 }, serverTimeMs: Date.now() };
 }
 
@@ -93,11 +93,11 @@ export const cinemaApi = {
   addLink(token: string, url: string) {
     if (p3Mock && p3Fixture) {
       const name = new URL(url).pathname.split('/').filter(Boolean).at(-1) || 'video.mp4';
-      const job: P3CinemaMediaJob = { id: `p3-link-${crypto.randomUUID()}`, source: 'LINK', label: name, fileName: name, state: 'DOWNLOADING', receivedBytes: 0, totalBytes: null, error: null, createdAtMs: Date.now() };
+      const job: CinemaMediaJob = { id: `p3-link-${crypto.randomUUID()}`, source: 'LINK', label: name, fileName: name, state: 'DOWNLOADING', receivedBytes: 0, totalBytes: null, error: null, createdAtMs: Date.now() };
       p3Fixture.jobs = [...p3Fixture.jobs, job];
       return Promise.resolve({ ok: true as const, job });
     }
-    return p3Request<{ ok: true; job: P3CinemaMediaJob }>('/api/cinema/media/link', token, { method: 'POST', body: JSON.stringify({ url }) });
+    return p3Request<{ ok: true; job: CinemaMediaJob }>('/api/cinema/media/link', token, { method: 'POST', body: JSON.stringify({ url }) });
   },
   cancelJob(token: string, jobId: string) {
     if (p3Mock && p3Fixture) {
@@ -112,9 +112,9 @@ export const cinemaApi = {
       const job = p3Fixture.jobs.find((candidate) => candidate.id === jobId)!;
       return Promise.resolve({ ok: true as const, job });
     }
-    return p3Request<{ ok: true; job: P3CinemaMediaJob }>(`/api/cinema/media/jobs/${encodeURIComponent(jobId)}/retry`, token, { method: 'POST', body: '{}' });
+    return p3Request<{ ok: true; job: CinemaMediaJob }>(`/api/cinema/media/jobs/${encodeURIComponent(jobId)}/retry`, token, { method: 'POST', body: '{}' });
   },
-  setMcVisibility(token: string, mode: P3McDirector['mode']) {
+  setMcVisibility(token: string, mode: McDirectorState['mode']) {
     if (p3Mock && p3Fixture) {
       p3Fixture.mc = { ...p3Fixture.mc, mode, visible: mode === 'MANUAL_SHOW' || (mode === 'AUTO' && p3Fixture.mc.visible) };
       p3Revision += 1;
@@ -126,7 +126,7 @@ export const cinemaApi = {
     if (p3Mock && p3Fixture) {
       const now = Date.now();
       const options = input.options.map((label, index) => ({ index: index + 1, label }));
-      p3Fixture.poll = { state: 'OPEN', questionId: `p3-poll-${now}`, title: input.title, subtitle: input.subtitle ?? null, options, openedAtMs: now, closesAtMs: now + input.durationSec * 1_000, display: input.display, tally: { options: options.map((option) => ({ ...option, votes: 0, percent: 0 })), validVotes: 0, otherCount: 0, otherPercent: 0 } };
+      p3Fixture.poll = { state: 'OPEN', questionId: `p3-poll-${now}`, title: input.title, subtitle: input.subtitle ?? null, options, openedAtMs: now, closesAtMs: now + input.durationSec * 1_000, display: input.display, tally: { options: options.map(({ index }) => ({ index, votes: 0, percent: 0 })), validVotes: 0, otherCount: 0, otherPercent: 0 } };
       p3Revision += 1;
       return Promise.resolve(p3Ack());
     }
@@ -134,7 +134,8 @@ export const cinemaApi = {
   },
   displayPoll(token: string, display: 'FULL' | 'COMPACT') {
     if (p3Mock && p3Fixture && p3Fixture.poll.state !== 'IDLE') {
-      p3Fixture.poll = { ...p3Fixture.poll, display };
+      if (p3Fixture.poll.state === 'OPEN') p3Fixture.poll = { ...p3Fixture.poll, display };
+      else p3Fixture.pollDraft = { ...p3Fixture.pollDraft, display };
       p3Revision += 1;
       return Promise.resolve(p3Ack());
     }
@@ -143,7 +144,15 @@ export const cinemaApi = {
   closePoll(token: string) {
     if (p3Mock && p3Fixture && p3Fixture.poll.state === 'OPEN') {
       const poll = p3Fixture.poll;
-      p3Fixture.poll = { state: 'RESULT', questionId: poll.questionId, title: poll.title, subtitle: poll.subtitle, options: poll.tally.options, validVotes: poll.tally.validVotes, otherCount: poll.tally.otherCount, otherPercent: poll.tally.otherPercent, closedAtMs: Date.now(), display: poll.display };
+      const tally = poll.tally;
+      p3Fixture.poll = {
+        state: 'RESULT', questionId: poll.questionId, title: poll.title,
+        options: poll.options.map((option) => {
+          const result = tally?.options.find((item) => item.index === option.index);
+          return { ...option, votes: result?.votes ?? 0, percent: result?.percent ?? 0 };
+        }),
+        validVotes: tally?.validVotes ?? 0, otherCount: tally?.otherCount ?? 0, otherPercent: tally?.otherPercent ?? 0, closedAtMs: Date.now(),
+      };
       p3Revision += 1;
       return Promise.resolve(p3Ack());
     }

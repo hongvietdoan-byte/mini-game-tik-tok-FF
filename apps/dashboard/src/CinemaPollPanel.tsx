@@ -1,20 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import { cinemaApi } from './cinemaApi';
 import type { RefObject } from 'react';
-import type { P3Poll, P3PollDisplay } from './mock/p3Fixtures';
+import type { CinemaPoll, CinemaPollDisplay } from '@quiz/contracts';
 import type { LoadBoardView } from './load/loadTypes';
 import { LoadMetricCards } from './load/LoadBoard';
 import { buildPollOpenInput, formatPollTime, pollRemainingMs, validatePollDraft } from './p3Ui';
 
-const INITIAL_DRAFT = { title: '', subtitle: '', options: ['', ''], durationSec: 60, display: 'FULL' as P3PollDisplay, allowChange: false };
+const INITIAL_DRAFT = { title: '', subtitle: '', options: ['', ''], durationSec: 60, display: 'FULL' as CinemaPollDisplay, allowChange: false };
 
 function formatClosedAt(ms: number) {
   return new Date(ms).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 }
 
-function PollBars({ poll, updatedLabel }: { poll: Extract<P3Poll, { state: 'OPEN' | 'RESULT' }>; updatedLabel: string }) {
+function PollBars({ poll, updatedLabel }: { poll: Extract<CinemaPoll, { state: 'OPEN' | 'RESULT' }>; updatedLabel: string }) {
   const tally = poll.state === 'OPEN' ? poll.tally : poll;
-  const options = poll.state === 'OPEN' ? tally.options : poll.options;
+  if (!tally) return null;
+  const options = poll.state === 'OPEN'
+    ? poll.options.map((option) => {
+      const result = tally.options.find((item) => item.index === option.index);
+      return { ...option, votes: result?.votes ?? 0, percent: result?.percent ?? 0 };
+    })
+    : poll.options;
   const rows = [
     ...options.map((option) => ({ index: String(option.index), label: option.label, count: option.votes, percent: option.percent, lead: option.index === 1, other: false })),
     { index: '–', label: 'Khác', count: tally.otherCount, percent: tally.otherPercent, lead: false, other: true },
@@ -67,7 +73,7 @@ function SoftBlockDialog({ view, onCancel, onContinue, cancelRef, dialogRef }: {
 
 export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canControl, onRefresh }: {
   token: string;
-  poll: P3Poll;
+  poll: CinemaPoll;
   serverTimeMs: number;
   loadView: LoadBoardView | null;
   canControl: boolean;
@@ -114,11 +120,11 @@ export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canContro
     } catch (cause) { setActionError(cause instanceof Error ? cause.message : 'Không mở được bình chọn.'); }
   }
 
-  async function runPollAction(action: 'display' | 'close' | 'clear', display?: P3PollDisplay) {
+  async function runPollAction(action: 'display' | 'close' | 'clear', display?: CinemaPollDisplay) {
     setActionError('');
     try {
       const ack = action === 'display'
-        ? await cinemaApi.displayPoll(token, display ?? (poll.state === 'IDLE' ? draft.display : poll.display))
+        ? await cinemaApi.displayPoll(token, display ?? (poll.state === 'OPEN' ? poll.display : draft.display))
         : action === 'close' ? await cinemaApi.closePoll(token) : await cinemaApi.clearPoll(token);
       if (!ack.ok) throw new Error(ack.message ?? 'Không cập nhật được bình chọn.');
       await onRefresh();
@@ -126,12 +132,12 @@ export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canContro
   }
 
   async function newQuestion() {
-    if (poll.state === 'RESULT') setDraft((current) => ({ ...current, title: poll.title, subtitle: poll.subtitle ?? '', options: poll.options.map((item) => item.label), display: poll.display }));
+    if (poll.state === 'RESULT') setDraft((current) => ({ ...current, title: poll.title, subtitle: '', options: poll.options.map((item) => item.label) }));
     await runPollAction('clear');
   }
 
   const closeSoftBlock = () => setSoftBlock(false);
-  const openDisplay = poll.state === 'IDLE' ? draft.display : poll.display;
+  const openDisplay = poll.state === 'OPEN' ? poll.display : draft.display;
   const closedLabel = poll.state === 'RESULT' ? `Đóng lúc ${formatClosedAt(poll.closedAtMs)}` : 'Cập nhật mỗi giây';
   const resultPoll = poll.state === 'OPEN' || poll.state === 'RESULT' ? poll : null;
 

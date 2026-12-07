@@ -1,6 +1,5 @@
-import type { AdminSnapshot } from '@quiz/contracts';
+import type { AdminSnapshot, McDirectorState } from '@quiz/contracts';
 import type { DashboardClient } from './api/client';
-import type { P3McDirector } from './mock/p3Fixtures';
 import { cinemaApi } from './cinemaApi';
 import { useMcChat, MC_CHAT_STATUS_TEXT } from './useMcChat';
 
@@ -8,7 +7,7 @@ export function CinemaMcPanel({ client, token, snapshot, director, canControl, o
   client: DashboardClient;
   token: string;
   snapshot: AdminSnapshot;
-  director: P3McDirector;
+  director: McDirectorState;
   canControl: boolean;
   onRefresh: () => Promise<void>;
   initialText?: string;
@@ -17,7 +16,7 @@ export function CinemaMcPanel({ client, token, snapshot, director, canControl, o
   const speaking = director.visible && (director.cueId !== null || director.pose.toUpperCase().includes('SPEAK'));
   const status = !director.visible ? 'ĐANG ẨN' : speaking ? 'ĐANG NÓI' : 'ĐANG HIỆN';
   const statusTone = director.visible ? 'ok' : 'mute';
-  const setMode = async (mode: P3McDirector['mode']) => {
+  const setMode = async (mode: McDirectorState['mode']) => {
     if (!canControl) return;
     try {
       const ack = await cinemaApi.setMcVisibility(token, mode);
