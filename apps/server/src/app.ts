@@ -2,6 +2,9 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
+import type { LoadBoardSnapshot } from '@quiz/contracts';
+import { LoadBoardHistory, LoadBoardPublisher } from './load/load-board-publisher';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import websocket from '@fastify/websocket';
 import type { WebSocket } from 'ws';
@@ -315,6 +318,57 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   const overlayClients = new Set<WebSocket>();
   const overlaySessions = new Map<WebSocket, OverlaySession>();
   const adminClients = new Set<WebSocket>();
+  const loadBoardHistory = new LoadBoardHistory();
+  const loadBoardEventLoopDelay = monitorEventLoopDelay({ resolution: 20 });
+  const loadBoardEventLoopSamples: Array<{ atMs: number; value: number }> = [];
+  function loadBoardMetrics(): Omit<LoadBoardSnapshot, 'level' | 'forcedLevel' | 'history'> {
+    const live = liveSession?.metricsSnapshot();
+    const nowMs = scheduler.now();
+    const delayNs = loadBoardEventLoopDelay.percentile(99);
+    loadBoardEventLoopDelay.reset();
+    if (Number.isFinite(delayNs) && delayNs > 0) {
+      loadBoardEventLoopSamples.push({ atMs: nowMs, value: delayNs / 1_000_000 });
+      while (loadBoardEventLoopSamples[0] && loadBoardEventLoopSamples[0].atMs < nowMs - 30_000)
+        loadBoardEventLoopSamples.shift();
+    }
+    const recent = [...loadBoardEventLoopSamples].sort((a, b) => a.value - b.value);
+    const p99Index = Math.max(0, Math.ceil(recent.length * 0.99) - 1);
+    return {
+      viewers: live?.viewerCount ?? null,
+      commentsPerSec: live?.commentsPerSecond ?? 0,
+      likesPerSec: live?.likesPerSecond ?? 0,
+      eventLoopP99Ms: recent[p99Index]?.value ?? null,
+      commentQueueLagMs: live?.lastWriteQueueLatencyMs ?? null,
+      rssMb: Math.round((process.memoryUsage().rss / (1024 * 1024)) * 10) / 10,
+    };
+  }
+
+  function loadBoardMessage(): WsMessage<'LOAD_BOARD'> {
+    const serverTimeMs = scheduler.now();
+    const payload = loadBoardHistory.snapshot(serverTimeMs, loadBoardMetrics());
+    return rt
+      ? rt.wrap('LOAD_BOARD', payload)
+      : {
+          v: CONTRACT_VERSION, type: 'LOAD_BOARD', seq: ++appStateSequence, sessionId: 'app',
+          stateVersion: 0, serverTimeMs, payload,
+        };
+  }
+
+  function pushLoadBoard() {
+    if (adminClients.size === 0) return;
+    const data = JSON.stringify(loadBoardMessage());
+    for (const ws of adminClients) if (ws.readyState === 1) ws.send(data);
+  }
+
+  function sendLoadBoardTo(socket: WebSocket) {
+    if (socket.readyState === 1) socket.send(JSON.stringify(loadBoardMessage()));
+  }
+
+  const loadBoardPublisher = new LoadBoardPublisher({
+    scheduler,
+    hasSubscribers: () => adminClients.size > 0,
+    publish: pushLoadBoard,
+  });
   let unsub: (() => void) | null = null;
   let lastAck: { stateVersion: number; atMs: number } | null = null;
   let ackPendingSinceMs = scheduler.now();
@@ -1704,6 +1758,13 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
         }
         role = 'admin';
         adminClients.add(socket);
+        if (adminClients.size === 1) {
+          loadBoardEventLoopDelay.reset();
+          loadBoardEventLoopSamples.length = 0;
+          loadBoardEventLoopDelay.enable();
+        }
+        loadBoardPublisher.start();
+        sendLoadBoardTo(socket);
         const appState = appStateMessage();
         if (appState) socket.send(JSON.stringify(appState));
         if (rt) {
@@ -1725,7 +1786,12 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
       clearTimeout(helloTimer);
       overlayClients.delete(socket);
       removeOverlaySession(overlaySessions, socket);
-      adminClients.delete(socket);
+      const wasAdmin = adminClients.delete(socket);
+      if (wasAdmin && adminClients.size === 0) {
+        loadBoardPublisher.stop();
+        loadBoardEventLoopDelay.disable();
+        loadBoardEventLoopSamples.length = 0;
+      }
       pushOverlayInfo();
     });
   });
@@ -1761,6 +1827,8 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     },
     async close() {
       appDisposed = true;
+      loadBoardPublisher.dispose();
+      loadBoardEventLoopDelay.disable();
       unsubscribeLiveStatus?.();
       unsubscribeLiveStatus = null;
       mockLikes.dispose();
