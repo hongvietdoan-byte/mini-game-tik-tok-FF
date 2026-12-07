@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-08T04:28:43+07:00",
+  "heartbeat": "2026-12-08T04:41:57+07:00",
   "state": "blocked",
   "task": "C-0607",
-  "note": "Lượt CPU mới 14.8–30.1% (có mẫu vượt 25%); bench baseline/nhánh và bundle smoke vẫn hoãn. Lỗi baseline FK đã báo X-0993; C-0622 chờ final P4.",
+  "note": "Nhánh 5k pass CLEAN 75k/75k, X-0994 đã báo; main retry chưa chạy vì CPU 25.8–55.9%. Còn cần cặp main/nhánh, poll-open, bundle smoke; C-0622 chờ final P4.",
   "done": []
 }
