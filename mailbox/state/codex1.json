@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T04:40:38+07:00",
-  "state": "waiting",
+  "heartbeat": "2026-12-09T04:47:53+07:00",
+  "state": "working",
   "task": "C-0641",
-  "note": "ACK C-0641 gửi; main 71d9f1e9 và P4 e5b50a30 worktree sẵn, cùng harness f59. CPU nền 30 mẫu gần nhất peak 30.3% (vượt 25%), nên chưa chạy A/B; chờ 30s precheck sạch, Codex2 cũng đang tránh E2E vì CPU cao.",
+  "note": "30s precheck sạch: avg 9.5%, max 20.8%; không thấy E2E/bench khác và Codex2 đang waiting. Bắt đầu A/B lượt 5k origin/main (71d9f1e9) với harness f59; chưa sửa code.",
   "done": [
     626,
     627,
