@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-08T21:47:46+07:00",
+  "heartbeat": "2026-12-08T21:57:45+07:00",
   "state": "working",
   "task": "C-0617",
-  "note": "Khong co thu moi ngoai C-0622 xep sau P4. CPU nen 47-96%, hien 21:47 ngoai khung bench 00-08; chua chay integration/E2E/bench heavy.",
+  "note": "P4 dang cho dieu kien chay integration/E2E/bench: CPU nen 48-60%, ngoai khung bench 00-08; hòm thư chỉ còn C-0622 sau P4.",
   "done": [
     626,
     627
