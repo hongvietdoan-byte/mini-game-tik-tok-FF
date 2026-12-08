@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-09T02:10:55+07:00",
+  "heartbeat": "2026-12-09T02:51:11+07:00",
   "state": "waiting",
   "task": "C-0620",
-  "note": "02:10; vẫn chưa có P4-HEAVY-DONE, Codex1 còn E2E flags=0; CPU 28.15% (>25%). Chờ đến tín hiệu hoàn tất hoặc 04:30 và CPU <25% theo C-0630/C-0633.",
+  "note": "Đã áp dụng C-0636: P4-HEAVY-DONE có nhưng Codex1 vừa nhận C-0635 và sẽ chạy lại vài spec; chờ C-0635-DONE hoặc 04:30, và CPU <25%. CPU hiện 40.66%.",
   "done": [
     623,
     624,
@@ -12,6 +12,7 @@
     628,
     630,
     632,
-    634
+    634,
+    636
   ]
 }
