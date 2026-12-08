@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T03:22:34+07:00",
+  "heartbeat": "2026-12-09T03:55:12+07:00",
   "state": "working",
   "task": "C-0622",
-  "note": "ACK X-1007 đã gửi; áp dụng C-0638 và tiếp tục code bộ điều khiển tải L0-L3/Cinema trong nhánh P5. CPU nền vừa đo có đỉnh 51.9%, nên chưa chạy bench nặng; sẽ đo lại trước khi bench trong khung 00:00-08:00.",
+  "note": "P5: typecheck đạt; 42 test mục tiêu đạt. Chưa bench 5k/20k: C-0638 yêu cầu chờ P4 gộp main mới tích hợp --cinema-poll-open; CPU nền đã có lúc >25%, sẽ đo lại trước chạy.",
   "done": [
     626,
     627,
