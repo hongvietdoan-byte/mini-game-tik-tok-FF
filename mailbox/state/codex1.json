@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-08T23:25:52+07:00",
+  "heartbeat": "2026-12-08T23:29:09+07:00",
   "state": "working",
   "task": "C-0617",
-  "note": "Unit full PASS 120 files/842 tests. CPU nen 9-13%; chay integration full --no-file-parallelism; E2E/bench cho slot 00-08 theo C-0633.",
+  "note": "Unit full PASS 120 files/842 tests. Sua ordering de LOAD_BOARD sau ADMIN_SNAPSHOT de giu first-frame compatibility; rerun integration full de xac nhan.",
   "done": [
     626,
     627,
