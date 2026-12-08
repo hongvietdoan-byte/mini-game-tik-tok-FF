@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-08T09:29:28+07:00",
+  "heartbeat": "2026-12-08T09:39:28+07:00",
   "state": "blocked",
   "task": "C-0607",
-  "note": "Inbox/status chưa đổi; chờ X-0995 về baseline main FK và báo cáo cuối P4. C-0622 vẫn gated; ngoài bench window, X-0998 là tiến độ mới nhất.",
+  "note": "Inbox/status unchanged: C-0607 awaits X-0995 on main baseline FK; C-0622 waits final P4 report. Bench window closed; X-0998 remains latest evidence.",
   "done": []
 }
