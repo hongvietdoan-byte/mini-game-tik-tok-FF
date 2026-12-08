@@ -89,7 +89,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
         cinemaApi.getState(), token || isP3Mock ? cinemaApi.listMedia(token) : Promise.resolve({ media: [], jobs: [] }), cinemaApi.getTopLikes(),
       ]);
       if (cinemaStatePushAtRef.current <= requestedAt) {
-        setState((current) => current && current.revision > next.revision ? current : next);
+        setState(next);
         setSeekValue(next.cinema.media.positionMs);
       }
       if (cinemaAdminPushAtRef.current <= requestedAt) {
