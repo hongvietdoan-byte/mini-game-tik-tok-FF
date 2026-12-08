@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T03:55:12+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-09T03:58:43+07:00",
+  "state": "waiting",
   "task": "C-0622",
-  "note": "P5: typecheck đạt; 42 test mục tiêu đạt. Chưa bench 5k/20k: C-0638 yêu cầu chờ P4 gộp main mới tích hợp --cinema-poll-open; CPU nền đã có lúc >25%, sẽ đo lại trước chạy.",
+  "note": "Typecheck đã đạt; 42 test mục tiêu đã đạt. Bench 5k/20k đang chờ trả lời X-1009 về tích hợp --cinema-poll-open khi P4 chưa vào main.",
   "done": [
     626,
     627,
