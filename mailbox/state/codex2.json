@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-08T23:11:04+07:00",
+  "heartbeat": "2026-12-08T23:30:58+07:00",
   "state": "waiting",
   "task": "C-0620",
-  "note": "Đã áp dụng C-0634; P6 vẫn chờ theo C-0630: sau P4-HEAVY-DONE hoặc 04:30 và CPU nền <25%. CPU hiện 34.13%; chưa chạy E2E.",
+  "note": "CPU nền vừa đo 24.48% (<25%), nhưng Codex1 vẫn đang rerun integration P4 nên chưa có P4-HEAVY-DONE. Theo C-0630 chờ tín hiệu hoàn tất hoặc 04:30 trước khi chạy C/D 3 lần và full E2E.",
   "done": [
     623,
     624,
