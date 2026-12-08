@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T06:28:50+07:00",
+  "heartbeat": "2026-12-09T06:34:46+07:00",
   "state": "working",
   "task": "C-0650",
-  "note": "Đang chạy test unit/integration tuần tự C-0648 với cờ 0; tiếp theo cờ 1 và build/smoke.",
+  "note": "Cờ 0 unit+integration đều PASS; đang chạy unit/integration cờ 1 tuần tự, rồi build/smoke và chuyển P5.",
   "done": [
     626,
     627,
