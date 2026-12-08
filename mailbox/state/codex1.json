@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-08T23:29:09+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-08T23:36:04+07:00",
+  "state": "waiting",
   "task": "C-0617",
-  "note": "Unit full PASS 120 files/842 tests. Sua ordering de LOAD_BOARD sau ADMIN_SNAPSHOT de giu first-frame compatibility; rerun integration full de xac nhan.",
+  "note": "P4 unit full PASS 120 files (842 pass, 3 skip); integration full PASS 20 files/97 tests; typecheck PASS. Cho 00:00-08:00 + CPU nen <25% de rerun full E2E flags 1/0, bench5k, smoke. C-0622 sau report P4.",
   "done": [
     626,
     627,
