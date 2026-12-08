@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-08T07:49:30+07:00",
+  "heartbeat": "2026-12-08T07:59:31+07:00",
   "state": "blocked",
   "task": "C-0607",
-  "note": "Inbox/status unchanged: C-0607 awaits X-0995 decision on main baseline FK; C-0622 is ACKed but gated by final P4 report. Latest progress is X-0998; no further safe work pending replies.",
+  "note": "Inbox/status chưa đổi: C-0607 chờ quyết định X-0995 về main baseline FK; C-0622 chờ final P4 report. Cửa sổ bench 00:00–08:00 sắp hết; không chạy thêm bench ngoài khung.",
   "done": []
 }
