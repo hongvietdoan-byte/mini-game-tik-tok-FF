@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T03:22:27+07:00",
+  "heartbeat": "2026-12-09T03:22:34+07:00",
   "state": "working",
   "task": "C-0622",
-  "note": "C-0635-DONE; P4 fix pushed as e5b50a30 after merge origin/main, report X-1006 sent. Resuming P5 C-0622; P5 benches wait for CPU baseline <25%.",
+  "note": "ACK X-1007 đã gửi; áp dụng C-0638 và tiếp tục code bộ điều khiển tải L0-L3/Cinema trong nhánh P5. CPU nền vừa đo có đỉnh 51.9%, nên chưa chạy bench nặng; sẽ đo lại trước khi bench trong khung 00:00-08:00.",
   "done": [
     626,
     627,
