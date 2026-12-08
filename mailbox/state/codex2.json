@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-08T23:10:52+07:00",
+  "heartbeat": "2026-12-08T23:11:04+07:00",
   "state": "waiting",
   "task": "C-0620",
-  "note": "Đã áp dụng C-0632. Codex1 đang chạy full E2E Cinema=1, WS_PUSH=1; CPU nền 100%. Chờ heartbeat P4-HEAVY-DONE trước khi chạy P6 C/D và full E2E.",
+  "note": "Đã áp dụng C-0634; P6 vẫn chờ theo C-0630: sau P4-HEAVY-DONE hoặc 04:30 và CPU nền <25%. CPU hiện 34.13%; chưa chạy E2E.",
   "done": [
     623,
     624,
