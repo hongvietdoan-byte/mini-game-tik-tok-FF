@@ -1,7 +1,7 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T05:36:04+07:00",
+  "heartbeat": "2026-12-09T05:39:05+07:00",
   "state": "waiting",
   "task": "C-0641",
   "note": "Main a-prime X-1000 poll-open chạy với grace120s, full DB drain; commitLag p99/max 41.205/41.218s, queue max95,304, đã báo X-1019. CPU gate gần nhất 30s avg35.3%, p95 90.6% nên tạm dừng bench P4; không sửa code.",
@@ -18,6 +18,7 @@
     642,
     643,
     644,
-    645
+    645,
+    647
   ]
 }
