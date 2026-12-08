@@ -5,6 +5,7 @@ import { cpus } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import net from 'node:net';
+import WebSocket from 'ws';
 import { summarizeBenchCpu } from './bench_cpu_summary.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -13,7 +14,7 @@ for (let index = 2; index < process.argv.length; index += 2) {
   const key = process.argv[index];
   const value = process.argv[index + 1];
   if (!key?.startsWith('--') || !value || value.startsWith('--'))
-    throw new Error('Dùng: node tools/run_mock_round_bench.mjs [--players 20000] [--questions 15] [--timeout-ms 1200000] [--run-id name] [--artifact-dir path] [--cpu-profile-state ACCEPTING|ANSWER|REVEAL] [--log-mode full|minimal] [--flush-diagnostic 1] [--shutdown-grace-ms 120000]');
+    throw new Error('Dùng: node tools/run_mock_round_bench.mjs [--players 20000] [--questions 15] [--timeout-ms 1200000] [--run-id name] [--artifact-dir path] [--cpu-profile-state ACCEPTING|ANSWER|REVEAL] [--log-mode full|minimal] [--flush-diagnostic 1] [--shutdown-grace-ms 120000] [--load-board-probe 1]');
   flags.set(key.slice(2), value);
 }
 
@@ -27,6 +28,7 @@ const cpuProfileState = flags.get('cpu-profile-state') ?? '';
 const logMode = flags.get('log-mode') ?? 'full';
 const persistMode = process.env.QUIZ_PERSIST_MODE ?? 'worker';
 const flushDiagnostic = flags.get('flush-diagnostic') === '1';
+const loadBoardProbeEnabled = flags.get('load-board-probe') === '1';
 const shutdownGraceMs = Number(flags.get('shutdown-grace-ms') ?? 10_000);
 if (!Number.isInteger(players) || players < 1 || players > 20_000) throw new Error('--players phải từ 1 đến 20000.');
 if (![10, 15, 20].includes(questions)) throw new Error('--questions chỉ nhận 10, 15 hoặc 20.');
@@ -37,6 +39,8 @@ if (!['full', 'minimal'].includes(logMode)) throw new Error('--log-mode chỉ nh
 if (!['worker', 'sync'].includes(persistMode)) throw new Error('QUIZ_PERSIST_MODE chỉ nhận worker hoặc sync.');
 if (!Number.isInteger(shutdownGraceMs) || shutdownGraceMs < 10_000 || shutdownGraceMs > 120_000)
   throw new Error('--shutdown-grace-ms phải từ 10000 đến 120000.');
+if (flags.has('load-board-probe') && !['0', '1'].includes(flags.get('load-board-probe')))
+  throw new Error('--load-board-probe chỉ nhận 0 hoặc 1.');
 
 mkdirSync(artifactDir, { recursive: true });
 const dataDir = join(artifactDir, `${runId}.data`);
@@ -111,8 +115,11 @@ const totalSamples = [];
 let cpuTimer = null;
 let cpuStartedAtMs = null;
 let cpuEndedAtMs = null;
+let loadBoardProbe = null;
+let loadBoardStats = null;
 try {
   await waitForServer(server, base, serverLogPath, startup, logStartup);
+  if (loadBoardProbeEnabled) loadBoardProbe = await startLoadBoardProbe(base, dataDir);
   cpuStartedAtMs = Date.now();
   let previousCpu = cpuTimes();
   cpuTimer = setInterval(() => {
@@ -139,6 +146,7 @@ try {
 } finally {
   if (cpuTimer !== null) clearInterval(cpuTimer);
   cpuEndedAtMs = Date.now();
+  if (loadBoardProbe) loadBoardStats = await loadBoardProbe.stop();
   if (checker && checker.exitCode === null) checker.kill('SIGTERM');
   if (server.exitCode === null) {
     const serverExit = waitForExit(server);
@@ -164,7 +172,74 @@ try {
 }
 
 console.log(`BENCH_ARTIFACTS run=${runId} serverLog=${serverLogPath} stallsLog=${stallsLogPath} cpuProfile=${cpuProfilePath || '(disabled)'} cpuSelf=${cpuSelfPath} cpu=${cpuPath}`);
+if (loadBoardStats) {
+  console.log(`BENCH_LOAD_BOARD run=${runId} messages=${loadBoardStats.messages} periodicMessages=${loadBoardStats.periodicMessages} elapsedSec=${loadBoardStats.elapsedSec.toFixed(2)} messagesPerSec=${loadBoardStats.messagesPerSec.toFixed(3)} initialBytes=${loadBoardStats.initialBytes} periodicBytes=${loadBoardStats.periodicBytes} messageBytesPerSec=${loadBoardStats.messageBytesPerSec.toFixed(1)} rssAvgMb=${loadBoardStats.rssAvgMb.toFixed(1)} eventLoopP99AvgMs=${loadBoardStats.eventLoopP99AvgMs.toFixed(2)} eventLoopP99MaxMs=${loadBoardStats.eventLoopP99MaxMs.toFixed(2)}`);
+}
 process.exitCode = exitCode;
+
+async function startLoadBoardProbe(baseUrl, dataDir) {
+  const adminToken = readFileSync(join(dataDir, 'admin-token.txt'), 'utf8').trim();
+  if (!adminToken) throw new Error('Không đọc được admin token trong thư mục bench tạm.');
+  const socket = new WebSocket(`${baseUrl.replace(/^http:/, 'ws:')}/ws`, { handshakeTimeout: 5_000 });
+  await new Promise((resolveOpen, rejectOpen) => {
+    socket.once('open', resolveOpen);
+    socket.once('error', rejectOpen);
+  });
+
+  let firstMessageAt = null;
+  let lastMessageAt = null;
+  let messages = 0;
+  let initialBytes = 0;
+  let messageBytes = 0;
+  const rssSamples = [];
+  const eventLoopSamples = [];
+  socket.on('message', (data) => {
+    const text = data.toString();
+    let message;
+    try { message = JSON.parse(text); }
+    catch { return; }
+    if (message.type !== 'LOAD_BOARD') return;
+    const now = Date.now();
+    const bytes = Buffer.byteLength(text);
+    firstMessageAt ??= now;
+    lastMessageAt = now;
+    if (messages === 0) initialBytes = bytes;
+    messages += 1;
+    messageBytes += bytes;
+    if (Number.isFinite(message.payload?.rssMb)) rssSamples.push(message.payload.rssMb);
+    if (Number.isFinite(message.payload?.eventLoopP99Ms)) eventLoopSamples.push(message.payload.eventLoopP99Ms);
+  });
+  socket.send(JSON.stringify({ type: 'HELLO', role: 'admin', token: adminToken }));
+
+  return {
+    async stop() {
+      const endedAt = Date.now();
+      await new Promise((resolveClose) => {
+        if (socket.readyState === WebSocket.CLOSED) return resolveClose();
+        const timer = setTimeout(() => { socket.terminate(); resolveClose(); }, 1_000);
+        socket.once('close', () => { clearTimeout(timer); resolveClose(); });
+        socket.close();
+      });
+      const elapsedMs = firstMessageAt === null ? 0 : Math.max(0, (lastMessageAt ?? endedAt) - firstMessageAt);
+      const elapsedSec = elapsedMs / 1_000;
+      const periodicMessages = Math.max(0, messages - 1);
+      const sortedEventLoop = [...eventLoopSamples].sort((a, b) => a - b);
+      const periodicBytes = Math.max(0, messageBytes - initialBytes);
+      return {
+        messages,
+        periodicMessages,
+        elapsedSec,
+        messagesPerSec: elapsedSec > 0 ? periodicMessages / elapsedSec : 0,
+        initialBytes,
+        periodicBytes,
+        messageBytesPerSec: elapsedSec > 0 ? periodicBytes / elapsedSec : 0,
+        rssAvgMb: rssSamples.length ? rssSamples.reduce((sum, value) => sum + value, 0) / rssSamples.length : 0,
+        eventLoopP99AvgMs: eventLoopSamples.length ? eventLoopSamples.reduce((sum, value) => sum + value, 0) / eventLoopSamples.length : 0,
+        eventLoopP99MaxMs: sortedEventLoop.at(-1) ?? 0,
+      };
+    },
+  };
+}
 
 async function reservePort() {
   const listener = net.createServer();

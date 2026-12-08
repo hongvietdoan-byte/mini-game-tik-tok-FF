@@ -2,6 +2,9 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
+import type { LoadBoardSnapshot } from '@quiz/contracts';
+import { LoadBoardHistory, LoadBoardPublisher } from './load/load-board-publisher';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import websocket from '@fastify/websocket';
 import type { WebSocket } from 'ws';
@@ -33,6 +36,7 @@ import {
   SimulatorRequestSchema,
   UpdateStreamDelaySettingsSchema,
   type AppMode,
+  type CinemaSnapshot,
   type OverlayAudioState,
   type PublicSnapshot,
   type WsMessage,
@@ -83,6 +87,7 @@ import { CinemaMediaLinkJobs } from './cinema/media-link-jobs';
 import { registerCinemaRoutes } from './cinema/routes';
 import { Audience } from './audience';
 import { LiveSession } from './live/live-session';
+import { CinemaWsPublisher, type CinemaWsChange } from './cinema/cinema-ws-publisher';
 
 export const DEFAULT_ALLOWED_ORIGINS = [
   'http://127.0.0.1:5173',
@@ -284,7 +289,9 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   let appStateSequence = 0;
   const audience = new Audience(store);
   const cinemaMedia = new CinemaMediaLibrary(store, opts.cinemaMediaDir ?? join(dirname(store.path), 'cinema', 'media'), () => scheduler.now());
-  const cinemaMediaJobs = cinemaEnabled ? new CinemaMediaLinkJobs(cinemaMedia, () => scheduler.now()) : undefined;
+  const cinemaMediaJobs = cinemaEnabled ? new CinemaMediaLinkJobs(cinemaMedia, () => scheduler.now(), {
+    onChange: () => cinemaWsPublisher.publish('admin'),
+  }) : undefined;
   const cinemaCharacterEnricher = new CinemaCharacterEnricher(
     loadCinemaBackSpriteIds(opts.webRoots?.assets ?? join(opts.repositoryRoot ?? process.cwd(), 'assets-local')),
     (playerIds) => audience.latestCharacters(playerIds),
@@ -294,7 +301,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     if (!snapshot?.round || ['IDLE', 'LOBBY', 'ROUND_END', 'INTERMISSION', 'VICTORY'].includes(snapshot.state)) return null;
     return { state: snapshot.state, roundNumber: snapshot.round.roundNumber };
   }, (name, playerId) => nameFilter.evaluateTransient(name, playerId, scheduler.now()).safeDisplayName,
-  () => pushCinemaSnapshots(), (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle), cinemaEnabled);
+  (change) => pushCinemaSnapshots(change), (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle), cinemaEnabled);
   const mockLikes = new CinemaMockLikeLoad({
     now: () => scheduler.now(),
     setTimeout: (fn, delayMs) => scheduler.setTimeout(fn, delayMs),
@@ -302,6 +309,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     adapter: () => currentAdapter,
     sessionOpen: () => rt?.engine.sessionStatus === 'OPEN' || liveSession?.status === 'CONNECTED',
     cinemaMode: () => cinema.mode === 'CINEMA',
+    onChange: () => pushCinemaSnapshots('likes'),
   });
   const voicePlayerIdentities = () => {
     const identities = new Set(rt?.voiceIdentityValues() ?? []);
@@ -315,6 +323,57 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   const overlayClients = new Set<WebSocket>();
   const overlaySessions = new Map<WebSocket, OverlaySession>();
   const adminClients = new Set<WebSocket>();
+  const loadBoardHistory = new LoadBoardHistory();
+  const loadBoardEventLoopDelay = monitorEventLoopDelay({ resolution: 20 });
+  const loadBoardEventLoopSamples: Array<{ atMs: number; value: number }> = [];
+  function loadBoardMetrics(): Omit<LoadBoardSnapshot, 'level' | 'forcedLevel' | 'history'> {
+    const live = liveSession?.metricsSnapshot();
+    const nowMs = scheduler.now();
+    const delayNs = loadBoardEventLoopDelay.percentile(99);
+    loadBoardEventLoopDelay.reset();
+    if (Number.isFinite(delayNs) && delayNs > 0) {
+      loadBoardEventLoopSamples.push({ atMs: nowMs, value: delayNs / 1_000_000 });
+      while (loadBoardEventLoopSamples[0] && loadBoardEventLoopSamples[0].atMs < nowMs - 30_000)
+        loadBoardEventLoopSamples.shift();
+    }
+    const recent = [...loadBoardEventLoopSamples].sort((a, b) => a.value - b.value);
+    const p99Index = Math.max(0, Math.ceil(recent.length * 0.99) - 1);
+    return {
+      viewers: live?.viewerCount ?? null,
+      commentsPerSec: live?.commentsPerSecond ?? 0,
+      likesPerSec: live?.likesPerSecond ?? 0,
+      eventLoopP99Ms: recent[p99Index]?.value ?? null,
+      commentQueueLagMs: live?.lastWriteQueueLatencyMs ?? null,
+      rssMb: Math.round((process.memoryUsage().rss / (1024 * 1024)) * 10) / 10,
+    };
+  }
+
+  function loadBoardMessage(): WsMessage<'LOAD_BOARD'> {
+    const serverTimeMs = scheduler.now();
+    const payload = loadBoardHistory.snapshot(serverTimeMs, loadBoardMetrics());
+    return rt
+      ? rt.wrap('LOAD_BOARD', payload)
+      : {
+          v: CONTRACT_VERSION, type: 'LOAD_BOARD', seq: ++appStateSequence, sessionId: 'app',
+          stateVersion: 0, serverTimeMs, payload,
+        };
+  }
+
+  function pushLoadBoard() {
+    if (adminClients.size === 0) return;
+    const data = JSON.stringify(loadBoardMessage());
+    for (const ws of adminClients) if (ws.readyState === 1) ws.send(data);
+  }
+
+  function sendLoadBoardTo(socket: WebSocket) {
+    if (socket.readyState === 1) socket.send(JSON.stringify(loadBoardMessage()));
+  }
+
+  const loadBoardPublisher = new LoadBoardPublisher({
+    scheduler,
+    hasSubscribers: () => adminClients.size > 0,
+    publish: pushLoadBoard,
+  });
   let unsub: (() => void) | null = null;
   let lastAck: { stateVersion: number; atMs: number } | null = null;
   let ackPendingSinceMs = scheduler.now();
@@ -384,8 +443,117 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     for (const ws of adminClients) if (ws.readyState === 1) ws.send(data);
   }
 
-  function pushCinemaSnapshots() {
+  const cinemaWsPushEnabled = cinemaEnabled && process.env.QUIZ_CINEMA_WS_PUSH === '1';
+  let cinemaAdminRevision = 0;
+  let lastPublicCinemaLikes: Pick<CinemaSnapshot, 'audience' | 'likeRules'> & {
+    mockLikes: WsPayloads['CINEMA_STATE']['state']['mockLikes'];
+  } | null = null;
+  let lastAdminCinemaLikes: WsPayloads['CINEMA_ADMIN']['likes'] | null = null;
+
+  function wrapCinemaState(payload: WsPayloads['CINEMA_STATE']): WsMessage<'CINEMA_STATE'> {
+    return rt
+      ? rt.wrap('CINEMA_STATE', payload)
+      : {
+          v: CONTRACT_VERSION, type: 'CINEMA_STATE', seq: ++appStateSequence, sessionId: 'app',
+          stateVersion: cinema.modeEpoch, serverTimeMs: scheduler.now(), payload,
+        };
+  }
+
+  function wrapCinemaAdmin(payload: WsPayloads['CINEMA_ADMIN']): WsMessage<'CINEMA_ADMIN'> {
+    return rt
+      ? rt.wrap('CINEMA_ADMIN', payload)
+      : {
+          v: CONTRACT_VERSION, type: 'CINEMA_ADMIN', seq: ++appStateSequence, sessionId: 'app',
+          stateVersion: cinema.modeEpoch, serverTimeMs: scheduler.now(), payload,
+        };
+  }
+
+  async function cinemaStateMessage(includeLatestLikes: boolean): Promise<WsMessage<'CINEMA_STATE'>> {
+    await cinema.reconcileMediaFile();
+    const serverTimeMs = scheduler.now();
+    let snapshot = cinemaCharacterEnricher.decorate(cinema.snapshot(undefined, false), serverTimeMs);
+    const mockLikesSnapshot = mockLikes.snapshot();
+    if (includeLatestLikes || lastPublicCinemaLikes === null) {
+      lastPublicCinemaLikes = { audience: snapshot.audience, likeRules: snapshot.likeRules, mockLikes: mockLikesSnapshot };
+    } else {
+      snapshot = {
+        ...snapshot,
+        audience: lastPublicCinemaLikes.audience,
+        likeRules: lastPublicCinemaLikes.likeRules,
+      };
+    }
+    const payload: WsPayloads['CINEMA_STATE'] = {
+      revision: cinema.revision,
+      serverTimeMs,
+      state: {
+        appMode: cinema.mode,
+        modeEpoch: cinema.modeEpoch,
+        modeSwitchDisabledReason: cinema.modeLockReason(cinema.mode === 'QUIZ' ? 'CINEMA' : 'QUIZ'),
+        cinema: snapshot,
+        seatPace: cinema.getSeatPace(),
+        mockLikes: includeLatestLikes || lastPublicCinemaLikes === null ? mockLikesSnapshot : lastPublicCinemaLikes.mockLikes,
+      },
+    };
+    return wrapCinemaState(payload);
+  }
+
+  async function cinemaAdminMessage(includeLatestLikes: boolean): Promise<WsMessage<'CINEMA_ADMIN'>> {
+    const currentLikes: WsPayloads['CINEMA_ADMIN']['likes'] = {
+      leaders: cinema.topLikes(100), approximate: true,
+    };
+    if (includeLatestLikes || lastAdminCinemaLikes === null) lastAdminCinemaLikes = currentLikes;
+    const payload: WsPayloads['CINEMA_ADMIN'] = {
+      revision: ++cinemaAdminRevision,
+      media: await cinemaMedia.list(),
+      jobs: cinemaMediaJobs?.list() ?? [],
+      likes: lastAdminCinemaLikes,
+    };
+    return wrapCinemaAdmin(payload);
+  }
+
+  async function sendCinemaStateTo(socket: WebSocket, includeLatestLikes = true): Promise<void> {
+    if (!cinemaWsPushEnabled) return;
+    const message = await cinemaStateMessage(includeLatestLikes);
+    if (socket.readyState !== 1) return;
+    socket.send(JSON.stringify(message));
+    cinemaWsPublisher.noteFullPublicSnapshot();
+  }
+
+  async function sendCinemaAdminTo(socket: WebSocket, includeLatestLikes = true): Promise<void> {
+    if (!cinemaWsPushEnabled) return;
+    const message = await cinemaAdminMessage(includeLatestLikes);
+    if (socket.readyState !== 1) return;
+    socket.send(JSON.stringify(message));
+    cinemaWsPublisher.noteFullAdminSnapshot();
+  }
+
+  async function pushCinemaState(includeLatestLikes: boolean): Promise<void> {
+    if (overlayClients.size === 0 && adminClients.size === 0) return;
+    const message = await cinemaStateMessage(includeLatestLikes);
+    const data = JSON.stringify(message);
+    for (const ws of overlayClients) if (ws.readyState === 1) ws.send(data);
+    for (const ws of adminClients) if (ws.readyState === 1) ws.send(data);
+    if (includeLatestLikes) cinemaWsPublisher.noteFullPublicSnapshot();
+  }
+
+  async function pushCinemaAdmin(includeLatestLikes: boolean): Promise<void> {
+    if (adminClients.size === 0) return;
+    const message = await cinemaAdminMessage(includeLatestLikes);
+    const data = JSON.stringify(message);
+    for (const ws of adminClients) if (ws.readyState === 1) ws.send(data);
+    if (includeLatestLikes) cinemaWsPublisher.noteFullAdminSnapshot();
+  }
+
+  const cinemaWsPublisher = new CinemaWsPublisher({
+    scheduler,
+    enabled: cinemaWsPushEnabled,
+    sendState: pushCinemaState,
+    sendAdmin: pushCinemaAdmin,
+  });
+
+  function pushCinemaSnapshots(change: CinemaWsChange = 'all') {
     pushAppState();
+    cinemaWsPublisher.publish(change);
     if (!rt) return;
     const publicSnapshot = withHudVersion(rt.publicSnapshot());
     const publicMessage = JSON.stringify(rt.wrap('STATE_SNAPSHOT', publicSnapshot));
@@ -589,7 +757,8 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   }
 
   if (cinemaEnabled) await registerCinemaRoutes({
-    app, runtime: cinema, library: cinemaMedia, mediaJobs: cinemaMediaJobs, guard, now: () => scheduler.now(), broadcast: pushCinemaSnapshots,
+    app, runtime: cinema, library: cinemaMedia, mediaJobs: cinemaMediaJobs, guard, now: () => scheduler.now(),
+    broadcast: (change) => change === 'admin' ? cinemaWsPublisher.publish('admin') : pushCinemaSnapshots(change ?? 'all'),
     mockLikes,
     sameOrigin: originOk,
     decorateSnapshot: (snapshot, nowMs) => cinemaCharacterEnricher.decorate(snapshot, nowMs),
@@ -1704,11 +1873,24 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
         }
         role = 'admin';
         adminClients.add(socket);
+        if (adminClients.size === 1) {
+          loadBoardEventLoopDelay.reset();
+          loadBoardEventLoopSamples.length = 0;
+          loadBoardEventLoopDelay.enable();
+        }
+        loadBoardPublisher.start();
         const appState = appStateMessage();
         if (appState) socket.send(JSON.stringify(appState));
         if (rt) {
           const publicSnapshot = withHudVersion(rt.publicSnapshot());
           socket.send(JSON.stringify(rt.wrap('ADMIN_SNAPSHOT', { ...rt.adminSnapshot(), public: publicSnapshot })));
+        }
+        // Keep the established ADMIN_SNAPSHOT as the first admin frame; LOAD_BOARD
+        // is still sent immediately during HELLO, after the initial snapshot.
+        sendLoadBoardTo(socket);
+        if (cinemaWsPushEnabled) {
+          void sendCinemaStateTo(socket).catch((error) => console.warn('[cinema-ws] initial admin public snapshot failed:', error));
+          void sendCinemaAdminTo(socket).catch((error) => console.warn('[cinema-ws] initial admin snapshot failed:', error));
         }
       } else {
         role = 'overlay';
@@ -1719,13 +1901,20 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
         const appState = appStateMessage();
         if (appState) socket.send(JSON.stringify(appState));
         if (rt) socket.send(JSON.stringify(rt.wrap('STATE_SNAPSHOT', withHudVersion(rt.publicSnapshot()))));
+        if (cinemaWsPushEnabled)
+          void sendCinemaStateTo(socket).catch((error) => console.warn('[cinema-ws] initial public snapshot failed:', error));
       }
     }));
     socket.on('close', () => {
       clearTimeout(helloTimer);
       overlayClients.delete(socket);
       removeOverlaySession(overlaySessions, socket);
-      adminClients.delete(socket);
+      const wasAdmin = adminClients.delete(socket);
+      if (wasAdmin && adminClients.size === 0) {
+        loadBoardPublisher.stop();
+        loadBoardEventLoopDelay.disable();
+        loadBoardEventLoopSamples.length = 0;
+      }
       pushOverlayInfo();
     });
   });
@@ -1761,10 +1950,13 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     },
     async close() {
       appDisposed = true;
+      loadBoardPublisher.dispose();
+      loadBoardEventLoopDelay.disable();
       unsubscribeLiveStatus?.();
       unsubscribeLiveStatus = null;
       mockLikes.dispose();
       cinema.dispose();
+      cinemaWsPublisher.dispose();
       unsub?.();
       const closingRuntime = rt;
       rt?.dispose();

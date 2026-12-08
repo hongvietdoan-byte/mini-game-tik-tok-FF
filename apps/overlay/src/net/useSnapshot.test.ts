@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AudienceView, PublicSnapshot, WsMessage } from '@quiz/contracts';
-import { applyAnswerCounts, applyAudienceUpdated, applySnapshot } from './useSnapshot';
+import { applyAnswerCounts, applyAudienceUpdated, applySnapshot, shouldAcceptCinemaRevision } from './useSnapshot';
 
 function snapshot(overrides: Partial<PublicSnapshot> = {}) {
   return {
@@ -87,6 +87,16 @@ describe('overlay STATE_SNAPSHOT', () => {
     const current = snapshot();
     expect(applySnapshot(current, 12, false, snapshotMessage({ seq: 11 })))
       .toEqual({ snapshot: current, seq: 12 });
+  });
+});
+
+describe('overlay Cinema WebSocket revisions', () => {
+  it('accepts the first and newer revisions and ignores stale or invalid revisions', () => {
+    expect(shouldAcceptCinemaRevision(-1, 0)).toBe(true);
+    expect(shouldAcceptCinemaRevision(4, 5)).toBe(true);
+    expect(shouldAcceptCinemaRevision(5, 5)).toBe(true);
+    expect(shouldAcceptCinemaRevision(5, 4)).toBe(false);
+    expect(shouldAcceptCinemaRevision(5, Number.NaN)).toBe(false);
   });
 });
 

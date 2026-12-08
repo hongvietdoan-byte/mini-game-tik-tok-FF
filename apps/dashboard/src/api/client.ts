@@ -20,10 +20,24 @@ import type {
   ThemeManifest,
   ThemeAchievements,
 } from '@quiz/contracts';
+import {
+  CinemaAdminPushPayloadSchema,
+  CinemaStatePushPayloadSchema,
+  type CinemaAdminPushPayload,
+  type CinemaStatePushPayload,
+} from '@quiz/contracts';
 import { shouldAcceptSnapshotSeq } from '../logic';
 
 export type CommandResponse = { status: number; result: CommandResult };
 export type SocketStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
+export type CinemaWsUpdate =
+  | { kind: 'state'; payload: CinemaStatePushPayload; receivedAtMs: number }
+  | { kind: 'admin'; payload: CinemaAdminPushPayload; receivedAtMs: number }
+  | { kind: 'status'; status: SocketStatus };
+
+export function shouldAcceptCinemaWsRevision(currentRevision: number, incomingRevision: number): boolean {
+  return Number.isSafeInteger(incomingRevision) && incomingRevision >= currentRevision;
+}
 export type SourceControlAction = 'CONNECT' | 'DISCONNECT' | 'RECONNECT';
 export type SystemChecksResponse = {
   checks: SystemCheck[];
@@ -108,6 +122,20 @@ export interface DashboardClient {
   saveThemeAchievements(token: string, themeId: string, achievements: ThemeAchievements): Promise<SaveThemeAchievementsResponse>;
   getRoundWinners(token: string): Promise<AdminWinnersResponse>;
   subscribe(token: string, onSnapshot: (snapshot: AdminSnapshot, serverTimeMs: number) => void, onStatus: (status: SocketStatus) => void): () => void;
+  /** Local observer of Cinema messages from the same /ws subscription; does not open another socket. */
+  subscribeCinema?(onUpdate: (update: CinemaWsUpdate) => void): () => void;
+}
+
+const cinemaWsListeners = new Set<(update: CinemaWsUpdate) => void>();
+let latestCinemaStateUpdate: Extract<CinemaWsUpdate, { kind: 'state' }> | null = null;
+let latestCinemaAdminUpdate: Extract<CinemaWsUpdate, { kind: 'admin' }> | null = null;
+let latestCinemaSocketStatus: SocketStatus = 'disconnected';
+
+function publishCinemaUpdate(update: CinemaWsUpdate) {
+  if (update.kind === 'state') latestCinemaStateUpdate = update;
+  else if (update.kind === 'admin') latestCinemaAdminUpdate = update;
+  else latestCinemaSocketStatus = update.status;
+  for (const listener of cinemaWsListeners) listener(update);
 }
 
 export class ApiError extends Error {
@@ -320,6 +348,14 @@ export const apiClient: DashboardClient = {
     return jsonRequest('/api/admin/winners', token);
   },
 
+  subscribeCinema(onUpdate) {
+    cinemaWsListeners.add(onUpdate);
+    onUpdate({ kind: 'status', status: latestCinemaSocketStatus });
+    if (latestCinemaStateUpdate) onUpdate(latestCinemaStateUpdate);
+    if (latestCinemaAdminUpdate) onUpdate(latestCinemaAdminUpdate);
+    return () => { cinemaWsListeners.delete(onUpdate); };
+  },
+
   saveThemeAchievements(token, themeId, achievements) {
     return jsonRequest(`/api/admin/themes/${encodeURIComponent(themeId)}/achievements`, token, {
       method: 'PUT', body: JSON.stringify({ achievements }),
@@ -335,34 +371,59 @@ export const apiClient: DashboardClient = {
     let latestSeq: number | null = null;
     let latestSessionId: string | null = null;
     let awaitingFreshSnapshot = true;
+    let latestCinemaRevision = -1;
+    let latestCinemaAdminRevision = -1;
+    const reportStatus = (status: SocketStatus) => {
+      onStatus(status);
+      publishCinemaUpdate({ kind: 'status', status });
+    };
 
     const connect = () => {
       if (closed) return;
-      onStatus(delay > 500 ? 'reconnecting' : 'connecting');
+      reportStatus(delay > 500 ? 'reconnecting' : 'connecting');
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
       const currentSocket = new WebSocket(`${protocol}//${location.host}/ws`);
       socket = currentSocket;
       currentSocket.onopen = () => {
         if (socket !== currentSocket) return;
         awaitingFreshSnapshot = true;
-        onStatus('connected');
+        latestCinemaRevision = -1;
+        latestCinemaAdminRevision = -1;
+        reportStatus('connected');
         currentSocket.send(JSON.stringify({ type: 'HELLO', role: 'admin', token, lastStateVersion: latestVersion >= 0 ? latestVersion : undefined }));
       };
       currentSocket.onmessage = (event) => {
         try {
-          const message = JSON.parse(String(event.data)) as { type?: string; seq?: number; payload?: AdminSnapshot; serverTimeMs?: number };
-          if (socket !== currentSocket || message.type !== 'ADMIN_SNAPSHOT' || !message.payload || typeof message.seq !== 'number') return;
-          const sessionId = message.payload.public.sessionId;
+          const message = JSON.parse(String(event.data)) as { type?: string; seq?: number; payload?: unknown; serverTimeMs?: number };
+          if (socket !== currentSocket || typeof message.seq !== 'number' || !Number.isSafeInteger(message.seq)) return;
+          if (message.type === 'CINEMA_STATE') {
+            const parsed = CinemaStatePushPayloadSchema.safeParse(message.payload);
+            if (!parsed.success || !shouldAcceptCinemaWsRevision(latestCinemaRevision, parsed.data.revision)) return;
+            latestCinemaRevision = parsed.data.revision;
+            publishCinemaUpdate({ kind: 'state', payload: parsed.data, receivedAtMs: Date.now() });
+            return;
+          }
+          if (message.type === 'CINEMA_ADMIN') {
+            const parsed = CinemaAdminPushPayloadSchema.safeParse(message.payload);
+            if (!parsed.success || !shouldAcceptCinemaWsRevision(latestCinemaAdminRevision, parsed.data.revision)) return;
+            latestCinemaAdminRevision = parsed.data.revision;
+            publishCinemaUpdate({ kind: 'admin', payload: parsed.data, receivedAtMs: Date.now() });
+            return;
+          }
+          if (message.type !== 'ADMIN_SNAPSHOT' || !message.payload || typeof message.serverTimeMs !== 'number') return;
+          const payload = message.payload as AdminSnapshot;
+          if (!payload.public || typeof payload.public.sessionId !== 'string') return;
+          const sessionId = payload.public.sessionId;
           const sessionChanged = latestSessionId !== null && sessionId !== latestSessionId;
           if (!shouldAcceptSnapshotSeq(latestSeq, message.seq, awaitingFreshSnapshot, sessionChanged)) return;
-          const version = message.payload.public.stateVersion;
+          const version = payload.public.stateVersion;
           if (!awaitingFreshSnapshot && !sessionChanged && version < latestVersion) return;
           latestSeq = message.seq;
           latestSessionId = sessionId;
           awaitingFreshSnapshot = false;
           latestVersion = version;
           delay = 500;
-          onSnapshot(message.payload, typeof message.serverTimeMs === 'number' ? message.serverTimeMs : Date.now());
+          onSnapshot(payload, message.serverTimeMs);
         } catch {
           // Ignore malformed or unrelated server messages.
         }
@@ -371,7 +432,7 @@ export const apiClient: DashboardClient = {
       currentSocket.onclose = () => {
         if (closed) return;
         if (socket !== currentSocket) return;
-        onStatus('reconnecting');
+        reportStatus('reconnecting');
         timer = window.setTimeout(connect, delay);
         delay = Math.min(5_000, delay * 2);
       };
@@ -381,7 +442,7 @@ export const apiClient: DashboardClient = {
       closed = true;
       window.clearTimeout(timer);
       socket?.close();
-      onStatus('disconnected');
+      reportStatus('disconnected');
     };
   },
 };
