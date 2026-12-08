@@ -203,7 +203,7 @@ try {
 
 console.log(`BENCH_ARTIFACTS run=${runId} serverLog=${serverLogPath} stallsLog=${stallsLogPath} cpuProfile=${cpuProfilePath || '(disabled)'} cpuSelf=${cpuSelfPath} cpu=${cpuPath}`);
 if (loadBoardStats) {
-  console.log(`BENCH_LOAD_BOARD run=${runId} messages=${loadBoardStats.messages} periodicMessages=${loadBoardStats.periodicMessages} elapsedSec=${loadBoardStats.elapsedSec.toFixed(2)} messagesPerSec=${loadBoardStats.messagesPerSec.toFixed(3)} initialBytes=${loadBoardStats.initialBytes} periodicBytes=${loadBoardStats.periodicBytes} messageBytesPerSec=${loadBoardStats.messageBytesPerSec.toFixed(1)} rssAvgMb=${loadBoardStats.rssAvgMb.toFixed(1)} eventLoopP99AvgMs=${loadBoardStats.eventLoopP99AvgMs.toFixed(2)} eventLoopP99MaxMs=${loadBoardStats.eventLoopP99MaxMs.toFixed(2)}`);
+  console.log(`BENCH_LOAD_BOARD run=${runId} messages=${loadBoardStats.messages} periodicMessages=${loadBoardStats.periodicMessages} elapsedSec=${loadBoardStats.elapsedSec.toFixed(2)} messagesPerSec=${loadBoardStats.messagesPerSec.toFixed(3)} initialBytes=${loadBoardStats.initialBytes} periodicBytes=${loadBoardStats.periodicBytes} messageBytesPerSec=${loadBoardStats.messageBytesPerSec.toFixed(1)} rssAvgMb=${loadBoardStats.rssAvgMb.toFixed(1)} eventLoopP99AvgMs=${loadBoardStats.eventLoopP99AvgMs.toFixed(2)} eventLoopP99MaxMs=${loadBoardStats.eventLoopP99MaxMs.toFixed(2)} levelCounts=${JSON.stringify(loadBoardStats.levelCounts)} levelTransitions=${JSON.stringify(loadBoardStats.levelTransitions)}`);
 }
 process.exitCode = exitCode;
 
@@ -223,6 +223,8 @@ async function startLoadBoardProbe(baseUrl, dataDir) {
   let messageBytes = 0;
   const rssSamples = [];
   const eventLoopSamples = [];
+  const levelCounts = { L0: 0, L1: 0, L2: 0, L3: 0 };
+  const levelTransitions = [];
   socket.on('message', (data) => {
     const text = data.toString();
     let message;
@@ -236,6 +238,11 @@ async function startLoadBoardProbe(baseUrl, dataDir) {
     if (messages === 0) initialBytes = bytes;
     messages += 1;
     messageBytes += bytes;
+    const level = message.payload?.level;
+    if (Object.hasOwn(levelCounts, level)) {
+      levelCounts[level] += 1;
+      if (levelTransitions.at(-1)?.level !== level) levelTransitions.push({ atMs: now - firstMessageAt, level });
+    }
     if (Number.isFinite(message.payload?.rssMb)) rssSamples.push(message.payload.rssMb);
     if (Number.isFinite(message.payload?.eventLoopP99Ms)) eventLoopSamples.push(message.payload.eventLoopP99Ms);
   });
@@ -266,6 +273,8 @@ async function startLoadBoardProbe(baseUrl, dataDir) {
         rssAvgMb: rssSamples.length ? rssSamples.reduce((sum, value) => sum + value, 0) / rssSamples.length : 0,
         eventLoopP99AvgMs: eventLoopSamples.length ? eventLoopSamples.reduce((sum, value) => sum + value, 0) / eventLoopSamples.length : 0,
         eventLoopP99MaxMs: sortedEventLoop.at(-1) ?? 0,
+        levelCounts,
+        levelTransitions,
       };
     },
   };

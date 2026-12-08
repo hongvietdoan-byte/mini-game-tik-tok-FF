@@ -41,6 +41,7 @@ async function closeSocket(socket: WebSocket | null): Promise<void> {
 describe('LOAD_BOARD WebSocket', () => {
   it.each([false, true])('sends only to admins at 1 Hz in %s mode without the Cinema push flag', async (cinemaEnabled) => {
     vi.stubEnv('QUIZ_CINEMA_WS_PUSH', '0');
+    vi.stubEnv('QUIZ_LOAD_LEVELS_ENABLED', '0');
     const root = await testTempRootAsync('quiz-load-board-ws-');
     const store = new Store(join(root, 'data', 'quiz.db'));
     const scheduler = new ManualScheduler(10_000);
@@ -93,6 +94,48 @@ describe('LOAD_BOARD WebSocket', () => {
     } finally {
       await closeSocket(overlay);
       await closeSocket(admin);
+      await quiz.close();
+      store.close();
+      await removeTestTempRootAsync(root);
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('requires admin auth, validates a forced level, and publishes manual changes only when enabled', async () => {
+    vi.stubEnv('QUIZ_LOAD_LEVELS_ENABLED', '1');
+    vi.stubEnv('QUIZ_LOAD_L3_RSS_MB', '16384');
+    const root = await testTempRootAsync('quiz-load-level-api-');
+    const store = new Store(join(root, 'data', 'quiz.db'));
+    const quiz = await buildApp({ store, scheduler: new ManualScheduler(10_000), adminToken: TOKEN, cinemaEnabled: true });
+    try {
+      const missingAuth = await quiz.app.inject({ method: 'PUT', url: '/api/admin/load-level', payload: { forcedLevel: 'L2' } });
+      expect(missingAuth.statusCode).toBe(401);
+      const invalid = await quiz.app.inject({ method: 'PUT', url: '/api/admin/load-level', headers: { authorization: `Bearer ${TOKEN}` }, payload: { forcedLevel: 'AUTO' } });
+      expect(invalid.statusCode).toBe(422);
+      const forced = await quiz.app.inject({ method: 'PUT', url: '/api/admin/load-level', headers: { authorization: `Bearer ${TOKEN}` }, payload: { forcedLevel: 'L2' } });
+      expect(forced.statusCode).toBe(200);
+      expect(forced.json()).toEqual({ ok: true, level: 'L2', forcedLevel: 'L2' });
+      const automatic = await quiz.app.inject({ method: 'PUT', url: '/api/admin/load-level', headers: { authorization: `Bearer ${TOKEN}` }, payload: { forcedLevel: null } });
+      expect(automatic.statusCode).toBe(200);
+      expect(automatic.json()).toEqual({ ok: true, level: 'L0', forcedLevel: null });
+    } finally {
+      await quiz.close();
+      store.close();
+      await removeTestTempRootAsync(root);
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('keeps the load-level API disabled by default until benchmarks authorize activation', async () => {
+    vi.stubEnv('QUIZ_LOAD_LEVELS_ENABLED', '0');
+    const root = await testTempRootAsync('quiz-load-level-disabled-');
+    const store = new Store(join(root, 'data', 'quiz.db'));
+    const quiz = await buildApp({ store, scheduler: new ManualScheduler(10_000), adminToken: TOKEN, cinemaEnabled: true });
+    try {
+      const response = await quiz.app.inject({ method: 'PUT', url: '/api/admin/load-level', headers: { authorization: `Bearer ${TOKEN}` }, payload: { forcedLevel: 'L1' } });
+      expect(response.statusCode).toBe(503);
+      expect(response.json()).toMatchObject({ code: 'LOAD_LEVELS_DISABLED' });
+    } finally {
       await quiz.close();
       store.close();
       await removeTestTempRootAsync(root);

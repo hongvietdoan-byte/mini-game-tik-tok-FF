@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChangeAppModeSchema, CinemaAdminPushPayloadSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaSnapshotSchema, CinemaStatePushPayloadSchema, CinemaStateViewSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, LoadBoardSnapshotSchema, McEventKeySchema, McVisibilityRequestSchema, WS_MESSAGE_TYPES } from './index';
+import { ChangeAppModeSchema, CinemaAdminPushPayloadSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaSnapshotSchema, CinemaStatePushPayloadSchema, CinemaStateViewSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, LoadBoardSnapshotSchema, LoadLevelOverrideRequestSchema, McEventKeySchema, McVisibilityRequestSchema, WS_MESSAGE_TYPES } from './index';
 
 const snapshot = {
   revision: 2,
@@ -179,5 +179,7 @@ describe('P4 Cinema WebSocket contracts', () => {
     expect(LoadBoardSnapshotSchema.safeParse({ ...payload, level: 'AUTO' }).success).toBe(false);
     expect(LoadBoardSnapshotSchema.safeParse({ ...payload, history: Array.from({ length: 61 }, (_, i) => ({ ...point, atMs: point.atMs + i })) }).success).toBe(false);
     expect(LoadBoardSnapshotSchema.safeParse({ ...payload, rssMb: -1 }).success).toBe(false);
+    expect(LoadLevelOverrideRequestSchema.safeParse({ forcedLevel: null }).success).toBe(true);
+    expect(LoadLevelOverrideRequestSchema.safeParse({ forcedLevel: 'AUTO' }).success).toBe(false);
   });
 });

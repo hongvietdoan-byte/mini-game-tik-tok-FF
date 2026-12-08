@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CinemaFxSettingsSchema, CinemaSeatPaceSchema, DEFAULT_CINEMA_FX } from '@quiz/contracts';
-import type { AppMode, ChangeAppMode, CinemaAudioCommandRequest, CinemaAudioPlayback, CinemaAudioSequencedCommand, CinemaAudioStatus, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaLighting, CinemaLikeLeader, CinemaLikeReset, CinemaMediaCommand, CinemaPoll, CinemaPollDisplay, CinemaPollOpenRequest, CinemaPollTally, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot, McDirectorState, McMode } from '@quiz/contracts';
+import type { AppMode, ChangeAppMode, CinemaAudioCommandRequest, CinemaAudioPlayback, CinemaAudioSequencedCommand, CinemaAudioStatus, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaLighting, CinemaLikeLeader, CinemaLikeReset, CinemaMediaCommand, CinemaPoll, CinemaPollDisplay, CinemaPollOpenRequest, CinemaPollTally, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot, LoadLevel, McDirectorState, McMode } from '@quiz/contracts';
 import { applyCinemaLikeEvent, CINEMA_CROWD_VARIANTS, CINEMA_LIKE_RULES, CINEMA_LAYOUT, CINEMA_SLOT_PRIORITY, DEFAULT_CINEMA_SEAT_PACE, cinemaLikeScore, emptyCinemaLikeSeatState, emptyMediaState, isMediaEpochCurrent, mediaPositionAt, transitionMedia, updateCinemaLikeSeats, type CinemaLikePlayer, type CinemaLikeSeat, type CinemaLikeSeatState, type MediaState, type ScoredCinemaLikePlayer } from '@quiz/cinema-core';
 import { CommentCounter, type CounterQuestion } from '@quiz/quiz-core';
 import type { LiveLike } from '@quiz/live-adapters';
@@ -83,11 +83,17 @@ export class CinemaRuntime {
   private seatPace: CinemaSeatPaceSettings = DEFAULT_CINEMA_SEAT_PACE;
   private audienceVariant: CinemaCrowdVariant = 'A';
   private readonly likePlayers = new Map<string, CinemaLikePlayer>();
+  /** Raw names stay transient and are filtered only when the user becomes visible. */
+  private readonly rawLikeNames = new Map<string, string>();
   private readonly likeCandidateIds = new Set<string>();
   private readonly recentLikeIds = new Set<string>();
   private topLikeCache: ScoredCinemaLikePlayer[] = [];
+  private lastPublishedLikeSignature = '';
+  private pendingLikeSnapshot = false;
   private likeSeats: Record<CinemaCrowdVariant, CinemaLikeSeat[]> = { A: [], B: [], C: [] };
   private likeSeatState: CinemaLikeSeatState = emptyCinemaLikeSeatState();
+  private loadLevel: LoadLevel = 'L0';
+  private readonly likeQueueOnlyIds = new Set<string>();
   private likeRefreshHandle: unknown = null;
   private lastLikeStateSaveAtMs = 0;
   private resultLightingUntilMs = 0;
@@ -132,7 +138,25 @@ export class CinemaRuntime {
   get mode(): AppMode { return this.currentMode; }
   get modeEpoch(): number { return this.currentEpoch; }
   get revision(): number { return this.currentRevision; }
+  getLoadLevel(): LoadLevel { return this.loadLevel; }
   getSeatPace(): CinemaSeatPaceSettings { return { ...this.seatPace }; }
+
+  setLoadLevel(level: LoadLevel): void {
+    if (this.loadLevel === level) return;
+    const previousLevel = this.loadLevel;
+    this.loadLevel = level;
+    if (level === 'L1' && previousLevel !== 'L1') {
+      const seated = this.seatedPlayerIds();
+      for (const [id, player] of this.likePlayers) if (!seated.has(id) && player.countedLikes < 100) this.likeQueueOnlyIds.add(id);
+    } else if (level === 'L0') this.likeQueueOnlyIds.clear();
+    this.stopLikeRefresh();
+    if (this.currentMode === 'CINEMA' && level !== 'L3') this.scheduleLikeRefresh();
+    if (this.poll.state === 'OPEN') {
+      if (this.pollSnapshotTimer !== null) this.cancelSchedule(this.pollSnapshotTimer);
+      this.pollSnapshotTimer = null;
+      this.schedulePollSnapshotRefresh();
+    }
+  }
 
   setMcDirector(director: McDirector): void { this.mcDirector = director; }
 
@@ -378,12 +402,19 @@ export class CinemaRuntime {
   }
 
   ingestLike(like: LiveLike): boolean {
-    if (this.currentMode !== 'CINEMA') return false;
+    if (this.currentMode !== 'CINEMA' || this.loadLevel === 'L3') return false;
     const current = this.likePlayers.get(like.playerId);
-    const safeDisplayName = current?.safeDisplayName ?? this.safeLikeName(like.displayName, like.playerId);
+    const seated = this.seatedPlayerIds();
+    if (this.loadLevel === 'L2' && (!current || !seated.has(like.playerId))) return false;
+    if (!current && !this.makeLikePlayerRoom(seated)) return false;
+    if (!current && this.loadLevel === 'L1') this.likeQueueOnlyIds.add(like.playerId);
+    if (!current) this.rawLikeNames.set(like.playerId, like.displayName.slice(0, 80));
+    const safeDisplayName = current?.safeDisplayName ?? 'Người xem';
     const updated = applyCinemaLikeEvent(current, { ...like, safeDisplayName });
     if (!updated) return false;
+    this.likePlayers.delete(updated.playerId);
     this.likePlayers.set(updated.playerId, updated);
+    this.pendingLikeSnapshot = true;
     if (updated.countedLikes >= 100) this.likeCandidateIds.add(updated.playerId);
     this.recentLikeIds.add(updated.playerId);
     this.scheduleLikeRefresh();
@@ -392,15 +423,16 @@ export class CinemaRuntime {
 
   topLikes(limit = 20): CinemaLikeLeader[] {
     const seatByPlayer = new Map(this.likeSeats[this.audienceVariant].map((seat) => [seat.playerId, seat]));
-    return this.topLikeCache.slice(0, Math.max(0, Math.min(100, Math.floor(limit)))).map(({ player, score }, index) => {
-      const seat = seatByPlayer.get(player.playerId);
+    return this.topLikeCache.slice(0, Math.max(0, Math.min(100, Math.floor(limit)))).map(({ player }, index) => {
+      const latest = this.likePlayers.get(player.playerId) ?? player;
+      const seat = seatByPlayer.get(latest.playerId);
       const row = seat ? CINEMA_LAYOUT.seats[seat.seatIndex]?.row : undefined;
       return {
         rank: index + 1,
-        safeDisplayName: player.safeDisplayName,
-        likeCount: player.countedLikes,
-        score: Math.round(score * 10) / 10,
-        countedLikes: player.countedLikes,
+        safeDisplayName: latest.safeDisplayName,
+        likeCount: latest.countedLikes,
+        score: Math.round(cinemaLikeScore(latest, this.now()) * 10) / 10,
+        countedLikes: latest.countedLikes,
         seatLabel: !seat ? 'Chờ' : row === 4 || row === 5 ? 'VIP' : 'Khán giả',
       };
     });
@@ -419,9 +451,13 @@ export class CinemaRuntime {
   resetLikeSession(incrementRevision = true) {
     this.stopLikeRefresh();
     this.likePlayers.clear();
+    this.rawLikeNames.clear();
     this.likeCandidateIds.clear();
     this.recentLikeIds.clear();
+    this.likeQueueOnlyIds.clear();
     this.topLikeCache = [];
+    this.lastPublishedLikeSignature = '';
+    this.pendingLikeSnapshot = false;
     this.likeSeats = { A: [], B: [], C: [] };
     this.likeSeatState = emptyCinemaLikeSeatState();
     if (incrementRevision) this.currentRevision += 1;
@@ -498,17 +534,38 @@ export class CinemaRuntime {
       if (!player || nowMs - player.lastLikeAtMs > CINEMA_LIKE_RULES.activeWindowMs) this.recentLikeIds.delete(id);
     }
     const ids = new Set([...this.likeCandidateIds, ...this.recentLikeIds, ...seatedIds]);
+    if (this.loadLevel === 'L1') for (const id of this.likeQueueOnlyIds) if (!seatedIds.has(id)) ids.delete(id);
     const players = [...ids].map((id) => this.likePlayers.get(id)).filter((player): player is CinemaLikePlayer => player !== undefined);
     const update = updateCinemaLikeSeats(players, this.likeSeats[this.audienceVariant], nowMs, this.audienceVariant, this.likeSeatState, this.seatPace);
+    const visibleIds = new Set([...update.seats.map((seat) => seat.playerId), ...update.topPlayers.slice(0, 100).map(({ player }) => player.playerId)]);
+    const namedPlayers = new Map<string, CinemaLikePlayer>();
+    for (const sourcePlayer of update.players) {
+      let player = sourcePlayer;
+      if (visibleIds.has(player.playerId)) {
+        const rawName = this.rawLikeNames.get(player.playerId);
+        if (rawName !== undefined) {
+          let safeDisplayName = 'Người xem';
+          try { safeDisplayName = this.safeLikeName(rawName, player.playerId) || safeDisplayName; } catch { /* fail closed for display */ }
+          this.rawLikeNames.delete(player.playerId);
+          player = { ...player, safeDisplayName };
+          namedPlayers.set(player.playerId, player);
+        }
+      }
+    }
     for (const player of update.players) {
-      this.likePlayers.set(player.playerId, player);
-      if (player.countedLikes >= 100) this.likeCandidateIds.add(player.playerId);
+      const next = namedPlayers.get(player.playerId) ?? player;
+      if (this.likePlayers.get(next.playerId) !== next) this.likePlayers.set(next.playerId, next);
+      if (next.countedLikes >= 100) this.likeCandidateIds.add(next.playerId);
     }
     this.likeSeatState = { ...update.state, topTierSinceMs: updateCinemaTopTiers(update.players, update.seats, update.state.topTierSinceMs, nowMs) };
     this.likeSeats = { A: update.seats, B: update.seats, C: update.seats };
-    this.topLikeCache = update.topPlayers;
+    this.topLikeCache = update.topPlayers.slice(0, 100).map((item) => ({
+      ...item,
+      player: namedPlayers.get(item.player.playerId) ?? this.likePlayers.get(item.player.playerId) ?? item.player,
+    }));
+    this.pendingLikeSnapshot = false;
     if (nowMs - this.lastLikeStateSaveAtMs >= CINEMA_LIKE_RULES.saveIntervalMs) this.persistLikeState(nowMs);
-    this.onLikeSnapshot('likes');
+    this.publishLikeSnapshotIfChanged();
   }
 
   private saveTop100Snapshot() {
@@ -520,13 +577,51 @@ export class CinemaRuntime {
   }
 
   private scheduleLikeRefresh() {
-    if (this.likeRefreshHandle !== null || this.currentMode !== 'CINEMA') return;
+    if (this.likeRefreshHandle !== null || this.currentMode !== 'CINEMA' || this.loadLevel === 'L3'
+      || (this.loadLevel === 'L2' && !this.pendingLikeSnapshot)) return;
     this.likeRefreshHandle = this.schedule(() => {
       this.likeRefreshHandle = null;
       if (this.currentMode !== 'CINEMA') return;
-      this.refreshLikeRanking();
+      if (this.loadLevel === 'L2') {
+        this.pendingLikeSnapshot = false;
+        this.publishLikeSnapshotIfChanged();
+      } else this.refreshLikeRanking();
       this.scheduleLikeRefresh();
-    }, CINEMA_LIKE_RULES.tickMs);
+    }, this.loadLevel === 'L1' || this.loadLevel === 'L2' ? 10_000 : CINEMA_LIKE_RULES.tickMs);
+  }
+
+  private publishLikeSnapshotIfChanged(): void {
+    const nowMs = this.now();
+    const signature = JSON.stringify([
+      this.likeSeats.A.map(({ playerId, seatIndex }) => [playerId, seatIndex, this.likePlayers.get(playerId)?.countedLikes ?? 0]),
+      this.topLikeCache.map(({ player, score }) => {
+        const current = this.likePlayers.get(player.playerId) ?? player;
+        return [current.playerId, current.countedLikes, Math.round((this.loadLevel === 'L2' ? cinemaLikeScore(current, nowMs) : score) * 10)];
+      }),
+      this.likeSeatState.audienceThreshold,
+    ]);
+    if (signature === this.lastPublishedLikeSignature) return;
+    this.lastPublishedLikeSignature = signature;
+    this.onLikeSnapshot('likes');
+  }
+
+  private seatedPlayerIds(): Set<string> {
+    return new Set(this.likeSeats.A.map((seat) => seat.playerId));
+  }
+
+  private makeLikePlayerRoom(seatedIds: ReadonlySet<string>): boolean {
+    if (this.likePlayers.size < CINEMA_LIKE_RULES.maxPersistedPlayers) return true;
+    // Map insertion order is an O(1)-updated LRU order; only scan when the hard cap is reached.
+    for (const id of this.likePlayers.keys()) {
+      if (seatedIds.has(id)) continue;
+      this.likePlayers.delete(id);
+      this.rawLikeNames.delete(id);
+      this.likeCandidateIds.delete(id);
+      this.recentLikeIds.delete(id);
+      this.likeQueueOnlyIds.delete(id);
+      return true;
+    }
+    return false;
   }
 
   private stopLikeRefresh() {
@@ -615,7 +710,8 @@ export class CinemaRuntime {
 
   private schedulePollSnapshotRefresh(): void {
     if (this.pollSnapshotTimer !== null || this.poll.state !== 'OPEN') return;
-    const delay = this.lastPollSnapshotAtMs === null ? 0 : Math.max(0, 1_000 - (this.now() - this.lastPollSnapshotAtMs));
+    const interval = this.loadLevel === 'L0' ? 1_000 : this.loadLevel === 'L3' ? 4_000 : 2_000;
+    const delay = this.lastPollSnapshotAtMs === null ? 0 : Math.max(0, interval - (this.now() - this.lastPollSnapshotAtMs));
     this.pollSnapshotTimer = this.schedule(() => {
       this.pollSnapshotTimer = null;
       this.refreshPollSnapshot();
@@ -625,6 +721,8 @@ export class CinemaRuntime {
   private refreshPollSnapshot(): void {
     if (this.poll.state !== 'OPEN' || !this.pollCounter) return;
     const now = this.now();
+    const interval = this.loadLevel === 'L0' ? 1_000 : this.loadLevel === 'L3' ? 4_000 : 2_000;
+    if (this.lastPollSnapshotAtMs !== null && now - this.lastPollSnapshotAtMs < interval) return;
     const snapshot = this.pollCounter.snapshot(now);
     if (!snapshot) return;
     this.poll = { ...this.poll, tally: this.pollTally(now) };

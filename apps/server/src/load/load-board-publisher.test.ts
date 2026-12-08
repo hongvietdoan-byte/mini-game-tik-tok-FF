@@ -25,6 +25,13 @@ describe('admin load board publisher', () => {
     expect(latest.forcedLevel).toBeNull();
   });
 
+  it('includes the effective and forced level in the snapshot and each history point', () => {
+    const history = new LoadBoardHistory();
+    const forced = history.snapshot(0, metrics, { level: 'L2', forcedLevel: 'L2' });
+    expect(forced).toMatchObject({ level: 'L2', forcedLevel: 'L2', history: [{ level: 'L2' }] });
+    expect(history.snapshot(5_000, metrics, { level: 'L1', forcedLevel: null }).history.at(-1)?.level).toBe('L1');
+  });
+
   it('ticks at one second only while an admin subscriber exists and stops cleanly', () => {
     const scheduler = new ManualScheduler(0);
     let subscribers = false;
@@ -43,5 +50,19 @@ describe('admin load board publisher', () => {
     scheduler.advance(5_000);
     expect(publish).toHaveBeenCalledTimes(5);
     board.dispose();
+  });
+
+  it('keeps the sampler alive without admins when load control is enabled', () => {
+    const scheduler = new ManualScheduler(0);
+    const tick = vi.fn();
+    const publish = vi.fn();
+    const board = new LoadBoardPublisher({ scheduler, hasSubscribers: () => false, publish, tick, runWithoutSubscribers: true });
+    board.start();
+    scheduler.advance(3_000);
+    expect(tick).toHaveBeenCalledTimes(3);
+    expect(publish).not.toHaveBeenCalled();
+    board.dispose();
+    scheduler.advance(3_000);
+    expect(tick).toHaveBeenCalledTimes(3);
   });
 });

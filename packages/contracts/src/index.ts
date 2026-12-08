@@ -1497,9 +1497,14 @@ export const CinemaAdminPushPayloadSchema = z.object({
 }).strict();
 export type CinemaAdminPushPayload = z.infer<typeof CinemaAdminPushPayloadSchema>;
 
-/** Load levels shared with the operator load board; P4 reports L0 until the P5 controller is wired. */
+/** Load levels shared with the operator load board. The server keeps the controller disabled until P5 benchmarks pass. */
 export const LoadLevelSchema = z.enum(['L0', 'L1', 'L2', 'L3']);
 export type LoadLevel = z.infer<typeof LoadLevelSchema>;
+
+/** Admin có thể ép một mức cụ thể hoặc gửi null để quay lại chế độ tự động. */
+export const LoadLevelOverrideRequestSchema = z.object({
+  forcedLevel: LoadLevelSchema.nullable(),
+}).strict();
 
 /** One 5-second sample retained by the admin load board for its rolling five-minute history. */
 export const LoadBoardHistoryPointSchema = z.object({

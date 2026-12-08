@@ -5,12 +5,14 @@ import { dirname, join } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import type { LoadBoardSnapshot } from '@quiz/contracts';
 import { LoadBoardHistory, LoadBoardPublisher } from './load/load-board-publisher';
+import { LoadLevelController, loadL3RssThresholdFromEnv } from './load/load-level-controller';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import websocket from '@fastify/websocket';
 import type { WebSocket } from 'ws';
 import { z } from 'zod';
 import {
   CONTRACT_VERSION,
+  LoadLevelOverrideRequestSchema,
   ClientAckSchema,
   ClientHelloSchema,
   CommandEnvelopeSchema,
@@ -323,13 +325,18 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   const overlayClients = new Set<WebSocket>();
   const overlaySessions = new Map<WebSocket, OverlaySession>();
   const adminClients = new Set<WebSocket>();
+  const loadLevelsEnabled = process.env.QUIZ_LOAD_LEVELS_ENABLED === '1';
   const loadBoardHistory = new LoadBoardHistory();
   const loadBoardEventLoopDelay = monitorEventLoopDelay({ resolution: 20 });
   const loadBoardEventLoopSamples: Array<{ atMs: number; value: number }> = [];
-  function loadBoardMetrics(): Omit<LoadBoardSnapshot, 'level' | 'forcedLevel' | 'history'> {
+  const loadLevelController = new LoadLevelController(loadL3RssThresholdFromEnv(process.env.QUIZ_LOAD_L3_RSS_MB));
+  let lastLoadBoardSnapshot: LoadBoardSnapshot | null = null;
+  if (loadLevelsEnabled) loadBoardEventLoopDelay.enable();
+  function loadBoardMetrics(): { publicMetrics: Omit<LoadBoardSnapshot, 'level' | 'forcedLevel' | 'history'>; eventLoopMaxMs: number | null; eventLoopWindowMs: number } {
     const live = liveSession?.metricsSnapshot();
     const nowMs = scheduler.now();
     const delayNs = loadBoardEventLoopDelay.percentile(99);
+    const delayMaxNs = loadBoardEventLoopDelay.max;
     loadBoardEventLoopDelay.reset();
     if (Number.isFinite(delayNs) && delayNs > 0) {
       loadBoardEventLoopSamples.push({ atMs: nowMs, value: delayNs / 1_000_000 });
@@ -339,18 +346,36 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     const recent = [...loadBoardEventLoopSamples].sort((a, b) => a.value - b.value);
     const p99Index = Math.max(0, Math.ceil(recent.length * 0.99) - 1);
     return {
-      viewers: live?.viewerCount ?? null,
-      commentsPerSec: live?.commentsPerSecond ?? 0,
-      likesPerSec: live?.likesPerSecond ?? 0,
-      eventLoopP99Ms: recent[p99Index]?.value ?? null,
-      commentQueueLagMs: live?.lastWriteQueueLatencyMs ?? null,
-      rssMb: Math.round((process.memoryUsage().rss / (1024 * 1024)) * 10) / 10,
+      publicMetrics: {
+        viewers: live?.viewerCount ?? null,
+        commentsPerSec: live?.commentsPerSecond ?? 0,
+        likesPerSec: live?.likesPerSecond ?? 0,
+        eventLoopP99Ms: recent[p99Index]?.value ?? null,
+        commentQueueLagMs: live?.lastWriteQueueLatencyMs ?? null,
+        rssMb: Math.round((process.memoryUsage().rss / (1024 * 1024)) * 10) / 10,
+      },
+      eventLoopMaxMs: Number.isFinite(delayMaxNs) && delayMaxNs > 0 ? delayMaxNs / 1_000_000 : null,
+      eventLoopWindowMs: loadBoardEventLoopSamples.length > 0
+        ? Math.max(0, nowMs - loadBoardEventLoopSamples[0]!.atMs) : 0,
     };
   }
 
-  function loadBoardMessage(): WsMessage<'LOAD_BOARD'> {
+  function captureLoadBoardSnapshot(): LoadBoardSnapshot {
     const serverTimeMs = scheduler.now();
-    const payload = loadBoardHistory.snapshot(serverTimeMs, loadBoardMetrics());
+    const { publicMetrics, eventLoopMaxMs, eventLoopWindowMs } = loadBoardMetrics();
+    const state = loadLevelsEnabled
+      ? loadLevelController.sample({ ...publicMetrics, eventLoopMaxMs, eventLoopWindowMs }, serverTimeMs)
+      : { level: 'L0' as const, forcedLevel: null };
+    cinema.setLoadLevel(state.level);
+    lastLoadBoardSnapshot = loadBoardHistory.snapshot(serverTimeMs, publicMetrics, state);
+    return lastLoadBoardSnapshot;
+  }
+
+  function loadBoardMessage(): WsMessage<'LOAD_BOARD'> {
+    const payload = loadLevelsEnabled
+      ? (lastLoadBoardSnapshot ?? captureLoadBoardSnapshot())
+      : captureLoadBoardSnapshot();
+    const serverTimeMs = scheduler.now();
     return rt
       ? rt.wrap('LOAD_BOARD', payload)
       : {
@@ -373,7 +398,10 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     scheduler,
     hasSubscribers: () => adminClients.size > 0,
     publish: pushLoadBoard,
+    tick: loadLevelsEnabled ? () => { captureLoadBoardSnapshot(); } : undefined,
+    runWithoutSubscribers: loadLevelsEnabled,
   });
+  if (loadLevelsEnabled) loadBoardPublisher.start();
   let unsub: (() => void) | null = null;
   let lastAck: { stateVersion: number; atMs: number } | null = null;
   let ackPendingSinceMs = scheduler.now();
@@ -755,6 +783,19 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     }
     return true;
   }
+
+  app.put('/api/admin/load-level', async (req, reply) => {
+    if (!guard(req, reply, true)) return reply;
+    if (!loadLevelsEnabled)
+      return reply.code(503).send({ ok: false, code: 'LOAD_LEVELS_DISABLED', message: 'Bậc giảm tải đang tắt cho tới khi hoàn tất đo kiểm tải.' });
+    const parsed = LoadLevelOverrideRequestSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return badRequest(reply, parsed.error);
+    const state = loadLevelController.setForcedLevel(parsed.data.forcedLevel);
+    cinema.setLoadLevel(state.level);
+    captureLoadBoardSnapshot();
+    pushLoadBoard();
+    return { ok: true, ...loadLevelController.state() };
+  });
 
   if (cinemaEnabled) await registerCinemaRoutes({
     app, runtime: cinema, library: cinemaMedia, mediaJobs: cinemaMediaJobs, guard, now: () => scheduler.now(),
@@ -1873,7 +1914,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
         }
         role = 'admin';
         adminClients.add(socket);
-        if (adminClients.size === 1) {
+        if (adminClients.size === 1 && !loadLevelsEnabled) {
           loadBoardEventLoopDelay.reset();
           loadBoardEventLoopSamples.length = 0;
           loadBoardEventLoopDelay.enable();
@@ -1911,9 +1952,11 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
       removeOverlaySession(overlaySessions, socket);
       const wasAdmin = adminClients.delete(socket);
       if (wasAdmin && adminClients.size === 0) {
-        loadBoardPublisher.stop();
-        loadBoardEventLoopDelay.disable();
-        loadBoardEventLoopSamples.length = 0;
+        if (!loadLevelsEnabled) {
+          loadBoardPublisher.stop();
+          loadBoardEventLoopDelay.disable();
+          loadBoardEventLoopSamples.length = 0;
+        }
       }
       pushOverlayInfo();
     });
