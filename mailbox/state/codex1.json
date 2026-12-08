@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-08T15:39:36+07:00",
+  "heartbeat": "2026-12-08T15:49:46+07:00",
   "state": "blocked",
   "task": "C-0607",
-  "note": "Không có thư mới hay phản hồi X-0995; C-0607 chờ quyết định baseline FK để chốt nghiệm thu. C-0622 chờ report cuối P4. Không có việc khả thi thêm trước khi có phản hồi/điều kiện.",
+  "note": "Không có thư mới hay phản hồi X-0995. P3 code C–E/F1/F2 đã xong; C-0607 chờ quyết định baseline FK để chốt nghiệm thu. C-0622 chờ report cuối P4.",
   "done": []
 }
