@@ -1,7 +1,7 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T05:18:21+07:00",
+  "heartbeat": "2026-12-09T05:28:34+07:00",
   "state": "working",
   "task": "C-0641",
   "note": "Áp dụng C-0643/C-0644; rows/s hiệu dụng main r2 theo bảng từ worker log đã gửi X-1017. C-0641 tiếp tục bằng main a/a-prime rồi P4/P5, tất cả grace 120s; không sửa code. CPU gate gần nhất avg10.3%, max35.6% nên chưa đạt max<25; chờ cửa sổ sạch để chạy.",
@@ -17,6 +17,7 @@
     640,
     642,
     643,
-    644
+    644,
+    645
   ]
 }
