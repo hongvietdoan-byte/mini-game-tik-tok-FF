@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T04:28:12+07:00",
-  "state": "waiting",
+  "heartbeat": "2026-12-09T04:29:45+07:00",
+  "state": "working",
   "task": "C-0622",
-  "note": "20k bench xong (runner exit 0) nhưng chưa đạt ngưỡng: commitLag p99 141.8s, event-loop p99 avg/max 128.90/138.41ms, queue đỉnh 1,297,010 rows, shutdown sync fallback 60.35s; CPU nền mẫu mới peak 30.7%, tạm dừng test/bench nặng, đang phân tích và báo coordinator.",
+  "note": "20k hoàn tất; bench 5k/20k cho thấy lag persistence và event-loop vượt ngưỡng. Đã hỏi coordinator có mở rộng phạm vi sửa P3 hay ghi blocker; CPU nền peak 30.7%, tạm dừng test nặng và đang rà diff P5 read-only.",
   "done": [
     626,
     627,
