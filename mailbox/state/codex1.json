@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-08T23:38:15+07:00",
+  "heartbeat": "2026-12-08T23:46:48+07:00",
   "state": "waiting",
   "task": "C-0617",
-  "note": "CPU nen hien 7.8–9.4% luc 23:37, nhung chua toi khung heavy 00:00–08:00; cho khung de chay lai full E2E flags 1/0, bench 5k, smoke. C-0622 sau report P4.",
+  "note": "Da doc lai mailbox: van chi co C-0622 P5 xep sau report P4. Chua toi 00:00; tiep tuc cho khung 00:00–08:00 de chay full E2E flags 1/0, bench 5k, smoke khi CPU nen <25%.",
   "done": [
     626,
     627,
