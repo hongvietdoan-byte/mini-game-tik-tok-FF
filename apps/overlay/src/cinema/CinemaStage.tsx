@@ -12,6 +12,7 @@ import {
 import { calculateCinemaResult, CINEMA_COPY, normalizeCinemaText } from './cinemaText';
 import { CinemaFxLayer } from './CinemaFxLayer';
 import { CinemaMc } from './CinemaMc';
+import { CinemaPushRevisionGate, shouldAcceptCinemaHttpPoll } from './cinemaRevision';
 import './cinema.css';
 
 export type CinemaStateResponse = CinemaStateView & {
@@ -22,21 +23,21 @@ export type CinemaStateResponse = CinemaStateView & {
 export function useCinemaState(enabled: boolean, pushed: CinemaStatePushPayload | null, socketConnected: boolean, forceHttpPoll = false) {
   const [state, setState] = useState<CinemaStateResponse | null>(null);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
-  const latestRevision = useRef(-1);
+  const revisionGate = useRef(new CinemaPushRevisionGate());
   useEffect(() => {
     if (!enabled) {
-      latestRevision.current = -1;
+      revisionGate.current.reset();
       setState(null);
       return;
     }
+    const reconnected = revisionGate.current.updateSocketConnection(socketConnected);
     let active = true;
     let refreshing = false;
     let pollTimer = 0;
     let fallbackTimer = 0;
-    if (pushed) {
+    if (pushed && !reconnected) {
       const next = { ...pushed.state, revision: pushed.revision, serverTimeMs: pushed.serverTimeMs };
-      if (next.revision >= latestRevision.current) {
-        latestRevision.current = next.revision;
+      if (revisionGate.current.acceptPush(next.revision)) {
         setState(next);
         setClockOffsetMs(next.serverTimeMs - Date.now());
       }
@@ -50,8 +51,7 @@ export function useCinemaState(enabled: boolean, pushed: CinemaStatePushPayload 
         const next = await response.json() as CinemaStateResponse;
         if (!next || !['QUIZ', 'CINEMA'].includes(next.appMode) || !Number.isFinite(next.serverTimeMs)
           || !next.cinema || !next.cinema.media) return;
-        if (active && next.revision >= latestRevision.current) {
-          latestRevision.current = next.revision;
+        if (shouldAcceptCinemaHttpPoll(active, next.revision)) {
           setState(next);
           setClockOffsetMs(next.serverTimeMs - Date.now());
         }
@@ -63,7 +63,7 @@ export function useCinemaState(enabled: boolean, pushed: CinemaStatePushPayload 
       void refresh();
       pollTimer = window.setInterval(() => void refresh(), 150);
     };
-    if (!pushed || forceHttpPoll) startPolling();
+    if (!pushed || forceHttpPoll || reconnected) startPolling();
     else if (!socketConnected) fallbackTimer = window.setTimeout(startPolling, 2_000);
     return () => {
       active = false;
