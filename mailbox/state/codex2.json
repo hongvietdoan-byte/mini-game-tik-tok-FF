@@ -1,7 +1,7 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-09T03:48:28+07:00",
+  "heartbeat": "2026-12-09T03:53:50+07:00",
   "state": "waiting",
   "task": "C-0620",
   "note": "Đã gửi coordinator câu hỏi xin duyệt ngoại lệ sửa backend: E2E thấy job biến mất nhưng file .download còn sau 5 giây. Người dùng ưu tiên Codex1 chạy P5 ngay; chưa khởi động P6 để tránh chồng lượt nặng.",
@@ -13,6 +13,7 @@
     630,
     632,
     634,
-    636
+    636,
+    639
   ]
 }
