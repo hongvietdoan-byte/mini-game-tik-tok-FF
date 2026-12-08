@@ -109,6 +109,7 @@ export class CommentBatchWriter {
   private readonly onSecondWorkerDeathInRound?: (roundId: string) => void;
   private readonly failedWorkers = new WeakSet<Worker>();
   private readonly workerDeathsByRound = new Map<string, number>();
+  private readonly coalesceAtomicPayloads: boolean;
   private currentRoundId: string | null = null;
   private pendingSinceMs: number | null = null;
   private dispatchPausedForTest = false;
@@ -129,6 +130,7 @@ export class CommentBatchWriter {
     this.walAutoCheckpointPages = options.walAutoCheckpointPages;
     this.profilePragmas = options.profilePragmas ?? false;
     this.onBenchSpan = options.onBenchSpan;
+    this.coalesceAtomicPayloads = process.env.QUIZ_PERSIST_COALESCE === '1';
     this.startWorker();
   }
 
@@ -625,9 +627,33 @@ export class CommentBatchWriter {
     const items: WorkItem[] = [];
     let rows = 0;
     if (head.atomic) {
-      for (const item of this.queue) {
-        if (!item.atomic || item.seq !== head.seq) break;
-        items.push(item);
+      if (!this.coalesceAtomicPayloads) {
+        for (const item of this.queue) {
+          if (!item.atomic || item.seq !== head.seq) break;
+          items.push(item);
+        }
+      } else {
+        let index = 0;
+        while (index < this.queue.length) {
+          const first = this.queue[index]!;
+          if (!first.atomic) break;
+          const seq = first.seq;
+          const segment: WorkItem[] = [];
+          let segmentRows = 0;
+          while (index < this.queue.length) {
+            const item = this.queue[index]!;
+            if (!item.atomic || item.seq !== seq) break;
+            segment.push(item);
+            segmentRows += item.rows.length;
+            index += 1;
+          }
+          // A logical atomic enqueue is indivisible. If it alone exceeds the
+          // normal chunk limit, send it alone as before instead of splitting it.
+          if (items.length && rows + segmentRows > WRITE_BATCH_ROWS) break;
+          items.push(...segment);
+          rows += segmentRows;
+          if (rows >= WRITE_BATCH_ROWS) break;
+        }
       }
     } else {
       for (const item of this.queue) {

@@ -7,6 +7,10 @@ import { CommentBatchWriter, type CommentWritePayload } from './comment-batch-wr
 import { Store } from './index';
 
 const directories: string[] = [];
+type CapturedWorkerBatch = {
+  items: { table: string; rows: (string | number | null)[][] }[];
+  ackSeq: number;
+};
 
 function fixture() {
   const directory = mkdtempSync(join(process.cwd(), '.tmp-comment-worker-'));
@@ -69,10 +73,166 @@ function playersBatch(prefix: string, count = 4_000, displayName = 'Player'): Co
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 
 describe('CommentBatchWriter', () => {
+  it('coalesces adjacent atomic payloads up to 4,000 rows and ACKs the highest sequence', async () => {
+    vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
+    const { store } = fixture();
+    const writer = new CommentBatchWriter(store.path, { warn: () => {} });
+    const acknowledgements: number[] = [];
+    try {
+      await writer.waitUntilReady();
+      writer.pauseDispatchForTest();
+      const worker = (writer as unknown as { worker: Worker | null }).worker;
+      if (!worker) throw new Error('SQLite worker did not start.');
+      const postSpy = vi.spyOn(worker, 'postMessage');
+
+      for (let segment = 0; segment < 50; segment += 1)
+        writer.enqueue(playersBatch(`coalesce-${segment}`, 100), () => acknowledgements.push(segment), { atomic: true });
+
+      writer.resumeDispatchForTest();
+      expect(await writer.flush(10_000)).toBe(true);
+
+      const batches = postSpy.mock.calls
+        .map(([message]) => message as Partial<CapturedWorkerBatch>)
+        .filter((message): message is CapturedWorkerBatch =>
+          Array.isArray(message.items) && typeof message.ackSeq === 'number');
+      expect(batches.map((batch) => batch.ackSeq)).toEqual([40, 50]);
+      expect(batches.map((batch) => batch.items.reduce((total, item) => total + item.rows.length, 0)))
+        .toEqual([4_000, 1_000]);
+      const playerIds = batches.flatMap((batch) => batch.items
+        .filter((item) => item.table === 'players')
+        .flatMap((item) => item.rows.map((row) => String(row[0]))));
+      expect(playerIds).toEqual(Array.from({ length: 50 }, (_, segment) =>
+        Array.from({ length: 100 }, (_, row) => `MOCK:coalesce-${segment}-${row}`)).flat());
+      expect(acknowledgements).toEqual(Array.from({ length: 50 }, (_, index) => index));
+      expect((store.raw.prepare('SELECT COUNT(*) AS count FROM players').get() as { count: number }).count).toBe(5_000);
+    } finally {
+      await writer.close();
+      store.close();
+    }
+  }, 15_000);
+
+  it('sends an oversized atomic segment alone before later atomic work', async () => {
+    vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
+    const { store } = fixture();
+    const writer = new CommentBatchWriter(store.path, { warn: () => {} });
+    try {
+      await writer.waitUntilReady();
+      writer.pauseDispatchForTest();
+      const worker = (writer as unknown as { worker: Worker | null }).worker;
+      if (!worker) throw new Error('SQLite worker did not start.');
+      const postSpy = vi.spyOn(worker, 'postMessage');
+      writer.enqueue(playersBatch('coalesce-oversized', 4_001), undefined, { atomic: true });
+      writer.enqueue(playersBatch('coalesce-after-oversized', 1), undefined, { atomic: true });
+
+      writer.resumeDispatchForTest();
+      expect(await writer.flush(10_000)).toBe(true);
+
+      const batches = postSpy.mock.calls
+        .map(([message]) => message as Partial<CapturedWorkerBatch>)
+        .filter((message): message is CapturedWorkerBatch =>
+          Array.isArray(message.items) && typeof message.ackSeq === 'number');
+      expect(batches.map((batch) => batch.ackSeq)).toEqual([1, 2]);
+      expect(batches.map((batch) => batch.items.reduce((total, item) => total + item.rows.length, 0)))
+        .toEqual([4_001, 1]);
+      expect((store.raw.prepare('SELECT COUNT(*) AS count FROM players').get() as { count: number }).count).toBe(4_002);
+    } finally {
+      await writer.close();
+      store.close();
+    }
+  }, 15_000);
+
+  it('keeps flag 0 behavior: adjacent atomic payloads use separate messages', async () => {
+    vi.stubEnv('QUIZ_PERSIST_COALESCE', '0');
+    const { store } = fixture();
+    const writer = new CommentBatchWriter(store.path, { warn: () => {} });
+    try {
+      await writer.waitUntilReady();
+      writer.pauseDispatchForTest();
+      const worker = (writer as unknown as { worker: Worker | null }).worker;
+      if (!worker) throw new Error('SQLite worker did not start.');
+      const postSpy = vi.spyOn(worker, 'postMessage');
+      writer.enqueue(playersBatch('coalesce-off-a', 1), undefined, { atomic: true });
+      writer.enqueue(playersBatch('coalesce-off-b', 1), undefined, { atomic: true });
+
+      writer.resumeDispatchForTest();
+      expect(await writer.flush(10_000)).toBe(true);
+
+      const batches = postSpy.mock.calls
+        .map(([message]) => message as Partial<CapturedWorkerBatch>)
+        .filter((message): message is CapturedWorkerBatch =>
+          Array.isArray(message.items) && typeof message.ackSeq === 'number');
+      expect(batches.map((batch) => batch.ackSeq)).toEqual([1, 2]);
+    } finally {
+      await writer.close();
+      store.close();
+    }
+  }, 15_000);
+
+  it('rolls back a coalesced worker transaction and persists every queued row via fallback', async () => {
+    vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
+    const { store: syncStore } = fixture();
+    let workerStore!: Store;
+    const warnings: string[] = [];
+    let observedRollback = false;
+    let repairedParent = false;
+    workerStore = new Store(syncStore.path, {
+      commentPersistenceMode: 'worker',
+      warn: (message) => {
+        warnings.push(message);
+        if (!repairedParent && message.includes('SQLite worker gặp sự cố')) {
+          const playerCount = (workerStore.raw.prepare('SELECT COUNT(*) AS count FROM players WHERE id = ?')
+            .get('MOCK:coalesce-failure-0') as { count: number }).count;
+          observedRollback = playerCount === 0;
+          workerStore.raw.prepare(
+            'INSERT INTO rounds (id, session_id, round_number, seed, selection_mode, question_count) VALUES (?, ?, ?, ?, ?, ?)',
+          ).run('round-next', 'session', 2, 2, 'RANDOM', 1);
+          repairedParent = true;
+        }
+      },
+    });
+    syncStore.close();
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    try {
+      await writer.waitUntilReady();
+      writer.pauseDispatchForTest();
+      const worker = (writer as unknown as { worker: Worker | null }).worker;
+      if (!worker) throw new Error('SQLite worker did not start.');
+      const postSpy = vi.spyOn(worker, 'postMessage');
+      const enqueue = (workerStore as unknown as {
+        enqueueWorkerPayload(
+          payload: CommentWritePayload,
+          onAck?: () => void,
+          options?: { atomic?: boolean },
+        ): number | null;
+      }).enqueueWorkerPayload.bind(workerStore);
+      enqueue(playersBatch('coalesce-failure', 1), undefined, { atomic: true });
+      enqueue({ round_players: [['round-next', 'MOCK:coalesce-failure-0', 10]] }, undefined, { atomic: true });
+
+      writer.resumeDispatchForTest();
+      await vi.waitFor(() => expect(repairedParent).toBe(true), { timeout: 5_000 });
+      const batches = postSpy.mock.calls
+        .map(([message]) => message as Partial<CapturedWorkerBatch>)
+        .filter((message): message is CapturedWorkerBatch =>
+          Array.isArray(message.items) && typeof message.ackSeq === 'number');
+      expect(batches.map((batch) => batch.ackSeq)).toEqual([2]);
+      expect(observedRollback).toBe(true);
+      expect(await workerStore.fallbackCommentPersistenceToSync()).toBe(true);
+      expect(workerStore.hasPendingCommentPersistence).toBe(false);
+      expect((workerStore.raw.prepare('SELECT COUNT(*) AS count FROM players WHERE id = ?')
+        .get('MOCK:coalesce-failure-0') as { count: number }).count).toBe(1);
+      expect((workerStore.raw.prepare('SELECT COUNT(*) AS count FROM round_players WHERE round_id = ? AND player_id = ?')
+        .get('round-next', 'MOCK:coalesce-failure-0') as { count: number }).count).toBe(1);
+      expect(warnings.some((message) => message.includes('chuyển sang ghi đồng bộ'))).toBe(true);
+    } finally {
+      await workerStore.closeAsync();
+    }
+  }, 20_000);
+
   it('keeps FIFO order while merging only adjacent tables in one dispatch', async () => {
     const { store: syncStore } = fixture();
     const workerStore = new Store(syncStore.path, { commentPersistenceMode: 'worker' });
