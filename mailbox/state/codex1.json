@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-08T22:07:50+07:00",
+  "heartbeat": "2026-12-08T22:17:48+07:00",
   "state": "waiting",
   "task": "C-0617",
-  "note": "Cho khung 00:00-08:00 va CPU nen <25% de chay integration/E2E/bench P4; hien 22:07, CPU 50-73%. C-0622 bat dau sau report P4.",
+  "note": "P4 con cho dieu kien: CPU 5 mau 18.9-31.1% co mau vuot nguong 25%; bench chi 00-08, hien 22:17. C-0622 xep sau report P4.",
   "done": [
     626,
     627
