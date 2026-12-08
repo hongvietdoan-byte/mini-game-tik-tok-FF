@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-09T03:53:50+07:00",
+  "heartbeat": "2026-12-09T03:53:56+07:00",
   "state": "waiting",
   "task": "C-0620",
-  "note": "Đã gửi coordinator câu hỏi xin duyệt ngoại lệ sửa backend: E2E thấy job biến mất nhưng file .download còn sau 5 giây. Người dùng ưu tiên Codex1 chạy P5 ngay; chưa khởi động P6 để tránh chồng lượt nặng.",
+  "note": "Đã áp dụng duyệt C-0639: chờ writer đóng rồi xóa .download; chỉ sửa media-link-jobs.ts và test tương ứng. CPU nền vừa trên 30%, đang chờ xuống dưới 25% để chạy unit và E2E, tránh chồng lượt P5 Codex1.",
   "done": [
     623,
     624,
