@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T04:58:05+07:00",
-  "state": "waiting",
+  "heartbeat": "2026-12-09T04:59:23+07:00",
+  "state": "working",
   "task": "C-0641",
-  "note": "C0641 đã ACK; main r1 NOISY không dùng, P5 artifact sạch ghi đủ 75k answers/receipts 80k. Đã gửi row-count note; CPU gần nhất peak 39.7%, chưa chạy tiếp, chưa sửa code.",
+  "note": "CPU 30s precheck sạch avg 8.5%, max 16.1%; Codex2 waiting và không có process bench/E2E. Lặp (a) origin/main 71d9f1e9 5k với cùng flags, stdout redirect để loại overhead; chưa sửa code.",
   "done": [
     626,
     627,
