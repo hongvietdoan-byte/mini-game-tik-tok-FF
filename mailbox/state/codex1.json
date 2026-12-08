@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-08T12:49:31+07:00",
+  "heartbeat": "2026-12-08T12:59:31+07:00",
   "state": "blocked",
   "task": "C-0607",
-  "note": "Inbox/status unchanged: C-0607 chờ X-0995 về lỗi FK của main baseline; C-0622 chờ final P4. Ngoài bench window; X-0998 là cập nhật mới nhất.",
+  "note": "Inbox/status unchanged; C-0607 awaits X-0995 about main baseline FK; C-0622 gated on final P4. Outside bench window; X-0998 remains latest.",
   "done": []
 }
