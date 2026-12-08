@@ -17,6 +17,19 @@ const DEFAULT_IDLE_TIMEOUT_MS = 30_000;
 const FAILED_JOB_LIMIT = 100;
 const WRONG_LINK = 'Link phải trỏ thẳng tới file .mp4 hoặc .webm.';
 
+async function removeTempFile(path: string): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      await rm(path, { force: true });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if ((code !== 'EBUSY' && code !== 'EPERM') || attempt === 4) return;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+}
+
 type ResolvedAddress = { address: string; family: 4 | 6 };
 type Resolver = (hostname: string) => Promise<ResolvedAddress[]>;
 type InternalJob = CinemaMediaJob & { url: string };
@@ -197,7 +210,6 @@ export class CinemaMediaLinkJobs {
     control.controller.abort();
     control.response?.destroy();
     control.fileStream?.destroy();
-    if (control.tempPath) void rm(control.tempPath, { force: true });
     this.pump();
     return true;
   }
@@ -268,7 +280,7 @@ export class CinemaMediaLinkJobs {
       failed = true;
       failure = error;
     } finally {
-      if (control.tempPath) await rm(control.tempPath, { force: true }).catch(() => undefined);
+      if (control.tempPath) await removeTempFile(control.tempPath);
     }
     if (failed && !control.cancelled && this.jobs.get(job.id) === job) {
       job.state = 'FAILED';
@@ -348,8 +360,13 @@ export class CinemaMediaLinkJobs {
       },
     });
     const writer = createWriteStream(tempPath, { flags: 'wx' });
-    if (isOctetStream) await pipeline(response, mediaSniffer(extension), counter, writer, { signal: control.controller.signal });
-    else await pipeline(response, counter, writer, { signal: control.controller.signal });
+    const writerClosed = new Promise<void>((resolve) => writer.once('close', resolve));
+    try {
+      if (isOctetStream) await pipeline(response, mediaSniffer(extension), counter, writer, { signal: control.controller.signal });
+      else await pipeline(response, counter, writer, { signal: control.controller.signal });
+    } finally {
+      if (!writer.closed) await writerClosed;
+    }
     if (job.receivedBytes === 0) throw new CinemaMediaError('Tệp video rỗng.', 422, 'CINEMA_MEDIA_LINK_INVALID_FORMAT');
     control.response = null;
   }
