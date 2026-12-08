@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-09T02:51:11+07:00",
+  "heartbeat": "2026-12-09T05:51:11+07:00",
   "state": "waiting",
   "task": "C-0620",
-  "note": "Đã áp dụng C-0636: P4-HEAVY-DONE có nhưng Codex1 vừa nhận C-0635 và sẽ chạy lại vài spec; chờ C-0635-DONE hoặc 04:30, và CPU <25%. CPU hiện 40.66%.",
+  "note": "Đã áp dụng C-0646; C/D E2E chờ Codex1 xong lượt bench và CPU 30s avg<15%, p95<25%. Codex1 tạm dừng P4 sau a-prime do gate CPU vừa cao; 3 mẫu hiện tại chưa đủ điều kiện.",
   "done": [
     623,
     624,
@@ -13,6 +13,8 @@
     630,
     632,
     634,
-    636
+    636,
+    639,
+    646
   ]
 }
