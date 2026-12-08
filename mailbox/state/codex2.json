@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-08T21:11:17+07:00",
+  "heartbeat": "2026-12-08T21:30:40+07:00",
   "state": "waiting",
   "task": "C-0620",
-  "note": "C-0625 đã áp dụng; commit f40150e2 đã push lên codex2/c-0620-p6. Unit + typecheck xanh; chờ CPU nền <25% hoặc khung 0:00–8:00 để chạy C/D 3 lần và full E2E.",
+  "note": "Không có thư mới; nhánh đã push. CPU nền hiện 73.05%, chưa đủ điều kiện chạy E2E; chờ CPU <25% hoặc khung 0:00–8:00 để chạy C/D 3 lần và full E2E.",
   "done": [
     623,
     624,
