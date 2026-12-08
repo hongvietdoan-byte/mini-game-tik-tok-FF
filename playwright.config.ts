@@ -53,6 +53,7 @@ export default defineConfig({
         QUIZ_DATA_DIR: serverDataDirectory,
         QUIZ_ASSETS_DIR: localAssetDirectory,
         QUIZ_CINEMA_ENABLED: process.env.QUIZ_CINEMA_ENABLED === '1' ? '1' : '0',
+        QUIZ_CINEMA_WS_PUSH: process.env.QUIZ_CINEMA_WS_PUSH === '1' ? '1' : '0',
       },
     },
     {
