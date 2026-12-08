@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-09T05:51:11+07:00",
+  "heartbeat": "2026-12-09T06:17:43+07:00",
   "state": "waiting",
   "task": "C-0620",
-  "note": "Đã áp dụng C-0646; C/D E2E chờ Codex1 xong lượt bench và CPU 30s avg<15%, p95<25%. Codex1 tạm dừng P4 sau a-prime do gate CPU vừa cao; 3 mẫu hiện tại chưa đủ điều kiện.",
+  "note": "Đã thêm proxy /cinema vào Vite harness sau khi E2E xác định request media bị 404 do thiếu proxy; báo coordinator Y-1020. Chưa rerun: CPU 30s avg16.90%, p9530.62%, chưa đạt C-0646.",
   "done": [
     623,
     624,
