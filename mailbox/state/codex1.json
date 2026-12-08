@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-08T08:09:30+07:00",
+  "heartbeat": "2026-12-08T08:19:29+07:00",
   "state": "blocked",
   "task": "C-0607",
-  "note": "Inbox/status unchanged: C-0607 awaits X-0995 for main baseline FK; C-0622 awaits final P4 report. Latest progress X-0998; outside 00:00–08:00 bench window, no benchmark run.",
+  "note": "Inbox/status unchanged: C-0607 awaits X-0995 about main baseline FK; C-0622 remains gated on final P4 report. Outside bench window; latest verified progress is X-0998.",
   "done": []
 }
