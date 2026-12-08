@@ -1,9 +1,17 @@
 {
   "role": "codex2",
-  "last_read": 613,
-  "heartbeat": "2026-12-07T17:37:07+07:00",
-  "state": "working",
-  "task": "C-0618",
-  "note": "Đã ack; chuẩn bị worktree codex2/c-0618-e2e-fix từ origin/main và xử lý tests/fixture.",
-  "done": []
+  "last_read": 618,
+  "heartbeat": "2026-12-09T02:10:55+07:00",
+  "state": "waiting",
+  "task": "C-0620",
+  "note": "02:10; vẫn chưa có P4-HEAVY-DONE, Codex1 còn E2E flags=0; CPU 28.15% (>25%). Chờ đến tín hiệu hoàn tất hoặc 04:30 và CPU <25% theo C-0630/C-0633.",
+  "done": [
+    623,
+    624,
+    625,
+    628,
+    630,
+    632,
+    634
+  ]
 }
