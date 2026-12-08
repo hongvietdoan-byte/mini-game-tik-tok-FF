@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T04:53:54+07:00",
+  "heartbeat": "2026-12-09T04:55:03+07:00",
   "state": "waiting",
   "task": "C-0641",
-  "note": "A/B (a) main 5k lần đầu kết thúc exit 0, poll đủ 5,000/5,000, nhưng verdict CPU=NOISY (other avg/p95/max 20.13/68.59/97.61), nên không dùng làm đối chứng. Đang chờ CPU nền <25% để lặp với stdout chuyển vào file; chưa sửa code.",
+  "note": "Main 5k r1 poll/tally đúng nhưng verdict NOISY, không dùng A/B. Đã gửi note coordinator; CPU nền 30 mẫu avg 35.6%, max 99.1%, không có bench/E2E process; chờ host <25% rồi chạy lại với stdout vào file.",
   "done": [
     626,
     627,
