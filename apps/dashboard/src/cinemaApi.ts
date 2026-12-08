@@ -209,9 +209,10 @@ export const cinemaApi = {
       method: 'PATCH', body: JSON.stringify({ ...patch, commandId: crypto.randomUUID(), expectedRevision: revision } satisfies Omit<CinemaSeatPaceCommand, 'commandId' | 'expectedRevision'> & Pick<CinemaSeatPaceCommand, 'commandId' | 'expectedRevision'>),
     });
   },
-  getTopLikes() {
+  getTopLikes(token?: string) {
     if (p3Mock) return Promise.resolve({ leaders: [], approximate: true, refreshedEveryMs: 5_000 });
-    return request<{ leaders: CinemaLikeLeader[]; approximate: boolean; refreshedEveryMs: number }>('/api/cinema/likes/top', null);
+    if (!token) return Promise.resolve({ leaders: [], approximate: true, refreshedEveryMs: 5_000 });
+    return request<{ leaders: CinemaLikeLeader[]; approximate: boolean; refreshedEveryMs: number }>('/api/cinema/likes/top', token);
   },
   resetLikes(token: string, revision: number) {
     return request<CinemaAck>('/api/cinema/likes/reset', token, {

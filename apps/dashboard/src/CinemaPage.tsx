@@ -77,7 +77,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const refresh = useCallback(async () => {
     try {
       const [next, list, likes] = await Promise.all([
-        cinemaApi.getState(), token || isP3Mock ? cinemaApi.listMedia(token) : Promise.resolve({ media: [], jobs: [] }), cinemaApi.getTopLikes(),
+        cinemaApi.getState(), token || isP3Mock ? cinemaApi.listMedia(token) : Promise.resolve({ media: [], jobs: [] }), cinemaApi.getTopLikes(token),
       ]);
       setState(next);
       setMedia(list.media);
