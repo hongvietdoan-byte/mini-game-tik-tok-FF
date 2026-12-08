@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-09T03:53:56+07:00",
+  "heartbeat": "2026-12-09T04:10:59+07:00",
   "state": "waiting",
   "task": "C-0620",
-  "note": "Đã áp dụng duyệt C-0639: chờ writer đóng rồi xóa .download; chỉ sửa media-link-jobs.ts và test tương ứng. CPU nền vừa trên 30%, đang chờ xuống dưới 25% để chạy unit và E2E, tránh chồng lượt P5 Codex1.",
+  "note": "Bản vá hủy media đã sẵn sàng; chưa chạy test vì các mẫu CPU nền gần nhất có đỉnh 34.21% (>25%). Codex1 đang chờ điều phối X-1009, tiếp tục tránh tải nặng và chờ CPU ổn định dưới ngưỡng.",
   "done": [
     623,
     624,
