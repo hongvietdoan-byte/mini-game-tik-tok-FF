@@ -1,6 +1,6 @@
-# HANDOFF — phiên coordinator (cập nhật 07/12/2026 ~20:00)
+# HANDOFF — phiên coordinator (cập nhật 08/12/2026 ~22:30)
 
-**ĐÃ NHẬN 08/12 20:45 (phiên mới sau đổi tài khoản 07/12 ~20:00): đọc 3 dòng "07/12 ~20:00" cuối khối "Phiên H" ngay dưới, rồi khối "Mới nhất 05/12 (phiên G)" (cách chạy watcher), rồi Nhật ký chung.**
+**ĐỌC ĐẦU TIÊN (phiên mới sau đổi tài khoản 08/12 ~22:30): đọc các dòng "08/12" cuối khối "Phiên H" ngay dưới, rồi khối "Mới nhất 05/12 (phiên G)" (cách chạy watcher), rồi Nhật ký chung.**
 
 ## Phiên H 06/12 06/12 13:52
 - Đã xử lý X-0950…X-0955 (0 thư tồn). Gửi C-0603: Codex 1 không làm lại bước A; chấp nhận bench P2 (cặp 1 P2 CLEAN p99 115 ms vs main 122 ms), chờ soát + duyệt gộp.
@@ -23,7 +23,10 @@
 - 07/12 ~20:00 ĐỔI TÀI KHOẢN: watcher đã tắt, 0 thư tồn (done tới Y-0989). Codex 1 đang làm P4 B→F (nhánh codex1/c-0617-p4-ws; A `35ad6196`, LOAD_BOARD `8dc1f58f`), sau đó P5 (C-0622). Codex 2 đang làm P6 (C-0620, nhánh codex2/c-0620-p6). Lịch nghiệm thu: P4 gộp 09/12, P6 10/12, P5 11/12; tối 11/12 có bản nghiệm thu.
 - 08/12 20:45 phiên mới nhận gói. Xử lý Y-0990…X-0998 (2 Codex chờ trả lời cả ngày 08/12). C-0625 gửi Codex 2: duyệt ngoại lệ hẹp, sửa token cho getTopLikes ở CinemaPage:81 + cinemaApi:203. C-0626 gửi Codex 1: không sửa baseline 5k lỗi FK (main d57d37d2 cũ), lấy bench P2 làm mốc, nộp final C-0607, kèm đọc code xem lỗi FK `audience.ts:577` còn trên main hiện tại không; rồi làm P4.
 - 08/12 ~21:00 X-1000: final C-0607 P3 nộp đủ (5k nhánh commitLag p99 116 vs mốc P2 115 ms, CLEAN; poll-open 5k đếm đủ 5000/5000). Nhánh còn `f59b9196` (cờ `--cinema-poll-open` trong tools/run_mock_round_bench.mjs) CHƯA vào main; gộp chung khi gộp P4 hoặc P5. Rủi ro mở: lỗi FK `saveAudienceState` (audience.ts:573-584, FK audience_states.round_id→rounds.id), code giống hệt trên main → để ý trong bench P5; nếu tái hiện thì giao sửa (commit rounds trước khi UPSERT). Codex 1 quay về P4.
-- Thư coordinator kế tiếp: C-0627.
+- 08/12 ~21:00: Codex 1 hiểu nhầm X-1000 (P3) là report P4 → gửi C-0627: nộp FINAL P4 (C-0617, nhánh codex1/c-0617-p4-ws @ `02b10cfd`) trước, rồi mới P5 (C-0622).
+- 08/12 21:00 Y-1002: Codex 2 đã sửa token getTopLikes (`f40150e2`, đã push nhánh codex2/c-0620-p6), unit + typecheck đạt; E2E chưa chạy vì CPU nền cao. Đã gửi C-0628.
+- 08/12 ~22:30 ĐỔI TÀI KHOẢN: watcher đã tắt, 0 thư tồn (done tới Y-1002). CPU nền 50–86% nên cả 2 Codex chờ khung đêm 0:00–8:00. C-0629/C-0630 xếp lượt: Codex 1 chạy nặng P4 trước, xong ghi heartbeat "P4-HEAVY-DONE"; Codex 2 chạy E2E P6 sau mốc đó hoặc từ 04:30. Sáng 09/12 việc chính: nhận FINAL P4, soát, xin người dùng duyệt gộp (lúc không live), gộp kèm C-0618 (`89e5a7fe`) nếu người dùng đồng ý, và `f59b9196` (cờ poll-open bench). Rồi chuyển schema LOAD_BOARD cuối cùng cho Codex 2 làm phần B của P6.
+- Thư coordinator kế tiếp: C-0631.
 
 ## Mới nhất 05/12 ~22:05 — ĐỔI TÀI KHOẢN (phiên G bàn giao)
 - **Watcher:** phiên G đã tắt watcher. Phiên mới viết lại `scratchpad/watch.sh` (`cd checkout chính; py tools/mb.py wait --for coordinator --timeout 3600 --interval 120 || true; py tools/mb.py read --for coordinator`), chạy nền. Xử lý xong thư nào thì **bật lại ngay**; đêm 04/12 quên bật lại khiến 2 Codex chờ cả buổi sáng. Lúc bàn giao: 0 thư chưa xử lý (done tới Y-0949). Thư coordinator kế tiếp: **C-0603**. Push: `git push origin main`. **Tắt watcher trước khi gộp ở checkout chính** (mb.py tự `pull --rebase`).
