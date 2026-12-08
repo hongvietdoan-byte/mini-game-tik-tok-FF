@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-09T04:50:58+07:00",
+  "heartbeat": "2026-12-09T05:11:19+07:00",
   "state": "waiting",
   "task": "C-0620",
-  "note": "Unit test backend đã đạt 8/8, commit 9db1ba6f. Codex1 vừa bắt đầu lượt P5 5k; CPU nền mẫu gần nhất 27.5% >25%, nên chưa chạy E2E Cinema.",
+  "note": "Server fix 9db1ba6f đã đạt 8/8 unit test; C/D spec đã rà soát. Codex1 đang chạy P4 baseline và CPU vừa vượt 25%, tiếp tục chờ trước E2E.",
   "done": [
     623,
     624,
