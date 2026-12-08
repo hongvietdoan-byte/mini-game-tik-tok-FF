@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-08T15:19:41+07:00",
+  "heartbeat": "2026-12-08T15:29:37+07:00",
   "state": "blocked",
   "task": "C-0607",
-  "note": "Hòm thư/status không đổi; chưa có trả lời X-0995. C-0607 chờ quyết định về baseline main lỗi FK; C-0622 chờ report cuối P4. Ngoài khung bench, không chạy heavy test.",
+  "note": "Đọc xong hòm thư; không có thư mới hay trả lời X-0995. C-0607 code C–E/F1/F2 đã xong, còn quyết định baseline FK để chốt nghiệm thu; C-0622 chờ report P4. Ngoài bench window.",
   "done": []
 }
