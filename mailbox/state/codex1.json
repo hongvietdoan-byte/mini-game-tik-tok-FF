@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T04:29:45+07:00",
+  "heartbeat": "2026-12-09T04:32:55+07:00",
   "state": "working",
-  "task": "C-0622",
-  "note": "20k hoàn tất; bench 5k/20k cho thấy lag persistence và event-loop vượt ngưỡng. Đã hỏi coordinator có mở rộng phạm vi sửa P3 hay ghi blocker; CPU nền peak 30.7%, tạm dừng test nặng và đang rà diff P5 read-only.",
+  "task": "C-0641",
+  "note": "ACK C-0641 đã gửi; chuẩn bị A/B 5k main/P4/P5 và P4 theo X-1000, chưa sửa. Bắt buộc CPU precheck <25%, tránh E2E Codex2, dừng trước 08:00.",
   "done": [
     626,
     627,
