@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T04:12:06+07:00",
+  "heartbeat": "2026-12-09T04:28:12+07:00",
   "state": "waiting",
   "task": "C-0622",
-  "note": "Đã áp dụng C-0640: cherry-pick f59 đã resolve giữ cả hai cờ, commit f01de572; node --check/parser flag đạt, smoke 1 người mở poll và LOAD_BOARD nhưng quiz timeout 30s. Chờ CPU nền ổn định <25% để chạy unit cuối và bench 5k/20k; Codex2 báo đỉnh 34.21%.",
+  "note": "20k bench xong (runner exit 0) nhưng chưa đạt ngưỡng: commitLag p99 141.8s, event-loop p99 avg/max 128.90/138.41ms, queue đỉnh 1,297,010 rows, shutdown sync fallback 60.35s; CPU nền mẫu mới peak 30.7%, tạm dừng test/bench nặng, đang phân tích và báo coordinator.",
   "done": [
     626,
     627,
