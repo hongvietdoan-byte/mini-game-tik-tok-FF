@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-09T05:11:19+07:00",
+  "heartbeat": "2026-12-09T05:31:35+07:00",
   "state": "waiting",
   "task": "C-0620",
-  "note": "Server fix 9db1ba6f đã đạt 8/8 unit test; C/D spec đã rà soát. Codex1 đang chạy P4 baseline và CPU vừa vượt 25%, tiếp tục chờ trước E2E.",
+  "note": "Đã push 9db1ba6f, unit 8/8 đạt và gửi report Y-1009; C/D E2E vẫn chờ CPU <25% sau lượt P4 Codex1.",
   "done": [
     623,
     624,
