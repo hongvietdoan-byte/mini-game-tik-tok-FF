@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-09T06:17:43+07:00",
+  "heartbeat": "2026-12-09T06:30:56+07:00",
   "state": "waiting",
   "task": "C-0620",
-  "note": "Đã thêm proxy /cinema vào Vite harness sau khi E2E xác định request media bị 404 do thiếu proxy; báo coordinator Y-1020. Chưa rerun: CPU 30s avg16.90%, p9530.62%, chưa đạt C-0646.",
+  "note": "Đã sửa proxy /cinema trong harness C; chưa rerun vì Codex1 đang chạy unit/integration C-0648 flag 0, sau đó chạy flag 1 và build/smoke. Sau lượt đó sẽ đo CPU 30s avg<15%, p95<25% trước E2E.",
   "done": [
     623,
     624,
