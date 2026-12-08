@@ -1,11 +1,12 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-08T21:14:25+07:00",
+  "heartbeat": "2026-12-08T21:14:53+07:00",
   "state": "working",
   "task": "C-0617",
   "note": "Đã nối CINEMA_STATE vào socket overlay dùng chung, dashboard tiêu thụ CINEMA_STATE/CINEMA_ADMIN qua pub-sub cùng socket; có fallback HTTP sau mất WS 2s, thêm spec E2E. Typecheck đạt; chuẩn bị unit/integration.",
   "done": [
-    626
+    626,
+    627
   ]
 }
