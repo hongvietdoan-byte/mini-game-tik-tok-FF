@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AudienceView, McState, PublicSnapshot, WsMessage } from '@quiz/contracts';
+import { CinemaStatePushPayloadSchema, type AudienceView, type CinemaStatePushPayload, type McState, type PublicSnapshot, type WsMessage } from '@quiz/contracts';
 import { selectNewestSnapshot, shouldAcceptSnapshotSeq } from '../overlayLogic';
 import { makeMockSnapshot } from '../mock/snapshots';
 import type { OverlayRole } from '../overlayRole';
 import type { AudioEngineState } from '../audio/audio-engine';
 
 export type SnapshotConnection = 'connecting' | 'connected' | 'reconnecting';
+
+export function shouldAcceptCinemaRevision(currentRevision: number, incomingRevision: number): boolean {
+  return Number.isSafeInteger(incomingRevision) && incomingRevision >= currentRevision;
+}
 
 export function applySnapshot(
   current: PublicSnapshot | null,
@@ -107,8 +111,10 @@ export function useSnapshot(mockScene: string | null, overlayRole: OverlayRole, 
   const [connection, setConnection] = useState<SnapshotConnection>('connecting');
   const [serverTimeMs, setServerTimeMs] = useState(Date.now());
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
+  const [cinemaState, setCinemaState] = useState<CinemaStatePushPayload | null>(null);
   const latest = useRef<PublicSnapshot | null>(null);
   const latestSeq = useRef<number | null>(null);
+  const latestCinemaRevision = useRef(-1);
   const activeSocket = useRef<WebSocket | null>(null);
 
   useEffect(() => {
@@ -121,6 +127,8 @@ export function useSnapshot(mockScene: string | null, overlayRole: OverlayRole, 
         ? { ...mockWithFeatures, timer: { ...mockWithFeatures.timer, remainingMs: 12_000, running: false } }
         : mockWithFeatures;
       activeSocket.current = null;
+      latestCinemaRevision.current = -1;
+      setCinemaState(null);
       latest.current = referenceSnapshot;
       latestSeq.current = null;
       setSnapshot(referenceSnapshot);
@@ -152,6 +160,7 @@ export function useSnapshot(mockScene: string | null, overlayRole: OverlayRole, 
       activeSocket.current = currentSocket;
       currentSocket.onopen = () => {
         if (socket !== currentSocket) return;
+        latestCinemaRevision.current = -1;
         setConnection(delay > 500 ? 'reconnecting' : 'connected');
         currentSocket.send(JSON.stringify({ type: 'HELLO', role: 'overlay', lastStateVersion: latest.current?.stateVersion }));
       };
@@ -159,6 +168,14 @@ export function useSnapshot(mockScene: string | null, overlayRole: OverlayRole, 
         try {
           const message = JSON.parse(String(event.data)) as WsMessage;
           if (socket !== currentSocket || !Number.isSafeInteger(message.seq)) return;
+
+          if (message.type === 'CINEMA_STATE') {
+            const parsed = CinemaStatePushPayloadSchema.safeParse(message.payload);
+            if (!parsed.success || !shouldAcceptCinemaRevision(latestCinemaRevision.current, parsed.data.revision)) return;
+            latestCinemaRevision.current = parsed.data.revision;
+            setCinemaState(parsed.data);
+            return;
+          }
 
           if (message.type === 'ANSWER_COUNTS') {
             const payload = message.payload;
@@ -235,5 +252,5 @@ export function useSnapshot(mockScene: string | null, overlayRole: OverlayRole, 
     socket.send(JSON.stringify({ type: 'ACK', stateVersion: snapshot.stateVersion, role: overlayRole, audioState }));
   }, [mockScene, snapshot, overlayRole, audioState]);
 
-  return { snapshot, connection, serverTimeMs, clockOffsetMs };
+  return { snapshot, connection, serverTimeMs, clockOffsetMs, cinemaState };
 }

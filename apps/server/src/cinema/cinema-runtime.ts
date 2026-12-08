@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CinemaFxSettingsSchema, CinemaSeatPaceSchema, DEFAULT_CINEMA_FX } from '@quiz/contracts';
-import type { AppMode, ChangeAppMode, CinemaAudioCommandRequest, CinemaAudioPlayback, CinemaAudioSequencedCommand, CinemaAudioStatus, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaLighting, CinemaLikeReset, CinemaMediaCommand, CinemaPoll, CinemaPollDisplay, CinemaPollOpenRequest, CinemaPollTally, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot, McDirectorState, McMode } from '@quiz/contracts';
+import type { AppMode, ChangeAppMode, CinemaAudioCommandRequest, CinemaAudioPlayback, CinemaAudioSequencedCommand, CinemaAudioStatus, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaLighting, CinemaLikeLeader, CinemaLikeReset, CinemaMediaCommand, CinemaPoll, CinemaPollDisplay, CinemaPollOpenRequest, CinemaPollTally, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot, McDirectorState, McMode } from '@quiz/contracts';
 import { applyCinemaLikeEvent, CINEMA_CROWD_VARIANTS, CINEMA_LIKE_RULES, CINEMA_LAYOUT, CINEMA_SLOT_PRIORITY, DEFAULT_CINEMA_SEAT_PACE, cinemaLikeScore, emptyCinemaLikeSeatState, emptyMediaState, isMediaEpochCurrent, mediaPositionAt, transitionMedia, updateCinemaLikeSeats, type CinemaLikePlayer, type CinemaLikeSeat, type CinemaLikeSeatState, type MediaState, type ScoredCinemaLikePlayer } from '@quiz/cinema-core';
 import { CommentCounter, type CounterQuestion } from '@quiz/quiz-core';
 import type { LiveLike } from '@quiz/live-adapters';
@@ -110,7 +110,7 @@ export class CinemaRuntime {
     private readonly now: () => number,
     private readonly quizState: () => { state: string; roundNumber: number | null } | null,
     private readonly safeLikeName: (name: string, playerId: string) => string = (name) => name,
-    private readonly onLikeSnapshot: () => void = () => undefined,
+    private readonly onLikeSnapshot: (change: 'likes' | 'state') => void = () => undefined,
     private readonly schedule: (fn: () => void, delayMs: number) => unknown = (fn, delayMs) => setTimeout(fn, delayMs),
     private readonly cancelSchedule: (handle: unknown) => void = (handle) => clearTimeout(handle as NodeJS.Timeout),
     enabled = true,
@@ -141,7 +141,7 @@ export class CinemaRuntime {
       visible: mode === 'MANUAL_SHOW', mode, text: null, pose: 'IDLE', cueId: null, autoHideAfterMs: 4_000,
     };
     this.currentRevision += 1;
-    this.onLikeSnapshot();
+    this.onLikeSnapshot('state');
     return state;
   }
 
@@ -165,7 +165,7 @@ export class CinemaRuntime {
     this.schedulePollClose(question.closesAtMs - now);
     this.currentRevision += 1;
     this.speakCinema('cinema.poll.opened', 'cinema-poll-opened', `Bình chọn “${question.title}” đã mở.`);
-    this.onLikeSnapshot();
+    this.onLikeSnapshot('state');
     return { ok: true, poll: this.poll, revision: this.currentRevision };
   }
 
@@ -183,7 +183,7 @@ export class CinemaRuntime {
     };
     this.currentRevision += 1;
     this.speakCinema('cinema.poll.closed', 'cinema-poll-closed', `Bình chọn đã đóng với ${result.validVotes} phiếu hợp lệ.`);
-    this.onLikeSnapshot();
+    this.onLikeSnapshot('state');
     return { ok: true, poll: this.poll, revision: this.currentRevision };
   }
 
@@ -191,7 +191,7 @@ export class CinemaRuntime {
     if (this.poll.state !== 'OPEN') return this.pollFailure('CINEMA_POLL_NOT_OPEN', 'Chỉ đổi cách hiển thị khi bình chọn đang mở.');
     this.poll = { ...this.poll, display };
     this.currentRevision += 1;
-    this.onLikeSnapshot();
+    this.onLikeSnapshot('state');
     return { ok: true, poll: this.poll, revision: this.currentRevision };
   }
 
@@ -201,7 +201,7 @@ export class CinemaRuntime {
     this.pollCounter = null;
     this.poll = { state: 'IDLE' };
     this.currentRevision += 1;
-    this.onLikeSnapshot();
+    this.onLikeSnapshot('state');
     return { ok: true, poll: this.poll, revision: this.currentRevision };
   }
 
@@ -390,7 +390,7 @@ export class CinemaRuntime {
     return true;
   }
 
-  topLikes(limit = 20) {
+  topLikes(limit = 20): CinemaLikeLeader[] {
     const seatByPlayer = new Map(this.likeSeats[this.audienceVariant].map((seat) => [seat.playerId, seat]));
     return this.topLikeCache.slice(0, Math.max(0, Math.min(100, Math.floor(limit)))).map(({ player, score }, index) => {
       const seat = seatByPlayer.get(player.playerId);
@@ -426,7 +426,7 @@ export class CinemaRuntime {
     this.likeSeatState = emptyCinemaLikeSeatState();
     if (incrementRevision) this.currentRevision += 1;
     this.persistLikeState();
-    this.onLikeSnapshot();
+    this.onLikeSnapshot('likes');
     if (this.currentMode === 'CINEMA') this.scheduleLikeRefresh();
   }
 
@@ -439,9 +439,11 @@ export class CinemaRuntime {
     this.unsubscribeLiveComments = null;
   }
 
-  snapshot(variant: CinemaCrowdVariant = this.audienceVariant): CinemaSnapshot {
-    if (this.poll.state === 'OPEN' && this.now() >= this.poll.closesAtMs) this.closePoll();
-    this.refreshPollSnapshot();
+  snapshot(variant: CinemaCrowdVariant = this.audienceVariant, refreshPoll = true): CinemaSnapshot {
+    if (refreshPoll) {
+      if (this.poll.state === 'OPEN' && this.now() >= this.poll.closesAtMs) this.closePoll();
+      this.refreshPollSnapshot();
+    }
     const rankedSlots = this.likeSeats[variant].flatMap((seat) => {
       const player = this.likePlayers.get(seat.playerId);
       if (!player) return [];
@@ -506,7 +508,7 @@ export class CinemaRuntime {
     this.likeSeats = { A: update.seats, B: update.seats, C: update.seats };
     this.topLikeCache = update.topPlayers;
     if (nowMs - this.lastLikeStateSaveAtMs >= CINEMA_LIKE_RULES.saveIntervalMs) this.persistLikeState(nowMs);
-    this.onLikeSnapshot();
+    this.onLikeSnapshot('likes');
   }
 
   private saveTop100Snapshot() {
@@ -628,7 +630,7 @@ export class CinemaRuntime {
     this.poll = { ...this.poll, tally: this.pollTally(now) };
     this.lastPollSnapshotAtMs = now;
     this.currentRevision += 1;
-    this.onLikeSnapshot();
+    this.onLikeSnapshot('state');
   }
 
   private pollTally(nowMs: number): CinemaPollTally | undefined {

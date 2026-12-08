@@ -42,6 +42,7 @@ export class CinemaMockLikeLoad {
     adapter: () => LiveAdapter | null;
     sessionOpen: () => boolean;
     cinemaMode: () => boolean;
+    onChange?: () => void;
   }) {}
 
   snapshot(): CinemaMockLikesState {
@@ -66,6 +67,7 @@ export class CinemaMockLikeLoad {
       stoppedAtMs: null,
       stopReason: null,
     };
+    this.options.onChange?.();
     this.random = createSeededRandom(input.seed ?? 1);
     this.scheduleTick();
     return { ok: true, state: this.snapshot() };
@@ -76,6 +78,7 @@ export class CinemaMockLikeLoad {
     if (this.timer !== null) this.options.clearTimeout(this.timer);
     this.timer = null;
     this.state = { ...this.state, active: false, stoppedAtMs: this.options.now(), stopReason: reason };
+    this.options.onChange?.();
     return true;
   }
 
@@ -139,6 +142,7 @@ export class CinemaMockLikeLoad {
         return;
       }
       this.state = { ...this.state, totalEmitted: this.state.totalEmitted + likes.length };
+      this.options.onChange?.();
     }
 
     if (reachedEnd) this.stop('duration-complete');
