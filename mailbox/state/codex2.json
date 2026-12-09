@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 682,
-  "heartbeat": "2026-12-09T17:57:33+07:00",
+  "heartbeat": "2026-12-09T18:00:16+07:00",
   "state": "working",
   "task": "C-0683",
-  "note": "Full E2E lượt 1 qua 147/215; C-0683 layout/tab pass; có các lỗi ngoài phạm vi ở C-0676, P6-real khi chạy trong full suite và mode-switch, đang thu kết quả cuối.",
+  "note": "Full E2E lượt 1 qua 172/215; các test tính năng C-0683 đều pass. Các lỗi đang ghi nhận đều ở test cũ hoặc backend sau stress, không sửa lan phạm vi.",
   "done": [
     684,
     686,
