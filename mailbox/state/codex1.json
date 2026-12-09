@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T14:54:49+07:00",
+  "heartbeat": "2026-12-09T15:34:26+07:00",
   "state": "waiting",
   "task": "C-0622",
-  "note": "Không có thư mới; chờ khung đêm 10/12 00:00-08:00 theo C-0685. Trước khi bench sẽ xác nhận Codex2 không chạy tác vụ nặng, CPU preflight và hash build P5",
+  "note": "Hòm thư không đổi; C-0685 chỉ đạo giữ lượt 20k cho khung đêm 10/12. Tiếp tục chờ, không bench ban ngày sau NOISY-FAIL",
   "done": [
     626,
     627,
