@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T10:22:52+07:00",
-  "state": "waiting",
-  "task": "C-0622",
-  "note": "Không có thư mới; chờ cửa sổ bench 20k đêm 10/12 00:00–08:00, không sửa source trước đó",
+  "heartbeat": "2026-12-09T10:33:26+07:00",
+  "state": "working",
+  "task": "C-0661",
+  "note": "Đã ACK X-1046; đang sửa hồi quy tally WS trong worktree codex1/c-0617-p4-ws",
   "done": [
     626,
     627,
