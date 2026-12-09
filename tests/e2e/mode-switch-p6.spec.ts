@@ -117,6 +117,9 @@ test('C-0620 Quiz and Cinema switching preserves the live session and locks duri
   const uploaded = (await upload.json() as { media: { id: string } }).media;
 
   await launchRealDashboard(page);
+  const loadBoard = page.getByTestId('load-board');
+  await expect(loadBoard).toHaveAttribute('data-source', 'live', { timeout: 10_000 });
+  await expect(page.getByTestId('load-metric-viewers')).toBeVisible();
   const modeSwitch = page.getByRole('switch', { name: 'Đổi giữa Quiz và Cinema' });
   await expect(modeSwitch).toBeVisible();
   await expect(modeSwitch).toHaveAttribute('aria-checked', 'false');
