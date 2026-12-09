@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T07:11:05+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-09T07:21:48+07:00",
+  "state": "waiting",
   "task": "C-0622",
-  "note": "CPU precheck 30s đạt (avg 9,68%, p95 19,81%). Đang chạy P5 20k, coalesce=1, Cinema poll-open + LOAD_BOARD probe; khung tới 08:00 theo C-0651.",
+  "note": "20k runner dừng ở câu 5/15 do 1 lô 1.028,7ms vượt ngưỡng 1.000ms; CPU precheck mới avg 25,87%, p95 90,76% không đạt. Đã push harness poll 30% ở SHA 1a4ad117; chờ CPU gate đạt để rerun 5k rồi 20k.",
   "done": [
     626,
     627,
