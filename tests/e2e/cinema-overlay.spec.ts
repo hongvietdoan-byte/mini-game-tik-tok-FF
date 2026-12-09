@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
-import { DEFAULT_CINEMA_FX, THEME_DEFAULT_TEXTS } from '@quiz/contracts';
+import { DEFAULT_CINEMA_FX, THEME_DEFAULT_TEXTS, type CinemaPoll } from '@quiz/contracts';
 import { CINEMA_SLOT_PRIORITY, GLINT_ANCHORS } from '@quiz/cinema-core';
 import { getE2eAssetDirectory, getE2eTempDirectory } from './assets';
 
@@ -27,6 +27,7 @@ let audienceCount = 50;
 let activeFx = DEFAULT_CINEMA_FX;
 let activeCinemaMc: { visible: boolean; text: string | null } = { visible: false, text: null };
 let activeCinemaTheme: 'default' | 'winterlands' = 'default';
+let activeCinemaPoll: CinemaPoll = { state: 'IDLE' };
 let useLocalCinemaMcAssetsForScreenshots = false;
 const cinemaMcFixture = (hair: string, jacket: string, detail: string) => `
 <svg xmlns="http://www.w3.org/2000/svg" width="273" height="640" viewBox="0 0 273 640">
@@ -50,6 +51,31 @@ let mediaDurationMs = 10_000;
 let longFxMedia = Buffer.alloc(0);
 let playbackStartedAtServerMs: number | null = null;
 
+function resultPollFixture(labels: string[], votes: number[]): CinemaPoll {
+  const validVotes = votes.reduce((sum, count) => sum + count, 0);
+  return {
+    state: 'RESULT', questionId: 'p6-result', title: 'Kết quả bình chọn',
+    options: labels.map((label, index) => ({
+      index, label, votes: votes[index] ?? 0,
+      percent: validVotes ? Math.round(((votes[index] ?? 0) / validVotes) * 100) : 0,
+    })),
+    validVotes, otherCount: 0, otherPercent: 0, closedAtMs: Date.now(),
+  };
+}
+
+function openPollFixture(display: 'FULL' | 'COMPACT'): CinemaPoll {
+  const options = ['Đỏ', 'Vàng', 'Xanh', 'Tím'].map((label, index) => ({ index, label }));
+  const counts = [12, 8, 4, 1];
+  return {
+    state: 'OPEN', questionId: 'p6-open', title: 'Màu bạn chọn?', subtitle: 'Bình chọn đang mở',
+    options, openedAtMs: Date.now(), closesAtMs: Date.now() + 90_000, display,
+    tally: {
+      options: options.map((option, index) => ({ index: option.index, votes: counts[index] ?? 0, percent: Math.round(((counts[index] ?? 0) / 25) * 100) })),
+      validVotes: 25, otherCount: 3, otherPercent: 11,
+    },
+  };
+}
+
 function setCurrentMode(mode: Mode) {
   currentMode = mode;
   playbackStartedAtServerMs = mode === 'PLAYING' || mode === 'MISSING' ? Date.now() - 500 : null;
@@ -70,7 +96,7 @@ function stateFor(mode: Mode, tier3Sample = false, audienceThreshold: number | n
         positionMs: 0, durationMs: mediaDurationMs, paused: !isPlaying,
         startsAtServerMs: isPlaying ? playbackStartedAtServerMs : null, error: mode === 'ERROR' ? 'Video bị thiếu.' : null,
       },
-      poll: { state: 'IDLE' },
+      poll: activeCinemaPoll,
       audience: { variant: 'A', slots: cinemaGoldenLayout.seats.slice(0, audienceCount).map((goldenSeat, index) => {
         const seatIndex = CINEMA_SLOT_PRIORITY.A[index % 50]!;
         const vip = goldenSeat.row === 4 || goldenSeat.row === 5;
@@ -126,6 +152,7 @@ async function intercept(page: Page, tier3Sample = false, audienceThreshold: num
 async function openMode(page: Page, mode: Mode) {
   activeCinemaMc = { visible: false, text: null };
   activeCinemaTheme = 'default';
+  activeCinemaPoll = { state: 'IDLE' };
   setCurrentMode(mode);
   const phase = mode === 'WAITING' ? 'IDLE' : mode === 'RESULT' ? 'RESULT' : 'PLAYING';
   await page.goto(`/?mock=lobby&cinema=1&phase=${phase}`);
@@ -777,7 +804,7 @@ test('C-0505 applies independent house lights and keeps FX away from all 50 name
 
   activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, dimPercent: 35 };
   for (const phase of ['PLAYING', 'POLL', 'RESULT', 'PLAYING'] as const) {
-    await page.goto(`/?mock=lobby&cinema=1&phase=${phase}`);
+    await page.goto(`/?mock=lobby&cinema=1&phase=${phase}`, { waitUntil: 'domcontentloaded' });
     await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'off');
     await page.waitForTimeout(3_000);
     const opacity = await page.getByTestId('cinema-house-dim').evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity));
@@ -1109,5 +1136,77 @@ test('renders Cinema MC at position A, moves cards, pages speech, and keeps text
     }
   } finally {
     useLocalCinemaMcAssetsForScreenshots = false;
+  }
+});
+
+test('C-0676 keeps live poll result counts inside their rows and captures open tally layouts', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  await intercept(page);
+  const outputDirectory = process.env.C0676_OUTPUT_DIR?.trim() || 'E:\\temp\\c-0620';
+  mkdirSync(outputDirectory, { recursive: true });
+
+  const scenarios = [
+    { name: '2-options', labels: ['Có', 'Không'], votes: [1, 1], expected: '1 (50%)' },
+    { name: '6-options-long-name', labels: ['A'.repeat(30), 'B', 'C', 'D', 'E', 'F'], votes: [12_345, 0, 0, 0, 0, 0], expected: '12.345 (100%)' },
+    { name: '4-options', labels: ['Đỏ', 'Vàng', 'Xanh', 'Tím'], votes: [4, 3, 2, 1], expected: '4 (40%)' },
+  ];
+
+  for (const scenario of scenarios) {
+    activeCinemaPoll = resultPollFixture(scenario.labels, scenario.votes);
+    setCurrentMode('RESULT');
+    await page.goto('/?mock=lobby&cinema=1&phase=RESULT');
+    await expect(page.getByTestId('cinema-screen-result')).toBeVisible();
+    const rows = page.getByTestId('cinema-result-card');
+    await expect(rows).toHaveCount(scenario.labels.length);
+    await expect(rows.first().getByTestId('cinema-result-vote-count')).toHaveText(scenario.expected);
+
+    let minRightGap = Number.POSITIVE_INFINITY;
+    for (let index = 0; index < scenario.labels.length; index += 1) {
+      const row = rows.nth(index);
+      const vote = row.getByTestId('cinema-result-vote-count');
+      const bar = row.getByTestId('cinema-result-bar');
+      const name = row.locator('.cinema-result-name');
+      const rowBox = await row.boundingBox();
+      const voteBox = await vote.boundingBox();
+      const barBox = await bar.boundingBox();
+      const nameBox = await name.boundingBox();
+      expect(rowBox, `${scenario.name} row ${index} bbox`).not.toBeNull();
+      expect(voteBox, `${scenario.name} vote ${index} bbox`).not.toBeNull();
+      expect(barBox, `${scenario.name} bar ${index} bbox`).not.toBeNull();
+      expect(nameBox, `${scenario.name} name ${index} bbox`).not.toBeNull();
+      const borders = await row.evaluate((node) => Number.parseFloat(getComputedStyle(node).borderRightWidth));
+      const rightGap = rowBox!.x + rowBox!.width - borders - voteBox!.x - voteBox!.width;
+      minRightGap = Math.min(minRightGap, rightGap);
+      expect(rightGap, `${scenario.name} row ${index} vote right gap`).toBeGreaterThanOrEqual(16);
+      expect(voteBox!.x, `${scenario.name} row ${index} vote must follow the bar`).toBeGreaterThanOrEqual(barBox!.x + barBox!.width);
+      expect(nameBox!.x + nameBox!.width, `${scenario.name} row ${index} name must end before the bar`).toBeLessThanOrEqual(barBox!.x);
+    }
+    console.log(`C-0676 ${scenario.name}: rows=${scenario.labels.length}, minimum vote-count right gap=${minRightGap.toFixed(1)}px`);
+
+    await page.screenshot({ path: join(outputDirectory, `overlay-result-${scenario.name}.png`), animations: 'disabled' });
+    const firstRow = await rows.first().boundingBox();
+    expect(firstRow).not.toBeNull();
+    const cropX = Math.max(0, Math.floor(firstRow!.x + firstRow!.width - 370));
+    const cropRight = Math.min(1080, Math.ceil(firstRow!.x + firstRow!.width + 8));
+    const cropY = Math.max(0, Math.floor(firstRow!.y - 6));
+    await page.screenshot({
+      path: join(outputDirectory, `overlay-result-${scenario.name}-zoom-votes.png`),
+      clip: { x: cropX, y: cropY, width: cropRight - cropX, height: Math.ceil(firstRow!.height + 12) },
+      animations: 'disabled',
+    });
+  }
+
+  for (const display of ['FULL', 'COMPACT'] as const) {
+    activeCinemaPoll = openPollFixture(display);
+    setCurrentMode('WAITING');
+    const phase = display === 'FULL' ? 'POLL' : 'POLLC';
+    await page.goto(`/?mock=lobby&cinema=1&phase=${phase}`);
+    await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+    await expect(page.getByTestId('cinema-poll-tally-option')).toHaveCount(4);
+    await expect(page.getByTestId('cinema-poll-tally-other')).toHaveAttribute('data-count', '3');
+    await expect(page.getByTestId('cinema-poll-tally-option').first()).toHaveAttribute('data-count', '12');
+    const imageName = display === 'FULL' ? 'large' : 'compact';
+    await page.screenshot({ path: join(outputDirectory, `overlay-poll-open-${imageName}.png`), animations: 'disabled' });
   }
 });

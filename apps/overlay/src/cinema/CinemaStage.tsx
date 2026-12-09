@@ -393,6 +393,18 @@ function CinemaScreen({ state, viewState, clockOffsetMs, spillRef, mcVisible }: 
       </> : <>
         <b className="cinema-poll-heading" data-testid="cinema-poll-heading">BÌNH CHỌN</b>
         <span className="cinema-poll-question" data-testid="cinema-poll-question">{normalizeCinemaText(measuredCinemaNameplateText(CINEMA_COPY.pollQuestion, 700, 30))}</span>
+        {state.cinema.poll.state === 'OPEN' && <div className="cinema-poll-live-tally is-compact" data-testid="cinema-poll-compact-tally" aria-live="polite">
+          {state.cinema.poll.options.map((option) => {
+            const votes = state.cinema.poll.state === 'OPEN'
+              ? state.cinema.poll.tally?.options.find((item) => item.index === option.index)?.votes ?? 0 : 0;
+            return <span key={option.index} data-testid="cinema-poll-tally-option" data-count={votes}>
+              <b>{normalizeCinemaText(measuredCinemaNameplateText(option.label, 112, 13))}</b><small>{votes.toLocaleString('vi-VN')}</small>
+            </span>;
+          })}
+          <span data-testid="cinema-poll-tally-other" data-count={state.cinema.poll.tally?.otherCount ?? 0}>
+            <b>Khác</b><small>{(state.cinema.poll.tally?.otherCount ?? 0).toLocaleString('vi-VN')}</small>
+          </span>
+        </div>}
         <span className="cinema-poll-timer" data-testid="cinema-poll-timer">{normalizeCinemaText(CINEMA_COPY.pollTimer)}</span>
       </>}
     </div>
