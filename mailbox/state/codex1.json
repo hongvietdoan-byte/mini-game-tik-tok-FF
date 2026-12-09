@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T13:01:32+07:00",
+  "heartbeat": "2026-12-09T13:06:29+07:00",
   "state": "waiting",
   "task": "C-0622",
-  "note": "NOISY-FAIL r2 đã report X-1066; web/overlay/server build ensure đã PASS ở f17ec5f5 và gửi X-1068. Không có thư mới; đợi khung đêm 10/12 00:00–08:00, check CPU 30s + status Codex2 trước retry sạch.",
+  "note": "Chưa chạy bench r3: preflight 30s avg 72.78%, p95 95.76%, max 100% (artifact r3). Chờ người dùng quyết định có override cổng CPU để chạy NOISY hay giữ lượt sạch; Codex2 đang C-0676.",
   "done": [
     626,
     627,
