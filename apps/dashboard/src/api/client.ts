@@ -45,7 +45,6 @@ export function shouldAcceptCinemaWsRevision(currentRevision: number, incomingRe
 export function shouldAcceptLoadBoardWsSeq(currentSeq: number, incomingSeq: number): boolean {
   return Number.isSafeInteger(incomingSeq) && incomingSeq >= 0 && incomingSeq >= currentSeq;
 }
-
 export type SourceControlAction = 'CONNECT' | 'DISCONNECT' | 'RECONNECT';
 export type SystemChecksResponse = {
   checks: SystemCheck[];

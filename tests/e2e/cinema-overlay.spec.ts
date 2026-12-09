@@ -446,7 +446,47 @@ async function measureUnusedFloorEdge(page: Page, screenshot: Buffer) {
   }, screenshot.toString('base64'));
 }
 
-test.beforeAll(() => {
+async function waitVideoReady(video: Locator, timeoutMs = 15_000) {
+  await video.evaluate(async (node: HTMLVideoElement, maxWaitMs: number) => {
+    node.preload = 'auto';
+    if (node.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) return;
+
+    await new Promise<void>((resolve, reject) => {
+      let timeoutId: number | undefined;
+      const details = () => `readyState=${node.readyState}, networkState=${node.networkState}, error.code=${node.error?.code ?? 'none'}, currentSrc=${node.currentSrc || '(empty)'}`;
+      const cleanup = () => {
+        window.clearTimeout(timeoutId);
+        node.removeEventListener('loadeddata', ready);
+        node.removeEventListener('canplay', ready);
+        node.removeEventListener('error', failed);
+      };
+      const ready = () => {
+        if (node.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+        cleanup();
+        resolve();
+      };
+      const failed = () => {
+        cleanup();
+        reject(new Error(`Cinema video failed to load: ${details()}`));
+      };
+
+      node.addEventListener('loadeddata', ready);
+      node.addEventListener('canplay', ready);
+      node.addEventListener('error', failed);
+      timeoutId = window.setTimeout(() => {
+        cleanup();
+        reject(new Error(`Cinema video readiness timed out after ${maxWaitMs}ms: ${details()}`));
+      }, maxWaitMs);
+      ready();
+      if (node.readyState < HTMLMediaElement.HAVE_CURRENT_DATA && node.networkState === HTMLMediaElement.NETWORK_EMPTY) {
+        node.load();
+      }
+    });
+  }, timeoutMs);
+}
+
+// Playwright waits for this async hook to finish before starting any test or navigating to the overlay.
+test.beforeAll(async () => {
   mkdirSync(getE2eTempDirectory(), { recursive: true });
   execFileSync('ffmpeg', [
     '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=10',
@@ -473,10 +513,8 @@ test('keeps P1 local video behavior and renders the seated audience without geom
   const video = page.getByTestId('cinema-screen-video');
   const videoBox = await video.boundingBox();
   expect(videoBox).toMatchObject({ x: 28, y: 352, width: 1024, height: 576 });
-  await video.evaluate(async (node: HTMLVideoElement) => {
-    await node.play().catch(() => undefined);
-    if (node.readyState < 2) await new Promise<void>((resolve) => node.addEventListener('loadeddata', () => resolve(), { once: true }));
-  });
+  await waitVideoReady(video);
+  await video.evaluate(async (node: HTMLVideoElement) => { await node.play().catch(() => undefined); });
   await expect.poll(() => video.evaluate((node: HTMLVideoElement) => !node.paused && node.currentTime > 0), { timeout: 5_000 }).toBe(true);
   const videoScreenshot = await captureCinemaComparison(page, 'video');
   expect(videoScreenshot).toBeDefined();
@@ -650,21 +688,9 @@ test('C-0505 samples video color into the spill layer and only shows it with lig
   await intercept(page);
   await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
   const video = page.getByTestId('cinema-screen-video');
-  await video.evaluate(async (node: HTMLVideoElement) => {
-    node.muted = true;
-    if (node.readyState < 2) await new Promise<void>((resolve, reject) => {
-      const cleanup = () => {
-        node.removeEventListener('loadeddata', loaded);
-        node.removeEventListener('error', failed);
-      };
-      const loaded = () => { cleanup(); resolve(); };
-      const failed = () => { cleanup(); reject(new Error(`Cinema video failed to load (code ${node.error?.code ?? 'unknown'}).`)); };
-      node.addEventListener('loadeddata', loaded, { once: true });
-      node.addEventListener('error', failed, { once: true });
-      if (node.readyState >= 2) loaded();
-      else void node.play().catch(() => undefined);
-    });
-  });
+  await video.evaluate((node: HTMLVideoElement) => { node.muted = true; });
+  await waitVideoReady(video);
+  await video.evaluate((node: HTMLVideoElement) => { void node.play().catch(() => undefined); });
   const spill = page.getByTestId('cinema-video-spill');
   await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-spill', 'on');
   await expect.poll(() => spill.getAttribute('style'), { timeout: 5_000 }).toMatch(/--spill:\s*rgb\(/u);
@@ -864,7 +890,7 @@ async function recordCinemaFxClip(browser: Browser, options: { filename: string;
   if (options.phase === 'PLAYING') {
     const video = page.getByTestId('cinema-screen-video');
     await expect(video).toBeVisible();
-    await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.readyState), { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+    await waitVideoReady(video);
     await video.evaluate((node: HTMLVideoElement) => { node.muted = true; void node.play().catch(() => undefined); });
     await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'off');
     await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-spill', 'on');
@@ -933,7 +959,7 @@ test('C-0505 keeps Edge CPU delta below 3pp and late frames at or below 1% durin
       await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
       const video = page.getByTestId('cinema-screen-video');
       await expect(video).toBeVisible();
-      await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.readyState), { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+      await waitVideoReady(video);
       await video.evaluate((node: HTMLVideoElement) => { node.muted = true; void node.play().catch(() => undefined); });
       await waitForCinemaVisuals(page);
       await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lights', fx.manualLightsOn ? 'on' : 'off');

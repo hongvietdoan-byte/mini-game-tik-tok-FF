@@ -18,6 +18,8 @@ if errorlevel 1 goto node_missing
 
 set "QUIZ_DATA_DIR=%ROOT%\data"
 set "QUIZ_DB=%QUIZ_DATA_DIR%\quiz.db"
+rem Gom lo ghi du lieu (C-0648): mac dinh BAT tu ban nghiem thu 12/12. Tat: set QUIZ_PERSIST_COALESCE=0 truoc khi chay.
+if not defined QUIZ_PERSIST_COALESCE set "QUIZ_PERSIST_COALESCE=1"
 if not "%~1"=="" set "QUIZ_PROGRAM_WIDTH=%~1"
 if not "%~2"=="" set "QUIZ_PROGRAM_HEIGHT=%~2"
 if not defined QUIZ_PROGRAM_WIDTH set "QUIZ_PROGRAM_WIDTH=1080"
@@ -38,6 +40,7 @@ echo [quiz] CANH BAO: khong co Git/checkout; moi lan khoi dong se build lai web.
 echo === Nha Thong Thai Free Fire: khoi dong source-run ===
 echo [quiz] Commit: %QUIZ_COMMIT%
 echo [quiz] Database source-run: %QUIZ_DB%
+if "%QUIZ_PERSIST_COALESCE%"=="1" (echo [quiz] Gom lo ghi du lieu: BAT) else (echo [quiz] Gom lo ghi du lieu: TAT)
 echo [quiz] Du lieu Electron trong AppData khong duoc dung cho buoi LIVE 12-14/11.
 echo.
 
