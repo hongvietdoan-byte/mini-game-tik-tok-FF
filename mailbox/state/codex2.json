@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-09T08:31:13+07:00",
+  "heartbeat": "2026-12-09T08:50:57+07:00",
   "state": "waiting",
   "task": "C-0620",
-  "note": "Đã áp dụng C-0656: C/D E2E bắt đầu khi CPU nền 30s avg<25% và Codex1 không đang chạy E2E. Codex1 vừa pass unit/build, đang kiểm tra gate trước full E2E; chờ họ bắt đầu/hoàn tất rồi đo lại.",
+  "note": "Codex1 đang chạy full E2E lượt Cinema0/push0/coalesce0; theo C-0656 chưa chạy E2E P6 khi họ còn chạy.",
   "done": [
     623,
     624,
