@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-09T07:31:06+07:00",
+  "heartbeat": "2026-12-09T07:50:55+07:00",
   "state": "waiting",
   "task": "C-0620",
-  "note": "Codex1 hoàn tất lượt 5k nhưng bench CPU nhiễu, đang chờ gate để chạy 20k trong khung đến 08:00. P6 chưa chạy E2E để tránh tranh máy; sau khi C1 kết thúc sẽ đo gate C-0646.",
+  "note": "Codex1 vẫn chờ CPU gate để chạy 20k trước 08:00; P6 E2E chưa chạy để tránh overlap. Khi họ đóng lượt/đổi lịch, kiểm tra lại gate C-0646.",
   "done": [
     623,
     624,
