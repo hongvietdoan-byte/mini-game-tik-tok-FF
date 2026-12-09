@@ -93,7 +93,7 @@ test.beforeAll(async () => {
       response.writeHead(404, { 'Content-Type': 'text/plain' }).end('missing');
       return;
     }
-    if (pathname === '/video.mp4') { writeVideo(response, 80); return; }
+    if (pathname === '/video.mp4') { writeVideo(response, 500); return; }
     if (pathname === '/slow-cancel.mp4') { writeVideo(response, 1_000); return; }
     response.writeHead(404, { 'Content-Type': 'text/plain' }).end('not found');
   });
@@ -204,6 +204,7 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
   const sessionId = await createMockSession(request);
   await ensureCinemaMode(request);
   await launchRealDashboard(page);
+  await page.getByRole('tab', { name: 'Video' }).click();
   const library = page.getByTestId('cinema-library');
   const overlay = await context.newPage();
   await overlay.setViewportSize({ width: 1080, height: 1920 });
@@ -267,6 +268,7 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
   await expect(overlay.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'PLAYING', { timeout: 10_000 });
   await expect(overlay.getByTestId('cinema-screen-video')).toBeVisible();
 
+  await page.getByRole('tab', { name: 'MC' }).click();
   const mcPanel = page.getByTestId('cinema-mc-panel');
   await mcPanel.getByRole('button', { name: 'Luôn hiện' }).click();
   const speakCheckbox = mcPanel.getByLabel('Đọc giọng');
@@ -348,6 +350,9 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
     ]), { timeout: 3_000 }).toEqual(['1', '1', '1', '1']);
     if (iteration === 1) {
       await pollPanel.getByRole('button', { name: 'Câu hỏi mới' }).click();
+      const newQuestionConfirmation = page.getByRole('dialog', { name: 'Xác nhận thao tác' });
+      await expect(newQuestionConfirmation).toContainText('Xoá bình chọn hiện tại?');
+      await newQuestionConfirmation.getByRole('button', { name: 'Tiếp tục' }).click();
       await expect(pollPanel.getByLabel('Câu hỏi')).toHaveValue('P6 câu hỏi lượt 1');
       const previousOpenCount = pollOpenBodies.length;
       await pollPanel.getByRole('button', { name: 'Mở bình chọn' }).click();
@@ -360,7 +365,10 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
       await pollPanel.getByRole('button', { name: 'Đóng ngay' }).click();
       await expect(overlay.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'RESULT', { timeout: 10_000 });
     }
-    await pollPanel.getByRole('button', { name: 'Ẩn kết quả' }).click();
+    await pollPanel.getByRole('button', { name: 'Xoá bình chọn' }).click();
+    const clearPollConfirmation = page.getByRole('dialog', { name: 'Xác nhận thao tác' });
+    await expect(clearPollConfirmation).toContainText('Xoá bình chọn hiện tại?');
+    await clearPollConfirmation.getByRole('button', { name: 'Tiếp tục' }).click();
     const cinemaStage = overlay.getByTestId('cinema-stage');
     await expect.poll(async () => {
       const state = await readCinemaState(request);

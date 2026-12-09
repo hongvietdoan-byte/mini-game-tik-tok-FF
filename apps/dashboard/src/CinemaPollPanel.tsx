@@ -71,13 +71,14 @@ function SoftBlockDialog({ view, onCancel, onContinue, cancelRef, dialogRef }: {
   </div>;
 }
 
-export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canControl, onRefresh }: {
+export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canControl, onRefresh, onRequestConfirm }: {
   token: string;
   poll: CinemaPoll;
   serverTimeMs: number;
   loadView: LoadBoardView | null;
   canControl: boolean;
   onRefresh: () => Promise<void>;
+  onRequestConfirm: (body: string, onContinue: () => void) => void;
 }) {
   const fixtureDraft = cinemaApi.getP3Fixture()?.pollDraft;
   const [draft, setDraft] = useState(() => fixtureDraft ? { ...fixtureDraft, options: [...fixtureDraft.options] } : INITIAL_DRAFT);
@@ -131,9 +132,17 @@ export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canContro
     } catch (cause) { setActionError(cause instanceof Error ? cause.message : 'Không cập nhật được bình chọn.'); }
   }
 
-  async function newQuestion() {
-    if (poll.state === 'RESULT') setDraft((current) => ({ ...current, title: poll.title, subtitle: '', options: poll.options.map((item) => item.label) }));
-    await runPollAction('clear');
+  function requestClearPoll(afterClear?: () => void) {
+    onRequestConfirm('Xoá bình chọn hiện tại?', () => {
+      afterClear?.();
+      void runPollAction('clear');
+    });
+  }
+
+  function newQuestion() {
+    requestClearPoll(() => {
+      if (poll.state === 'RESULT') setDraft((current) => ({ ...current, title: poll.title, subtitle: '', options: poll.options.map((item) => item.label) }));
+    });
   }
 
   const closeSoftBlock = () => setSoftBlock(false);
@@ -142,7 +151,7 @@ export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canContro
   const resultPoll = poll.state === 'OPEN' || poll.state === 'RESULT' ? poll : null;
 
   return <>
-    <section className="cinema-card" data-p3="poll" data-testid="cinema-poll-panel">
+    <section className="cinema-card cinema-poll-fixed" data-p3="poll" data-testid="cinema-poll-panel">
       {poll.state === 'IDLE' ? <>
         <div className="cinema-p3-head"><div><span className="eyebrow">BÌNH CHỌN</span><h2>Câu hỏi bình chọn</h2></div><span className="cinema-p3-pill mute"><i />CHƯA MỞ</span></div>
         <div className="cinema-p3-block">
@@ -213,7 +222,7 @@ export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canContro
             <span className="cinema-p3-spacer" />
             <button type="button" className="cinema-p3-btn" disabled={!canControl} onClick={() => void runPollAction('close')}>Đóng ngay</button>
           </> : <>
-            <button type="button" className="cinema-p3-btn ghost" disabled={!canControl} onClick={() => void runPollAction('clear')}>Ẩn kết quả</button>
+            <button type="button" className="cinema-p3-btn ghost" disabled={!canControl} onClick={() => requestClearPoll()}>Xoá bình chọn</button>
             <span className="cinema-p3-spacer" />
             <button type="button" className="cinema-p3-btn primary" disabled={!canControl} onClick={() => void newQuestion()}>Câu hỏi mới</button>
           </>}

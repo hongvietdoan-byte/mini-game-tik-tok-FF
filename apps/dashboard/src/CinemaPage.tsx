@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 import { CINEMA_WAITING_MUSIC_TRACKS } from '@quiz/contracts';
-import type { AdminSnapshot, CinemaAudioCommand, CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceSettings, CinemaWaitingMusicTrackId, McDirectorState } from '@quiz/contracts';
+import type { AdminSnapshot, CinemaAudioCommand, CinemaCrowdVariant, CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceSettings, CinemaWaitingMusicTrackId, McDirectorState } from '@quiz/contracts';
 import { ApiError } from './api/client';
 import type { CinemaWsUpdate, DashboardClient, SocketStatus } from './api/client';
 import { cinemaApi, type CinemaLikeLeader, type CinemaMediaCommandInput, type CinemaStateResponse } from './cinemaApi';
 import './cinema.css';
 import './cinemaP3.css';
 import { CinemaLibraryPanel } from './CinemaLibraryPanel';
+import { CinemaConfirmDialog } from './CinemaConfirmDialog';
 import { CinemaMcPanel } from './CinemaMcPanel';
 import { CinemaPollPanel } from './CinemaPollPanel';
 import { LoadBoard } from './load/LoadBoard';
@@ -22,6 +24,26 @@ function formatAudioTime(milliseconds: number | null | undefined) {
   if (milliseconds === null || milliseconds === undefined || !Number.isFinite(milliseconds)) return '--:--';
   const seconds = Math.floor(Math.max(0, milliseconds) / 1_000);
   return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+const CINEMA_TABS = [
+  { id: 'mc', label: 'MC' },
+  { id: 'video', label: 'Video' },
+  { id: 'atmosphere', label: 'Không khí' },
+  { id: 'audience', label: 'Khán giả' },
+  { id: 'system', label: 'Hệ thống' },
+] as const;
+type CinemaTabId = typeof CINEMA_TABS[number]['id'];
+
+function storedCinemaTab(): CinemaTabId {
+  try {
+    const stored = localStorage.getItem('quiz.cinemaTab');
+    return CINEMA_TABS.some((tab) => tab.id === stored) ? stored as CinemaTabId : 'mc';
+  } catch { return 'mc'; }
+}
+
+function scheduledTimeLabel(timestamp: number) {
+  return new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false }).format(timestamp);
 }
 
 function MutedPreview({ state, media }: { state: CinemaStateResponse | null; media: CinemaMediaRecord | null }) {
@@ -63,6 +85,12 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const [likeLeaders, setLikeLeaders] = useState<CinemaLikeLeader[]>([]);
   const [seatPaceDraft, setSeatPaceDraft] = useState<CinemaSeatPaceSettings | null>(null);
   const [likeCountsApproximate, setLikeCountsApproximate] = useState(true);
+  const [activeTab, setActiveTab] = useState<CinemaTabId>(storedCinemaTab);
+  const [activeJobCount, setActiveJobCount] = useState(0);
+  const [cinemaSocketStatus, setCinemaSocketStatus] = useState<SocketStatus>('disconnected');
+  const [confirmBody, setConfirmBody] = useState<string | null>(null);
+  const confirmActionRef = useRef<(() => void) | null>(null);
+  const tabButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const cinemaSocketStatusRef = useRef<SocketStatus>('disconnected');
   const cinemaPushSeenRef = useRef(false);
   const cinemaUnavailableSinceRef = useRef(Date.now());
@@ -80,6 +108,34 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     toastTimer.current = kind === 'error' ? null : window.setTimeout(() => setMessage(''), 4_000);
   }, []);
   useEffect(() => () => { if (toastTimer.current !== null) window.clearTimeout(toastTimer.current); }, []);
+  useEffect(() => {
+    try { localStorage.setItem('quiz.cinemaTab', activeTab); } catch { /* Storage may be disabled in an embedded browser. */ }
+  }, [activeTab]);
+
+  function requestConfirm(body: string, onContinue: () => void) {
+    confirmActionRef.current = onContinue;
+    setConfirmBody(body);
+  }
+
+  function cancelConfirm() {
+    confirmActionRef.current = null;
+    setConfirmBody(null);
+  }
+
+  function continueConfirm() {
+    const action = confirmActionRef.current;
+    cancelConfirm();
+    action?.();
+  }
+
+  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const direction = event.key === 'ArrowRight' ? 1 : -1;
+    const nextIndex = (index + direction + CINEMA_TABS.length) % CINEMA_TABS.length;
+    setActiveTab(CINEMA_TABS[nextIndex]!.id);
+    tabButtonRefs.current[nextIndex]?.focus();
+  }
 
   const refresh = useCallback(async () => {
     const requestedAt = Date.now();
@@ -105,6 +161,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   useEffect(() => client.subscribeCinema?.((update: CinemaWsUpdate) => {
     if (update.kind === 'status') {
       cinemaSocketStatusRef.current = update.status;
+      setCinemaSocketStatus(update.status);
       if (update.status === 'connected') cinemaUnavailableSinceRef.current = 0;
       else if (cinemaUnavailableSinceRef.current === 0) cinemaUnavailableSinceRef.current = Date.now();
       if (update.status === 'connected') {
@@ -164,6 +221,38 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     ? audioPlayback.positionMs + (audioPlayback.state === 'PLAYING' ? Math.max(0, (state?.serverTimeMs ?? Date.now()) - audioPlayback.updatedAtMs) : 0)
     : 0;
   const programIsOpen = Boolean(audioPlayback && state && state.serverTimeMs - audioPlayback.updatedAtMs <= 2_500);
+  const scheduledAt = mediaState?.startsAtServerMs !== null && mediaState?.startsAtServerMs !== undefined
+    && mediaState.startsAtServerMs > (state?.serverTimeMs ?? Date.now()) ? mediaState.startsAtServerMs : null;
+  const liveMediaOrPoll = state?.appMode === 'CINEMA' && (mediaState?.state === 'PLAYING' || pollState.state === 'OPEN');
+  const activeLinkJobs = mediaJobs.filter((job) => job.source === 'LINK' && job.state !== 'FAILED');
+
+  function cancelSchedule() {
+    if (!mediaState || scheduledAt === null) return;
+    void runCommand({ type: 'PAUSE', positionMs: mediaState.positionMs });
+  }
+
+  function playNow() {
+    if (scheduledAt === null) { void runCommand({ type: 'PLAY' }); return; }
+    requestConfirm(`Bỏ lịch ${scheduledTimeLabel(scheduledAt)} và phát ngay?`, () => void runCommand({ type: 'PLAY' }));
+  }
+
+  function runScheduledAction(command: CinemaMediaCommandInput) {
+    if (scheduledAt === null) { void runCommand(command); return; }
+    requestConfirm(`Thao tác này sẽ huỷ lịch phát ${scheduledTimeLabel(scheduledAt)}. Tiếp tục?`, () => void runCommand(command));
+  }
+
+  async function updateCrowdVariant(variant: CinemaCrowdVariant) {
+    if (!state || !token) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const ack = await cinemaApi.setCrowdVariant(token, variant, state.revision);
+      if (!ack.ok) throw new Error(ack.message ?? 'Không cập nhật được phương án khán giả.');
+      notify(`Đã áp dụng phương án ${variant}.`);
+      await refresh();
+    } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được phương án khán giả.', 'error'); }
+    finally { setBusy(false); }
+  }
 
   useEffect(() => {
     setDimDraft(null);
@@ -299,123 +388,186 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   return <main className="cinema-dashboard" data-testid="cinema-dashboard">
     <section className="cinema-page-heading">
       <div><span className="eyebrow">CINEMA · FFA AWARDS</span><h1>Điều khiển màn chiếu</h1><p>Video phát trên Overlay chương trình. Preview Dashboard luôn tắt tiếng.</p></div>
-      <span className={`cinema-state-pill cinema-state-${pageStatus === 'ĐANG TẢI' ? 'loading' : selected ? mediaState?.state.toLowerCase() : 'empty'}`}>{pageStatus}</span>
+      <span className={'cinema-state-pill cinema-state-' + (pageStatus === 'ĐANG TẢI' ? 'loading' : selected ? mediaState?.state.toLowerCase() : 'empty')}>{pageStatus}</span>
     </section>
-    {message && <div className={`cinema-toast cinema-toast-${messageKind}`} role={messageKind === 'error' ? 'alert' : 'status'}>
+    {message && <div className={'cinema-toast cinema-toast-' + messageKind} role={messageKind === 'error' ? 'alert' : 'status'}>
       <span>{message}</span><button type="button" aria-label="Đóng thông báo" onClick={() => setMessage('')}>×</button>
     </div>}
     {state?.appMode !== 'CINEMA' && <div className="cinema-toast cinema-toast-info" role="note">Đổi sang Cinema bằng nút trên cùng để phát và điều khiển video.</div>}
-    <LoadBoard view={loadView} variant="cinema" />
     <div className="cinema-dashboard-grid" data-p3-mock={isP3Mock ? 'true' : undefined}>
-      <div className="cinema-p3-col">
-        <CinemaLibraryPanel token={token} media={media} remoteJobs={mediaJobs} selectedMediaId={selected?.id ?? null} canControl={canControl}
-          onSelect={(command) => void runCommand(command)} onRefresh={refresh} onToast={notify} />
-        <CinemaMcPanel client={client} token={token} snapshot={snapshot} director={mcDirector} canControl={canControl} onRefresh={refresh} initialText={initialMcText} />
-        <CinemaPollPanel token={token} poll={pollState} serverTimeMs={state?.serverTimeMs ?? Date.now()} loadView={loadView} canControl={canControl} onRefresh={refresh} />
-      </div>
+      <section className="cinema-col-live" data-testid="cinema-col-live">
+        <section className="cinema-card cinema-control-card" data-testid="cinema-playback-card">
+          <div className="cinema-card-title"><div><span className="eyebrow">ĐIỀU KHIỂN PHÁT</span><h2>{selected?.label ?? 'Chưa chọn video'}</h2></div></div>
+          <MutedPreview state={state} media={selected} />
+          {selected?.warning && <p className="cinema-warning cinema-warning-panel">{selected.warning}</p>}
+          {mediaState?.error && <p className="cinema-warning cinema-warning-panel" role="alert">{mediaState.error}. Overlay sẽ giữ nền chờ.</p>}
+          <div className="cinema-controls">
+            <button className="primary-button" type="button" disabled={!canControl || !selected || (mediaState?.state === 'PLAYING' && scheduledAt === null)} onClick={playNow}>Phát ngay</button>
+            {scheduledAt !== null && <button type="button" disabled={!canControl} onClick={cancelSchedule}>Huỷ lịch</button>}
+            <button type="button" disabled={!canControl || mediaState?.state !== 'PLAYING'} onClick={() => void runCommand({ type: 'PAUSE' })}>Tạm dừng</button>
+            <button type="button" disabled={!canControl} onClick={() => runScheduledAction({ type: 'NEXT' })}>Video kế tiếp</button>
+          </div>
+          <div className="cinema-seek-row"><input aria-label="Vị trí video" type="range" min="0" max={mediaState?.durationMs ?? 0} step="1000" value={Math.min(seekValue, mediaState?.durationMs ?? 0)} disabled={!canControl || !selected} onChange={(event) => setSeekValue(Number(event.currentTarget.value))} /><span>{Math.floor(seekValue / 1000)}s / {Math.floor((mediaState?.durationMs ?? 0) / 1000)}s</span><button type="button" disabled={!canControl || !selected} onClick={() => runScheduledAction({ type: 'SEEK', positionMs: seekValue })}>Tua</button></div>
+        </section>
+        <LoadBoard view={loadView} variant="cinema" />
+      </section>
 
-      <section className="cinema-card cinema-control-card" data-testid="cinema-playback-card">
-        <div className="cinema-card-title"><div><span className="eyebrow">ĐIỀU KHIỂN PHÁT</span><h2>{selected?.label ?? 'Chưa chọn video'}</h2></div></div>
-        <MutedPreview state={state} media={selected} />
-        {selected?.warning && <p className="cinema-warning cinema-warning-panel">{selected.warning}</p>}
-        {mediaState?.error && <p className="cinema-warning cinema-warning-panel" role="alert">{mediaState.error}. Overlay sẽ giữ nền chờ.</p>}
-        <div className="cinema-controls">
-          <button className="primary-button" type="button" disabled={!canControl || !selected || mediaState?.state === 'PLAYING'} onClick={() => void runCommand({ type: 'PLAY' })}>Phát ngay</button>
-          <button type="button" disabled={!canControl || mediaState?.state !== 'PLAYING'} onClick={() => void runCommand({ type: 'PAUSE' })}>Tạm dừng</button>
-          <button type="button" disabled={!canControl} onClick={() => void runCommand({ type: 'NEXT' })}>Video kế tiếp</button>
+      <CinemaPollPanel token={token} poll={pollState} serverTimeMs={state?.serverTimeMs ?? Date.now()} loadView={loadView} canControl={canControl} onRefresh={refresh} onRequestConfirm={requestConfirm} />
+
+      <section className="cinema-tab-column" data-testid="cinema-tab-column">
+        <div className="cinema-tab-list" role="tablist" aria-label="Nhóm điều khiển Cinema" data-testid="cinema-tablist">
+          {CINEMA_TABS.map((tab, index) => <button key={tab.id} ref={(element) => { tabButtonRefs.current[index] = element; }} type="button" role="tab"
+            id={'cinema-tab-' + tab.id} aria-controls={'cinema-panel-' + tab.id} aria-selected={activeTab === tab.id} tabIndex={activeTab === tab.id ? 0 : -1}
+            onClick={() => setActiveTab(tab.id)} onKeyDown={(event) => handleTabKeyDown(event, index)}>
+            {tab.label}{tab.id === 'video' && activeJobCount > 0 && <span className="cinema-tab-badge" aria-label={activeJobCount + ' lượt tải đang chạy'}>{activeJobCount}</span>}
+          </button>)}
         </div>
-        <div className="cinema-seek-row"><input aria-label="Vị trí video" type="range" min="0" max={mediaState?.durationMs ?? 0} step="1000" value={Math.min(seekValue, mediaState?.durationMs ?? 0)} disabled={!canControl || !selected} onChange={(event) => setSeekValue(Number(event.currentTarget.value))} /><span>{Math.floor(seekValue / 1000)}s / {Math.floor((mediaState?.durationMs ?? 0) / 1000)}s</span><button type="button" disabled={!canControl || !selected} onClick={() => void runCommand({ type: 'SEEK', positionMs: seekValue })}>Tua</button></div>
-        <div className="cinema-schedule"><label>Hẹn giờ phát<input aria-label="Hẹn giờ phát" type="datetime-local" value={scheduleValue} onChange={(event) => setScheduleValue(event.currentTarget.value)} /></label><button type="button" disabled={!canControl || !selected} onClick={() => { const startsAtServerMs = new Date(scheduleValue).getTime(); if (!Number.isFinite(startsAtServerMs)) { setMessage('Chọn thời điểm phát hợp lệ.'); return; } void runCommand({ type: 'PLAY', startsAtServerMs }); }}>Đặt lịch</button><small>Overlay mở muộn sẽ tự tua theo giờ máy chủ.</small></div>
-        {fx && <section className="cinema-fx-panel" data-testid="cinema-fx-panel" aria-labelledby="cinema-fx-title">
-          <div className="cinema-fx-title"><div><span className="eyebrow">ĐÈN PHÒNG</span><h3 id="cinema-fx-title">Đèn phòng &amp; hiệu ứng</h3></div>
-            <p className="cinema-fx-status" data-testid="cinema-fx-status"><b>{fx.lightsMode === 'AUTO' ? 'TỰ ĐỘNG' : 'THỦ CÔNG'}</b><span>Đèn: {lightsOn ? 'đang sáng' : 'đang tắt'}{fx.lightsMode === 'AUTO' ? ` (tự động: ${autoLightsReason})` : ''}</span></p>
-          </div>
-          <div className="cinema-fx-button-row">
-            <div className="cinema-fx-mode" role="group" aria-label="Chế độ đèn phòng">
-              <button type="button" aria-pressed={fx.lightsMode === 'AUTO'} disabled={!canControl} onClick={() => void updateFx({ lightsMode: 'AUTO' })}>Tự động</button>
-              <button type="button" aria-pressed={fx.lightsMode === 'MANUAL'} disabled={!canControl} onClick={() => void updateFx({ lightsMode: 'MANUAL' })}>Thủ công</button>
-            </div>
-            <button type="button" className="cinema-fx-light-toggle" disabled={!canControl} onClick={toggleHouseLights}>{lightsOn ? 'Tắt đèn' : 'Bật đèn'}</button>
-            {fx.lightsMode === 'MANUAL' && <button type="button" disabled={!canControl} onClick={() => void updateFx({ lightsMode: 'AUTO' })}>Trả về Tự động</button>}
-          </div>
-          <div className="cinema-fx-fields">
-            <label className="cinema-fx-range">Độ tối <span>{dimDraft ?? fx.dimPercent}%</span>
-              <input aria-label="Độ tối" type="range" min="0" max="60" step="5" value={dimDraft ?? fx.dimPercent} disabled={!canControl}
-                onChange={(event) => setDimDraft(Number(event.currentTarget.value))} onPointerUp={commitDim} onKeyUp={commitDim} onBlur={commitDim} />
-            </label>
-            <label>Tốc độ chuyển
-              <select aria-label="Tốc độ chuyển" value={fx.transition} disabled={!canControl} onChange={(event) => void updateFx({ transition: event.currentTarget.value as CinemaFxSettings['transition'] })}>
-                <option value="FAST">Nhanh · 1 s</option><option value="NORMAL">Vừa · 2,5 s</option><option value="SLOW">Chậm · 4 s</option>
-              </select>
-            </label>
-          </div>
-          <div className="cinema-fx-toggles">
-            <label><input type="checkbox" checked={fx.sparkleEnabled} disabled={!canControl} onChange={(event) => void updateFx({ sparkleEnabled: event.currentTarget.checked })} />Lấp lánh nhẹ</label>
-            <label><input type="checkbox" checked={fx.videoSpillEnabled} disabled={!canControl} onChange={(event) => void updateFx({ videoSpillEnabled: event.currentTarget.checked })} />Ánh video hắt xuống ghế</label>
-          </div>
-          <small className="cinema-fx-note">Mặc định tắt. Bật sau khi đã xem thử trên TikTok.</small>
-        </section>}
-        {audioSettings && <section className="cinema-audio-panel" data-testid="cinema-audio-panel" aria-labelledby="cinema-audio-title">
-          <div className="cinema-audio-heading"><div><span className="eyebrow">ÂM THANH CHỜ</span><h3 id="cinema-audio-title">Nhạc nền</h3></div>
-            <label className="cinema-audio-toggle"><input aria-label="Bật nhạc nền" type="checkbox" checked={audioSettings.waitingMusicEnabled} disabled={!canControl} onChange={(event) => void updateFx({ waitingMusicEnabled: event.currentTarget.checked })} />Bật</label>
-          </div>
-          <div className="cinema-audio-now-playing" aria-live="polite">
-            <b data-testid="cinema-audio-track-title">{playingTrack?.name ?? 'Chưa phát'}</b>
-            <span data-testid="cinema-audio-track-time">{formatAudioTime(audioElapsedMs)} / {formatAudioTime(audioPlayback?.durationMs)}</span>
-            <small data-testid="cinema-audio-availability">{programIsOpen ? 'Màn phát đang kết nối' : 'Chưa có màn phát'}</small>
-          </div>
-          <div className="cinema-audio-settings">
-            <div className="cinema-audio-volume">
-              <span>Âm lượng</span>
-              <div className="cinema-audio-volume-controls" role="group" aria-label="Điều chỉnh âm lượng nhạc nền">
-                <button type="button" aria-label="Giảm âm lượng nhạc nền" disabled={!canControl || audioSettings.waitingMusicVolumePercent === 0} onClick={() => adjustWaitingMusicVolume(-5)}>−</button>
-                <output aria-label="Mức âm lượng nhạc nền" data-testid="cinema-audio-volume">{audioSettings.waitingMusicVolumePercent}%</output>
-                <button type="button" aria-label="Tăng âm lượng nhạc nền" disabled={!canControl || audioSettings.waitingMusicVolumePercent === 100} onClick={() => adjustWaitingMusicVolume(5)}>+</button>
+        <div className="cinema-tab-panel-wrap">
+          <section className="cinema-tab-panel" role="tabpanel" tabIndex={0} id="cinema-panel-mc" aria-labelledby="cinema-tab-mc" data-testid="cinema-tabpanel" hidden={activeTab !== 'mc'}>
+            <CinemaMcPanel client={client} token={token} snapshot={snapshot} director={mcDirector} canControl={canControl} onRefresh={refresh} initialText={initialMcText} />
+          </section>
+
+          <section className="cinema-tab-panel" role="tabpanel" tabIndex={0} id="cinema-panel-video" aria-labelledby="cinema-tab-video" data-testid="cinema-video-panel" hidden={activeTab !== 'video'}>
+            <CinemaLibraryPanel token={token} media={media} remoteJobs={mediaJobs} selectedMediaId={selected?.id ?? null} canControl={canControl} isLive={Boolean(liveMediaOrPoll)}
+              onSelect={(command) => void runCommand(command)} onRefresh={refresh} onToast={notify} onRequestConfirm={requestConfirm} onActiveJobCount={setActiveJobCount} />
+            <section className="cinema-card cinema-schedule-card" data-testid="cinema-schedule-card">
+              <div className="cinema-card-title"><div><span className="eyebrow">ĐIỀU KHIỂN VIDEO</span><h2>Hẹn giờ phát</h2></div>
+                {scheduledAt !== null && <span className="cinema-p3-pill warn">LỊCH {scheduledTimeLabel(scheduledAt)}</span>}
               </div>
-            </div>
-            <label>Chế độ phát
-              <select aria-label="Chế độ nhạc nền" value={audioSettings.waitingMusicMode} disabled={!canControl} onChange={(event) => void updateFx({ waitingMusicMode: event.currentTarget.value as CinemaFxSettings['waitingMusicMode'] })}>
-                <option value="ROTATE">Luân phiên</option><option value="REPEAT_ONE">Lặp một bài</option>
-              </select>
-            </label>
-          </div>
-          <label className="cinema-audio-track-select">Bài nhạc
-            <select aria-label="Chọn bài nhạc nền" value={audioPlayback?.trackId ?? CINEMA_WAITING_MUSIC_TRACKS[0].id} disabled={!canControl} onChange={(event) => void runAudioCommand({ type: 'SELECT', trackId: event.currentTarget.value as CinemaWaitingMusicTrackId })}>
-              {CINEMA_WAITING_MUSIC_TRACKS.map((track) => <option key={track.id} value={track.id}>{track.name}</option>)}
-            </select>
-          </label>
-          <div className="cinema-audio-controls">
-            <button type="button" aria-label="Bài trước" disabled={!canControl} onClick={() => void runAudioCommand({ type: 'PREVIOUS' })}>Bài trước</button>
-            <button type="button" className="primary-button" aria-label={audioPlayback?.state === 'PAUSED' ? 'Tiếp tục nhạc' : 'Tạm dừng nhạc'} disabled={!canControl} onClick={() => void runAudioCommand({ type: audioPlayback?.state === 'PAUSED' ? 'RESUME' : 'PAUSE' })}>{audioPlayback?.state === 'PAUSED' ? 'Tiếp tục' : 'Tạm dừng'}</button>
-            <button type="button" aria-label="Bài kế tiếp" disabled={!canControl} onClick={() => void runAudioCommand({ type: 'NEXT' })}>Bài kế tiếp</button>
-          </div>
-          <small className="cinema-audio-note">Nhạc chỉ phát khi Cinema ở trạng thái chờ. Khi đang chiếu, tạm dừng hoặc bình chọn, nhạc sẽ tắt.</small>
-        </section>}
-        <div className="cinema-audience-control" data-testid="cinema-crowd-variant-control">
-          <label>Phương án khán giả</label>
-          <p>A · 30 người · mặc định vận hành</p>
-          <small>B và C vẫn dùng được qua cờ cấu hình overlay khi cần kiểm thử.</small>
+              <div className="cinema-schedule">
+                <label>Hẹn giờ phát<input aria-label="Hẹn giờ phát" type="datetime-local" value={scheduleValue} onChange={(event) => setScheduleValue(event.currentTarget.value)} /></label>
+                <button type="button" disabled={!canControl || !selected} onClick={() => { const startsAtServerMs = new Date(scheduleValue).getTime(); if (!Number.isFinite(startsAtServerMs)) { setMessage('Chọn thời điểm phát hợp lệ.'); return; } void runCommand({ type: 'PLAY', startsAtServerMs }); }}>Đặt lịch</button>
+                {scheduledAt !== null && <button type="button" disabled={!canControl} onClick={cancelSchedule}>Huỷ lịch</button>}
+                <small>Overlay mở muộn sẽ tự tua theo giờ máy chủ.</small>
+              </div>
+            </section>
+          </section>
+
+          <section className="cinema-tab-panel" role="tabpanel" tabIndex={0} id="cinema-panel-atmosphere" aria-labelledby="cinema-tab-atmosphere" data-testid="cinema-atmosphere-panel" hidden={activeTab !== 'atmosphere'}>
+            {fx && <section className="cinema-fx-panel" data-testid="cinema-fx-panel" aria-labelledby="cinema-fx-title">
+              <div className="cinema-fx-title"><div><span className="eyebrow">ĐÈN PHÒNG</span><h3 id="cinema-fx-title">Đèn phòng &amp; hiệu ứng</h3></div>
+                <p className="cinema-fx-status" data-testid="cinema-fx-status"><b>{fx.lightsMode === 'AUTO' ? 'TỰ ĐỘNG' : 'THỦ CÔNG'}</b><span>Đèn: {lightsOn ? 'đang sáng' : 'đang tắt'}{fx.lightsMode === 'AUTO' ? ' (tự động: ' + autoLightsReason + ')' : ''}</span></p>
+              </div>
+              <div className="cinema-fx-button-row">
+                <div className="cinema-fx-mode" role="group" aria-label="Chế độ đèn phòng">
+                  <button type="button" aria-pressed={fx.lightsMode === 'AUTO'} disabled={!canControl} onClick={() => void updateFx({ lightsMode: 'AUTO' })}>Tự động</button>
+                  <button type="button" aria-pressed={fx.lightsMode === 'MANUAL'} disabled={!canControl} onClick={() => void updateFx({ lightsMode: 'MANUAL' })}>Thủ công</button>
+                </div>
+                <button type="button" className="cinema-fx-light-toggle" disabled={!canControl} onClick={toggleHouseLights}>{lightsOn ? 'Tắt đèn' : 'Bật đèn'}</button>
+                {fx.lightsMode === 'MANUAL' && <button type="button" disabled={!canControl} onClick={() => void updateFx({ lightsMode: 'AUTO' })}>Trả về Tự động</button>}
+              </div>
+              <div className="cinema-fx-fields">
+                <label className="cinema-fx-range">Độ tối <span>{dimDraft ?? fx.dimPercent}%</span>
+                  <input aria-label="Độ tối" type="range" min="0" max="60" step="5" value={dimDraft ?? fx.dimPercent} disabled={!canControl}
+                    onChange={(event) => setDimDraft(Number(event.currentTarget.value))} onPointerUp={commitDim} onKeyUp={commitDim} onBlur={commitDim} />
+                </label>
+                <label>Tốc độ chuyển
+                  <select aria-label="Tốc độ chuyển" value={fx.transition} disabled={!canControl} onChange={(event) => void updateFx({ transition: event.currentTarget.value as CinemaFxSettings['transition'] })}>
+                    <option value="FAST">Nhanh · 1 s</option><option value="NORMAL">Vừa · 2,5 s</option><option value="SLOW">Chậm · 4 s</option>
+                  </select>
+                </label>
+              </div>
+              <div className="cinema-fx-toggles">
+                <label><input type="checkbox" checked={fx.sparkleEnabled} disabled={!canControl} onChange={(event) => void updateFx({ sparkleEnabled: event.currentTarget.checked })} />Lấp lánh nhẹ</label>
+                <label><input type="checkbox" checked={fx.videoSpillEnabled} disabled={!canControl} onChange={(event) => void updateFx({ videoSpillEnabled: event.currentTarget.checked })} />Ánh video hắt xuống ghế</label>
+              </div>
+              <small className="cinema-fx-note">Mặc định tắt. Bật sau khi đã xem thử trên TikTok.</small>
+            </section>}
+            {audioSettings && <section className="cinema-audio-panel" data-testid="cinema-audio-panel" aria-labelledby="cinema-audio-title">
+              <div className="cinema-audio-heading"><div><span className="eyebrow">ÂM THANH CHỜ</span><h3 id="cinema-audio-title">Nhạc nền</h3></div>
+                <label className="cinema-audio-toggle"><input aria-label="Bật nhạc nền" type="checkbox" checked={audioSettings.waitingMusicEnabled} disabled={!canControl} onChange={(event) => void updateFx({ waitingMusicEnabled: event.currentTarget.checked })} />Bật</label>
+              </div>
+              <div className="cinema-audio-now-playing" aria-live="polite">
+                <b data-testid="cinema-audio-track-title">{playingTrack?.name ?? 'Chưa phát'}</b>
+                <span data-testid="cinema-audio-track-time">{formatAudioTime(audioElapsedMs)} / {formatAudioTime(audioPlayback?.durationMs)}</span>
+                <small data-testid="cinema-audio-availability">{programIsOpen ? 'Màn phát đang kết nối' : 'Chưa có màn phát'}</small>
+              </div>
+              <div className="cinema-audio-settings">
+                <div className="cinema-audio-volume">
+                  <span>Âm lượng</span>
+                  <div className="cinema-audio-volume-controls" role="group" aria-label="Điều chỉnh âm lượng nhạc nền">
+                    <button type="button" aria-label="Giảm âm lượng nhạc nền" disabled={!canControl || audioSettings.waitingMusicVolumePercent === 0} onClick={() => adjustWaitingMusicVolume(-5)}>−</button>
+                    <output aria-label="Mức âm lượng nhạc nền" data-testid="cinema-audio-volume">{audioSettings.waitingMusicVolumePercent}%</output>
+                    <button type="button" aria-label="Tăng âm lượng nhạc nền" disabled={!canControl || audioSettings.waitingMusicVolumePercent === 100} onClick={() => adjustWaitingMusicVolume(5)}>+</button>
+                  </div>
+                </div>
+                <label>Chế độ phát
+                  <select aria-label="Chế độ nhạc nền" value={audioSettings.waitingMusicMode} disabled={!canControl} onChange={(event) => void updateFx({ waitingMusicMode: event.currentTarget.value as CinemaFxSettings['waitingMusicMode'] })}>
+                    <option value="ROTATE">Luân phiên</option><option value="REPEAT_ONE">Lặp một bài</option>
+                  </select>
+                </label>
+              </div>
+              <label className="cinema-audio-track-select">Bài nhạc
+                <select aria-label="Chọn bài nhạc nền" value={audioPlayback?.trackId ?? CINEMA_WAITING_MUSIC_TRACKS[0].id} disabled={!canControl} onChange={(event) => void runAudioCommand({ type: 'SELECT', trackId: event.currentTarget.value as CinemaWaitingMusicTrackId })}>
+                  {CINEMA_WAITING_MUSIC_TRACKS.map((track) => <option key={track.id} value={track.id}>{track.name}</option>)}
+                </select>
+              </label>
+              <div className="cinema-audio-controls">
+                <button type="button" aria-label="Bài trước" disabled={!canControl} onClick={() => void runAudioCommand({ type: 'PREVIOUS' })}>Bài trước</button>
+                <button type="button" className="primary-button" aria-label={audioPlayback?.state === 'PAUSED' ? 'Tiếp tục nhạc' : 'Tạm dừng nhạc'} disabled={!canControl} onClick={() => void runAudioCommand({ type: audioPlayback?.state === 'PAUSED' ? 'RESUME' : 'PAUSE' })}>{audioPlayback?.state === 'PAUSED' ? 'Tiếp tục' : 'Tạm dừng'}</button>
+                <button type="button" aria-label="Bài kế tiếp" disabled={!canControl} onClick={() => void runAudioCommand({ type: 'NEXT' })}>Bài kế tiếp</button>
+              </div>
+              <small className="cinema-audio-note">Nhạc chỉ phát lúc chờ. Khi đang chiếu, tạm dừng hoặc bình chọn, nhạc sẽ tắt.</small>
+            </section>}
+          </section>
+
+          <section className="cinema-tab-panel" role="tabpanel" tabIndex={0} id="cinema-panel-audience" aria-labelledby="cinema-tab-audience" data-testid="cinema-audience-panel" hidden={activeTab !== 'audience'}>
+            <section className="cinema-card cinema-audience-control" data-testid="cinema-crowd-variant-control">
+              <div className="cinema-card-title"><div><span className="eyebrow">BỐ TRÍ KHÁN GIẢ</span><h2>Phương án khán giả</h2></div></div>
+              <div className="cinema-crowd-seg" role="group" aria-label="Phương án khán giả">
+                {(['A', 'B', 'C'] as const).map((variant) => <button key={variant} type="button" aria-pressed={(state?.cinema.audience.variant ?? 'A') === variant} disabled={!canControl} onClick={() => void updateCrowdVariant(variant)}>{variant}</button>)}
+              </div>
+              <p>{state?.cinema.audience.variant === 'B' ? 'Phương án B · có thể chọn qua cấu hình overlay khi kiểm thử.' : state?.cinema.audience.variant === 'C' ? 'Phương án C · có thể chọn qua cấu hình overlay khi kiểm thử.' : 'Phương án A · mặc định vận hành.'}</p>
+              <small>Ba phương án dùng cùng bố cục 50 ghế đã duyệt; có thể chuyển theo cấu hình buổi phát.</small>
+            </section>
+            <section className="cinema-card cinema-seat-pace" data-testid="cinema-seat-pace" aria-labelledby="cinema-seat-pace-title">
+              <div className="cinema-seat-pace-heading"><div><span className="eyebrow">VẬN HÀNH</span><h3 id="cinema-seat-pace-title">Nhịp đổi ghế</h3></div>
+                <div><button type="button" disabled={!canControl || !seatPaceDraft} onClick={() => seatPaceDraft && void updateSeatPace(seatPaceDraft)}>Lưu</button>
+                  <button type="button" disabled={!canControl} onClick={() => void updateSeatPace({ vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 })}>Mặc định</button></div>
+              </div>
+              <div className="cinema-seat-pace-fields">
+                <label>VIP · ghế mỗi cửa sổ<input aria-label="Số ghế VIP tối đa" type="number" min="1" max="10" step="1" value={seatPaceDraft?.vipMaxSwaps ?? 3} disabled={!canControl} onChange={(event) => setSeatPaceDraft((current) => ({ ...(current ?? { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 }), vipMaxSwaps: Number(event.currentTarget.value) }))} /></label>
+                <label>VIP · cửa sổ (ms)<input aria-label="Cửa sổ đổi VIP" type="number" min="5000" max="60000" step="1000" value={seatPaceDraft?.vipSwapWindowMs ?? 20_000} disabled={!canControl} onChange={(event) => setSeatPaceDraft((current) => ({ ...(current ?? { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 }), vipSwapWindowMs: Number(event.currentTarget.value) }))} /></label>
+                <label>Khán giả · ghế mỗi cửa sổ<input aria-label="Số ghế khán giả tối đa" type="number" min="1" max="10" step="1" value={seatPaceDraft?.audienceMaxChanges ?? 5} disabled={!canControl} onChange={(event) => setSeatPaceDraft((current) => ({ ...(current ?? { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 }), audienceMaxChanges: Number(event.currentTarget.value) }))} /></label>
+                <label>Khán giả · cửa sổ (ms)<input aria-label="Cửa sổ đổi khán giả" type="number" min="5000" max="60000" step="1000" value={seatPaceDraft?.audienceChangeWindowMs ?? 10_000} disabled={!canControl} onChange={(event) => setSeatPaceDraft((current) => ({ ...(current ?? { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 }), audienceChangeWindowMs: Number(event.currentTarget.value) }))} /></label>
+              </div>
+            </section>
+            <section className="cinema-card cinema-like-leaderboard" data-testid="cinema-like-leaderboard" aria-label="Top 20 thả tim">
+              <div className="cinema-card-title"><div><span className="eyebrow">BUỔI XEM HIỆN TẠI</span><h3>Top 20 thả tim</h3></div><button type="button" className="cinema-p3-btn ghost" disabled={!canControl} onClick={() => requestConfirm('Đặt lại buổi xem sẽ xoá tim và ghế, giữ nguyên nhịp đổi ghế.', () => void resetLikes())}>Đặt lại buổi xem</button></div>
+              <p className="cinema-hint">Số tim gần đúng vì TikTok gộp và lấy mẫu sự kiện khi phòng đông.</p>
+              <ol>{likeLeaders.map((leader) => <li key={`${leader.rank}-${leader.safeDisplayName}`}><b>{leader.safeDisplayName}</b><span className="cinema-like-score">Điểm {leader.score.toFixed(1)}</span><span>♥ {leader.countedLikes.toLocaleString('vi-VN')}</span><small>{leader.seatLabel}</small></li>)}</ol>
+              {!likeLeaders.length && <p className="cinema-empty">Chưa nhận được lượt tim trong buổi xem này.</p>}
+              <small>{likeCountsApproximate ? 'Làm mới theo nhịp 5 giây · điểm đang giữ trong RAM.' : ''}</small>
+            </section>
+          </section>
+
+          <section className="cinema-tab-panel" role="tabpanel" tabIndex={0} id="cinema-panel-system" aria-labelledby="cinema-tab-system" data-testid="cinema-system-panel" hidden={activeTab !== 'system'}>
+            <section className="cinema-card">
+              <div className="cinema-card-title"><div><span className="eyebrow">KẾT NỐI</span><h2>Trạng thái hệ thống</h2></div></div>
+              <dl className="cinema-system-status">
+                <div><dt>WebSocket Dashboard</dt><dd data-testid="cinema-system-ws">{cinemaSocketStatus === 'connected' ? 'Đã kết nối' : cinemaSocketStatus === 'connecting' ? 'Đang kết nối' : 'Mất kết nối'}</dd></div>
+                <div><dt>API server</dt><dd data-testid="cinema-system-api">{state ? 'Đang phản hồi' : 'Chưa có trạng thái'}</dd></div>
+                <div><dt>Chế độ</dt><dd>{state?.appMode === 'CINEMA' ? 'Cinema' : state?.appMode === 'QUIZ' ? 'Quiz' : 'Chưa rõ'}</dd></div>
+                <div><dt>Media</dt><dd>{mediaState?.state ?? 'Chưa có trạng thái'}</dd></div>
+              </dl>
+            </section>
+            <section className="cinema-card" data-testid="cinema-system-downloads">
+              <div className="cinema-card-title"><div><span className="eyebrow">TẢI LINK</span><h2>Lượt tải đang chạy · {activeLinkJobs.length}</h2></div></div>
+              {liveMediaOrPoll && activeLinkJobs.length > 0 && <p className="cinema-system-warning" role="alert">Đang live trong khi tải link. File lớn có thể làm stream giật.</p>}
+              {activeLinkJobs.length ? <ul className="cinema-system-job-list">{activeLinkJobs.map((job) => <li key={job.id}><b>{job.fileName}</b><span>{job.state === 'PROBING' ? 'Đang kiểm tra codec' : job.state === 'QUEUED' ? 'Đang chờ' : 'Đang tải'}</span></li>)}</ul>
+                : <p className="cinema-empty">Không có lượt tải link nào đang chạy.</p>}
+              <p className="cinema-hint">Tải link lớn trong lúc live có thể tranh băng thông, CPU và ổ đĩa với luồng phát.</p>
+            </section>
+            <section className="cinema-card cinema-restart-notes">
+              <div className="cinema-card-title"><div><span className="eyebrow">SAU KHI KHỞI ĐỘNG LẠI</span><h2>Dữ liệu được giữ và dữ liệu sẽ mất</h2></div></div>
+              <p><b>Được giữ:</b> chế độ, cài đặt đèn/hiệu ứng, nhịp đổi ghế, thư viện video và số tim.</p>
+              <p><b>Sẽ mất:</b> lịch/phát video, lượt tải đang chạy, phương án khán giả đang dùng, nhạc đang phát và hàng chờ MC. Nháp MC, poll và link đang nhập chỉ nằm trong trình duyệt.</p>
+              <p><b>Bình chọn:</b> câu hỏi đang mở có thể khôi phục nhưng mất dòng phụ và kiểu hiển thị; kết quả đã đóng không khôi phục vào snapshot Cinema.</p>
+            </section>
+          </section>
         </div>
-        <section className="cinema-seat-pace" data-testid="cinema-seat-pace" aria-labelledby="cinema-seat-pace-title">
-          <div className="cinema-seat-pace-heading"><div><span className="eyebrow">VẬN HÀNH</span><h3 id="cinema-seat-pace-title">Nhịp đổi ghế</h3></div>
-            <div><button type="button" disabled={!canControl || !seatPaceDraft} onClick={() => seatPaceDraft && void updateSeatPace(seatPaceDraft)}>Lưu</button>
-              <button type="button" disabled={!canControl} onClick={() => void updateSeatPace({ vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 })}>Mặc định</button></div>
-          </div>
-          <div className="cinema-seat-pace-fields">
-            <label>VIP · ghế mỗi cửa sổ<input aria-label="Số ghế VIP tối đa" type="number" min="1" max="10" step="1" value={seatPaceDraft?.vipMaxSwaps ?? 3} disabled={!canControl} onChange={(event) => setSeatPaceDraft((current) => ({ ...(current ?? { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 }), vipMaxSwaps: Number(event.currentTarget.value) }))} /></label>
-            <label>VIP · cửa sổ (ms)<input aria-label="Cửa sổ đổi VIP" type="number" min="5000" max="60000" step="1000" value={seatPaceDraft?.vipSwapWindowMs ?? 20_000} disabled={!canControl} onChange={(event) => setSeatPaceDraft((current) => ({ ...(current ?? { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 }), vipSwapWindowMs: Number(event.currentTarget.value) }))} /></label>
-            <label>Khán giả · ghế mỗi cửa sổ<input aria-label="Số ghế khán giả tối đa" type="number" min="1" max="10" step="1" value={seatPaceDraft?.audienceMaxChanges ?? 5} disabled={!canControl} onChange={(event) => setSeatPaceDraft((current) => ({ ...(current ?? { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 }), audienceMaxChanges: Number(event.currentTarget.value) }))} /></label>
-            <label>Khán giả · cửa sổ (ms)<input aria-label="Cửa sổ đổi khán giả" type="number" min="5000" max="60000" step="1000" value={seatPaceDraft?.audienceChangeWindowMs ?? 10_000} disabled={!canControl} onChange={(event) => setSeatPaceDraft((current) => ({ ...(current ?? { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 }), audienceChangeWindowMs: Number(event.currentTarget.value) }))} /></label>
-          </div>
-        </section>
-        <section className="cinema-like-leaderboard" data-testid="cinema-like-leaderboard" aria-label="Top 20 thả tim">
-          <div className="cinema-card-title"><div><span className="eyebrow">BUỔI XEM HIỆN TẠI</span><h3>Top 20 thả tim</h3></div><button type="button" className="cinema-p3-btn ghost" disabled={!canControl} onClick={() => void resetLikes()}>Đặt lại buổi xem</button></div>
-          <p className="cinema-hint">Số tim gần đúng vì TikTok gộp và lấy mẫu sự kiện khi phòng đông.</p>
-          <ol>{likeLeaders.map((leader) => <li key={`${leader.rank}-${leader.safeDisplayName}`}><b>{leader.safeDisplayName}</b><span className="cinema-like-score">Điểm {leader.score.toFixed(1)}</span><span>♥ {leader.countedLikes.toLocaleString('vi-VN')}</span><small>{leader.seatLabel}</small></li>)}</ol>
-          {!likeLeaders.length && <p className="cinema-empty">Chưa nhận được lượt tim trong buổi xem này.</p>}
-          <small>{likeCountsApproximate ? 'Làm mới theo nhịp 5 giây · điểm đang giữ trong RAM.' : ''}</small>
-        </section>
       </section>
     </div>
+    {confirmBody !== null && <CinemaConfirmDialog body={confirmBody} onCancel={cancelConfirm} onContinue={continueConfirm} />}
   </main>;
 }

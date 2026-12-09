@@ -25,16 +25,19 @@ function mediaDuration(durationMs: number | null) {
 }
 
 export function CinemaLibraryPanel({
-  token, media, remoteJobs, selectedMediaId, canControl, onSelect, onRefresh, onToast,
+  token, media, remoteJobs, selectedMediaId, canControl, isLive, onSelect, onRefresh, onToast, onRequestConfirm, onActiveJobCount,
 }: {
   token: string;
   media: CinemaMediaRecord[];
   remoteJobs: Array<CinemaMediaJob | FixtureFileJob>;
   selectedMediaId: string | null;
   canControl: boolean;
+  isLive: boolean;
   onSelect: (command: CinemaMediaCommandInput) => void;
   onRefresh: () => Promise<void>;
   onToast: (message: string, kind?: 'success' | 'error' | 'info') => void;
+  onRequestConfirm: (body: string, onContinue: () => void) => void;
+  onActiveJobCount: (count: number) => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const fixture = cinemaApi.getP3Fixture();
@@ -109,10 +112,7 @@ export function CinemaLibraryPanel({
     }
   };
 
-  async function addLink(event: FormEvent) {
-    event.preventDefault();
-    const error = validateDirectVideoUrl(url);
-    if (error) { setLinkError(error); return; }
+  async function submitLink() {
     setBusyLink(true); setLinkError('');
     try {
       await cinemaApi.addLink(token, url.trim());
@@ -123,6 +123,17 @@ export function CinemaLibraryPanel({
       setLinkError(message);
       onToast(message, 'error');
     } finally { setBusyLink(false); }
+  }
+
+  function addLink(event: FormEvent) {
+    event.preventDefault();
+    const error = validateDirectVideoUrl(url);
+    if (error) { setLinkError(error); return; }
+    if (isLive) {
+      onRequestConfirm('Đang live — tải file lớn có thể làm giật stream. Vẫn tải?', () => void submitLink());
+      return;
+    }
+    void submitLink();
   }
 
   async function cancelJob(job: LibraryJob) {
@@ -157,6 +168,9 @@ export function CinemaLibraryPanel({
   }
 
   const jobs: LibraryJob[] = [...remoteJobs, ...fileJobs];
+  useEffect(() => {
+    onActiveJobCount(jobs.filter((job) => job.state !== 'FAILED').length);
+  }, [fileJobs, onActiveJobCount, remoteJobs]);
   return <section className="cinema-card" data-p3="library" data-testid="cinema-library">
     <div className="cinema-p3-head"><div><span className="eyebrow">THƯ VIỆN</span><h2>Video</h2></div><span className="cinema-p3-pill mute">{media.length} VIDEO</span></div>
     <form className="cinema-p3-block" onSubmit={(event) => void addLink(event)}>

@@ -25,4 +25,21 @@ describe('Cinema API: top likes', () => {
     await expect(cinemaApi.getTopLikes()).resolves.toEqual({ leaders: [], approximate: true, refreshedEveryMs: 5_000 });
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('PATCHes the audience variant with the supplied expected revision', async () => {
+    const ack = { ok: true, commandId: 'crowd-1', duplicate: false, appMode: 'CINEMA', modeEpoch: 3, revision: 42 };
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(ack), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(cinemaApi.setCrowdVariant('admin-secret', 'C', 41)).resolves.toEqual(ack);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/cinema/crowd');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('PATCH');
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({
+      commandId: expect.any(String), expectedRevision: 41, variant: 'C',
+    });
+  });
 });
