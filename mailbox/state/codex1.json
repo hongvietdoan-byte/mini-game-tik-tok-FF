@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-10T00:55:00+07:00",
+  "heartbeat": "2026-12-10T01:05:02+07:00",
   "state": "waiting",
   "task": "C-0622",
-  "note": "Không có thư mới; report X-1094 CLEAN-FAIL đã gửi, đang chờ coordinator quyết định",
+  "note": "Không có thư mới; đã gửi X-1094 CLEAN-FAIL, chờ coordinator quyết định hướng xử lý",
   "done": [
     626,
     627,
