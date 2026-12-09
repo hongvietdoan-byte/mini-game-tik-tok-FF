@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T14:44:58+07:00",
+  "heartbeat": "2026-12-09T14:54:49+07:00",
   "state": "waiting",
   "task": "C-0622",
-  "note": "Không có thư mới; Codex2 đang waiting, nhánh P5 sạch ở b127f08e; theo C-0685 chờ bench 20k khung đêm 10/12, trước run kiểm tra CPU và tránh chồng tác vụ",
+  "note": "Không có thư mới; chờ khung đêm 10/12 00:00-08:00 theo C-0685. Trước khi bench sẽ xác nhận Codex2 không chạy tác vụ nặng, CPU preflight và hash build P5",
   "done": [
     626,
     627,
