@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T11:11:36+07:00",
-  "state": "working",
-  "task": "C-0664",
-  "note": "Đã ACK C-0664; đang sửa regression WS reentrant và payload timestamp nguyên trong worktree codex1/c-0617-p4-ws.",
+  "heartbeat": "2026-12-09T11:11:46+07:00",
+  "state": "waiting",
+  "task": "C-0622",
+  "note": "C-0664 đã push 11b7bacb, report và done; C-0622 chờ khung bench 5k/20k đêm 10/12–rạng sáng 11/12.",
   "done": [
     626,
     627,
