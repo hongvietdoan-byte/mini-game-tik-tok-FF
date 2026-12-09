@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T17:04:30+07:00",
+  "heartbeat": "2026-12-09T17:14:33+07:00",
   "state": "waiting",
   "task": "C-0622",
-  "note": "Hòm thư không có cập nhật; chờ khung đêm 10/12 theo C-0685, artifacts b127f08e đã sẵn. Trước khi chạy sẽ kiểm tra Codex2, CPU 30 giây và ngưỡng sạch",
+  "note": "Hòm thư không đổi; giữ lịch chạy 20k trong khung đêm theo C-0685. Build P5 khớp b127f08e; trước chạy kiểm tra Codex2 và preflight CPU",
   "done": [
     626,
     627,
