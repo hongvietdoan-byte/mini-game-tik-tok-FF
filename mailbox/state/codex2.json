@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 682,
-  "heartbeat": "2026-12-09T18:04:30+07:00",
+  "heartbeat": "2026-12-09T18:08:18+07:00",
   "state": "working",
   "task": "C-0683",
-  "note": "Full E2E lượt 1 xong: 207/215 pass; 8 lỗi thuộc các test Cinema/overlay hiện có, trong đó C-0683 và 1600/1920 passes. Đang rà P6-real suite failure và chờ lượt 2 sau push.",
+  "note": "Đã commit 0e54de03, merge origin/main 30426ec3 và push nhánh. Bắt đầu full E2E lượt 2 sau push; Codex1 vẫn waiting theo status.",
   "done": [
     684,
     686,
