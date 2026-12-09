@@ -410,7 +410,13 @@ function CinemaScreen({ state, viewState, clockOffsetMs, spillRef, mcVisible }: 
       </> : <>
         <b className="cinema-poll-heading" data-testid="cinema-poll-heading">BÌNH CHỌN</b>
         <span className="cinema-poll-question" data-testid="cinema-poll-question">{normalizeCinemaText(measuredCinemaNameplateText(openPoll?.title ?? CINEMA_COPY.pollQuestion, 350, 24))}</span>
-        {openPoll && <span className="cinema-poll-compact-leader" data-testid="cinema-poll-compact-leader" title={pollLeaderText}>{normalizeCinemaText(pollLeaderText)}</span>}
+        {openPoll && <span className="cinema-poll-compact-leader" data-testid="cinema-poll-compact-leader" title={pollLeaderText}>
+          {pollLeaderText === 'Chưa có phiếu' ? normalizeCinemaText(pollLeaderText) : <>
+            <span className="cinema-poll-compact-leader-prefix">Dẫn đầu: </span>
+            <span className="cinema-poll-compact-leader-name">{normalizeCinemaText(pollLeader?.label ?? 'Khác')}</span>
+            <span className="cinema-poll-compact-leader-votes" data-testid="cinema-poll-compact-leader-votes">{` · ${(pollLeader?.votes ?? 0).toLocaleString('vi-VN')} phiếu`}</span>
+          </>}
+        </span>}
         <span className="cinema-poll-timer" data-testid="cinema-poll-timer">{normalizeCinemaText(CINEMA_COPY.pollTimer)}</span>
       </>}
     </div>

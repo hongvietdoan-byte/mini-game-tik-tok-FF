@@ -291,7 +291,9 @@
 .cinema-poll-card.is-compact { left: 52px; top: 812px; width: 976px; height: 92px; border-radius: 14px; }
 .cinema-poll-card.is-compact .cinema-poll-heading { left: 28px; top: 13px; width: 350px; height: 28px; font-size: 24px; line-height: 28px; text-align: left; }
 .cinema-poll-card.is-compact .cinema-poll-question { left: 28px; top: 47px; width: 350px; height: 32px; font-size: 24px; line-height: 30px; text-align: left; transform: none; }
-.cinema-poll-compact-leader { position: absolute; left: 390px; top: 28px; width: 420px; height: 36px; overflow: hidden; color: #faf4e6; font-size: 24px; font-weight: 700; line-height: 36px; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cinema-poll-compact-leader { position: absolute; left: 390px; top: 28px; display: flex; width: 420px; height: 36px; overflow: hidden; color: #faf4e6; font-size: 24px; font-weight: 700; line-height: 36px; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cinema-poll-compact-leader-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cinema-poll-compact-leader-prefix, .cinema-poll-compact-leader-votes { flex: none; white-space: nowrap; }
 .cinema-poll-card.is-compact .cinema-poll-timer { left: 834px; top: 19px; width: 120px; height: 50px; font-size: 28px; }
 .cinema-audio-unlock { position: absolute; z-index: 2; left: 840px; top: 870px; padding: 10px 14px; border: 1px solid #f5d78e; border-radius: 6px; color: #fff3cd; background: #160f08dd; font-weight: 700; cursor: pointer; }
 

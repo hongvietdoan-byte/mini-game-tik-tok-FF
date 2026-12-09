@@ -1346,10 +1346,19 @@ test('C-0679 shows readable ordered poll tally rows and a single compact leader 
           if (legacyFont < 24) failures.push(`compact ${scenario.name}: legacy tally font ${legacyFont}px < 24px`);
           failures.push(`compact ${scenario.name}: missing single-line leader`);
         } else {
+          const leaderBox = await leader.boundingBox();
           const leaderText = await leader.textContent();
           if (leaderText !== scenario.leader) failures.push(`compact ${scenario.name}: leader text ${JSON.stringify(leaderText)}`);
+          if (scenario.name === '6-options-long-name') {
+            const retainedVotes = leader.getByTestId('cinema-poll-compact-leader-votes');
+            const retainedVotesCount = await retainedVotes.count();
+            const retainedVotesText = retainedVotesCount ? await retainedVotes.textContent() : null;
+            const retainedVotesBox = retainedVotesCount ? await retainedVotes.boundingBox() : null;
+            if (!retainedVotesText?.includes('12.345 phiếu')) failures.push(`compact ${scenario.name}: vote count was truncated (${JSON.stringify(retainedVotesText)})`);
+            if (!retainedVotesBox || !leaderBox || retainedVotesBox.x + retainedVotesBox.width > leaderBox.x + leaderBox.width + 0.5)
+              failures.push(`compact ${scenario.name}: vote count is outside the leader region`);
+          }
           if (await page.getByTestId('cinema-poll-tally-row').count() !== 0) failures.push(`compact ${scenario.name}: option list should not be shown`);
-          const leaderBox = await leader.boundingBox();
           if (boxesOverlap(questionBox, leaderBox)) failures.push(`compact ${scenario.name}: question overlaps leader`);
           if (boxesOverlap(leaderBox, timerBox)) failures.push(`compact ${scenario.name}: leader overlaps timer`);
           const sizes = await Promise.all([title, question, leader, timer].map((locator) => locator.evaluate((node) => Number.parseFloat(getComputedStyle(node).fontSize))));
