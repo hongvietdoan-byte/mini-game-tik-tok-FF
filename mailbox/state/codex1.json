@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T12:17:20+07:00",
+  "heartbeat": "2026-12-09T12:27:05+07:00",
   "state": "waiting",
   "task": "C-0622",
-  "note": "C-0672: Codex2 chưa báo P6-E2E-DONE, hiện đang waiting; trước 13:30 chưa được chạy 20k. Sau marker hoặc 13:30 sẽ xác nhận không chồng tải rồi đo lại CPU 30s, chỉ chạy nếu avg<15% và p95<25%.",
+  "note": "C-0672: 12:26, Codex2 vẫn waiting, chưa có P6-E2E-DONE; đợi marker hoặc 13:30. CPU gate vẫn bắt buộc trước khi chạy 20k.",
   "done": [
     626,
     627,
