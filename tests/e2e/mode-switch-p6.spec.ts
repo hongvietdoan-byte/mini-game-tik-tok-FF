@@ -1,0 +1,171 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { createServer as createViteServer, type ViteDevServer } from '../../apps/dashboard/node_modules/vite/dist/node/index.js';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { getE2eTempDirectory } from './assets';
+
+const serverUrl = `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_SERVER_PORT ?? 18787)}`;
+const runId = process.env.QUIZ_E2E_RUN_ID ?? String(process.pid);
+const dataDirectory = resolve(getE2eTempDirectory(), `server-data-${runId}`);
+const adminToken = readFileSync(join(dataDirectory, 'admin-token.txt'), 'utf8').trim();
+const auth = { authorization: `Bearer ${adminToken}` };
+const tempVideo = join(getE2eTempDirectory(), 'p6-mode-switch.mp4');
+let dashboardServer: ViteDevServer | undefined;
+let dashboardUrl = '';
+
+type CinemaState = {
+  appMode: 'QUIZ' | 'CINEMA'; modeEpoch: number; revision: number; modeSwitchDisabledReason: string | null;
+  cinema: { poll: { state: string }; mc: { visible: boolean } };
+};
+
+async function readCinemaState(request: APIRequestContext) {
+  const response = await request.get(`${serverUrl}/api/cinema/state`);
+  expect(response.ok(), await response.text()).toBe(true);
+  return await response.json() as CinemaState;
+}
+
+async function createMockSession(request: APIRequestContext) {
+  const response = await request.post(`${serverUrl}/api/sessions`, { headers: auth, data: {
+    name: 'C-0620 P6 mode switch E2E',
+    config: { mode: 'MOCK', packId: 'demo', questionsPerRound: 10, allowDemoQuestions: true, seed: 621 },
+  } });
+  expect(response.status(), await response.text()).toBe(201);
+  const { sessionId } = await response.json() as { sessionId: string };
+  await expect.poll(async () => {
+    const state = await request.get(`${serverUrl}/api/sessions/${sessionId}/state`, { headers: auth });
+    if (!state.ok()) return 'MISSING';
+    return (await state.json() as { live: { status: string } }).live.status;
+  }, { timeout: 10_000 }).toBe('CONNECTED');
+  return sessionId;
+}
+
+async function launchRealDashboard(page: Page) {
+  await page.addInitScript((token) => {
+    localStorage.clear();
+    sessionStorage.clear();
+    sessionStorage.setItem('quiz.adminToken', token);
+  }, adminToken);
+  await page.goto(dashboardUrl);
+  const wizard = page.getByTestId('setup-wizard');
+  await expect(wizard.getByTestId('setup-step-health')).toBeVisible();
+  await wizard.getByRole('button', { name: 'Tiếp', exact: true }).click();
+  const databaseStep = wizard.getByTestId('setup-step-database');
+  await databaseStep.getByLabel('Mã quản trị').fill(adminToken);
+  await databaseStep.getByRole('button', { name: 'Kết nối và kiểm tra lại' }).click();
+  await wizard.getByRole('button', { name: 'Tiếp', exact: true }).click();
+  await wizard.getByRole('button', { name: 'Tiếp', exact: true }).click();
+  await wizard.getByRole('button', { name: 'Bỏ qua — chạy offline' }).click();
+  await wizard.getByRole('button', { name: 'Tiếp', exact: true }).click();
+  await wizard.getByRole('button', { name: 'Tiếp', exact: true }).click();
+  await wizard.getByRole('button', { name: 'Kiểm tra sau' }).click();
+  await wizard.getByRole('button', { name: 'Hoàn tất thiết lập' }).click();
+}
+
+async function issueMediaCommand(request: APIRequestContext, command: { type: 'SELECT'; mediaId: string } | { type: 'PLAY' }) {
+  const state = await readCinemaState(request);
+  const response = await request.post(`${serverUrl}/api/cinema/commands`, { headers: auth, data: {
+    ...command, commandId: `c0620-mode-${Date.now()}-${command.type.toLowerCase()}`, expectedRevision: state.revision,
+  } });
+  expect(response.status(), await response.text()).toBe(200);
+}
+
+test.beforeAll(async () => {
+  mkdirSync(getE2eTempDirectory(), { recursive: true });
+  execFileSync('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=20',
+    '-an', '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '64k', '-maxrate', '64k', '-bufsize', '128k',
+    '-pix_fmt', 'yuv420p', '-movflags', '+faststart', tempVideo,
+  ], { stdio: 'pipe' });
+
+  const dashboardRoot = resolve(process.cwd(), 'apps/dashboard');
+  const serverPort = Number(process.env.PLAYWRIGHT_SERVER_PORT ?? 18787);
+  dashboardServer = await createViteServer({
+    root: dashboardRoot,
+    configFile: resolve(dashboardRoot, 'vite.config.ts'),
+    server: {
+      host: '127.0.0.1', port: 5174, strictPort: true,
+      proxy: {
+        '/api': { target: `http://127.0.0.1:${serverPort}`, changeOrigin: true },
+        '/assets': { target: `http://127.0.0.1:${serverPort}`, changeOrigin: true },
+        '/hud-assets': { target: `http://127.0.0.1:${serverPort}`, changeOrigin: true },
+        '/ws': { target: `http://127.0.0.1:${serverPort}`, changeOrigin: true, ws: true },
+      },
+    },
+  });
+  await dashboardServer.listen();
+  dashboardUrl = 'http://127.0.0.1:5174';
+});
+
+test.afterAll(async () => {
+  await dashboardServer?.close();
+  rmSync(tempVideo, { force: true });
+});
+
+test('C-0620 Quiz and Cinema switching preserves the live session and locks during an active Quiz round', async ({ page, context, request }) => {
+  test.setTimeout(240_000);
+  const consoleErrors: string[] = [];
+  page.on('pageerror', (error) => consoleErrors.push(error.message));
+  page.on('console', (message) => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+
+  const sessionId = await createMockSession(request);
+  const video = readFileSync(tempVideo);
+  const upload = await request.post(`${serverUrl}/api/cinema/media/import`, { headers: {
+    ...auth, 'content-type': 'application/x-cinema-video', 'x-file-name': 'c0620-mode-switch.mp4', 'x-media-label': 'c0620-mode-switch.mp4',
+  }, data: video });
+  expect(upload.status(), await upload.text()).toBe(201);
+  const uploaded = (await upload.json() as { media: { id: string } }).media;
+
+  await launchRealDashboard(page);
+  const modeSwitch = page.getByRole('switch', { name: 'Đổi giữa Quiz và Cinema' });
+  await expect(modeSwitch).toBeVisible();
+  await expect(modeSwitch).toHaveAttribute('aria-checked', 'false');
+
+  await modeSwitch.click();
+  await expect(modeSwitch).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('cinema-dashboard')).toBeVisible();
+  await expect.poll(async () => (await readCinemaState(request)).appMode).toBe('CINEMA');
+  await issueMediaCommand(request, { type: 'SELECT', mediaId: uploaded.id });
+  await issueMediaCommand(request, { type: 'PLAY' });
+
+  const overlay = await context.newPage();
+  await overlay.setViewportSize({ width: 1080, height: 1920 });
+  await overlay.goto('/?role=program');
+  await expect(overlay.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'PLAYING', { timeout: 10_000 });
+  await expect(overlay.getByTestId('cinema-screen-video')).toBeVisible();
+
+  const showMc = await request.post(`${serverUrl}/api/mc/visibility`, { headers: auth, data: { mode: 'MANUAL_SHOW' } });
+  expect(showMc.status(), await showMc.text()).toBe(200);
+  const openPoll = await request.post(`${serverUrl}/api/cinema/poll/open`, { headers: auth, data: {
+    title: 'C-0620 mode-switch cleanup', options: ['A', 'B', 'C'], durationSec: 30, allowChange: false, display: 'FULL',
+  } });
+  expect(openPoll.status(), await openPoll.text()).toBe(200);
+
+  await modeSwitch.click();
+  await expect(modeSwitch).toHaveAttribute('aria-checked', 'false');
+  await expect.poll(async () => (await readCinemaState(request)).appMode).toBe('QUIZ');
+  const connected = await request.get(`${serverUrl}/api/sessions/${sessionId}/state`, { headers: auth });
+  expect(connected.ok(), await connected.text()).toBe(true);
+  expect((await connected.json() as { live: { status: string } }).live.status).toBe('CONNECTED');
+
+  await modeSwitch.click();
+  await expect(modeSwitch).toHaveAttribute('aria-checked', 'true');
+  await expect.poll(async () => (await readCinemaState(request)).appMode).toBe('CINEMA');
+  const cleanState = await readCinemaState(request);
+  expect(cleanState.cinema.poll.state).toBe('IDLE');
+  expect(cleanState.cinema.mc.visible).toBe(false);
+
+  await modeSwitch.click();
+  await expect(modeSwitch).toHaveAttribute('aria-checked', 'false');
+  await page.getByRole('button', { name: 'Mở sảnh', exact: true }).click();
+  const startRound = page.getByRole('button', { name: 'Bắt đầu vòng', exact: true });
+  await expect(startRound).toBeVisible();
+  await startRound.click();
+  await expect.poll(async () => {
+    const state = await request.get(`${serverUrl}/api/sessions/${sessionId}/state`, { headers: auth });
+    return (await state.json() as { public: { state: string } }).public.state;
+  }, { timeout: 10_000 }).not.toBe('LOBBY');
+  await expect(modeSwitch).toBeDisabled();
+  await expect(modeSwitch).toHaveAttribute('title', /Đang chạy vòng 1 — kết thúc vòng để chuyển\./u);
+  expect(consoleErrors).toEqual([]);
+});
