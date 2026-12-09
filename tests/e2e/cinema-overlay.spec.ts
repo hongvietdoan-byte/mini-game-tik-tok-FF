@@ -1348,8 +1348,13 @@ test('C-0679 shows readable ordered poll tally rows and a single compact leader 
         } else {
           const leaderBox = await leader.boundingBox();
           const leaderText = await leader.textContent();
-          if (leaderText !== scenario.leader) failures.push(`compact ${scenario.name}: leader text ${JSON.stringify(leaderText)}`);
+          const normalizedLeaderText = leaderText?.replace(/\u00a0/g, ' ') ?? null;
+          if (normalizedLeaderText !== scenario.leader) failures.push(`compact ${scenario.name}: leader text ${JSON.stringify(leaderText)}`);
           if (scenario.name === '6-options-long-name') {
+            const prefixText = await leader.locator('.cinema-poll-compact-leader-prefix').textContent();
+            const votesText = await leader.getByTestId('cinema-poll-compact-leader-votes').textContent();
+            if (prefixText !== 'Dẫn đầu:\u00a0' || !votesText?.startsWith('\u00a0·\u00a0'))
+              failures.push(`compact ${scenario.name}: missing non-breaking spacing around leader and tally (${JSON.stringify({ prefixText, votesText })})`);
             const retainedVotes = leader.getByTestId('cinema-poll-compact-leader-votes');
             const retainedVotesCount = await retainedVotes.count();
             const retainedVotesText = retainedVotesCount ? await retainedVotes.textContent() : null;
