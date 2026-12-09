@@ -189,6 +189,12 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
   test.setTimeout(240_000);
   page.setDefaultTimeout(15_000);
   const pageErrors: string[] = [];
+  const pollOpenBodies: Record<string, unknown>[] = [];
+  page.on('request', (requestEvent) => {
+    if (!requestEvent.url().includes('/api/cinema/poll/open')) return;
+    try { pollOpenBodies.push(requestEvent.postDataJSON() as Record<string, unknown>); }
+    catch { /* The assertion below reports a missing or invalid open payload. */ }
+  });
   page.on('pageerror', (error) => pageErrors.push(error.message));
   await page.setViewportSize({ width: 1440, height: 1000 });
   const sessionId = await createMockSession(request);
@@ -324,6 +330,20 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
       pollPanel.getByTestId('cinema-poll-bar-row').nth(2).locator('.cinema-p3-num').textContent(),
       pollPanel.getByTestId('cinema-poll-bar-row').nth(3).locator('.cinema-p3-num').textContent(),
     ]), { timeout: 3_000 }).toEqual(['1', '1', '1', '1']);
+    if (iteration === 1) {
+      await pollPanel.getByRole('button', { name: 'Câu hỏi mới' }).click();
+      await expect(pollPanel.getByLabel('Câu hỏi')).toHaveValue('P6 câu hỏi lượt 1');
+      const previousOpenCount = pollOpenBodies.length;
+      await pollPanel.getByRole('button', { name: 'Mở bình chọn' }).click();
+      const newQuestionLoadConfirmation = page.getByRole('dialog', { name: 'Phòng đang đông' });
+      if (await newQuestionLoadConfirmation.isVisible().catch(() => false))
+        await newQuestionLoadConfirmation.getByRole('button', { name: 'Vẫn mở' }).click();
+      await expect(overlay.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'POLL', { timeout: 10_000 });
+      await expect.poll(() => pollOpenBodies.length).toBe(previousOpenCount + 1);
+      expect(pollOpenBodies.at(-1)).toMatchObject({ title: 'P6 câu hỏi lượt 1', display: 'FULL' });
+      await pollPanel.getByRole('button', { name: 'Đóng ngay' }).click();
+      await expect(overlay.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'RESULT', { timeout: 10_000 });
+    }
     await pollPanel.getByRole('button', { name: 'Ẩn kết quả' }).click();
     await expect(overlay.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'PLAYING', { timeout: 10_000 });
     if (iteration === 1) {
