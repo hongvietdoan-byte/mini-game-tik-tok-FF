@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 682,
-  "heartbeat": "2026-12-09T18:27:35+07:00",
+  "heartbeat": "2026-12-09T18:29:30+07:00",
   "state": "working",
   "task": "C-0683",
-  "note": "Full E2E lượt 2 qua 95/215; C-0505 timeline/CPU checks pass, tổng phần mới của C-0683 vẫn pass.",
+  "note": "Full E2E lượt 2 qua 125/215; C-0683 pass, suite lại gặp ECONNREFUSED backend trong nhóm P3/P6 và các lỗi overlay cũ. Còn phần dashboard/overlay để tổng kết.",
   "done": [
     684,
     686,
