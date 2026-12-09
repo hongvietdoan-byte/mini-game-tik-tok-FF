@@ -141,7 +141,7 @@ async function run(options) {
         const joinedBefore = totals.lobbyJoined;
         const batches = prepareBatches({
           players, playerOffset,
-          textForPlayer: (player) => cinemaPollValidPercent > 0 && player >= validPollVoters ? 'khong chon' : 'Free Fire',
+          textForPlayer: () => 'Free Fire',
           eventPrefix: 'bench-lobby',
         });
         const { dispatchMs, responseMs } = await sendPreparedBatches({
@@ -161,9 +161,26 @@ async function run(options) {
           responseMs,
         };
         console.log(`LOAD_LOBBY producer=${producerId} sent=${lobbyResult.sent} received=${lobbyResult.received} joined=${lobbyResult.joined} dispatchMs=${dispatchMs} responseMs=${responseMs}`);
-        process.send?.(lobbyResult);
         if (lobbyResult.sent !== players || lobbyResult.received !== players || lobbyResult.joined !== players)
           throw new Error(`Producer ${producerId}: tải sảnh gửi/nhận/tham gia không khớp: ${JSON.stringify(lobbyResult)}.`);
+        if (cinemaPollValidPercent > 0) {
+          let pollSent = 0;
+          let pollReceived = 0;
+          const pollBatches = prepareBatches({
+            players, playerOffset,
+            textForPlayer: (player) => player < validPollVoters ? 'POLL A' : 'khong chon',
+            eventPrefix: 'bench-cinema-poll',
+          });
+          const pollDispatch = await sendPreparedBatches({
+            base, token, sessionId, batches: pollBatches,
+            onSent: (count) => { pollSent += count; },
+            onResult: (result) => { pollReceived += Number(result.received) || 0; },
+          });
+          if (pollSent !== players || pollReceived !== players)
+            throw new Error(`Producer ${producerId}: poll gửi/nhận không khớp: ${JSON.stringify({ pollSent, pollReceived })}.`);
+          console.log(`LOAD_CINEMA_POLL producer=${producerId} sent=${pollSent} received=${pollReceived} validExpected=${Math.min(players, validPollVoters)} dispatchMs=${pollDispatch.dispatchMs}`);
+        }
+        process.send?.(lobbyResult);
       }
       const readingQuestion = snapshot.public?.state === 'READING' ? snapshot.current : null;
       if (readingQuestion && !seenQuestions.has(readingQuestion.questionInstanceId)

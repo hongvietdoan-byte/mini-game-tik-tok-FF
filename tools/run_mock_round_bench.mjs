@@ -171,7 +171,7 @@ try {
         ? poll.options.reduce((sum, option) => sum + (Number(option.votes) || 0), 0)
         : 0;
       const accountedVoters = validVotes + otherCount;
-      const sentComments = players * (questions + 1);
+      const sentComments = players * (questions + 1 + (cinemaPollOpen ? 1 : 0));
       const validVotePercent = accountedVoters === 0 ? 0 : Number((validVotes * 100 / accountedVoters).toFixed(2));
       const expectedValidVotes = Math.floor(players * cinemaPollValidPercent / 100);
       console.log(`BENCH_CINEMA_POLL run=${runId} commentsSent=${sentComments} pollCommenters=${accountedVoters} targetValidPercent=${cinemaPollValidPercent} validVotePercent=${validVotePercent} validVotes=${validVotes} otherCount=${otherCount} optionVotes=${optionVotes} accountedVoters=${accountedVoters} expectedVoters=${players} elapsedMs=${Date.now() - cinemaPoll.startedAtMs}`);
@@ -338,7 +338,7 @@ async function openCinemaPoll(origin, dataDir, runId) {
     method: 'POST',
     body: JSON.stringify({
       title: 'Bench Cinema poll',
-      options: ['Free Fire', 'A', 'B', 'C'],
+      options: ['POLL A', 'POLL B', 'POLL C', 'POLL D'],
       durationSec: 600,
       allowChange: true,
       display: 'COMPACT',
