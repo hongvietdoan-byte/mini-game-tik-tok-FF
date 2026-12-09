@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T12:14:14+07:00",
+  "heartbeat": "2026-12-09T12:15:22+07:00",
   "state": "waiting",
   "task": "C-0622",
-  "note": "Không có thư mới; chờ khung bench 5k/20k theo lịch rạng sáng 11/12.",
+  "note": "C-0670 merge và kiểm thử xong; C-0672 yêu cầu chờ Codex2 P6-E2E-DONE hoặc 13:30. CPU preflight 30s hai lượt chưa đạt avg<15%/p95<25%; chưa chạy 20k, sẽ kiểm tra lại mỗi lượt.",
   "done": [
     626,
     627,
