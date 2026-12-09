@@ -225,6 +225,10 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     && mediaState.startsAtServerMs > (state?.serverTimeMs ?? Date.now()) ? mediaState.startsAtServerMs : null;
   const liveMediaOrPoll = state?.appMode === 'CINEMA' && (mediaState?.state === 'PLAYING' || pollState.state === 'OPEN');
   const activeLinkJobs = mediaJobs.filter((job) => job.source === 'LINK' && job.state !== 'FAILED');
+  const cinemaWsLabel = isMock || !cinemaPushSeenRef.current
+    ? 'Không dùng (cập nhật định kỳ)'
+    : cinemaSocketStatus === 'connected' ? 'Đã kết nối'
+      : cinemaSocketStatus === 'connecting' ? 'Đang kết nối' : 'Mất kết nối';
 
   function cancelSchedule() {
     if (!mediaState || scheduledAt === null) return;
@@ -545,7 +549,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
             <section className="cinema-card">
               <div className="cinema-card-title"><div><span className="eyebrow">KẾT NỐI</span><h2>Trạng thái hệ thống</h2></div></div>
               <dl className="cinema-system-status">
-                <div><dt>WebSocket Dashboard</dt><dd data-testid="cinema-system-ws">{cinemaSocketStatus === 'connected' ? 'Đã kết nối' : cinemaSocketStatus === 'connecting' ? 'Đang kết nối' : 'Mất kết nối'}</dd></div>
+                <div><dt>WebSocket Dashboard</dt><dd data-testid="cinema-system-ws">{cinemaWsLabel}</dd></div>
                 <div><dt>API server</dt><dd data-testid="cinema-system-api">{state ? 'Đang phản hồi' : 'Chưa có trạng thái'}</dd></div>
                 <div><dt>Chế độ</dt><dd>{state?.appMode === 'CINEMA' ? 'Cinema' : state?.appMode === 'QUIZ' ? 'Quiz' : 'Chưa rõ'}</dd></div>
                 <div><dt>Media</dt><dd>{mediaState?.state ?? 'Chưa có trạng thái'}</dd></div>

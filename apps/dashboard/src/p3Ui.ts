@@ -20,6 +20,13 @@ export function normalizePollOption(value: string) {
   return value.normalize('NFD').replace(/[\u0300-\u036f]/gu, '').trim().toLocaleLowerCase('vi-VN').replace(/\s+/gu, ' ');
 }
 
+export function pollLeadOptionIndexes(options: readonly { index: number; votes: number }[], otherCount: number) {
+  const maxCount = Math.max(1, otherCount, ...options.map((option) => option.votes));
+  return new Set(options
+    .filter((option) => option.votes > 0 && option.votes === maxCount)
+    .map((option) => option.index));
+}
+
 export function validatePollDraft(draft: { title: string; options: string[] }) {
   if (!draft.title.trim()) return { title: 'Nhập câu hỏi bình chọn.', options: [] as Array<string | null> };
   const errors: Array<string | null> = draft.options.map((option) => option.trim() ? null : 'Nhập lựa chọn.');
