@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
-import type { LoadBoardSnapshot } from '@quiz/contracts';
+import type { LoadBoardLevelTransition, LoadBoardSnapshot } from '@quiz/contracts';
 import { LoadBoardHistory, LoadBoardPublisher } from './load/load-board-publisher';
 import { LoadLevelController, loadL3RssThresholdFromEnv } from './load/load-level-controller';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
@@ -330,16 +330,22 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   const loadBoardEventLoopDelay = monitorEventLoopDelay({ resolution: 20 });
   const loadBoardEventLoopSamples: Array<{ atMs: number; value: number }> = [];
   const loadLevelController = new LoadLevelController(loadL3RssThresholdFromEnv(process.env.QUIZ_LOAD_L3_RSS_MB));
+  let lastObservedLoadLevel = loadLevelController.state().level;
+  let lastLoadLevelTransition: LoadBoardLevelTransition | null = null;
   let lastLoadBoardSnapshot: LoadBoardSnapshot | null = null;
   if (loadLevelsEnabled) loadBoardEventLoopDelay.enable();
-  function loadBoardMetrics(): { publicMetrics: Omit<LoadBoardSnapshot, 'level' | 'forcedLevel' | 'history'>; eventLoopMaxMs: number | null; eventLoopWindowMs: number } {
+  function beginLoadLevelWarmup() {
+    loadLevelController.beginWarmup(scheduler.now());
+  }
+  function loadBoardMetrics(): { publicMetrics: Omit<LoadBoardSnapshot, 'level' | 'forcedLevel' | 'levelTransition' | 'history'>; eventLoopSampleP99Ms: number | null; eventLoopMaxMs: number | null; eventLoopWindowMs: number } {
     const live = liveSession?.metricsSnapshot();
     const nowMs = scheduler.now();
     const delayNs = loadBoardEventLoopDelay.percentile(99);
     const delayMaxNs = loadBoardEventLoopDelay.max;
     loadBoardEventLoopDelay.reset();
-    if (Number.isFinite(delayNs) && delayNs > 0) {
-      loadBoardEventLoopSamples.push({ atMs: nowMs, value: delayNs / 1_000_000 });
+    const eventLoopSampleP99Ms = Number.isFinite(delayNs) && delayNs > 0 ? delayNs / 1_000_000 : null;
+    if (eventLoopSampleP99Ms !== null) {
+      loadBoardEventLoopSamples.push({ atMs: nowMs, value: eventLoopSampleP99Ms });
       while (loadBoardEventLoopSamples[0] && loadBoardEventLoopSamples[0].atMs < nowMs - 30_000)
         loadBoardEventLoopSamples.shift();
     }
@@ -354,6 +360,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
         commentQueueLagMs: live?.lastWriteQueueLatencyMs ?? null,
         rssMb: Math.round((process.memoryUsage().rss / (1024 * 1024)) * 10) / 10,
       },
+      eventLoopSampleP99Ms,
       eventLoopMaxMs: Number.isFinite(delayMaxNs) && delayMaxNs > 0 ? delayMaxNs / 1_000_000 : null,
       eventLoopWindowMs: loadBoardEventLoopSamples.length > 0
         ? Math.max(0, nowMs - loadBoardEventLoopSamples[0]!.atMs) : 0,
@@ -362,12 +369,28 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
 
   function captureLoadBoardSnapshot(): LoadBoardSnapshot {
     const serverTimeMs = scheduler.now();
-    const { publicMetrics, eventLoopMaxMs, eventLoopWindowMs } = loadBoardMetrics();
+    const { publicMetrics, eventLoopSampleP99Ms, eventLoopMaxMs, eventLoopWindowMs } = loadBoardMetrics();
     const state = loadLevelsEnabled
-      ? loadLevelController.sample({ ...publicMetrics, eventLoopMaxMs, eventLoopWindowMs }, serverTimeMs)
+      ? loadLevelController.sample({ ...publicMetrics, eventLoopP99Ms: eventLoopSampleP99Ms, eventLoopMaxMs, eventLoopWindowMs }, serverTimeMs)
       : { level: 'L0' as const, forcedLevel: null };
+    if (state.level !== lastObservedLoadLevel) {
+      lastLoadLevelTransition = {
+        atMs: serverTimeMs,
+        level: state.level,
+        p99: publicMetrics.eventLoopP99Ms,
+        max: eventLoopMaxMs,
+        queueLag: publicMetrics.commentQueueLagMs,
+        rss: publicMetrics.rssMb,
+        reason: loadLevelController.transitionReason() ?? 'load-level changed',
+      };
+      console.info(`[load-level] ${JSON.stringify(lastLoadLevelTransition)}`);
+      lastObservedLoadLevel = state.level;
+    }
     cinema.setLoadLevel(state.level);
-    lastLoadBoardSnapshot = loadBoardHistory.snapshot(serverTimeMs, publicMetrics, state);
+    lastLoadBoardSnapshot = loadBoardHistory.snapshot(serverTimeMs, publicMetrics, {
+      ...state,
+      levelTransition: lastLoadLevelTransition,
+    });
     return lastLoadBoardSnapshot;
   }
 
@@ -1513,6 +1536,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
       code: 'LIVE_SOURCE_IN_USE',
       message: 'Nguồn LIVE đang được dùng với cấu hình khác; hãy ngắt nguồn hiện tại trước khi đổi.',
     });
+    beginLoadLevelWarmup();
     const runtime = await SessionRuntime.create(
       {
         store,
@@ -1547,6 +1571,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
         code: 'LIVE_SOURCE_IN_USE',
         message: 'Nguồn LIVE đang được dùng với cấu hình khác; không tự ngắt nguồn đang hoạt động.',
       });
+      beginLoadLevelWarmup();
       try {
         await sharedSource.session.connect();
       } catch (error) {
@@ -1968,6 +1993,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     async recover() {
       const row = store.latestOpenSession();
       if (!row) return null;
+      beginLoadLevelWarmup();
       const sharedSource = await getOrCreateLiveSession(row.config);
       if (!sharedSource) throw new Error('Nguồn LIVE đang hoạt động với cấu hình khác; không tự ngắt khi khôi phục Quiz.');
       const r = await SessionRuntime.recover(

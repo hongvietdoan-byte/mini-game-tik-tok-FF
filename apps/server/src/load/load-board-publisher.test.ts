@@ -27,9 +27,9 @@ describe('admin load board publisher', () => {
 
   it('includes the effective and forced level in the snapshot and each history point', () => {
     const history = new LoadBoardHistory();
-    const forced = history.snapshot(0, metrics, { level: 'L2', forcedLevel: 'L2' });
-    expect(forced).toMatchObject({ level: 'L2', forcedLevel: 'L2', history: [{ level: 'L2' }] });
-    expect(history.snapshot(5_000, metrics, { level: 'L1', forcedLevel: null }).history.at(-1)?.level).toBe('L1');
+    const forced = history.snapshot(0, metrics, { level: 'L2', forcedLevel: 'L2', levelTransition: null });
+    expect(forced).toMatchObject({ level: 'L2', forcedLevel: 'L2', levelTransition: null, history: [{ level: 'L2' }] });
+    expect(history.snapshot(5_000, metrics, { level: 'L1', forcedLevel: null, levelTransition: null }).history.at(-1)?.level).toBe('L1');
   });
 
   it('ticks at one second only while an admin subscriber exists and stops cleanly', () => {

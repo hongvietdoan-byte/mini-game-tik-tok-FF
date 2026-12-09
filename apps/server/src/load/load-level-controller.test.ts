@@ -10,14 +10,46 @@ describe('LoadLevelController', () => {
     expect(controller.sample({ ...quiet, commentQueueLagMs: 5_001 }, 1_000).level).toBe('L2');
     expect(controller.sample({ ...quiet, eventLoopMaxMs: 201 }, 2_000).level).toBe('L2');
     expect(controller.sample({ ...quiet, eventLoopMaxMs: 201 }, 3_000).level).toBe('L3');
+    expect(controller.transitionReason()).toContain('eventLoopMax > 200 ms');
   });
 
-  it('uses the rolling 30-second p99 window for L1 and enters L2/L3 immediately at their thresholds', () => {
+  it('does not escalate on a single p99 spike; L1 p99 must stay high for 30 seconds', () => {
     const controller = new LoadLevelController(1_024);
-    expect(controller.sample({ ...quiet, eventLoopP99Ms: 51, eventLoopWindowMs: 29_999 }, 0).level).toBe('L0');
-    expect(controller.sample({ ...quiet, eventLoopP99Ms: 51 }, 1_000).level).toBe('L1');
-    expect(controller.sample({ ...quiet, eventLoopP99Ms: 81 }, 31_000).level).toBe('L2');
-    expect(controller.sample({ ...quiet, rssMb: 1_024 }, 32_000).level).toBe('L3');
+    controller.sample(quiet, 0);
+    expect(controller.sample({ ...quiet, eventLoopP99Ms: 51 }, 5_000).level).toBe('L0');
+    expect(controller.sample(quiet, 6_000).level).toBe('L0');
+    expect(controller.sample({ ...quiet, eventLoopP99Ms: 51 }, 7_000).level).toBe('L0');
+    expect(controller.sample({ ...quiet, eventLoopP99Ms: 51 }, 36_999).level).toBe('L0');
+    expect(controller.sample({ ...quiet, eventLoopP99Ms: 51 }, 37_000).level).toBe('L1');
+    expect(controller.transitionReason()).toContain('sustained for 30000 ms');
+  });
+
+  it('uses a 5-second p99-only warm-up, but queue lag and RSS still escalate immediately', () => {
+    const p99Controller = new LoadLevelController(1_024);
+    p99Controller.beginWarmup(10_000);
+    expect(p99Controller.sample({ ...quiet, eventLoopP99Ms: 100 }, 10_000).level).toBe('L0');
+    expect(p99Controller.sample({ ...quiet, eventLoopP99Ms: 100 }, 14_999).level).toBe('L0');
+    expect(p99Controller.sample({ ...quiet, eventLoopP99Ms: 100 }, 15_000).level).toBe('L0');
+    expect(p99Controller.sample({ ...quiet, eventLoopP99Ms: 100 }, 16_000).level).toBe('L0');
+    expect(p99Controller.sample({ ...quiet, eventLoopP99Ms: 100 }, 17_000).level).toBe('L2');
+
+    const queueController = new LoadLevelController(1_024);
+    queueController.beginWarmup(0);
+    expect(queueController.sample({ ...quiet, commentQueueLagMs: 5_001 }, 1_000).level).toBe('L2');
+
+    const rssController = new LoadLevelController(1_024);
+    rssController.beginWarmup(0);
+    expect(rssController.sample({ ...quiet, rssMb: 1_024 }, 1_000).level).toBe('L3');
+  });
+
+  it('requires two consecutive event-loop max windows for L3 and ignores p99 above 200 ms', () => {
+    const controller = new LoadLevelController(1_024);
+    controller.beginWarmup(0);
+    expect(controller.sample({ ...quiet, eventLoopP99Ms: 250 }, 5_000).level).toBe('L0');
+    expect(controller.sample({ ...quiet, eventLoopMaxMs: 201 }, 6_000).level).toBe('L0');
+    expect(controller.sample({ ...quiet, eventLoopMaxMs: 200 }, 7_000).level).toBe('L0');
+    expect(controller.sample({ ...quiet, eventLoopMaxMs: 201 }, 8_000).level).toBe('L0');
+    expect(controller.sample({ ...quiet, eventLoopMaxMs: 201 }, 9_000).level).toBe('L3');
   });
 
   it('recovers one level at a time after 60 stable seconds and supports a forced override', () => {

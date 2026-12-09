@@ -3,7 +3,7 @@ import type { Scheduler } from '@quiz/live-adapters';
 
 export type LoadBoardMetrics = Omit<LoadBoardHistoryPoint, 'atMs' | 'level'>;
 
-export type LoadBoardLevel = Pick<LoadBoardSnapshot, 'level' | 'forcedLevel'>;
+export type LoadBoardLevel = Pick<LoadBoardSnapshot, 'level' | 'forcedLevel' | 'levelTransition'>;
 
 const HISTORY_MS = 5 * 60_000;
 const SAMPLE_MS = 5_000;
@@ -14,14 +14,14 @@ export class LoadBoardHistory {
   private history: LoadBoardHistoryPoint[] = [];
   private lastSampleAtMs: number | null = null;
 
-  snapshot(nowMs: number, metrics: LoadBoardMetrics, loadLevel: LoadBoardLevel = { level: 'L0', forcedLevel: null }): LoadBoardSnapshot {
-    const { level, forcedLevel } = loadLevel;
+  snapshot(nowMs: number, metrics: LoadBoardMetrics, loadLevel: LoadBoardLevel = { level: 'L0', forcedLevel: null, levelTransition: null }): LoadBoardSnapshot {
+    const { level, forcedLevel, levelTransition } = loadLevel;
     if (this.lastSampleAtMs === null || nowMs - this.lastSampleAtMs >= SAMPLE_MS) {
       this.history.push({ ...metrics, atMs: nowMs, level });
       this.lastSampleAtMs = nowMs;
       this.history = this.history.filter((point) => point.atMs >= nowMs - HISTORY_MS).slice(-HISTORY_LIMIT);
     }
-    return { ...metrics, level, forcedLevel, history: [...this.history] };
+    return { ...metrics, level, forcedLevel, levelTransition, history: [...this.history] };
   }
 }
 

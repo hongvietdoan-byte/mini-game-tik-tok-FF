@@ -172,7 +172,7 @@ describe('P4 Cinema WebSocket contracts', () => {
     } as const;
     const point = { atMs: 1_700_000_000_000, ...snapshotFields };
     const payload = {
-      ...snapshotFields, forcedLevel: null, history: [point],
+      ...snapshotFields, forcedLevel: null, levelTransition: null, history: [point],
     } as const;
     expect(WS_MESSAGE_TYPES).toContain('LOAD_BOARD');
     expect(LoadBoardSnapshotSchema.safeParse(payload).success).toBe(true);

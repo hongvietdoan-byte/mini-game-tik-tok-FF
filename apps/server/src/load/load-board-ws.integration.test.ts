@@ -126,6 +126,59 @@ describe('LOAD_BOARD WebSocket', () => {
     }
   });
 
+  it('logs and publishes one metric snapshot for each effective level transition', async () => {
+    vi.stubEnv('QUIZ_LOAD_LEVELS_ENABLED', '1');
+    vi.stubEnv('QUIZ_LOAD_L3_RSS_MB', '16384');
+    const root = await testTempRootAsync('quiz-load-level-transition-');
+    const store = new Store(join(root, 'data', 'quiz.db'));
+    const quiz = await buildApp({ store, scheduler: new ManualScheduler(10_000), adminToken: TOKEN, cinemaEnabled: true });
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    let admin: WebSocket | null = null;
+    try {
+      await quiz.app.listen({ host: '127.0.0.1', port: 0 });
+      const port = (quiz.app.server.address() as AddressInfo).port;
+      admin = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+      await new Promise<void>((resolve, reject) => {
+        admin!.once('open', resolve);
+        admin!.once('error', reject);
+      });
+      const initialPromise = nextType(admin, 'LOAD_BOARD');
+      admin.send(JSON.stringify({ type: 'HELLO', role: 'admin', token: TOKEN }));
+      const initial = LoadBoardSnapshotSchema.parse((await initialPromise).payload);
+      expect(initial.levelTransition).toBeNull();
+
+      const l2Promise = nextType(admin, 'LOAD_BOARD');
+      const l2 = await quiz.app.inject({
+        method: 'PUT', url: '/api/admin/load-level',
+        headers: { authorization: `Bearer ${TOKEN}` }, payload: { forcedLevel: 'L2' },
+      });
+      expect(l2.statusCode).toBe(200);
+      expect(LoadBoardSnapshotSchema.parse((await l2Promise).payload).levelTransition).toMatchObject({
+        level: 'L2', reason: 'admin forced L2',
+      });
+
+      const l0Promise = nextType(admin, 'LOAD_BOARD');
+      const l0 = await quiz.app.inject({
+        method: 'PUT', url: '/api/admin/load-level',
+        headers: { authorization: `Bearer ${TOKEN}` }, payload: { forcedLevel: null },
+      });
+      expect(l0.statusCode).toBe(200);
+      expect(LoadBoardSnapshotSchema.parse((await l0Promise).payload).levelTransition).toMatchObject({
+        level: 'L0', reason: 'admin removed forced level',
+      });
+      expect(info).toHaveBeenCalledTimes(2);
+      expect(info.mock.calls[0]?.[0]).toContain('"queueLag":null');
+      expect(info.mock.calls[0]?.[0]).toContain('"rss":');
+    } finally {
+      await closeSocket(admin);
+      await quiz.close();
+      store.close();
+      await removeTestTempRootAsync(root);
+      info.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('keeps the load-level API disabled by default until benchmarks authorize activation', async () => {
     vi.stubEnv('QUIZ_LOAD_LEVELS_ENABLED', '0');
     const root = await testTempRootAsync('quiz-load-level-disabled-');
