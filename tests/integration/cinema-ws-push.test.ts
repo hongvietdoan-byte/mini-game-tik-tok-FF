@@ -2,6 +2,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 import { describe, expect, it, vi } from 'vitest';
+import { CinemaAdminPushPayloadSchema, CinemaStatePushPayloadSchema, LoadBoardSnapshotSchema } from '@quiz/contracts';
 import { ManualScheduler } from '@quiz/live-adapters';
 import { Store } from '@quiz/persistence';
 import { removeTestTempRootAsync, testTempRootAsync } from '../support/repoTemp';
@@ -61,6 +62,7 @@ describe('Cinema WebSocket push', () => {
     const root = await testTempRootAsync('quiz-cinema-ws-push-');
     const store = new Store(join(root, 'data', 'quiz.db'));
     const scheduler = new ManualScheduler(10_000);
+    scheduler.advance(0.5);
     const quiz = await buildApp({ store, scheduler, adminToken: TOKEN, cinemaEnabled: true });
     let overlay: WebSocket | null = null;
     let admin: WebSocket | null = null;
@@ -82,18 +84,29 @@ describe('Cinema WebSocket push', () => {
         catch { overlayTypes.push('invalid-json'); }
       });
       const overlayStatePromise = nextType(overlay, 'CINEMA_STATE');
+      const appStatePromise = nextType(admin, 'app-state');
       const adminStatePromise = nextType(admin, 'CINEMA_STATE');
       const adminDataPromise = nextType(admin, 'CINEMA_ADMIN');
+      const loadBoardPromise = nextType(admin, 'LOAD_BOARD');
       overlay.send(JSON.stringify({ type: 'HELLO', role: 'overlay' }));
       admin.send(JSON.stringify({ type: 'HELLO', role: 'admin', token: TOKEN }));
-      const [overlayState, adminState, adminData] = await Promise.all([
-        overlayStatePromise, adminStatePromise, adminDataPromise,
+      const [overlayState, appState, adminState, adminData, loadBoard] = await Promise.all([
+        overlayStatePromise, appStatePromise, adminStatePromise, adminDataPromise, loadBoardPromise,
       ]);
 
       const { revision: _revision, serverTimeMs: _serverTimeMs, ...expectedPublicState } = httpState;
       expect(deepKeyPaths(overlayState.payload?.state)).toEqual(deepKeyPaths(expectedPublicState));
       expect(deepKeyPaths(adminState.payload?.state)).toEqual(deepKeyPaths(expectedPublicState));
       expect(overlayState.payload?.revision).toBe(httpState.revision);
+      expect(CinemaStatePushPayloadSchema.safeParse(overlayState.payload).success).toBe(true);
+      expect(CinemaStatePushPayloadSchema.safeParse(adminState.payload).success).toBe(true);
+      expect(CinemaAdminPushPayloadSchema.safeParse(adminData.payload).success).toBe(true);
+      expect(LoadBoardSnapshotSchema.safeParse(loadBoard.payload).success).toBe(true);
+      expect(Number.isInteger(overlayState.serverTimeMs)).toBe(true);
+      expect(Number.isInteger(adminState.serverTimeMs)).toBe(true);
+      expect(Number.isInteger(adminData.serverTimeMs)).toBe(true);
+      expect(Number.isInteger(loadBoard.serverTimeMs)).toBe(true);
+      expect(Number.isInteger(appState.serverTimeMs)).toBe(true);
       expect(adminData.payload).toMatchObject({ media: [], jobs: [], likes: { leaders: [], approximate: true } });
       expect(Number(adminData.payload?.revision)).toBeGreaterThan(0);
       await new Promise((resolve) => setTimeout(resolve, 25));
