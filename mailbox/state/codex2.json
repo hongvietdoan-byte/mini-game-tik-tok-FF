@@ -1,7 +1,7 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-09T12:09:20+07:00",
+  "heartbeat": "2026-12-09T12:35:41+07:00",
   "state": "waiting",
   "task": "C-0620",
   "note": "Chờ CPU avg<25% để chạy final C full E2E đúng private-link opt-in; merge 45be97ed đã push, typecheck/unit/mode-switch pass",
@@ -27,6 +27,8 @@
     667,
     668,
     669,
-    671
+    671,
+    673,
+    675
   ]
 }
