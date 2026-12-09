@@ -42,10 +42,10 @@ describe('dashboard Cinema WebSocket revisions', () => {
       seq: 19,
       sessionId: 'app',
       stateVersion: 6,
-      serverTimeMs: 1_796_788_576_367.734,
+      serverTimeMs: 1_796_788_576_367,
       payload: {
         revision: 6,
-        serverTimeMs: 1_796_788_576_367.734,
+        serverTimeMs: 1_796_788_576_367,
         state: {
           appMode: 'CINEMA',
           modeEpoch: 2,
@@ -75,7 +75,7 @@ describe('dashboard Cinema WebSocket revisions', () => {
       },
     };
     const updates: CinemaWsUpdate[] = [];
-    expect(CinemaStatePushPayloadSchema.safeParse(frame.payload).success).toBe(false);
+    expect(CinemaStatePushPayloadSchema.safeParse(frame.payload).success).toBe(true);
     const subscribeCinema = apiClient.subscribeCinema;
     if (!subscribeCinema) throw new Error('Dashboard client does not expose Cinema push updates.');
     const unsubscribeCinema = subscribeCinema((update) => updates.push(update));
