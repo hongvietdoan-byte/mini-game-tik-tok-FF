@@ -1,7 +1,7 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T14:00:16+07:00",
+  "heartbeat": "2026-12-09T14:32:05+07:00",
   "state": "working",
   "task": "C-0680",
   "note": "Đã ACK; đang truy vết producer/poll parser trên nhánh C-0680, chỉ repro nhỏ 100–500",
@@ -35,6 +35,7 @@
     670,
     672,
     677,
-    678
+    678,
+    680
   ]
 }
