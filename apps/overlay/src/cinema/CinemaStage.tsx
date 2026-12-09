@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
-import type { CinemaSnapshot } from '@quiz/contracts';
+import type { CinemaSnapshot, CinemaStatePushPayload, CinemaStateView } from '@quiz/contracts';
 import { resolveHouseLights, type CinemaState } from '@quiz/cinema-core';
 import { useTheme } from '../theme';
 import {
@@ -12,42 +12,65 @@ import {
 import { calculateCinemaResult, CINEMA_COPY, normalizeCinemaText } from './cinemaText';
 import { CinemaFxLayer } from './CinemaFxLayer';
 import { CinemaMc } from './CinemaMc';
+import { CinemaPushRevisionGate, shouldAcceptCinemaHttpPoll } from './cinemaRevision';
 import './cinema.css';
 
-export type CinemaStateResponse = {
-  appMode: 'QUIZ' | 'CINEMA';
-  modeEpoch: number;
+export type CinemaStateResponse = CinemaStateView & {
   revision: number;
-  cinema: CinemaSnapshot;
   serverTimeMs: number;
 };
 
-export function useCinemaState(enabled: boolean) {
+export function useCinemaState(enabled: boolean, pushed: CinemaStatePushPayload | null, socketConnected: boolean, forceHttpPoll = false) {
   const [state, setState] = useState<CinemaStateResponse | null>(null);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
+  const revisionGate = useRef(new CinemaPushRevisionGate());
   useEffect(() => {
     if (!enabled) {
+      revisionGate.current.reset();
       setState(null);
       return;
     }
+    const reconnected = revisionGate.current.updateSocketConnection(socketConnected);
     let active = true;
+    let refreshing = false;
+    let pollTimer = 0;
+    let fallbackTimer = 0;
+    if (pushed && !reconnected) {
+      const next = { ...pushed.state, revision: pushed.revision, serverTimeMs: pushed.serverTimeMs };
+      if (revisionGate.current.acceptPush(next.revision)) {
+        setState(next);
+        setClockOffsetMs(next.serverTimeMs - Date.now());
+      }
+    }
     const refresh = async () => {
+      if (refreshing) return;
+      refreshing = true;
       try {
         const response = await fetch('/api/cinema/state', { cache: 'no-store' });
         if (!response.ok) return;
         const next = await response.json() as CinemaStateResponse;
         if (!next || !['QUIZ', 'CINEMA'].includes(next.appMode) || !Number.isFinite(next.serverTimeMs)
           || !next.cinema || !next.cinema.media) return;
-        if (active) {
+        if (shouldAcceptCinemaHttpPoll(active, next.revision)) {
           setState(next);
           setClockOffsetMs(next.serverTimeMs - Date.now());
         }
       } catch { /* Overlay giữ trạng thái gần nhất khi API tạm mất kết nối. */ }
+      finally { refreshing = false; }
     };
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), 150);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [enabled]);
+    const startPolling = () => {
+      if (!active || pollTimer) return;
+      void refresh();
+      pollTimer = window.setInterval(() => void refresh(), 150);
+    };
+    if (!pushed || forceHttpPoll || reconnected) startPolling();
+    else if (!socketConnected) fallbackTimer = window.setTimeout(startPolling, 2_000);
+    return () => {
+      active = false;
+      window.clearInterval(pollTimer);
+      window.clearTimeout(fallbackTimer);
+    };
+  }, [enabled, forceHttpPoll, pushed, socketConnected]);
   return { state, clockOffsetMs };
 }
 

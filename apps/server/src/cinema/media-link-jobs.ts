@@ -47,6 +47,7 @@ export type CinemaMediaLinkJobsOptions = {
   /** Localhost is allowed only for in-process HTTP-server tests. */
   allowPrivateAddressesInTests?: boolean;
   idleTimeoutMs?: number;
+  onChange?: () => void;
 };
 
 function ipv4Number(address: string): number | null {
@@ -172,11 +173,13 @@ export class CinemaMediaLinkJobs {
   private readonly resolver: Resolver;
   private readonly allowPrivateAddressesInTests: boolean;
   private readonly idleTimeoutMs: number;
+  private readonly onChange: () => void;
 
   constructor(private readonly library: CinemaMediaLibrary, private readonly now: () => number = Date.now, options: CinemaMediaLinkJobsOptions = {}) {
     this.resolver = options.resolver ?? resolveAddresses;
     this.allowPrivateAddressesInTests = options.allowPrivateAddressesInTests ?? false;
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+    this.onChange = options.onChange ?? (() => undefined);
   }
 
   create(urlValue: string, labelValue?: string): CinemaMediaJob {
@@ -192,6 +195,7 @@ export class CinemaMediaLinkJobs {
     this.controls.set(job.id, this.newControl());
     this.queue.push(job.id);
     this.pump();
+    this.onChange();
     return this.publicJob(job);
   }
 
@@ -211,6 +215,7 @@ export class CinemaMediaLinkJobs {
     control.response?.destroy();
     control.fileStream?.destroy();
     this.pump();
+    this.onChange();
     return true;
   }
 
@@ -225,6 +230,7 @@ export class CinemaMediaLinkJobs {
     this.controls.set(id, this.newControl());
     this.queue.push(id);
     this.pump();
+    this.onChange();
     return this.publicJob(job);
   }
 
@@ -252,6 +258,7 @@ export class CinemaMediaLinkJobs {
       if (!job || !control || control.cancelled || job.state !== 'QUEUED') continue;
       this.active += 1;
       job.state = 'DOWNLOADING';
+      this.onChange();
       void this.run(job, control).finally(() => {
         this.active -= 1;
         if (this.controls.get(id) === control) this.controls.delete(id);
@@ -269,12 +276,14 @@ export class CinemaMediaLinkJobs {
       await this.download(job, control, control.tempPath);
       if (control.cancelled || control.controller.signal.aborted) return;
       job.state = 'PROBING';
+      this.onChange();
       const fileStream = createReadStream(control.tempPath);
       control.fileStream = fileStream;
       await this.library.addFromStream(job.fileName, fileStream, job.label, 'LINK', control.controller.signal);
       if (!control.cancelled && this.jobs.get(job.id) === job) {
         this.jobs.delete(job.id);
         this.controls.delete(job.id);
+        this.onChange();
       }
     } catch (error) {
       failed = true;
@@ -286,6 +295,7 @@ export class CinemaMediaLinkJobs {
       job.state = 'FAILED';
       job.error = safeJobError(failure);
       this.pruneFailedJobs();
+      this.onChange();
     }
   }
 
@@ -340,6 +350,7 @@ export class CinemaMediaLinkJobs {
         throw new CinemaMediaError('Video vượt quá giới hạn 2 GB.', 413, 'CINEMA_MEDIA_TOO_LARGE');
       }
       job.totalBytes = totalBytes;
+      this.onChange();
     }
     const contentType = (response.headers['content-type'] ?? '').split(';', 1)[0]!.trim().toLowerCase();
     if (!['video/mp4', 'video/webm', 'application/octet-stream'].includes(contentType)) {
@@ -355,6 +366,7 @@ export class CinemaMediaLinkJobs {
     const counter = new Transform({
       transform: (chunk: Buffer, _encoding, callback) => {
         job.receivedBytes += chunk.byteLength;
+        this.onChange();
         if (job.receivedBytes > MAX_CINEMA_MEDIA_BYTES) callback(new CinemaMediaError('Video vượt quá giới hạn 2 GB.', 413, 'CINEMA_MEDIA_TOO_LARGE'));
         else callback(null, chunk);
       },

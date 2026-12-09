@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaSnapshotSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, McEventKeySchema, McVisibilityRequestSchema } from './index';
+import { ChangeAppModeSchema, CinemaAdminPushPayloadSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaSnapshotSchema, CinemaStatePushPayloadSchema, CinemaStateViewSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, LoadBoardSnapshotSchema, McEventKeySchema, McVisibilityRequestSchema, WS_MESSAGE_TYPES } from './index';
 
 const snapshot = {
   revision: 2,
@@ -108,5 +108,76 @@ describe('P3 Cinema poll and MC contracts', () => {
     expect(McEventKeySchema.safeParse('cinema.poll.opened').success).toBe(true);
     expect(McEventKeySchema.safeParse('quiz.ROUND_START').success).toBe(true);
     expect(McEventKeySchema.safeParse('poll.opened').success).toBe(false);
+  });
+});
+
+describe('P4 Cinema WebSocket contracts', () => {
+  const stateResponse = {
+    appMode: 'CINEMA', modeEpoch: 2, revision: 7, modeSwitchDisabledReason: null,
+    cinema: snapshot,
+    seatPace: { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 3, audienceChangeWindowMs: 20_000 },
+    mockLikes: {
+      active: false, totalEmitted: 0, viewers: null, likesPerSecond: null, durationSec: null,
+      startedAtMs: null, endsAtMs: null, stoppedAtMs: null, stopReason: null,
+    },
+    serverTimeMs: 1_700_000_000_000,
+  } as const;
+
+  it('carries all GET /api/cinema/state fields, with only revision and server time lifted into the WS payload', () => {
+    expect(CinemaStateViewSchema.safeParse({
+      appMode: stateResponse.appMode,
+      modeEpoch: stateResponse.modeEpoch,
+      modeSwitchDisabledReason: stateResponse.modeSwitchDisabledReason,
+      cinema: stateResponse.cinema,
+      seatPace: stateResponse.seatPace,
+      mockLikes: stateResponse.mockLikes,
+    }).success).toBe(true);
+    const { revision, serverTimeMs, ...state } = stateResponse;
+    expect(CinemaStatePushPayloadSchema.safeParse({ revision, serverTimeMs, state }).success).toBe(true);
+    expect(CinemaStateViewSchema.safeParse({
+      appMode: stateResponse.appMode,
+      modeEpoch: stateResponse.modeEpoch,
+      modeSwitchDisabledReason: stateResponse.modeSwitchDisabledReason,
+      cinema: { ...stateResponse.cinema, userId: 'provider-id' },
+      seatPace: stateResponse.seatPace,
+      mockLikes: stateResponse.mockLikes,
+    }).success).toBe(false);
+  });
+
+  it('limits admin pushes to media, jobs, and aggregate safe like leaders', () => {
+    const payload = {
+      revision: 8,
+      media: [{
+        id: 'm1', label: 'Clip', fileName: 'clip.mp4', mimeType: 'video/mp4', sizeBytes: 10,
+        durationMs: 1000, videoCodec: 'h264', audioCodec: null, warning: null,
+      }],
+      jobs: [{
+        id: 'j1', source: 'LINK', label: 'Clip', fileName: 'clip.mp4', state: 'QUEUED',
+        receivedBytes: 0, totalBytes: null, error: null, createdAtMs: 1,
+      }],
+      likes: {
+        leaders: [{ rank: 1, safeDisplayName: 'Viewer', likeCount: 10, score: 2.5, countedLikes: 10, seatLabel: 'VIP' }],
+        approximate: true,
+      },
+    } as const;
+    expect(CinemaAdminPushPayloadSchema.safeParse(payload).success).toBe(true);
+    expect(CinemaAdminPushPayloadSchema.safeParse({ ...payload, likes: { ...payload.likes, leaders: [{ ...payload.likes.leaders[0], userId: 'provider-id' }] } }).success).toBe(false);
+    expect(CinemaAdminPushPayloadSchema.safeParse({ ...payload, unexpected: true }).success).toBe(false);
+  });
+
+  it('defines the admin load board payload and caps its rolling history at 60 samples', () => {
+    const snapshotFields = {
+      viewers: null, commentsPerSec: 0, likesPerSec: 0,
+      eventLoopP99Ms: null, commentQueueLagMs: null, rssMb: 128.5, level: 'L0',
+    } as const;
+    const point = { atMs: 1_700_000_000_000, ...snapshotFields };
+    const payload = {
+      ...snapshotFields, forcedLevel: null, history: [point],
+    } as const;
+    expect(WS_MESSAGE_TYPES).toContain('LOAD_BOARD');
+    expect(LoadBoardSnapshotSchema.safeParse(payload).success).toBe(true);
+    expect(LoadBoardSnapshotSchema.safeParse({ ...payload, level: 'AUTO' }).success).toBe(false);
+    expect(LoadBoardSnapshotSchema.safeParse({ ...payload, history: Array.from({ length: 61 }, (_, i) => ({ ...point, atMs: point.atMs + i })) }).success).toBe(false);
+    expect(LoadBoardSnapshotSchema.safeParse({ ...payload, rssMb: -1 }).success).toBe(false);
   });
 });

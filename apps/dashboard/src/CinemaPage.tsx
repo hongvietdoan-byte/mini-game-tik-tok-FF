@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { CINEMA_WAITING_MUSIC_TRACKS } from '@quiz/contracts';
 import type { AdminSnapshot, CinemaAudioCommand, CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceSettings, CinemaWaitingMusicTrackId, McDirectorState } from '@quiz/contracts';
 import { ApiError } from './api/client';
-import type { DashboardClient } from './api/client';
+import type { CinemaWsUpdate, DashboardClient, SocketStatus } from './api/client';
 import { cinemaApi, type CinemaLikeLeader, type CinemaMediaCommandInput, type CinemaStateResponse } from './cinemaApi';
 import './cinema.css';
 import './cinemaP3.css';
@@ -63,6 +63,13 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const [likeLeaders, setLikeLeaders] = useState<CinemaLikeLeader[]>([]);
   const [seatPaceDraft, setSeatPaceDraft] = useState<CinemaSeatPaceSettings | null>(null);
   const [likeCountsApproximate, setLikeCountsApproximate] = useState(true);
+  const cinemaSocketStatusRef = useRef<SocketStatus>('disconnected');
+  const cinemaPushSeenRef = useRef(false);
+  const cinemaUnavailableSinceRef = useRef(Date.now());
+  const cinemaStatePushAtRef = useRef(0);
+  const cinemaAdminPushAtRef = useRef(0);
+  const cinemaStateRevisionRef = useRef(-1);
+  const cinemaAdminRevisionRef = useRef(-1);
   const [messageKind, setMessageKind] = useState<'success' | 'error' | 'info'>('success');
   const toastTimer = useRef<number | null>(null);
   const isP3Mock = isMock && new URLSearchParams(location.search).get('p3') !== null;
@@ -75,24 +82,66 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   useEffect(() => () => { if (toastTimer.current !== null) window.clearTimeout(toastTimer.current); }, []);
 
   const refresh = useCallback(async () => {
+    const requestedAt = Date.now();
     try {
       const [next, list, likes] = await Promise.all([
         cinemaApi.getState(), token || isP3Mock ? cinemaApi.listMedia(token) : Promise.resolve({ media: [], jobs: [] }), cinemaApi.getTopLikes(token),
       ]);
-      setState(next);
-      setMedia(list.media);
-      setMediaJobs(list.jobs ?? []);
-      setLikeLeaders(likes.leaders);
-      setLikeCountsApproximate(likes.approximate);
-      setSeekValue(next.cinema.media.positionMs);
+      if (cinemaStatePushAtRef.current <= requestedAt) {
+        setState(next);
+        setSeekValue(next.cinema.media.positionMs);
+      }
+      if (cinemaAdminPushAtRef.current <= requestedAt) {
+        setMedia(list.media);
+        setMediaJobs(list.jobs ?? []);
+        setLikeLeaders(likes.leaders);
+        setLikeCountsApproximate(likes.approximate);
+      }
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Không tải được trạng thái Cinema.', 'error');
     }
   }, [isP3Mock, notify, token]);
 
+  useEffect(() => client.subscribeCinema?.((update: CinemaWsUpdate) => {
+    if (update.kind === 'status') {
+      cinemaSocketStatusRef.current = update.status;
+      if (update.status === 'connected') cinemaUnavailableSinceRef.current = 0;
+      else if (cinemaUnavailableSinceRef.current === 0) cinemaUnavailableSinceRef.current = Date.now();
+      if (update.status === 'connected') {
+        cinemaPushSeenRef.current = false;
+        cinemaStatePushAtRef.current = 0;
+        cinemaAdminPushAtRef.current = 0;
+        cinemaStateRevisionRef.current = -1;
+        cinemaAdminRevisionRef.current = -1;
+      }
+      return;
+    }
+    cinemaPushSeenRef.current = true;
+    if (update.kind === 'state') {
+      if (update.payload.revision < cinemaStateRevisionRef.current) return;
+      cinemaStateRevisionRef.current = update.payload.revision;
+      cinemaStatePushAtRef.current = update.receivedAtMs;
+      setState({ ...update.payload.state, revision: update.payload.revision, serverTimeMs: update.payload.serverTimeMs } as CinemaStateResponse);
+      setSeekValue(update.payload.state.cinema.media.positionMs);
+      return;
+    }
+    if (update.payload.revision < cinemaAdminRevisionRef.current) return;
+    cinemaAdminRevisionRef.current = update.payload.revision;
+    cinemaAdminPushAtRef.current = update.receivedAtMs;
+    setMedia(update.payload.media);
+    setMediaJobs(update.payload.jobs);
+    setLikeLeaders(update.payload.likes.leaders);
+    setLikeCountsApproximate(update.payload.likes.approximate);
+  }), [client]);
+
   useEffect(() => {
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 1000);
+    const timer = window.setInterval(() => {
+      const disconnectedLongEnough = cinemaSocketStatusRef.current !== 'connected'
+        && cinemaUnavailableSinceRef.current > 0
+        && Date.now() - cinemaUnavailableSinceRef.current >= 2_000;
+      if (!cinemaPushSeenRef.current || disconnectedLongEnough) void refresh();
+    }, 1000);
     return () => window.clearInterval(timer);
   }, [refresh]);
 
