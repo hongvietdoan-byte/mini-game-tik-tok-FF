@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 682,
-  "heartbeat": "2026-12-09T15:44:40+07:00",
-  "state": "waiting",
+  "heartbeat": "2026-12-09T15:45:54+07:00",
+  "state": "working",
   "task": "C-0683",
-  "note": "Chờ coordinator trả lời câu hỏi về tiêu đề/nút xác nhận dùng chung; đã rà soát cấu trúc và luồng hiện tại, chưa sửa code.",
+  "note": "C-0687 đã chốt copy xác nhận; đã merge origin/main vào nhánh task và bắt đầu dựng tab/layout, ca biên, test.",
   "done": [
     684,
     686,
