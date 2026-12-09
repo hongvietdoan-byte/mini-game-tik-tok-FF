@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T18:14:59+07:00",
+  "heartbeat": "2026-12-09T18:24:37+07:00",
   "state": "waiting",
   "task": "C-0622",
-  "note": "Codex2 đang chạy full E2E lượt 2 (31/215), chưa thể bench chồng; đợi khung đêm 10/12 và xác nhận suite dừng trước khi đo CPU/20k",
+  "note": "Codex2 E2E lượt 2 đạt 92/215, đang chạy timeline dài; tránh chạy chồng. Chờ khung đêm, xác nhận suite kết thúc rồi mới preflight CPU/20k",
   "done": [
     626,
     627,
