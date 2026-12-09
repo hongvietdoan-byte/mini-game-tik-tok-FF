@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 687,
-  "heartbeat": "2026-12-09T18:39:06+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-09T18:39:25+07:00",
+  "state": "waiting",
   "task": "C-0683",
-  "note": "Full E2E lượt 2 qua 173/215; C-0683 và P6 isolated vẫn pass. Một số lỗi timeout cũ đang khác nhau giữa hai lượt, suite gần cuối.",
+  "note": "C-0683 đã report Y-1086, nhánh đã push và thư đã đánh dấu xong; chờ thư mới.",
   "done": []
 }
