@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 682,
-  "heartbeat": "2026-12-09T16:44:50+07:00",
+  "heartbeat": "2026-12-09T16:59:27+07:00",
   "state": "working",
   "task": "C-0683",
-  "note": "Đã fix LoadBoard 1600×900 để đủ 6 metrics và lời khuyên; test layout pass, bổ sung crop tabs/Play và làm bộ kiểm tra cuối.",
+  "note": "Typecheck/unit xanh; full Playwright E2E lượt 1 đang chạy, đã qua 95/215 tests; có 2 lỗi cũ ở audio/crowd đang chờ kết quả tổng.",
   "done": [
     684,
     686,
