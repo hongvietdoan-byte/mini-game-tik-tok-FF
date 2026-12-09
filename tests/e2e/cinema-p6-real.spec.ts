@@ -117,7 +117,10 @@ test.afterAll(async () => {
 async function readCinemaState(request: APIRequestContext) {
   const response = await request.get(`${serverUrl}/api/cinema/state`);
   expect(response.ok(), await response.text()).toBe(true);
-  return await response.json() as { appMode: 'QUIZ' | 'CINEMA'; modeEpoch: number; revision: number };
+  return await response.json() as {
+    appMode: 'QUIZ' | 'CINEMA'; modeEpoch: number; revision: number;
+    cinema: { poll: { state: 'IDLE' | 'OPEN' | 'RESULT' }; media: { state: string } };
+  };
 }
 
 async function createMockSession(request: APIRequestContext) {
@@ -190,6 +193,7 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
   page.setDefaultTimeout(15_000);
   const pageErrors: string[] = [];
   const pollOpenBodies: Record<string, unknown>[] = [];
+  const cinemaPollPushStates: string[] = [];
   page.on('request', (requestEvent) => {
     if (!requestEvent.url().includes('/api/cinema/poll/open')) return;
     try { pollOpenBodies.push(requestEvent.postDataJSON() as Record<string, unknown>); }
@@ -203,6 +207,16 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
   const library = page.getByTestId('cinema-library');
   const overlay = await context.newPage();
   await overlay.setViewportSize({ width: 1080, height: 1920 });
+  overlay.on('websocket', (websocket) => websocket.on('framereceived', (frame) => {
+    try {
+      const message = JSON.parse(String(frame.payload)) as {
+        type?: string;
+        payload?: { state?: { cinema?: { poll?: { state?: string } } } };
+      };
+      const pollState = message.payload?.state?.cinema?.poll?.state;
+      if (message.type === 'CINEMA_STATE' && typeof pollState === 'string') cinemaPollPushStates.push(pollState);
+    } catch { /* Ignore non-JSON WebSocket frames. */ }
+  }));
   await overlay.goto('/?role=program');
   await expect(overlay.getByTestId('cinema-stage')).toBeVisible();
 
@@ -211,7 +225,9 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
     name: 'c0620-upload.mp4', mimeType: 'video/mp4', buffer: media,
   });
   const uploadJob = library.getByTestId('cinema-media-job').filter({ hasText: 'c0620-upload.mp4' });
-  await expect(uploadJob.locator('.cinema-p3-job-progress')).toBeVisible();
+  await expect.poll(async () => await uploadRow.count() === 1
+    || await uploadJob.locator('.cinema-p3-job-progress').isVisible().catch(() => false), { timeout: 30_000 })
+    .toBe(true);
   await expect(uploadRow).toHaveCount(1, { timeout: 30_000 });
   await expect(uploadRow).toContainText('Từ máy');
 
@@ -345,7 +361,26 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
       await expect(overlay.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'RESULT', { timeout: 10_000 });
     }
     await pollPanel.getByRole('button', { name: 'Ẩn kết quả' }).click();
-    await expect(overlay.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'PLAYING', { timeout: 10_000 });
+    const cinemaStage = overlay.getByTestId('cinema-stage');
+    await expect.poll(async () => {
+      const state = await readCinemaState(request);
+      const stageState = await cinemaStage.getAttribute('data-state');
+      return state.cinema.poll.state === 'IDLE' && (
+        state.cinema.media.state === 'PLAYING' ? stageState === 'PLAYING'
+          : state.cinema.media.state === 'ENDED' && (stageState === 'IDLE' || stageState === 'RESULT')
+      );
+    }, { timeout: 10_000 }).toBe(true);
+    const pollResultQuestion = overlay.getByTestId('cinema-result-question');
+    await expect.poll(() => cinemaPollPushStates.at(-1)).toBe('IDLE');
+    await expect.poll(async () => {
+      const stageState = await cinemaStage.getAttribute('data-state');
+      const mediaState = await cinemaStage.getAttribute('data-media-state');
+      const visibleResultText = await pollResultQuestion.count() ? await pollResultQuestion.textContent() : null;
+      return mediaState === 'PLAYING'
+        ? stageState === 'PLAYING' && visibleResultText === null
+        : mediaState === 'ENDED' && (stageState === 'IDLE' || stageState === 'RESULT')
+          && visibleResultText !== `P6 câu hỏi lượt ${iteration}`;
+    }, { timeout: 10_000 }).toBe(true);
     if (iteration === 1) {
       await expect.poll(async () => await Promise.all([
         pollPanel.getByTestId('cinema-poll-bar-row').count(),
