@@ -1,7 +1,7 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T14:32:35+07:00",
+  "heartbeat": "2026-12-09T14:35:07+07:00",
   "state": "waiting",
   "task": "C-0622",
   "note": "C-0680 đã report X-1081 và done; P5 branch b127f08e đã có fix, chờ lượt 20k trong khung đêm 10/12 và xác nhận không chồng E2E",
@@ -36,6 +36,7 @@
     672,
     677,
     678,
-    680
+    680,
+    685
   ]
 }
