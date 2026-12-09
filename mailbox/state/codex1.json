@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T08:10:11+07:00",
+  "heartbeat": "2026-12-09T08:12:23+07:00",
   "state": "waiting",
   "task": "C-0622",
-  "note": "C-0653 đã push 222ed3a2; 5k P5 sạch (L0/118 mẫu). Chờ cổng CPU <15% avg, <25% p95 để làm bước D; 20k theo lịch đêm 10/12.",
+  "note": "Cổng CPU 30s chưa đạt (avg 24.72%, p95 37.12%); bước D chưa khởi chạy. 20k giữ lịch đêm 10/12.",
   "done": [
     626,
     627,
