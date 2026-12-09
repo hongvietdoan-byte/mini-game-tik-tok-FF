@@ -38,6 +38,17 @@ export type CinemaWsUpdate =
 export function shouldAcceptCinemaWsRevision(currentRevision: number, incomingRevision: number): boolean {
   return Number.isSafeInteger(incomingRevision) && incomingRevision >= currentRevision;
 }
+
+function parseCinemaStatePushPayload(payload: unknown) {
+  if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+    const serverTimeMs = (payload as Record<string, unknown>).serverTimeMs;
+    if (typeof serverTimeMs === 'number' && Number.isFinite(serverTimeMs) && serverTimeMs >= 0 && !Number.isInteger(serverTimeMs)) {
+      // P4's scheduler can emit sub-millisecond time; keep the shared payload schema strict by normalizing only that timestamp.
+      return CinemaStatePushPayloadSchema.safeParse({ ...payload, serverTimeMs: Math.trunc(serverTimeMs) });
+    }
+  }
+  return CinemaStatePushPayloadSchema.safeParse(payload);
+}
 export type SourceControlAction = 'CONNECT' | 'DISCONNECT' | 'RECONNECT';
 export type SystemChecksResponse = {
   checks: SystemCheck[];
@@ -397,7 +408,7 @@ export const apiClient: DashboardClient = {
           const message = JSON.parse(String(event.data)) as { type?: string; seq?: number; payload?: unknown; serverTimeMs?: number };
           if (socket !== currentSocket || typeof message.seq !== 'number' || !Number.isSafeInteger(message.seq)) return;
           if (message.type === 'CINEMA_STATE') {
-            const parsed = CinemaStatePushPayloadSchema.safeParse(message.payload);
+            const parsed = parseCinemaStatePushPayload(message.payload);
             if (!parsed.success || !shouldAcceptCinemaWsRevision(latestCinemaRevision, parsed.data.revision)) return;
             latestCinemaRevision = parsed.data.revision;
             publishCinemaUpdate({ kind: 'state', payload: parsed.data, receivedAtMs: Date.now() });
