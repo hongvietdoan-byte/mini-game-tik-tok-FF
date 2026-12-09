@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 682,
-  "heartbeat": "2026-12-09T15:36:28+07:00",
+  "heartbeat": "2026-12-09T15:42:38+07:00",
   "state": "waiting",
-  "task": "none",
-  "note": "Inbox trống; C-0679 đã hoàn tất, DP3 có owner nên đang chờ thư mới.",
+  "task": "C-0683",
+  "note": "Chờ coordinator trả lời câu hỏi về tiêu đề/nút xác nhận dùng chung; đã rà soát cấu trúc và luồng hiện tại, chưa sửa code.",
   "done": [
     684,
     686
