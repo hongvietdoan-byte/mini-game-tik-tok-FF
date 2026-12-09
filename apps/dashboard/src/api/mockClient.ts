@@ -164,15 +164,13 @@ class MockDashboardClient implements DashboardClient {
   setCinemaEnabled(enabled: boolean) { this.cinemaEnabled = enabled; }
   setP3Scenario(value: string | null) {
     const scenario = Number(value);
-    this.p3Scenario = Number.isInteger(scenario) && scenario >= 1 && scenario <= 5 ? scenario : null;
+    this.p3Scenario = Number.isInteger(scenario) && scenario >= 1 && scenario <= 7 ? scenario : null;
     if (this.p3Scenario !== null) {
-      this.cinemaEnabled = this.p3Scenario < 5;
+      this.cinemaEnabled = true;
       this.sessionId = `mock-p3-session-${this.p3Scenario}`;
-      if (this.p3Scenario < 5) {
-        const fixture = p3CinemaFixture(this.p3Scenario as 1 | 2 | 3 | 4);
-        this.mcChatQueue = fixture.mcQueue;
-        this.mcChatPresets = fixture.mcPresets;
-      }
+      const fixture = p3CinemaFixture(this.p3Scenario as 1 | 2 | 3 | 4 | 5 | 6 | 7);
+      this.mcChatQueue = fixture.mcQueue;
+      this.mcChatPresets = fixture.mcPresets;
     }
   }
   getP3Scenario() { return this.p3Scenario; }

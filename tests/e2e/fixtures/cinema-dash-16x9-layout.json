@@ -1,0 +1,76 @@
+{
+  "viewport": [
+    1920,
+    1080
+  ],
+  "tolerancePx": 8,
+  "note": "Golden coordinator 09/12 tu dashboard that ?mock=1&cinema=1&p3=2; ap dung cho 1920x1080",
+  "rects": {
+    "topbar": [
+      0,
+      0,
+      1920,
+      72
+    ],
+    "colLive": [
+      16,
+      102,
+      786,
+      952
+    ],
+    "controlCard": [
+      16,
+      102,
+      786,
+      623
+    ],
+    "preview": [
+      37,
+      178,
+      744,
+      419
+    ],
+    "controls": [
+      37,
+      611,
+      744,
+      39
+    ],
+    "seek": [
+      37,
+      664,
+      744,
+      40
+    ],
+    "loadBoard": [
+      16,
+      739,
+      786,
+      316
+    ],
+    "pollCard": [
+      818,
+      102,
+      470,
+      952
+    ],
+    "colTabs": [
+      1304,
+      102,
+      600,
+      952
+    ],
+    "tabBar": [
+      1304,
+      102,
+      600,
+      54
+    ],
+    "tabPanel": [
+      1304,
+      170,
+      600,
+      884
+    ]
+  }
+}

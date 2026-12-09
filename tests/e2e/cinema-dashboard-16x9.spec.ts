@@ -1,0 +1,239 @@
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import { createServer, type ViteDevServer } from '../../apps/dashboard/node_modules/vite/dist/node/index.js';
+
+type Rect = [number, number, number, number];
+const fixture = JSON.parse(readFileSync(resolve(process.cwd(), 'tests/e2e/fixtures/cinema-dash-16x9-layout.json'), 'utf8').replace(/^\uFEFF/u, '')) as {
+  viewport: [number, number]; tolerancePx: number; rects: Record<string, Rect>;
+};
+const screenshotDirectory = 'E:/temp/c-0683';
+const tabs = ['MC', 'Video', 'Không khí', 'Khán giả', 'Hệ thống'] as const;
+const tabIds: Record<(typeof tabs)[number], string> = { MC: 'mc', Video: 'video', 'Không khí': 'atmosphere', 'Khán giả': 'audience', 'Hệ thống': 'system' };
+let dashboardUrl = '';
+let dashboardServer: ViteDevServer | undefined;
+
+test.beforeAll(async ({}, workerInfo) => {
+  const dashboardRoot = resolve(process.cwd(), 'apps/dashboard');
+  const dashboardPort = 30_000 + (process.pid % 10_000) + workerInfo.workerIndex;
+  dashboardServer = await createServer({ root: dashboardRoot, configFile: resolve(dashboardRoot, 'vite.config.ts'), server: { host: '127.0.0.1', port: dashboardPort, strictPort: true } });
+  await dashboardServer.listen();
+  const address = dashboardServer.httpServer?.address();
+  if (!address || typeof address === 'string') throw new Error('Không lấy được cổng dashboard Cinema E2E.');
+  dashboardUrl = `http://127.0.0.1:${address.port}`;
+  mkdirSync(screenshotDirectory, { recursive: true });
+});
+
+test.afterAll(async () => { await dashboardServer?.close(); });
+
+async function openScene(page: Page, scene: number, viewport: [number, number] = fixture.viewport) {
+  await page.setViewportSize({ width: viewport[0], height: viewport[1] });
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('p3CinemaTestSetup')) {
+      localStorage.clear();
+      sessionStorage.clear();
+      localStorage.setItem('quiz.setupDone', '1');
+      sessionStorage.setItem('p3CinemaTestSetup', '1');
+    }
+    sessionStorage.setItem('quiz.adminToken', 'e2e-token');
+  });
+  await page.goto(`${dashboardUrl}/?mock=1&cinema=1&p3=${scene}`);
+  await expect(page.getByTestId('cinema-dashboard')).toBeVisible();
+  await expect(page.getByTestId('load-board')).toBeVisible();
+}
+
+async function rect(page: Page, selector: string): Promise<Rect> {
+  return page.locator(selector).evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return [box.left, box.top, box.width, box.height].map(Math.round) as Rect;
+  });
+}
+
+async function expectRect(page: Page, selector: string, expected: Rect) {
+  const actual = await rect(page, selector);
+  expect(actual, `${selector}: actual ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`).toHaveLength(4);
+  for (let i = 0; i < 4; i += 1) expect(Math.abs(actual[i]! - expected[i]!), `${selector} axis ${i}: ${actual} vs ${expected}`).toBeLessThanOrEqual(fixture.tolerancePx);
+}
+
+async function expectNoPageScroll(page: Page, [width, height]: [number, number]) {
+  const size = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight }));
+  expect(size.width, `scrollWidth ${size.width} at ${width}×${height}`).toBeLessThanOrEqual(width);
+  expect(size.height, `scrollHeight ${size.height} at ${width}×${height}`).toBeLessThanOrEqual(height);
+}
+
+async function expectNoObscuredInteractiveCenters(page: Page) {
+  const failures = await page.evaluate(() => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    return Array.from(document.querySelectorAll<HTMLElement>('button, input, select, textarea, [role="button"]')).flatMap((element) => {
+      if (element.closest('[hidden]') || element.getAttribute('aria-hidden') === 'true' || element.classList.contains('sr-only')) return [];
+      const style = getComputedStyle(element);
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return [];
+      const box = element.getBoundingClientRect();
+      const x = box.left + box.width / 2;
+      const y = box.top + box.height / 2;
+      if (x < 0 || y < 0 || x >= viewport.width || y >= viewport.height) return [];
+      const hit = document.elementFromPoint(x, y);
+      return hit === element || (hit !== null && element.contains(hit)) ? [] : [`${element.outerHTML.slice(0, 160)} at ${Math.round(x)},${Math.round(y)} covered by ${hit?.outerHTML.slice(0, 160) ?? 'nothing'}`];
+    });
+  });
+  expect(failures, failures.join('\n')).toEqual([]);
+}
+
+async function assertGoldenBoxes(page: Page) {
+  for (const [name, selector] of Object.entries({
+    topbar: '.topbar', colLive: '[data-testid="cinema-col-live"]', controlCard: '[data-testid="cinema-playback-card"]',
+    preview: '[data-testid="cinema-preview"]', controls: '.cinema-controls', seek: '.cinema-seek-row', loadBoard: '[data-testid="load-board"]',
+    pollCard: '[data-testid="cinema-poll-panel"]', colTabs: '[data-testid="cinema-tab-column"]', tabBar: '[data-testid="cinema-tablist"]',
+    tabPanel: '.cinema-tab-panel-wrap',
+  })) await expectRect(page, selector, fixture.rects[name]!);
+}
+
+test('1920×1080: năm tab khớp bố cục vàng, không cuộn trang hoặc che tâm điều khiển', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openScene(page, 2);
+  const measurements: Record<string, Rect> = {};
+  for (const label of tabs) {
+    const tab = page.locator(`#cinema-tab-${tabIds[label]}`);
+    await tab.click();
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tabpanel', { name: label })).toBeVisible();
+    await expectNoPageScroll(page, fixture.viewport);
+    await assertGoldenBoxes(page);
+    await expectNoObscuredInteractiveCenters(page);
+    measurements[label] = await rect(page, '[data-testid="cinema-tab-column"]');
+    await page.screenshot({ path: join(screenshotDirectory, `tab-${label.replaceAll(' ', '-')}-1920x1080.png`), fullPage: true, animations: 'disabled' });
+    if (label === 'MC') {
+      await page.getByTestId('cinema-tablist').screenshot({ path: join(screenshotDirectory, 'crop-tabs-1920x1080.png'), animations: 'disabled' });
+      await page.locator('.cinema-controls').screenshot({ path: join(screenshotDirectory, 'crop-play-controls-1920x1080.png'), animations: 'disabled' });
+    }
+  }
+  console.log(`[C-0683 AFTER 1920x1080] tab-column boxes: ${JSON.stringify(measurements)}`);
+});
+
+test('1600×900: giữ ba cột, preview nằm trong cột live, không cuộn hoặc che tâm điều khiển', async ({ page }) => {
+  test.setTimeout(60_000);
+  await openScene(page, 2, [1600, 900]);
+  await expectNoPageScroll(page, [1600, 900]);
+  await expectNoObscuredInteractiveCenters(page);
+  const [live, poll, tabsColumn, preview, loadBoard] = await Promise.all([
+    rect(page, '[data-testid="cinema-col-live"]'), rect(page, '[data-testid="cinema-poll-panel"]'),
+    rect(page, '[data-testid="cinema-tab-column"]'), rect(page, '[data-testid="cinema-preview"]'), rect(page, '[data-testid="load-board"]'),
+  ]);
+  const metricBoxes = await page.getByTestId(/^load-metric-/u).evaluateAll((elements) => elements.map((element) => {
+    const box = element.getBoundingClientRect();
+    return [Math.round(box.left), Math.round(box.top), Math.round(box.width), Math.round(box.height)];
+  }));
+  const adviceBox = await rect(page, '[data-testid="load-board-advice"]');
+  expect(live[0]).toBeGreaterThanOrEqual(0);
+  expect(live[0] + live[2]).toBeLessThanOrEqual(poll[0]);
+  expect(poll[0] + poll[2]).toBeLessThanOrEqual(tabsColumn[0]);
+  expect(tabsColumn[0] + tabsColumn[2]).toBeLessThanOrEqual(1600);
+  expect(preview[0]).toBeGreaterThanOrEqual(live[0]);
+  expect(preview[1]).toBeGreaterThanOrEqual(live[1]);
+  expect(preview[0] + preview[2]).toBeLessThanOrEqual(live[0] + live[2]);
+  expect(preview[1] + preview[3]).toBeLessThanOrEqual(live[1] + live[3]);
+  expect(Math.abs(preview[2] / preview[3] - 16 / 9)).toBeLessThan(0.02);
+  expect(metricBoxes).toHaveLength(6);
+  expect(Math.max(...metricBoxes.map((box) => box[1]! + box[3]!))).toBeLessThanOrEqual(loadBoard[1] + loadBoard[3]);
+  expect(adviceBox[1] + adviceBox[3]).toBeLessThanOrEqual(loadBoard[1] + loadBoard[3]);
+  await page.screenshot({ path: join(screenshotDirectory, 'tab-MC-1600x900.png'), fullPage: true, animations: 'disabled' });
+  await page.getByRole('tab', { name: 'Video' }).click();
+  await expect(page.getByTestId('cinema-schedule-card')).toBeVisible();
+  await expectNoPageScroll(page, [1600, 900]);
+  await expectNoObscuredInteractiveCenters(page);
+  await page.screenshot({ path: join(screenshotDirectory, 'tab-Video-1600x900.png'), fullPage: true, animations: 'disabled' });
+  console.log(`[C-0683 AFTER 1600x900] ${JSON.stringify({ live, poll, tabsColumn, preview, loadBoard, metricBoxes, adviceBox })}`);
+});
+
+test('chuyển tab và tải lại vẫn giữ nháp MC, link; phím mũi tên và localStorage hoạt động', async ({ page }) => {
+  await openScene(page, 1);
+  const mcDraft = 'Nháp MC vẫn còn sau khi đổi tab';
+  await page.getByTestId('cinema-mc-input').fill(mcDraft);
+  await page.getByRole('tab', { name: 'Video' }).click();
+  const linkDraft = 'https://media.example/draft.mp4';
+  await page.locator('#cinema-video-url').fill(linkDraft);
+  await page.getByRole('tab', { name: 'Không khí' }).click();
+  await page.getByRole('tab', { name: 'MC', exact: true }).click();
+  await expect(page.getByTestId('cinema-mc-input')).toHaveValue(mcDraft);
+  await page.getByRole('tab', { name: 'Video' }).click();
+  await expect(page.locator('#cinema-video-url')).toHaveValue(linkDraft);
+  await page.getByRole('tab', { name: 'MC', exact: true }).focus();
+  await page.keyboard.press('ArrowRight');
+  const videoTab = page.getByRole('tab', { name: 'Video' });
+  await expect(videoTab).toBeFocused();
+  await expect(videoTab).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.getByRole('tab', { name: 'MC', exact: true })).toBeFocused();
+  await page.getByRole('tab', { name: 'Hệ thống' }).click();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('quiz.cinemaTab'))).toBe('system');
+  await page.reload();
+  await expect(page.getByRole('tab', { name: 'Hệ thống' })).toHaveAttribute('aria-selected', 'true');
+});
+
+test('tải link khi live và các xác nhận huỷ không gửi thao tác', async ({ page }) => {
+  const actionRequests: string[] = [];
+  page.on('request', (request) => {
+    if (/\/api\/cinema\/(commands|poll\/clear|likes\/reset|mode|media\/link)/u.test(request.url())) actionRequests.push(`${request.method()} ${request.url()}`);
+  });
+  await openScene(page, 2);
+  await page.getByRole('tab', { name: 'Video' }).click();
+  const library = page.getByTestId('cinema-library');
+  await library.locator('#cinema-video-url').fill('https://media.example/new-large-file.mp4');
+  await library.getByRole('button', { name: 'Thêm link' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Xác nhận thao tác' });
+  await expect(dialog).toContainText('Đang live — tải file lớn có thể làm giật stream. Vẫn tải?');
+  await expect(dialog.getByRole('button', { name: 'Huỷ' })).toBeFocused();
+  await dialog.getByRole('button', { name: 'Huỷ' }).click();
+  await expect(library.getByTestId('cinema-media-job')).toHaveCount(2);
+  await page.getByRole('tab', { name: 'Hệ thống' }).click();
+  await expect(page.getByTestId('cinema-system-downloads')).toContainText('Đang live trong khi tải link');
+  expect(actionRequests).toEqual([]);
+
+  await openScene(page, 4);
+  if (await page.getByRole('dialog', { name: 'Phòng đang đông' }).count()) await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Phát ngay' }).click();
+  const scheduled = page.getByRole('dialog', { name: 'Xác nhận thao tác' });
+  await expect(scheduled).toContainText(/^Xác nhận thao tácBỏ lịch \d{2}:\d{2} và phát ngay\?HuỷTiếp tục$/u);
+  await page.keyboard.press('Escape');
+  await expect(scheduled).toHaveCount(0);
+  await page.getByRole('button', { name: 'Tua' }).click();
+  const seek = page.getByRole('dialog', { name: 'Xác nhận thao tác' });
+  await expect(seek.locator('p')).toHaveText(/^Thao tác này sẽ huỷ lịch phát \d{2}:\d{2}\. Tiếp tục\?$/u);
+  await seek.getByRole('button', { name: 'Huỷ' }).click();
+  expect(actionRequests).toEqual([]);
+
+  await openScene(page, 3);
+  await page.getByRole('button', { name: 'Xoá bình chọn' }).click();
+  const clearPoll = page.getByRole('dialog', { name: 'Xác nhận thao tác' });
+  await expect(clearPoll).toContainText('Xoá bình chọn hiện tại?');
+  await clearPoll.getByRole('button', { name: 'Huỷ' }).click();
+  await expect(page.getByTestId('cinema-poll-panel')).toContainText('ĐÃ ĐÓNG');
+  await page.getByRole('tab', { name: 'Khán giả' }).click();
+  await page.getByRole('button', { name: 'Đặt lại buổi xem' }).click();
+  const reset = page.getByRole('dialog', { name: 'Xác nhận thao tác' });
+  await expect(reset).toContainText('xoá tim và ghế, giữ nguyên nhịp đổi ghế');
+  await reset.getByRole('button', { name: 'Huỷ' }).click();
+  expect(actionRequests).toEqual([]);
+
+  await openScene(page, 2);
+  await page.getByRole('switch', { name: 'Đổi giữa Quiz và Cinema' }).click();
+  const mode = page.getByRole('dialog', { name: 'Xác nhận thao tác' });
+  await expect(mode).toContainText('Đổi chế độ sẽ đóng bình chọn và tạm dừng video.');
+  await mode.getByRole('button', { name: 'Huỷ' }).click();
+  expect(actionRequests).toEqual([]);
+});
+
+test('lưu ảnh ca biên: poll mở, lịch hẹn giờ, tải L2 và queue MC đầy', async ({ page }) => {
+  test.setTimeout(60_000);
+  page.on('pageerror', (error) => console.log(`[C-0683 pageerror] ${error.message}`));
+  for (const scene of [2, 4, 6, 7]) {
+    console.log(`[C-0683 screenshot] scene ${scene}`);
+    await openScene(page, scene);
+    if (scene === 4) {
+      const softBlock = page.getByRole('dialog', { name: 'Phòng đang đông' });
+      if (await softBlock.count()) await softBlock.getByRole('button', { name: 'Để sau' }).click();
+    }
+    const suffix = scene === 2 ? 'b-playing-poll-open' : scene === 4 ? 'd-scheduled' : scene === 6 ? 'f-load-L2' : 'g-mc-queue-full';
+    await page.screenshot({ path: join(screenshotDirectory, `case-${suffix}-1920x1080.png`), fullPage: true, animations: 'disabled' });
+  }
+});
