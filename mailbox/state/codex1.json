@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T19:09:43+07:00",
+  "heartbeat": "2026-12-09T19:10:36+07:00",
   "state": "working",
   "task": "C-0622",
-  "note": "P5 20k đang chạy; preflight avg20.20/p95 72.01, poll mở; artifacts c0622-p5-20261209-1907",
+  "note": "P5 20k đang qua các câu; CPU preflight 20.20/72.01 ghi nhận theo C-0674",
   "done": [
     626,
     627,
