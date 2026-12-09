@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T15:14:46+07:00",
+  "heartbeat": "2026-12-09T15:24:37+07:00",
   "state": "waiting",
   "task": "C-0622",
-  "note": "Không có thư mới; Codex2 và coordinator không chạy tác vụ nặng. Chờ đúng khung đêm 10/12 theo C-0685, chưa chạy bench ban ngày",
+  "note": "Không có thư mới; Codex2 waiting và coordinator không chạy tải nặng. Chờ khung đêm 10/12 theo C-0685, không chạy lại ban ngày",
   "done": [
     626,
     627,
