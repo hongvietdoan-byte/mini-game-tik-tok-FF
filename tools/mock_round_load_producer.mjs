@@ -113,6 +113,8 @@ async function sendPreparedBatches({ base, token, sessionId, batches, onSent, on
 
 async function run(options) {
   const { base, token, sessionId, players, playerOffset = 0, producerId = 'p1', totalPlayers = players } = options;
+  const cinemaPollValidPercent = Number(process.env.QUIZ_BENCH_CINEMA_POLL_VALID_PERCENT ?? 0);
+  const validPollVoters = Math.floor(totalPlayers * cinemaPollValidPercent / 100);
   if (typeof base !== 'string' || !base.startsWith('http://127.0.0.1:')) throw new Error('Base URL không phải localhost của benchmark.');
   if (typeof token !== 'string' || !token || typeof sessionId !== 'string' || !sessionId) throw new Error('Thiếu cấu hình phát tải.');
   if (!Number.isInteger(players) || players < 1 || players > 20_000) throw new Error('Số người chơi ngoài giới hạn 1–20000.');
@@ -139,7 +141,7 @@ async function run(options) {
         const joinedBefore = totals.lobbyJoined;
         const batches = prepareBatches({
           players, playerOffset,
-          textForPlayer: () => 'Free Fire',
+          textForPlayer: (player) => cinemaPollValidPercent > 0 && player >= validPollVoters ? 'khong chon' : 'Free Fire',
           eventPrefix: 'bench-lobby',
         });
         const { dispatchMs, responseMs } = await sendPreparedBatches({

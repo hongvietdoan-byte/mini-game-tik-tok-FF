@@ -14,7 +14,7 @@ for (let index = 2; index < process.argv.length; index += 2) {
   const key = process.argv[index];
   const value = process.argv[index + 1];
   if (!key?.startsWith('--') || !value || value.startsWith('--'))
-    throw new Error('Dùng: node tools/run_mock_round_bench.mjs [--players 20000] [--questions 15] [--timeout-ms 1200000] [--run-id name] [--artifact-dir path] [--cpu-profile-state ACCEPTING|ANSWER|REVEAL] [--log-mode full|minimal] [--flush-diagnostic 1] [--shutdown-grace-ms 120000] [--load-board-probe 1] [--cinema-poll-open 1]');
+    throw new Error('Dùng: node tools/run_mock_round_bench.mjs [--players 20000] [--questions 15] [--timeout-ms 1200000] [--run-id name] [--artifact-dir path] [--cpu-profile-state ACCEPTING|ANSWER|REVEAL] [--log-mode full|minimal] [--flush-diagnostic 1] [--shutdown-grace-ms 120000] [--load-board-probe 1] [--cinema-poll-open 1] [--cinema-poll-valid-percent 30]');
   flags.set(key.slice(2), value);
 }
 
@@ -30,6 +30,7 @@ const persistMode = process.env.QUIZ_PERSIST_MODE ?? 'worker';
 const flushDiagnostic = flags.get('flush-diagnostic') === '1';
 const loadBoardProbeEnabled = flags.get('load-board-probe') === '1';
 const cinemaPollOpen = flags.get('cinema-poll-open') === '1';
+const cinemaPollValidPercent = Number(flags.get('cinema-poll-valid-percent') ?? 30);
 const shutdownGraceMs = Number(flags.get('shutdown-grace-ms') ?? 10_000);
 if (!Number.isInteger(players) || players < 1 || players > 20_000) throw new Error('--players phải từ 1 đến 20000.');
 if (![10, 15, 20].includes(questions)) throw new Error('--questions chỉ nhận 10, 15 hoặc 20.');
@@ -40,6 +41,8 @@ if (!['full', 'minimal'].includes(logMode)) throw new Error('--log-mode chỉ nh
 if (!['worker', 'sync'].includes(persistMode)) throw new Error('QUIZ_PERSIST_MODE chỉ nhận worker hoặc sync.');
 if (flags.has('cinema-poll-open') && !['0', '1'].includes(flags.get('cinema-poll-open'))) throw new Error('--cinema-poll-open chỉ nhận 0 hoặc 1.');
 if (cinemaPollOpen && process.env.QUIZ_CINEMA_ENABLED !== '1') throw new Error('--cinema-poll-open 1 cần QUIZ_CINEMA_ENABLED=1.');
+if (!Number.isInteger(cinemaPollValidPercent) || cinemaPollValidPercent < 1 || cinemaPollValidPercent > 99)
+  throw new Error('--cinema-poll-valid-percent chỉ nhận số nguyên từ 1 đến 99.');
 if (!Number.isInteger(shutdownGraceMs) || shutdownGraceMs < 10_000 || shutdownGraceMs > 120_000)
   throw new Error('--shutdown-grace-ms phải từ 10000 đến 120000.');
 if (flags.has('load-board-probe') && !['0', '1'].includes(flags.get('load-board-probe')))
@@ -55,6 +58,7 @@ const cpuPath = join(artifactDir, `${runId}.cpu.ndjson`);
 const benchEnv = {
   ...process.env,
   QUIZ_BENCH_CPU_SELF_LOG: cpuSelfPath,
+  QUIZ_BENCH_CINEMA_POLL_VALID_PERCENT: cinemaPollOpen ? String(cinemaPollValidPercent) : '0',
   NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import ${pathToFileURL(resolve(root, 'tools/bench_cpu_self.mjs')).href}`.trim(),
 };
 writeFileSync(serverLogPath, '', { encoding: 'utf8', flag: 'wx' });
@@ -168,9 +172,15 @@ try {
         : 0;
       const accountedVoters = validVotes + otherCount;
       const sentComments = players * (questions + 1);
-      console.log(`BENCH_CINEMA_POLL run=${runId} commentsSent=${sentComments} lobbySent=${players} answerSent=${players * questions} validVotes=${validVotes} otherCount=${otherCount} optionVotes=${optionVotes} accountedVoters=${accountedVoters} expectedVoters=${players} elapsedMs=${Date.now() - cinemaPoll.startedAtMs}`);
+      const validVotePercent = accountedVoters === 0 ? 0 : Number((validVotes * 100 / accountedVoters).toFixed(2));
+      const expectedValidVotes = Math.floor(players * cinemaPollValidPercent / 100);
+      console.log(`BENCH_CINEMA_POLL run=${runId} commentsSent=${sentComments} pollCommenters=${accountedVoters} targetValidPercent=${cinemaPollValidPercent} validVotePercent=${validVotePercent} validVotes=${validVotes} otherCount=${otherCount} optionVotes=${optionVotes} accountedVoters=${accountedVoters} expectedVoters=${players} elapsedMs=${Date.now() - cinemaPoll.startedAtMs}`);
       if (accountedVoters !== players) {
         console.error(`BENCH_CINEMA_POLL_MISMATCH run=${runId} expectedVoters=${players} accountedVoters=${accountedVoters}`);
+        exitCode = 1;
+      }
+      if (validVotes !== expectedValidVotes || otherCount !== players - expectedValidVotes) {
+        console.error(`BENCH_CINEMA_POLL_SHARE_MISMATCH run=${runId} expectedValidVotes=${expectedValidVotes} actualValidVotes=${validVotes} expectedOther=${players - expectedValidVotes} actualOther=${otherCount}`);
         exitCode = 1;
       }
     } catch (error) {
