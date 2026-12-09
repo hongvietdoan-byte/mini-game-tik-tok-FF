@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-10T00:06:33+07:00",
-  "state": "waiting",
+  "heartbeat": "2026-12-10T00:15:44+07:00",
+  "state": "working",
   "task": "C-0622",
-  "note": "Preflight 00:04 CPU avg32.15/p95 52.20 vượt gate sạch; báo coordinator, chờ mẫu sạch trong cửa sổ 00:00–08:00",
+  "note": "Preflight 00:14 avg10.96/p95 22.07 qua gate; không có E2E/bench, chuẩn bị chạy 20k trên b127f08e",
   "done": [
     626,
     627,
