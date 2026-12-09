@@ -272,20 +272,20 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
       await expect(loadConfirmation.getByTestId('load-metric-eventLoopP99Ms')).toBeVisible();
       await loadConfirmation.getByRole('button', { name: 'Vẫn mở' }).click();
     }
-    const overlayTally = overlay.getByTestId('cinema-poll-tally');
+    const overlayTally = overlay.getByTestId('cinema-poll-result-tally');
     await expect(overlay.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'POLL', { timeout: 10_000 });
-    await expect(overlayTally.getByTestId('cinema-poll-tally-option')).toHaveCount(3);
+    await expect(overlayTally.getByTestId('cinema-poll-tally-row')).toHaveCount(3);
     await expect.poll(async () => await Promise.all([
       pollPanel.getByTestId('cinema-poll-bar-row').nth(0).locator('.cinema-p3-num').textContent(),
       pollPanel.getByTestId('cinema-poll-bar-row').nth(1).locator('.cinema-p3-num').textContent(),
       pollPanel.getByTestId('cinema-poll-bar-row').nth(2).locator('.cinema-p3-num').textContent(),
-      overlayTally.getByTestId('cinema-poll-tally-other').getAttribute('data-count'),
+      overlay.getByTestId('cinema-poll-tally-other').getAttribute('data-count'),
     ]), { timeout: 5_000 }).toEqual(['0', '0', '0', '0']);
     await expect.poll(async () => await Promise.all([
-      overlayTally.getByTestId('cinema-poll-tally-option').nth(0).getAttribute('data-count'),
-      overlayTally.getByTestId('cinema-poll-tally-option').nth(1).getAttribute('data-count'),
-      overlayTally.getByTestId('cinema-poll-tally-option').nth(2).getAttribute('data-count'),
-      overlayTally.getByTestId('cinema-poll-tally-other').getAttribute('data-count'),
+      overlayTally.getByTestId('cinema-poll-tally-row').nth(0).getAttribute('data-count'),
+      overlayTally.getByTestId('cinema-poll-tally-row').nth(1).getAttribute('data-count'),
+      overlayTally.getByTestId('cinema-poll-tally-row').nth(2).getAttribute('data-count'),
+      overlay.getByTestId('cinema-poll-tally-other').getAttribute('data-count'),
     ]), { timeout: 5_000 }).toEqual(['0', '0', '0', '0']);
 
     const tallyStartedAt = Date.now();
@@ -297,10 +297,10 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
       pollPanel.getByTestId('cinema-poll-bar-row').nth(3).locator('.cinema-p3-num').textContent(),
     ]), { timeout: 3_000, intervals: [50, 100, 150, 200] }).toEqual(['1', '1', '1', '1']);
     await expect.poll(async () => await Promise.all([
-      overlayTally.getByTestId('cinema-poll-tally-option').nth(0).getAttribute('data-count'),
-      overlayTally.getByTestId('cinema-poll-tally-option').nth(1).getAttribute('data-count'),
-      overlayTally.getByTestId('cinema-poll-tally-option').nth(2).getAttribute('data-count'),
-      overlayTally.getByTestId('cinema-poll-tally-other').getAttribute('data-count'),
+      overlayTally.getByTestId('cinema-poll-tally-row').nth(0).getAttribute('data-count'),
+      overlayTally.getByTestId('cinema-poll-tally-row').nth(1).getAttribute('data-count'),
+      overlayTally.getByTestId('cinema-poll-tally-row').nth(2).getAttribute('data-count'),
+      overlay.getByTestId('cinema-poll-tally-other').getAttribute('data-count'),
     ]), { timeout: 3_000, intervals: [50, 100, 150, 200] }).toEqual(['1', '1', '1', '1']);
     const tallyLatencyMs = Date.now() - tallyStartedAt;
     const pushEnabled = process.env.QUIZ_CINEMA_WS_PUSH === '1';
@@ -329,7 +329,7 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
     if (iteration === 1) {
       await expect.poll(async () => await Promise.all([
         pollPanel.getByTestId('cinema-poll-bar-row').count(),
-        overlay.getByTestId('cinema-poll-tally').count(),
+        overlay.getByTestId('cinema-poll-result-tally').count(),
       ])).toEqual([0, 0]);
     }
   }
