@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 682,
-  "heartbeat": "2026-12-09T17:42:48+07:00",
+  "heartbeat": "2026-12-09T17:45:21+07:00",
   "state": "working",
   "task": "C-0683",
-  "note": "C-0683 Playwright 1920/1600, tabs, lưu nháp/xác nhận và ca biên đều đạt trong full suite; lượt 1 đang tiếp tục qua các bài stress.",
+  "note": "C-0683 layout/tab tests đã pass; lượt E2E 1 đang ở bài C-0571 stress dài, chưa thấy lỗi thêm.",
   "done": [
     684,
     686,
