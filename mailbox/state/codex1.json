@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T21:44:26+07:00",
+  "heartbeat": "2026-12-09T21:54:32+07:00",
   "state": "waiting",
   "task": "C-0622",
-  "note": "Không có thư mới; giữ lịch chạy sạch 10/12 00:00–08:00",
+  "note": "Không có thư mới; chờ thời điểm 10/12 00:00 để preflight và chạy lại khi CPU sạch",
   "done": [
     626,
     627,
