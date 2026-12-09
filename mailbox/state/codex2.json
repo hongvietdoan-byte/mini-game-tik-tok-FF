@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 682,
-  "heartbeat": "2026-12-09T17:38:53+07:00",
+  "heartbeat": "2026-12-09T17:40:53+07:00",
   "state": "working",
   "task": "C-0683",
-  "note": "Full E2E lượt 1 đang chạy ổn; các test đầu đã qua. Đã kiểm tra ảnh 5 tab và các ca biên, không thấy tràn trang ở 1600/1920.",
+  "note": "Full E2E lượt 1 đang chạy (75/215); phát hiện lỗi cũ ở cinema-audio C-0578, vẫn tiếp tục để lấy tổng hợp. Codex1 hiện waiting tới khung 10/12 nên không trùng benchmark.",
   "done": [
     684,
     686,
