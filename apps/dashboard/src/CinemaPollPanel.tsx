@@ -4,7 +4,7 @@ import type { RefObject } from 'react';
 import type { CinemaPoll, CinemaPollDisplay } from '@quiz/contracts';
 import type { LoadBoardView } from './load/loadTypes';
 import { LoadMetricCards } from './load/LoadBoard';
-import { buildPollOpenInput, formatPollTime, pollRemainingMs, validatePollDraft } from './p3Ui';
+import { buildPollOpenInput, formatPollTime, pollLeadOptionIndexes, pollRemainingMs, validatePollDraft } from './p3Ui';
 
 const INITIAL_DRAFT = { title: '', subtitle: '', options: ['', ''], durationSec: 60, display: 'FULL' as CinemaPollDisplay, allowChange: false };
 
@@ -21,8 +21,9 @@ function PollBars({ poll, updatedLabel }: { poll: Extract<CinemaPoll, { state: '
       return { ...option, votes: result?.votes ?? 0, percent: result?.percent ?? 0 };
     })
     : poll.options;
+  const leadOptionIndexes = pollLeadOptionIndexes(options, tally.otherCount);
   const rows = [
-    ...options.map((option) => ({ index: String(option.index), label: option.label, count: option.votes, percent: option.percent, lead: option.index === 1, other: false })),
+    ...options.map((option) => ({ index: String(option.index), label: option.label, count: option.votes, percent: option.percent, lead: leadOptionIndexes.has(option.index), other: false })),
     { index: '–', label: 'Khác', count: tally.otherCount, percent: tally.otherPercent, lead: false, other: true },
   ];
   const maxCount = Math.max(1, ...rows.map((row) => row.count));

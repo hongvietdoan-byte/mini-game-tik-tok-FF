@@ -6,7 +6,7 @@ import { createServer, type ViteDevServer } from '../../apps/dashboard/node_modu
 const fixture = JSON.parse(readFileSync(resolve(process.cwd(), 'tests/e2e/fixtures/p3-ui-layout.json'), 'utf8').replace(/^\uFEFF/u, '')) as {
   viewport: [number, number]; responsive: string;
 };
-const screenshotDirectory = 'E:/temp/c-0683/p3-responsive';
+const screenshotDirectory = 'E:/temp/c-0688/p3-responsive';
 let dashboardUrl = '';
 let dashboardServer: ViteDevServer | undefined;
 
@@ -23,8 +23,8 @@ test.beforeAll(async ({}, workerInfo) => {
 
 test.afterAll(async () => { await dashboardServer?.close(); });
 
-async function openScene(page: Page, scene: number) {
-  await page.setViewportSize({ width: fixture.viewport[0], height: fixture.viewport[1] });
+async function openScene(page: Page, scene: number, viewport: [number, number] = fixture.viewport) {
+  await page.setViewportSize({ width: viewport[0], height: viewport[1] });
   await page.addInitScript(() => {
     localStorage.clear();
     sessionStorage.clear();
@@ -55,6 +55,37 @@ test('1440×900 dùng bố cục linh hoạt dưới breakpoint Cinema 16:9', as
     await page.getByRole('tab', { name: 'Video' }).click();
     await expect(page.getByTestId('cinema-schedule-card')).toBeVisible();
     await page.screenshot({ path: join(screenshotDirectory, `scene-${scene}-video-1440x900.png`), fullPage: true, animations: 'disabled' });
+  }
+});
+
+test('bình chọn tô đúng phương án dẫn đầu; chữ tối luôn nằm trong vùng tô', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 2 });
+  const page = await context.newPage();
+  try {
+    await openScene(page, 3, [1920, 1080]);
+    const rows = page.getByTestId('cinema-poll-bar-row');
+    await expect(rows.filter({ hasText: 'AS Mobile' }).first()).toHaveClass(/lead/u);
+    const leadLabels = await rows.evaluateAll((items) => items.filter((row) => row.classList.contains('lead')).map((row) => row.querySelector('.cinema-p3-track b')?.textContent?.trim()));
+    expect(leadLabels).toEqual(['AS Mobile']);
+    const darkTextBoxes = await rows.evaluateAll((items) => items.flatMap((row) => {
+      const label = row.querySelector<HTMLElement>('.cinema-p3-track b')!;
+      if (getComputedStyle(label).color !== 'rgb(27, 22, 11)') return [];
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      const text = range.getBoundingClientRect();
+      const fill = row.querySelector('.cinema-p3-fill')!.getBoundingClientRect();
+      return [{ label: label.textContent?.trim(), text: { left: text.left, right: text.right, top: text.top, bottom: text.bottom }, fill: { left: fill.left, right: fill.right, top: fill.top, bottom: fill.bottom } }];
+    }));
+    expect(darkTextBoxes.length).toBeGreaterThan(0);
+    for (const item of darkTextBoxes) {
+      expect(item.text.left, `${item.label}: chữ tối phải bắt đầu trong vùng fill`).toBeGreaterThanOrEqual(item.fill.left);
+      expect(item.text.right, `${item.label}: chữ tối phải kết thúc trong vùng fill`).toBeLessThanOrEqual(item.fill.right + 1);
+      expect(item.text.top, `${item.label}: chữ tối phải nằm dọc trong vùng fill`).toBeGreaterThanOrEqual(item.fill.top);
+      expect(item.text.bottom, `${item.label}: chữ tối phải nằm dọc trong vùng fill`).toBeLessThanOrEqual(item.fill.bottom);
+    }
+    await page.locator('[data-testid="cinema-poll-panel"]').screenshot({ path: join(screenshotDirectory, 'crop-poll-results-2x.png'), animations: 'disabled', scale: 'device' });
+  } finally {
+    await context.close();
   }
 });
 

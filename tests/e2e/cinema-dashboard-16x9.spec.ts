@@ -7,7 +7,7 @@ type Rect = [number, number, number, number];
 const fixture = JSON.parse(readFileSync(resolve(process.cwd(), 'tests/e2e/fixtures/cinema-dash-16x9-layout.json'), 'utf8').replace(/^\uFEFF/u, '')) as {
   viewport: [number, number]; tolerancePx: number; rects: Record<string, Rect>;
 };
-const screenshotDirectory = 'E:/temp/c-0683';
+const screenshotDirectory = 'E:/temp/c-0688';
 const tabs = ['MC', 'Video', 'Không khí', 'Khán giả', 'Hệ thống'] as const;
 const tabIds: Record<(typeof tabs)[number], string> = { MC: 'mc', Video: 'video', 'Không khí': 'atmosphere', 'Khán giả': 'audience', 'Hệ thống': 'system' };
 let dashboardUrl = '';
@@ -102,6 +102,15 @@ test('1920×1080: năm tab khớp bố cục vàng, không cuộn trang hoặc c
     await expectNoObscuredInteractiveCenters(page);
     measurements[label] = await rect(page, '[data-testid="cinema-tab-column"]');
     await page.screenshot({ path: join(screenshotDirectory, `tab-${label.replaceAll(' ', '-')}-1920x1080.png`), fullPage: true, animations: 'disabled' });
+    if (label === 'Hệ thống')
+      await expect(page.getByTestId('cinema-system-ws')).toHaveText('Không dùng (cập nhật định kỳ)');
+    if (label === 'Khán giả') {
+      const noteGap = await page.locator('[data-testid="cinema-crowd-variant-control"] .cinema-crowd-seg + p').evaluate((note) => {
+        const group = note.previousElementSibling!.getBoundingClientRect();
+        return note.getBoundingClientRect().top - group.bottom;
+      });
+      expect(noteGap, 'ghi chú phương án khán giả phải cách hàng nút tối thiểu 8 px').toBeGreaterThanOrEqual(8);
+    }
     if (label === 'MC') {
       await page.getByTestId('cinema-tablist').screenshot({ path: join(screenshotDirectory, 'crop-tabs-1920x1080.png'), animations: 'disabled' });
       await page.locator('.cinema-controls').screenshot({ path: join(screenshotDirectory, 'crop-play-controls-1920x1080.png'), animations: 'disabled' });
