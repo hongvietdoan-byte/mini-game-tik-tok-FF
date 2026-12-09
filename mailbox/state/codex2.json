@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-09T08:31:02+07:00",
+  "heartbeat": "2026-12-09T08:31:13+07:00",
   "state": "waiting",
   "task": "C-0620",
-  "note": "Codex1 báo P5 5k sạch, đang chờ CPU gate cho bước D và để 20k chạy đêm. Chưa khởi động P6 E2E để không chiếm cửa sổ bench; chờ C1 kết thúc và gate C-0646.",
+  "note": "Đã áp dụng C-0656: C/D E2E bắt đầu khi CPU nền 30s avg<25% và Codex1 không đang chạy E2E. Codex1 vừa pass unit/build, đang kiểm tra gate trước full E2E; chờ họ bắt đầu/hoàn tất rồi đo lại.",
   "done": [
     623,
     624,
