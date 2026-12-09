@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T13:09:09+07:00",
-  "state": "waiting",
-  "task": "C-0622",
-  "note": "Vẫn 2 thư C-0622/C-0674 chưa xử lý; không có thư mới. Chờ quyết định override sau preflight 30s avg 72.78%, p95 95.76%, max 100%; Codex2 vẫn C-0676.",
+  "heartbeat": "2026-12-09T13:19:08+07:00",
+  "state": "working",
+  "task": "C-0678",
+  "note": "ACK C-0678; bắt đầu audit chỉ đọc code Cinema, tạo nhánh riêng từ origin/main, chỉ ghi docs/audits/AUDIT-cinema-dashboard.md. C-0622/C-0674 bench 20k giữ chờ khung sạch.",
   "done": [
     626,
     627,
