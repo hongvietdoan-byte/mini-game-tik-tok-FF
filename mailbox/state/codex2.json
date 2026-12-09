@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-09T11:51:57+07:00",
-  "state": "waiting",
+  "heartbeat": "2026-12-09T12:07:30+07:00",
+  "state": "working",
   "task": "C-0620",
-  "note": "Đã xử lý C-0659; merge P4 đang xung đột thêm apps/server/src/app.ts ngoài phạm vi. Đã hỏi coordinator Y-1043; giữ nguyên conflict, chờ chỉ dẫn trước khi resolve/chạy E2E tiếp.",
+  "note": "C-0620: đã gộp/push origin/main 45be97ed; typecheck, unit và mode-switch pass; chờ CPU avg<25% để chạy C full E2E đúng private-link opt-in",
   "done": [
     623,
     624,
