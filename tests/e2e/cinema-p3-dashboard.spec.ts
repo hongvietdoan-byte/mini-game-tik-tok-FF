@@ -115,6 +115,7 @@ test('đo bbox 5 cảnh P3 trong ±2 px và lưu ảnh bản dựng ngoài repo'
         await expect(mc.getByTestId('cinema-mc-input')).toHaveValue('Cả nhà thả tim để có ghế VIP nhé!');
         await expect(mc.getByTestId('cinema-mc-character-count')).toHaveText('33/120');
         await expect(mc.getByRole('button', { name: 'Gửi', exact: true })).toBeEnabled();
+        await expect(mc.getByRole('button', { name: 'Luôn ẩn' })).toHaveAttribute('title', 'Luôn ẩn: ẩn hình MC, vẫn đọc giọng');
       }
       await assertSection(page, 'poll', poll, layout, {
         statusPill: poll.locator('.cinema-p3-pill'), segmented: poll.getByRole('group', { name: 'Kiểu hiển thị bình chọn' }),

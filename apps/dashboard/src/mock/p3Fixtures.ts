@@ -1,50 +1,16 @@
-import type { CinemaMediaRecord, McChatQueueItem, McChatPreset } from '@quiz/contracts';
+import type { CinemaMediaJob, CinemaMediaRecord, CinemaPoll, CinemaPollDisplay, McChatQueueItem, McChatPreset, McDirectorState } from '@quiz/contracts';
 
 export type P3LoadLevel = 'ok' | 'warn' | 'bad';
-export type P3McMode = 'AUTO' | 'MANUAL_SHOW' | 'MANUAL_HIDE';
-export type P3PollDisplay = 'FULL' | 'COMPACT';
-export type P3PollOption = { index: number; label: string; votes?: number; percent?: number };
-export type P3Poll =
-  | { state: 'IDLE' }
-  | {
-      state: 'OPEN'; questionId: string; title: string; subtitle: string | null; options: P3PollOption[];
-      openedAtMs: number; closesAtMs: number; display: P3PollDisplay;
-      tally: { options: Array<Required<P3PollOption>>; validVotes: number; otherCount: number; otherPercent: number };
-    }
-  | {
-      state: 'RESULT'; questionId: string; title: string; subtitle: string | null;
-      options: Array<Required<P3PollOption>>; validVotes: number; otherCount: number; otherPercent: number;
-      closedAtMs: number; display: P3PollDisplay;
-    };
 export type P3PollDraft = {
   title: string;
   subtitle: string;
   options: string[];
   durationSec: 60;
-  display: P3PollDisplay;
+  display: CinemaPollDisplay;
   allowChange: boolean;
 };
-export type P3McDirector = {
-  visible: boolean;
-  mode: P3McMode;
-  text: string | null;
-  pose: string;
-  cueId: string | null;
-  autoHideAfterMs: number;
-};
-export type P3CinemaMediaJob = {
-  id: string;
-  source: 'LINK';
-  label: string;
-  fileName: string;
-  state: 'QUEUED' | 'DOWNLOADING' | 'PROBING' | 'FAILED';
-  receivedBytes: number;
-  totalBytes: number | null;
-  error: string | null;
-  createdAtMs: number;
-};
-export type P3CinemaFileFixtureJob = Omit<P3CinemaMediaJob, 'source'> & { source: 'FILE' };
-export type P3CinemaJobView = P3CinemaMediaJob | P3CinemaFileFixtureJob;
+export type P3CinemaFileFixtureJob = Omit<CinemaMediaJob, 'source'> & { source: 'FILE' };
+export type P3CinemaJobView = CinemaMediaJob | P3CinemaFileFixtureJob;
 export type P3LoadMetric = {
   id: 'viewers' | 'commentsPerSecond' | 'likesPerSecond' | 'processingP99Ms' | 'writeQueueSeconds' | 'ramMb';
   label: string;
@@ -67,10 +33,10 @@ export type P3CinemaFixture = {
   linkError?: string;
   media: CinemaMediaRecord[];
   jobs: P3CinemaJobView[];
-  mc: P3McDirector;
+  mc: McDirectorState;
   mcPresets: McChatPreset[];
   mcQueue: McChatQueueItem[];
-  poll: P3Poll;
+  poll: CinemaPoll;
   pollDraft: P3PollDraft;
   softBlockInitiallyOpen: boolean;
 };
@@ -136,8 +102,8 @@ function resample(points: number[], count: number): number[] {
   });
 }
 
-function pollResult(state: 'OPEN' | 'RESULT', now: number): P3Poll {
-  const options: Array<Required<P3PollOption>> = [
+function pollResult(state: 'OPEN' | 'RESULT', now: number): CinemaPoll {
+  const options: Extract<CinemaPoll, { state: 'RESULT' }>['options'] = [
     { index: 1, label: 'AS Mobile', votes: 400, percent: 40 },
     { index: 2, label: 'Bác Gấu', votes: 250, percent: 25 },
     { index: 3, label: 'Cô Ngân', votes: 150, percent: 15 },
@@ -146,11 +112,11 @@ function pollResult(state: 'OPEN' | 'RESULT', now: number): P3Poll {
   if (state === 'OPEN') return {
     state, questionId: 'p3-poll-kol', title: 'Bạn là fan của KOL nào?', subtitle: 'Bình luận tên KOL bạn yêu thích',
     options: options.map(({ index, label }) => ({ index, label })), openedAtMs: now - 18_000, closesAtMs: now + 42_000,
-    display: 'FULL', tally: { options, validVotes: 900, otherCount: 100, otherPercent: 10 },
+    display: 'FULL', tally: { options: options.map(({ index, votes, percent }) => ({ index, votes, percent })), validVotes: 900, otherCount: 100, otherPercent: 10 },
   };
   return {
-    state, questionId: 'p3-poll-kol', title: 'Bạn là fan của KOL nào?', subtitle: 'Bình luận tên KOL bạn yêu thích',
-    options, validVotes: 900, otherCount: 100, otherPercent: 10, closedAtMs: Date.parse('2026-12-06T21:42:10+07:00'), display: 'FULL',
+    state, questionId: 'p3-poll-kol', title: 'Bạn là fan của KOL nào?',
+    options, validVotes: 900, otherCount: 100, otherPercent: 10, closedAtMs: Date.parse('2026-12-06T21:42:10+07:00'),
   };
 }
 

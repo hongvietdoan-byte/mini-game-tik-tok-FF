@@ -21,7 +21,7 @@ function useReducedMotion() {
   return reduced;
 }
 
-export const AudioFxLayer = memo(function AudioFxLayer({ snapshot, remainingMs, clockOffsetMs, role, onAudioStateChange }: { snapshot: PublicSnapshot; remainingMs: number; clockOffsetMs: number; role: OverlayRole; onAudioStateChange?: (state: AudioEngineState) => void }) {
+export const AudioFxLayer = memo(function AudioFxLayer({ snapshot, remainingMs, clockOffsetMs, role, voiceOnly = false, onAudioStateChange, onMcVoiceActivityChange }: { snapshot: PublicSnapshot; remainingMs: number; clockOffsetMs: number; role: OverlayRole; voiceOnly?: boolean; onAudioStateChange?: (state: AudioEngineState) => void; onMcVoiceActivityChange?: (active: boolean) => void }) {
   const theme = useTheme();
   const tracker = useRef(new AudioCueTracker());
   const voiceScheduler = useRef(new McVoiceCueScheduler());
@@ -39,6 +39,12 @@ export const AudioFxLayer = memo(function AudioFxLayer({ snapshot, remainingMs, 
     setAudioState(state);
     onAudioStateChange?.(state);
   }, [onAudioStateChange]);
+  const publishMcVoiceActivity = useCallback((active: boolean) => onMcVoiceActivityChange?.(active), [onMcVoiceActivityChange]);
+
+  useEffect(() => {
+    if (!voiceOnly) publishMcVoiceActivity(false);
+    return () => publishMcVoiceActivity(false);
+  }, [publishMcVoiceActivity, voiceOnly]);
 
   useEffect(() => {
     if (role !== 'program') {
@@ -63,7 +69,7 @@ export const AudioFxLayer = memo(function AudioFxLayer({ snapshot, remainingMs, 
 
   useEffect(() => {
     const audio = engine.current;
-    const schedule = role === 'program' ? snapshot.mcVoiceCountdownSchedule : null;
+    const schedule = role === 'program' && !voiceOnly ? snapshot.mcVoiceCountdownSchedule : null;
     const plan = countdownScheduler.current.consume(schedule, role === 'program' ? snapshot.state : 'PREVIEW', Date.now() + clockOffsetMs);
     if (!plan) return;
     for (const dropped of plan.dropped) {
@@ -76,26 +82,30 @@ export const AudioFxLayer = memo(function AudioFxLayer({ snapshot, remainingMs, 
         const lateness = dropped.timerLatenessMs === undefined ? '' : ` timer_lateness_ms=${dropped.timerLatenessMs}`;
         console.info(`[mc-voice] countdown skipped reason=${dropped.reason}${lateness}`);
       });
-  }, [clockOffsetMs, role, snapshot.mcVoiceCountdownSchedule, snapshot.state]);
+  }, [clockOffsetMs, role, snapshot.mcVoiceCountdownSchedule, snapshot.state, voiceOnly]);
 
   useEffect(() => {
     // READING giành ưu tiên âm thanh: cắt cue phụ đang phát trước khi xử lý cue QUESTION.
-    if (role === 'program' && snapshot.state === 'READING') engine.current?.stopMcVoice();
-  }, [role, snapshot.state]);
+    if (!voiceOnly && role === 'program' && snapshot.state === 'READING') engine.current?.stopMcVoice();
+  }, [role, snapshot.state, voiceOnly]);
 
   useEffect(() => {
     if (role !== 'program') return;
     const plan = voiceScheduler.current.consume(snapshot.mcVoiceCue, Date.now() + clockOffsetMs);
     if (!plan) return;
+    if (voiceOnly && plan.cue.eventType !== 'OPERATOR_CHAT') return;
     const audio = engine.current;
     const countdownHasNotReachedItsPlaybackTime = plan.cue.eventType === 'COUNTDOWN' &&
       plan.cue.startsAtServerMs > Date.now() + clockOffsetMs;
     // A countdown snapshot arrives early so WebAudio can queue its exact start. Let the current
     // word run until that time; the audio engine schedules its stop at the same playback boundary.
-    if (!countdownHasNotReachedItsPlaybackTime && plan.cue.eventType !== 'SPAM_REMINDER') audio?.stopMcVoice();
+    if (!voiceOnly && !countdownHasNotReachedItsPlaybackTime && plan.cue.eventType !== 'SPAM_REMINDER') audio?.stopMcVoice();
     if (plan.remainingMs <= 0) return;
-    void audio?.playMcVoice(plan.cue, clockOffsetMs, { preserveScheduledCountdown: plan.cue.eventType === 'SPAM_REMINDER' });
-  }, [clockOffsetMs, role, snapshot.mcVoiceCue]);
+    void audio?.playMcVoice(plan.cue, clockOffsetMs, {
+      preserveScheduledCountdown: plan.cue.eventType === 'SPAM_REMINDER',
+      ...(voiceOnly ? { onPlaybackActivity: publishMcVoiceActivity } : {}),
+    });
+  }, [clockOffsetMs, publishMcVoiceActivity, role, snapshot.mcVoiceCue, voiceOnly]);
 
   useEffect(() => {
     const audio = engine.current;
@@ -106,8 +116,9 @@ export const AudioFxLayer = memo(function AudioFxLayer({ snapshot, remainingMs, 
       snapshot.question?.questionInstanceId ?? '',
       snapshot.round?.roundNumber ?? '',
     ].join(':');
-    audio?.syncBgm(snapshot);
     const decision = tracker.current.consume(snapshot, second * 1_000);
+    if (voiceOnly) return;
+    audio?.syncBgm(snapshot);
     audio?.syncVictoryMusic(snapshot, decision.cues.includes('victory'));
     if (phase !== lastResumePhase.current) {
       lastResumePhase.current = phase;
@@ -131,13 +142,14 @@ export const AudioFxLayer = memo(function AudioFxLayer({ snapshot, remainingMs, 
     snapshot.stateVersion,
     snapshot.question?.questionInstanceId,
     snapshot.round?.roundNumber,
+    voiceOnly,
   ]);
 
-  const particleCount = reducedMotion ? 0 : FX_LOW ? 4 : 16;
-  const confettiCount = snapshot.scene === 'VICTORY' && !reducedMotion && !FX_LOW ? 20 : 0;
+  const particleCount = voiceOnly || reducedMotion ? 0 : FX_LOW ? 4 : 16;
+  const confettiCount = !voiceOnly && snapshot.scene === 'VICTORY' && !reducedMotion && !FX_LOW ? 20 : 0;
 
   return <>
-    <div
+    {!voiceOnly && <div
       className={`overlay-fx-layer ${FX_LOW ? 'is-low' : ''} ${reducedMotion ? 'is-reduced-motion' : ''}`}
       data-testid="overlay-fx"
       data-scene={snapshot.scene}
@@ -167,11 +179,12 @@ export const AudioFxLayer = memo(function AudioFxLayer({ snapshot, remainingMs, 
         } as CSSProperties;
         return <i key={`confetti-${index}`} className="overlay-fx-confetti" style={style} />;
       })}
-    </div>
+    </div>}
     <output
       hidden
       data-testid="overlay-audio-runtime"
       data-audio-state={audioState}
+      data-voice-only={voiceOnly}
       data-phase={snapshot.state}
       data-cue-count={cues.length}
       data-cues={cues.join(',')}
@@ -180,4 +193,4 @@ export const AudioFxLayer = memo(function AudioFxLayer({ snapshot, remainingMs, 
       data-volume={MIX.volume}
     />
   </>;
-}, (previous, next) => previous.snapshot === next.snapshot && previous.onAudioStateChange === next.onAudioStateChange && previous.role === next.role && previous.clockOffsetMs === next.clockOffsetMs && Math.ceil(previous.remainingMs / 1_000) === Math.ceil(next.remainingMs / 1_000));
+}, (previous, next) => previous.snapshot === next.snapshot && previous.onAudioStateChange === next.onAudioStateChange && previous.onMcVoiceActivityChange === next.onMcVoiceActivityChange && previous.role === next.role && previous.voiceOnly === next.voiceOnly && previous.clockOffsetMs === next.clockOffsetMs && Math.ceil(previous.remainingMs / 1_000) === Math.ceil(next.remainingMs / 1_000));
