@@ -106,8 +106,6 @@ async function sendPreparedBatches({ base, token, sessionId, batches, onSent, on
   const dispatchMs = Number((performance.now() - startedAt).toFixed(1));
   await Promise.all(replies.filter(Boolean));
   const responseMs = Number((performance.now() - startedAt).toFixed(1));
-  if (dispatchMs > BURST_LIMIT_MS)
-    throw new Error(`Đã gửi hết payload sau ${dispatchMs}ms, vượt giới hạn ${BURST_LIMIT_MS}ms.`);
   return { dispatchMs, responseMs };
 }
 
@@ -126,7 +124,13 @@ async function run(options) {
     lobbySent: 0, lobbyReceived: 0, lobbyJoined: 0,
     answerSent: 0, answerReceived: 0, answerAccepted: 0,
     questions: 0,
+    maxDispatchMs: 0,
+    slowDispatchPhases: [],
   };
+  function recordDispatch(phase, dispatchMs) {
+    totals.maxDispatchMs = Math.max(totals.maxDispatchMs, dispatchMs);
+    if (dispatchMs > BURST_LIMIT_MS) totals.slowDispatchPhases.push(`${phase}:${dispatchMs}ms`);
+  }
   const seenQuestions = new Set();
   let preparedQuestion = null;
   let lobbySent = false;
@@ -152,6 +156,7 @@ async function run(options) {
             totals.lobbyJoined += Number(result.audienceAdded) || 0;
           },
         });
+        recordDispatch('LOBBY', dispatchMs);
         const lobbyResult = {
           type: 'lobby_complete', producerId,
           sent: totals.lobbySent - sentBefore,
@@ -176,9 +181,11 @@ async function run(options) {
             onSent: (count) => { pollSent += count; },
             onResult: (result) => { pollReceived += Number(result.received) || 0; },
           });
+          recordDispatch('CINEMA_POLL', pollDispatch.dispatchMs);
           if (pollSent !== players || pollReceived !== players)
             throw new Error(`Producer ${producerId}: poll gửi/nhận không khớp: ${JSON.stringify({ pollSent, pollReceived })}.`);
-          console.log(`LOAD_CINEMA_POLL producer=${producerId} sent=${pollSent} received=${pollReceived} validExpected=${Math.min(players, validPollVoters)} dispatchMs=${pollDispatch.dispatchMs}`);
+          const validExpectedForRange = Math.max(0, Math.min(playerOffset + players, validPollVoters) - playerOffset);
+          console.log(`LOAD_CINEMA_POLL producer=${producerId} sent=${pollSent} received=${pollReceived} validExpected=${validExpectedForRange} dispatchMs=${pollDispatch.dispatchMs}`);
         }
         process.send?.(lobbyResult);
       }
@@ -213,6 +220,7 @@ async function run(options) {
             totals.answerAccepted += Number(result.accepted) || 0;
           },
         });
+        recordDispatch(`QUESTION:${totals.questions}`, dispatchMs);
         console.log(`LOAD_QUESTION producer=${producerId} question=${question.questionInstanceId} sent=${totals.answerSent - sentBefore} received=${totals.answerReceived - receivedBefore} accepted=${totals.answerAccepted - acceptedBefore} dispatchMs=${dispatchMs} responseMs=${responseMs}`);
         preparedQuestion = null;
       } else {
@@ -224,6 +232,7 @@ async function run(options) {
       || totals.questions === 0 || totals.answerSent !== players * totals.questions
       || totals.answerReceived !== totals.answerSent || totals.answerAccepted !== totals.answerSent)
       throw new Error(`Producer ${producerId}: tổng phát tải không khớp: ${JSON.stringify(totals)}.`);
+    console.log(`LOAD_PRODUCER_DISPATCH producer=${producerId} maxMs=${totals.maxDispatchMs} limitMs=${BURST_LIMIT_MS} slowPhases=${totals.slowDispatchPhases.length ? totals.slowDispatchPhases.join(',') : 'none'}`);
     process.send?.({ type: 'producer_complete', producerId, ...totals, totalPlayers });
   } finally {
     if (process.connected) process.disconnect();

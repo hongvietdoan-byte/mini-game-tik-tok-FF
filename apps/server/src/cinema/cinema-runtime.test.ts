@@ -102,6 +102,44 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     }
   });
 
+  it('counts 100 producer-style POLL A comments as valid votes', async () => {
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(10_000);
+    const adapter = new MockAdapter();
+    const live = new LiveSession(adapter, { now: () => scheduler.now() });
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null, undefined, undefined,
+      (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+    try {
+      await live.connect();
+      runtime.attachLiveSession(live);
+      runtime.changeMode({ commandId: 'producer-poll-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      const opened = runtime.openPoll({ title: 'Chọn đội', options: ['POLL A', 'POLL B', 'POLL C', 'POLL D'], durationSec: 60, allowChange: false, display: 'FULL' });
+      if (!opened.ok || opened.poll.state !== 'OPEN') throw new Error('Không mở được poll Cinema trong kiểm thử.');
+
+      for (let index = 0; index < 100; index += 1) {
+        const userId = `bench-${String(index + 1).padStart(5, '0')}`;
+        adapter.emit({ userId, displayName: `Khán giả ${index + 1}`, text: 'POLL A', eventId: `bench-cinema-poll-${userId}` });
+      }
+
+      const closed = runtime.closePoll();
+      expect(closed).toMatchObject({ ok: true, poll: {
+        state: 'RESULT', validVotes: 100, otherCount: 0,
+        options: [
+          { index: 0, label: 'POLL A', votes: 100 },
+          { index: 1, label: 'POLL B', votes: 0 },
+          { index: 2, label: 'POLL C', votes: 0 },
+          { index: 3, label: 'POLL D', votes: 0 },
+        ],
+      } });
+      expect(store.loadCounterBallots(opened.poll.questionId)).toHaveLength(100);
+    } finally {
+      runtime.dispose();
+      await live.dispose();
+      store.close();
+    }
+  });
+
   it('keeps L3 poll votes exact while publishing the tally only every four seconds', async () => {
     const store = new Store(':memory:');
     const scheduler = new ManualScheduler(0);

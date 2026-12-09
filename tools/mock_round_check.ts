@@ -21,7 +21,7 @@ type LoadProducerMessage =
   | { type: 'stop' }
   | { type: 'configure'; base: string; token: string; sessionId: string; players: number; playerOffset: number; totalPlayers: number; producerId: string }
   | { type: 'lobby_complete'; producerId: string; sent: number; received: number; joined: number; dispatchMs: number; responseMs: number }
-  | { type: 'producer_complete'; producerId: string; lobbySent: number; lobbyReceived: number; lobbyJoined: number; answerSent: number; answerReceived: number; answerAccepted: number; questions: number; totalPlayers: number }
+  | { type: 'producer_complete'; producerId: string; lobbySent: number; lobbyReceived: number; lobbyJoined: number; answerSent: number; answerReceived: number; answerAccepted: number; questions: number; totalPlayers: number; maxDispatchMs: number; slowDispatchPhases: string[] }
   | { type: 'error'; error: string };
 type LoadProducerLobbyMessage = Extract<LoadProducerMessage, { type: 'lobby_complete' }>;
 type LoadProducerCompleteMessage = Extract<LoadProducerMessage, { type: 'producer_complete' }>;
@@ -523,7 +523,12 @@ export async function runMockRoundCheck(
         if (producer.exitCode !== 0)
           throw new Error(`Tiến trình phát tải thoát với mã ${producer.exitCode}.`);
       }
+      const maxDispatchMs = Math.max(0, ...completions.map((item) => item.maxDispatchMs));
+      const slowDispatches = completions.flatMap((item) => item.slowDispatchPhases.map((phase) => `${item.producerId}:${phase}`));
+      console.log(`LOAD_PRODUCER_DISPATCH maxMs=${maxDispatchMs} limitMs=1000 slowCount=${slowDispatches.length} slowPhases=${slowDispatches.length ? slowDispatches.join('|') : 'none'}`);
       loadProducers = [];
+      if (slowDispatches.length > 0)
+        throw new Error(`Producer gửi payload vượt giới hạn 1000ms: ${slowDispatches.join(', ')}.`);
     }
 
     const endedAtMs = Date.now();
