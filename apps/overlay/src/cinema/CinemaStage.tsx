@@ -222,7 +222,7 @@ function CinemaNameplates({ snapshot }: { snapshot: CinemaSnapshot }) {
   </section>;
 }
 
-function CinemaScreen({ state, viewState, clockOffsetMs, spillRef, mcVisible }: { state: CinemaStateResponse; viewState: CinemaViewState; clockOffsetMs: number; spillRef: RefObject<HTMLDivElement>; mcVisible: boolean }) {
+function CinemaScreen({ state, viewState, clockOffsetMs, spillRef, mcVisible, mcVoiceActive }: { state: CinemaStateResponse; viewState: CinemaViewState; clockOffsetMs: number; spillRef: RefObject<HTMLDivElement>; mcVisible: boolean; mcVoiceActive: boolean }) {
   const video = useRef<HTMLVideoElement>(null);
   const spillCanvas = useRef<HTMLCanvasElement | null>(null);
   const warnedSpill = useRef(false);
@@ -260,6 +260,20 @@ function CinemaScreen({ state, viewState, clockOffsetMs, spillRef, mcVisible }: 
   const canShowVideo = viewState === 'PLAYING' || viewState === 'POLLC';
 
   useEffect(() => { setVideoError(false); setNeedsAudioGesture(false); }, [media.mediaId]);
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    const initial = element.volume;
+    const target = mcVoiceActive ? 0.3 : 1;
+    const durationMs = mcVoiceActive ? 80 : 450;
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      const progress = Math.min(1, (Date.now() - startedAt) / durationMs);
+      element.volume = initial + (target - initial) * progress;
+      if (progress >= 1) window.clearInterval(timer);
+    }, 20);
+    return () => window.clearInterval(timer);
+  }, [isPlaying, mcVoiceActive, media.mediaId]);
   useEffect(() => {
     const element = video.current;
     if (!element || !source) return;
@@ -435,7 +449,7 @@ function CinemaScreen({ state, viewState, clockOffsetMs, spillRef, mcVisible }: 
   </div>;
 }
 
-export function CinemaStage({ state, clockOffsetMs = 0 }: { state: CinemaStateResponse; clockOffsetMs?: number }) {
+export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }: { state: CinemaStateResponse; clockOffsetMs?: number; mcVoiceActive?: boolean }) {
   const lighting = state.cinema.lighting;
   const phase = new URLSearchParams(window.location.search).get('phase');
   const viewState: CinemaViewState = phase === 'PLAYING' || phase === 'POLL' || phase === 'POLLC' || phase === 'RESULT' || phase === 'IDLE'
@@ -462,7 +476,7 @@ export function CinemaStage({ state, clockOffsetMs = 0 }: { state: CinemaStateRe
     style={stageFxStyle}
   >
     <div className="cinema-theater-background" data-layer="0" data-testid="cinema-background" style={{ backgroundImage: `url(${CINEMA_A01_ASSET})` }} />
-    <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} viewState={viewState} clockOffsetMs={clockOffsetMs} spillRef={spillRef} mcVisible={state.cinema.mc.visible} /></div>
+    <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} viewState={viewState} clockOffsetMs={clockOffsetMs} spillRef={spillRef} mcVisible={state.cinema.mc.visible} mcVoiceActive={mcVoiceActive} /></div>
     <i className="cinema-under-screen" data-layer="4" data-testid="cinema-under-screen" aria-hidden="true" />
     <div className="cinema-logo" data-layer="3" data-testid="cinema-logo"><img src={CINEMA_LOGO_ASSET} alt="FREE FIRE AWARDS" /></div>
     <CinemaFloor />

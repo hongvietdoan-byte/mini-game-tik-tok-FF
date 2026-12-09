@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { McVoiceCue, PublicSnapshot } from '@quiz/contracts';
+import { readFileSync } from 'node:fs';
+import { CinemaStatePushPayloadSchema, DEFAULT_CINEMA_FX, type CinemaSnapshot, type McVoiceCue, type PublicSnapshot } from '@quiz/contracts';
 import { makeMockSnapshot } from '../../apps/overlay/src/mock/snapshots';
+import type { CinemaStateResponse } from '../../apps/overlay/src/cinema/CinemaStage';
 
 type McVoiceProbe = {
   contexts: number;
@@ -8,6 +10,8 @@ type McVoiceProbe = {
   voiceStops: number;
   activeVoiceSources: number;
   maxConcurrentVoices: number;
+  bgmStarts: number;
+  sfxStarts: number;
   sfxTargets: number[];
 };
 
@@ -29,6 +33,8 @@ async function installFakeAudioProvider(page: Page) {
       voiceStops: 0,
       activeVoiceSources: 0,
       maxConcurrentVoices: 0,
+      bgmStarts: 0,
+      sfxStarts: 0,
       sfxTargets: [],
     };
     window.__mcVoiceProbe = probe;
@@ -73,6 +79,8 @@ async function installFakeAudioProvider(page: Page) {
           onended: null as ((this: AudioScheduledSourceNode, ev: Event) => unknown) | null,
           connect(destination: GainWithRole) { destinationRole = destination.role; },
           start: (when = this.currentTime, _offset = 0, duration = 0.25) => {
+            if (destinationRole === 'bgm') { probe.bgmStarts += 1; return; }
+            if (destinationRole === 'sfx') { probe.sfxStarts += 1; return; }
             if (destinationRole !== 'voice') return;
             probe.voiceStarts += 1;
             probe.activeVoiceSources += 1;
@@ -117,7 +125,10 @@ async function installFakeAudioProvider(page: Page) {
   });
 }
 
-async function installVoiceSnapshots(page: Page, onHello: (send: (seq: number, stateVersion: number, voiceCue: McVoiceCue | null) => void) => void, baseSnapshot?: PublicSnapshot) {
+async function installVoiceSnapshots(page: Page, onHello: (
+  send: (seq: number, stateVersion: number, voiceCue: McVoiceCue | null) => void,
+  sendCinemaState: (state: CinemaStateResponse, seq: number) => void,
+) => void, baseSnapshot?: PublicSnapshot) {
   const base = baseSnapshot ?? makeMockSnapshot('question');
   if (!base) throw new Error('Missing question snapshot fixture.');
   await page.routeWebSocket('/ws', (socket) => {
@@ -136,7 +147,21 @@ async function installVoiceSnapshots(page: Page, onHello: (send: (seq: number, s
           payload,
         }));
       };
-      onHello(send);
+      const sendCinemaState = (state: CinemaStateResponse, seq: number) => {
+        const serverTimeMs = Date.now();
+        state.serverTimeMs = serverTimeMs;
+        state.cinema.revision = state.revision;
+        const { revision, serverTimeMs: _serverTimeMs, ...view } = state;
+        const payload = { revision, serverTimeMs, state: view };
+        const validation = CinemaStatePushPayloadSchema.safeParse(payload);
+        if (!validation.success) throw new Error(`Invalid Cinema state push: ${validation.error.message}`);
+        socket.send(JSON.stringify({
+          v: 1, type: 'CINEMA_STATE', seq, sessionId: base.sessionId, stateVersion: base.stateVersion,
+          serverTimeMs,
+          payload,
+        }));
+      };
+      onHello(send, sendCinemaState);
     });
   });
 }
@@ -144,6 +169,139 @@ async function installVoiceSnapshots(page: Page, onHello: (send: (seq: number, s
 async function probe(page: Page) {
   return page.evaluate(() => window.__mcVoiceProbe!);
 }
+
+function makeCinemaState(mediaState: 'READY' | 'PLAYING'): CinemaStateResponse {
+  const now = Date.now();
+  const revision = 1;
+  return {
+    appMode: 'CINEMA', modeEpoch: 1, revision, modeSwitchDisabledReason: null, serverTimeMs: now,
+    cinema: {
+      revision,
+      media: {
+        state: mediaState,
+        mediaId: mediaState === 'PLAYING' ? 'c0681-voice-duck-video' : null,
+        kind: mediaState === 'PLAYING' ? 'LOCAL' : null,
+        positionMs: 0, durationMs: mediaState === 'PLAYING' ? 10_000 : null,
+        paused: mediaState !== 'PLAYING', startsAtServerMs: mediaState === 'PLAYING' ? now : null, error: null,
+      },
+      poll: { state: 'IDLE' }, audience: { variant: 'A', slots: [] }, likeRules: { audienceThreshold: 100 },
+      mc: { visible: false, mode: 'MANUAL_HIDE', text: null, pose: 'IDLE', cueId: null, autoHideAfterMs: 4_000 },
+      lighting: 'WAITING', fx: { ...DEFAULT_CINEMA_FX, waitingMusicVolumePercent: 100 },
+      audio: { seq: 0, command: null, playback: null },
+    } as CinemaSnapshot,
+    seatPace: { vipMaxSwaps: 2, vipSwapWindowMs: 15_000, audienceMaxChanges: 2, audienceChangeWindowMs: 15_000 },
+    mockLikes: { active: false, totalEmitted: 0, viewers: null, likesPerSecond: null, durationSec: null,
+      startedAtMs: null, endsAtMs: null, stoppedAtMs: null, stopReason: null },
+  };
+}
+
+async function installCinemaRoutes(page: Page, state: CinemaStateResponse) {
+  const testVideo = readFileSync(new URL('../fixtures/cinema-probe.mp4', import.meta.url));
+  const audioSamples = 8_000 * 60;
+  const silentWav = Buffer.alloc(44 + audioSamples, 128);
+  silentWav.write('RIFF', 0);
+  silentWav.writeUInt32LE(36 + audioSamples, 4);
+  silentWav.write('WAVEfmt ', 8);
+  silentWav.writeUInt32LE(16, 16);
+  silentWav.writeUInt16LE(1, 20);
+  silentWav.writeUInt16LE(1, 22);
+  silentWav.writeUInt32LE(8_000, 24);
+  silentWav.writeUInt32LE(8_000, 28);
+  silentWav.writeUInt16LE(1, 32);
+  silentWav.writeUInt16LE(8, 34);
+  silentWav.write('data', 36);
+  silentWav.writeUInt32LE(audioSamples, 40);
+  await page.route('**/api/cinema/state*', (route) => {
+    state.serverTimeMs = Date.now();
+    state.cinema.revision = state.revision;
+    return route.fulfill({ json: state });
+  });
+  await page.route('**/api/cinema/audio/status', (route) => route.fulfill({ status: 204, body: '' }));
+  await page.route('**/assets/audio/cinema-waiting-*.ogg', (route) => route.fulfill({ status: 200, contentType: 'audio/wav', body: silentWav }));
+  await page.route('**/cinema/media/c0681-voice-duck-video*', (route) => route.fulfill({ status: 200, contentType: 'video/mp4', body: testVideo }));
+  await page.route('**/api/theme*', (route) => route.fulfill({ json: {
+    id: 'default', name: 'Default', version: 1, tokens: {}, fonts: [], assets: {}, texts: {},
+    cinemaTokens: {}, cinemaAssets: {}, cinemaSprites: [],
+  } }));
+  await page.addInitScript(() => {
+    HTMLMediaElement.prototype.load = function () {};
+    HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
+  });
+}
+
+test('C-0681 program Cinema phát giọng MC một lần, không phát ở preview và giảm âm thanh Cinema', async ({ page }) => {
+  test.setTimeout(60_000);
+  const base = makeMockSnapshot('question');
+  if (!base) throw new Error('Missing question snapshot fixture.');
+  const cinemaBase = { ...base, features: { ...(base.features ?? {}), cinema: true } } as PublicSnapshot;
+  const state = makeCinemaState('READY');
+  let sendProgram: (seq: number, stateVersion: number, voiceCue: McVoiceCue | null) => void = (_seq, _stateVersion, _voiceCue) => {
+    throw new Error('Overlay WebSocket did not send HELLO.');
+  };
+
+  await installFakeAudioProvider(page);
+  await installCinemaRoutes(page, state);
+  await page.route('**/api/mc-voice/assets/**', (route) => route.fulfill({ status: 200, contentType: 'audio/mpeg', body: 'fake audio' }));
+  let sendCinemaState: (state: CinemaStateResponse, seq: number) => void = (_state, _seq) => {
+    throw new Error('Overlay WebSocket did not send HELLO.');
+  };
+  await installVoiceSnapshots(page, (send, sendState) => {
+    sendProgram = send;
+    sendCinemaState = sendState;
+    send(1, 1, null);
+    sendState(state, 2);
+  }, cinemaBase);
+  await page.goto('/?role=program', { waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('cinema-stage')).toBeVisible();
+  await expect(page.getByTestId('cinema-mc-layer')).toHaveAttribute('data-visible', 'false');
+  const music = page.locator('audio[src*="cinema-waiting-1.ogg"]');
+  const musicVolume = () => music.evaluate((element) => (element as HTMLAudioElement).volume);
+  await expect(page.getByTestId('cinema-audio-runtime')).toHaveAttribute('data-audio-state', 'PLAYING');
+  await expect.poll(musicVolume, { timeout: 5_000 }).toBeGreaterThan(0.55);
+  await page.waitForTimeout(350);
+  const baselineMusicVolume = await musicVolume();
+
+  const firstCue = cue('f20b774a-24a2-44ee-a7a1-b21b874f2f00', 900, Date.now(), 'OPERATOR_CHAT');
+  sendProgram(2, 2, firstCue);
+  setTimeout(() => sendProgram(3, 3, { ...firstCue }), 100);
+  await expect.poll(async () => (await probe(page)).voiceStarts).toBe(1);
+  await page.waitForTimeout(150);
+  console.log(`C-0681 music baseline=${baselineMusicVolume} during voice=${await musicVolume()}`);
+  expect(await probe(page)).toMatchObject({ bgmStarts: 0, sfxStarts: 0 });
+  await expect.poll(async () => Math.abs(await musicVolume() - baselineMusicVolume * 0.3) < 0.03, { timeout: 2_000 }).toBe(true);
+  await expect.poll(async () => await musicVolume() > baselineMusicVolume * 0.9, { timeout: 2_500 }).toBe(true);
+
+  state.revision += 1;
+  state.cinema.media = {
+    state: 'PLAYING', mediaId: 'c0681-voice-duck-video', kind: 'LOCAL', positionMs: 0, durationMs: 10_000,
+    paused: false, startsAtServerMs: Date.now(), error: null,
+  };
+  state.cinema.lighting = 'PLAYING';
+  sendCinemaState(state, 5);
+  const videoCue = cue('036a024d-e5b0-4f21-9b0c-768f725f28d1', 900, Date.now(), 'OPERATOR_CHAT');
+  sendProgram(6, 6, videoCue);
+  const video = page.getByTestId('cinema-screen-video');
+  await expect(video).toBeVisible();
+  await expect.poll(async () => (await probe(page)).voiceStarts).toBe(2);
+  await expect.poll(() => video.evaluate((element) => (element as HTMLVideoElement).volume), { timeout: 1_000 }).toBeCloseTo(0.3, 1);
+  await expect.poll(() => video.evaluate((element) => (element as HTMLVideoElement).volume), { timeout: 2_500 }).toBeGreaterThan(0.95);
+  await expect(page.getByTestId('overlay-audio-runtime')).toHaveAttribute('data-voice-only', 'true');
+  await expect(page.getByTestId('overlay-audio-runtime')).toHaveAttribute('data-cue-count', '0');
+
+  const preview = await page.context().newPage();
+  const previewState = makeCinemaState('READY');
+  await installFakeAudioProvider(preview);
+  await installCinemaRoutes(preview, previewState);
+  await preview.route('**/api/mc-voice/assets/**', (route) => route.fulfill({ status: 200, contentType: 'audio/mpeg', body: 'fake audio' }));
+  await installVoiceSnapshots(preview, (send) => {
+    send(1, 1, cue('134602b4-853b-42ab-9b23-21155db9b4a4', 900, Date.now(), 'OPERATOR_CHAT'));
+  }, cinemaBase);
+  await preview.goto('/?role=preview', { waitUntil: 'domcontentloaded' });
+  await expect(preview.getByTestId('cinema-stage')).toBeVisible();
+  await page.waitForTimeout(250);
+  expect(await probe(preview)).toEqual({ contexts: 0, voiceStarts: 0, voiceStops: 0, activeVoiceSources: 0, maxConcurrentVoices: 0, bgmStarts: 0, sfxStarts: 0, sfxTargets: [] });
+  await preview.close();
+});
 
 test('program phát một lần cho mỗi cueId trùng trong snapshot và duck SFX', async ({ page }) => {
   await installFakeAudioProvider(page);
@@ -210,7 +368,7 @@ test('preview nhận cùng snapshot nhưng tuyệt đối không tạo audio pro
   await page.goto('/?role=preview&sfx=0.6', { waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('stage')).toBeVisible();
   await page.waitForTimeout(250);
-  expect(await probe(page)).toEqual({ contexts: 0, voiceStarts: 0, voiceStops: 0, activeVoiceSources: 0, maxConcurrentVoices: 0, sfxTargets: [] });
+  expect(await probe(page)).toEqual({ contexts: 0, voiceStarts: 0, voiceStops: 0, activeVoiceSources: 0, maxConcurrentVoices: 0, bgmStarts: 0, sfxStarts: 0, sfxTargets: [] });
 });
 
 test('asset MC 404 được bỏ qua im lặng, không làm lỗi overlay', async ({ page }) => {

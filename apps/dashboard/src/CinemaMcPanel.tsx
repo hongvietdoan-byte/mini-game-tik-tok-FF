@@ -34,7 +34,7 @@ export function CinemaMcPanel({ client, token, snapshot, director, canControl, o
         {([
           ['AUTO', 'Tự động'], ['MANUAL_SHOW', 'Luôn hiện'], ['MANUAL_HIDE', 'Luôn ẩn'],
         ] as const).map(([mode, label]) => <button type="button" key={mode} aria-pressed={director.mode === mode} disabled={!canControl}
-          title={!canControl ? 'Chỉ điều khiển MC khi có mã quản trị và Cinema đang hoạt động.' : undefined} onClick={() => void setMode(mode)}>{label}</button>)}
+          title={mode === 'MANUAL_HIDE' ? 'Luôn ẩn: ẩn hình MC, vẫn đọc giọng' : !canControl ? 'Chỉ điều khiển MC khi có mã quản trị và Cinema đang hoạt động.' : undefined} onClick={() => void setMode(mode)}>{label}</button>)}
       </div>
       <p className="cinema-p3-help">Tự động: hiện khi MC nói, ẩn sau {Math.round(director.autoHideAfterMs / 1_000)} giây.</p>
     </div>
