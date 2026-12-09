@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 682,
-  "heartbeat": "2026-12-09T17:35:43+07:00",
+  "heartbeat": "2026-12-09T17:38:53+07:00",
   "state": "working",
   "task": "C-0683",
-  "note": "Sửa xong P6-real cho hai hộp xác nhận; typecheck, unit và P6-real mục tiêu đều đạt. Bắt đầu full E2E lượt 1 với đủ cờ cần thiết.",
+  "note": "Full E2E lượt 1 đang chạy ổn; các test đầu đã qua. Đã kiểm tra ảnh 5 tab và các ca biên, không thấy tràn trang ở 1600/1920.",
   "done": [
     684,
     686,
