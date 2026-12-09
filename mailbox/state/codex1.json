@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T13:55:57+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-09T13:58:20+07:00",
+  "state": "waiting",
   "task": "C-0622",
-  "note": "20k bench lượt r3 kết thúc NOISY-FAIL; preflight 30s avg 21.67% p95 38.57%; đang trích metrics/artifacts, chưa kết luận",
+  "note": "20k r3 NOISY-FAIL đã report; chờ khung sạch 10/12 00:00–08:00 để chạy lại, Codex2 đang waiting",
   "done": [
     626,
     627,
