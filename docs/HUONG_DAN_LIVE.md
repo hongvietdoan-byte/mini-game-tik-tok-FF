@@ -24,6 +24,14 @@ Lệnh khôi phục yêu cầu gõ `KHÔI_PHỤC`; chỉ làm sau khi đã đón
 5. Ở ô “Mã quản trị”, bấm **Ctrl+V** rồi đăng nhập. Mã được chép vào clipboard; file gốc nằm ở `data/admin-token.txt`.
 6. Trình hướng dẫn kiểm tra Backend, Database và Mock. TikTok cần username của kênh đang LIVE.
 
+### Lưu ý: gom lô ghi dữ liệu (bật mặc định từ bản nghiệm thu 12/12)
+
+- `CHAY_GAME.cmd` bật sẵn chế độ **gom lô ghi dữ liệu** (`QUIZ_PERSIST_COALESCE=1`). Cửa sổ đen in dòng `[quiz] Gom lo ghi du lieu: BAT`.
+- Tác dụng: khi đông người chơi, server ghi đáp án/bình luận vào database theo lô lớn thay vì từng lô nhỏ. Đo ở 5.000 người, độ trễ ghi p99 giảm từ khoảng 17,7 giây xuống khoảng 0,3 giây. Cách chơi, câu hỏi, điểm và giao diện **không đổi**.
+- Khi ghi theo lô lớn, dữ liệu vẫn được ghi đủ; chỉ khác là mỗi lần ghi gộp nhiều dòng hơn.
+- Vẫn như trước: **không tắt cửa sổ đen giữa vòng chơi**. Dừng đột ngột khi còn hàng chờ ghi có thể mất phần đáp án chưa kịp ghi. Kết thúc vòng, chờ vài giây rồi mới tắt.
+- Muốn tắt (quay về cách ghi cũ, ví dụ để so sánh khi có lỗi): mở PowerShell ở thư mục dự án, chạy `$env:QUIZ_PERSIST_COALESCE='0'; .\CHAY_GAME.cmd`. Dòng trong cửa sổ đen sẽ đổi thành `TAT`.
+
 ## 2. Đưa overlay vào TikTok LIVE Studio
 
 1. Chọn bố cục dọc (Portrait 9:16).

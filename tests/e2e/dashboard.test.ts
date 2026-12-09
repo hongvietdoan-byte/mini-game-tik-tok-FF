@@ -1172,6 +1172,7 @@ test('C-0578 renders and controls the two-track Cinema waiting music panel', asy
   const audio = state.cinema.audio as { seq: number; command: CinemaAudioSequencedCommand | null; playback: CinemaAudioPlayback | null };
   const fxPatches: Array<Record<string, unknown>> = [];
   const audioCommands: Array<Record<string, unknown>> = [];
+  let waitingMusicDisableReceivedAtMs: number | null = null;
   const context = page.context();
   const silentWave = (() => {
     const sampleRate = 8_000;
@@ -1200,6 +1201,7 @@ test('C-0578 renders and controls the two-track Cinema waiting music panel', asy
   await context.route('**/api/cinema/likes/top', (route) => route.fulfill({ json: { leaders: [], approximate: true, refreshedEveryMs: 5_000 } }));
   await context.route('**/api/cinema/fx', async (route) => {
     const body = route.request().postDataJSON() as Record<string, unknown>;
+    if (body.waitingMusicEnabled === false) waitingMusicDisableReceivedAtMs = Date.now();
     fxPatches.push(body);
     const { commandId: _commandId, expectedRevision: _expectedRevision, ...patch } = body;
     Object.assign(state.cinema.fx, patch);
@@ -1277,14 +1279,45 @@ test('C-0578 renders and controls the two-track Cinema waiting music panel', asy
   await expect.poll(() => audio.playback?.trackId).toBe('cinema-waiting-1');
   await expect(panel.getByTestId('cinema-audio-track-title')).toHaveText('Disco funk');
   await panel.getByLabel('Bật nhạc nền').evaluate((input) => input.addEventListener('click', () => {
-    (window as Window & { audioToggleClickedAt?: number }).audioToggleClickedAt = performance.now();
+    (window as Window & { audioToggleClickedAtMs?: number }).audioToggleClickedAtMs = Date.now();
   }, { once: true }));
   await panel.getByLabel('Bật nhạc nền').click();
-  await expect.poll(() => state.cinema.fx.waitingMusicEnabled).toBe(false);
-  await expect(overlayPage.getByTestId('cinema-audio-runtime')).toHaveAttribute('data-audio-state', 'STOPPED', { timeout: 500 });
-  await expect.poll(() => overlayPage.locator('audio').evaluateAll((elements) => elements.every((element) => (element as HTMLAudioElement).volume === 0)), { timeout: 500 }).toBe(true);
-  const silenceLatency = await page.evaluate(() => performance.now() - ((window as Window & { audioToggleClickedAt?: number }).audioToggleClickedAt ?? performance.now()));
-  expect(silenceLatency).toBeLessThan(500);
+  let overlayStoppedAtMs: number | null = null;
+  let allAudioSilentAtMs: number | null = null;
+  const latencyBreakdown = async () => {
+    const clickAtMs = await page.evaluate(() => (window as Window & { audioToggleClickedAtMs?: number }).audioToggleClickedAtMs ?? null);
+    return {
+      clickToServerReceiveMs: clickAtMs !== null && waitingMusicDisableReceivedAtMs !== null
+        ? waitingMusicDisableReceivedAtMs - clickAtMs : null,
+      serverReceiveToOverlayStoppedMs: waitingMusicDisableReceivedAtMs !== null && overlayStoppedAtMs !== null
+        ? overlayStoppedAtMs - waitingMusicDisableReceivedAtMs : null,
+      overlayStoppedToSilentVolumeMs: overlayStoppedAtMs !== null && allAudioSilentAtMs !== null
+        ? allAudioSilentAtMs - overlayStoppedAtMs : null,
+      clickToSilentVolumeMs: clickAtMs !== null && allAudioSilentAtMs !== null
+        ? allAudioSilentAtMs - clickAtMs : null,
+    };
+  };
+  try {
+    await expect.poll(() => waitingMusicDisableReceivedAtMs !== null, { timeout: 500, intervals: [10, 20, 50] }).toBe(true);
+    await expect.poll(() => state.cinema.fx.waitingMusicEnabled, { timeout: 500 }).toBe(false);
+    await expect.poll(async () => {
+      const stateValue = await overlayPage.getByTestId('cinema-audio-runtime').getAttribute('data-audio-state');
+      if (stateValue === 'STOPPED' && overlayStoppedAtMs === null) overlayStoppedAtMs = Date.now();
+      return stateValue;
+    }, { timeout: 500, intervals: [10, 20, 50] }).toBe('STOPPED');
+    await expect.poll(async () => {
+      const silent = await overlayPage.locator('audio').evaluateAll((elements) => elements.every((element) => (element as HTMLAudioElement).volume === 0));
+      if (silent && allAudioSilentAtMs === null) allAudioSilentAtMs = Date.now();
+      return silent;
+    }, { timeout: 500, intervals: [10, 20, 50] }).toBe(true);
+  } catch (error) {
+    console.log(`C-0578 audio-disable latency FAILED ${JSON.stringify(await latencyBreakdown())}`);
+    throw error;
+  }
+  const silenceLatency = (await latencyBreakdown()).clickToSilentVolumeMs;
+  console.log(`C-0578 audio-disable latency ${JSON.stringify(await latencyBreakdown())}`);
+  expect(silenceLatency, 'C-0578 must reach volume 0 within the existing 500ms limit from click.').not.toBeNull();
+  expect(silenceLatency!).toBeLessThan(500);
   await overlayPage.close();
   const outputDirectory = process.env.CINEMA_AUDIO_OUTPUT_DIR?.trim() || 'E:\\Temp\\C-0578';
   await mkdir(outputDirectory, { recursive: true });
