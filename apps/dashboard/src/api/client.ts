@@ -6,6 +6,7 @@ import type {
   HudConfig,
   HudConfigUpdate,
   HudImageSlot,
+  LoadBoardSnapshot,
   LiveSourceHealth,
   McChatPreset,
   McChatQueueItem,
@@ -23,6 +24,7 @@ import type {
 import {
   CinemaAdminPushPayloadSchema,
   CinemaStatePushPayloadSchema,
+  LoadBoardSnapshotSchema,
   type CinemaAdminPushPayload,
   type CinemaStatePushPayload,
 } from '@quiz/contracts';
@@ -34,9 +36,14 @@ export type CinemaWsUpdate =
   | { kind: 'state'; payload: CinemaStatePushPayload; receivedAtMs: number }
   | { kind: 'admin'; payload: CinemaAdminPushPayload; receivedAtMs: number }
   | { kind: 'status'; status: SocketStatus };
+export type LoadBoardWsUpdate = { payload: LoadBoardSnapshot; receivedAtMs: number };
 
 export function shouldAcceptCinemaWsRevision(currentRevision: number, incomingRevision: number): boolean {
   return Number.isSafeInteger(incomingRevision) && incomingRevision >= currentRevision;
+}
+
+export function shouldAcceptLoadBoardWsSeq(currentSeq: number, incomingSeq: number): boolean {
+  return Number.isSafeInteger(incomingSeq) && incomingSeq >= 0 && incomingSeq >= currentSeq;
 }
 
 export type SourceControlAction = 'CONNECT' | 'DISCONNECT' | 'RECONNECT';
@@ -125,18 +132,27 @@ export interface DashboardClient {
   subscribe(token: string, onSnapshot: (snapshot: AdminSnapshot, serverTimeMs: number) => void, onStatus: (status: SocketStatus) => void): () => void;
   /** Local observer of Cinema messages from the same /ws subscription; does not open another socket. */
   subscribeCinema?(onUpdate: (update: CinemaWsUpdate) => void): () => void;
+  /** Local observer of load-board messages from the same authenticated /ws subscription. */
+  subscribeLoadBoard?(onUpdate: (update: LoadBoardWsUpdate) => void): () => void;
 }
 
 const cinemaWsListeners = new Set<(update: CinemaWsUpdate) => void>();
 let latestCinemaStateUpdate: Extract<CinemaWsUpdate, { kind: 'state' }> | null = null;
 let latestCinemaAdminUpdate: Extract<CinemaWsUpdate, { kind: 'admin' }> | null = null;
 let latestCinemaSocketStatus: SocketStatus = 'disconnected';
+const loadBoardWsListeners = new Set<(update: LoadBoardWsUpdate) => void>();
+let latestLoadBoardUpdate: LoadBoardWsUpdate | null = null;
 
 function publishCinemaUpdate(update: CinemaWsUpdate) {
   if (update.kind === 'state') latestCinemaStateUpdate = update;
   else if (update.kind === 'admin') latestCinemaAdminUpdate = update;
   else latestCinemaSocketStatus = update.status;
   for (const listener of cinemaWsListeners) listener(update);
+}
+
+function publishLoadBoardUpdate(update: LoadBoardWsUpdate) {
+  latestLoadBoardUpdate = update;
+  for (const listener of loadBoardWsListeners) listener(update);
 }
 
 export class ApiError extends Error {
@@ -357,6 +373,12 @@ export const apiClient: DashboardClient = {
     return () => { cinemaWsListeners.delete(onUpdate); };
   },
 
+  subscribeLoadBoard(onUpdate) {
+    loadBoardWsListeners.add(onUpdate);
+    if (latestLoadBoardUpdate) onUpdate(latestLoadBoardUpdate);
+    return () => { loadBoardWsListeners.delete(onUpdate); };
+  },
+
   saveThemeAchievements(token, themeId, achievements) {
     return jsonRequest(`/api/admin/themes/${encodeURIComponent(themeId)}/achievements`, token, {
       method: 'PUT', body: JSON.stringify({ achievements }),
@@ -374,6 +396,7 @@ export const apiClient: DashboardClient = {
     let awaitingFreshSnapshot = true;
     let latestCinemaRevision = -1;
     let latestCinemaAdminRevision = -1;
+    let latestLoadBoardSeq = -1;
     const reportStatus = (status: SocketStatus) => {
       onStatus(status);
       publishCinemaUpdate({ kind: 'status', status });
@@ -390,6 +413,7 @@ export const apiClient: DashboardClient = {
         awaitingFreshSnapshot = true;
         latestCinemaRevision = -1;
         latestCinemaAdminRevision = -1;
+        latestLoadBoardSeq = -1;
         reportStatus('connected');
         currentSocket.send(JSON.stringify({ type: 'HELLO', role: 'admin', token, lastStateVersion: latestVersion >= 0 ? latestVersion : undefined }));
       };
@@ -409,6 +433,13 @@ export const apiClient: DashboardClient = {
             if (!parsed.success || !shouldAcceptCinemaWsRevision(latestCinemaAdminRevision, parsed.data.revision)) return;
             latestCinemaAdminRevision = parsed.data.revision;
             publishCinemaUpdate({ kind: 'admin', payload: parsed.data, receivedAtMs: Date.now() });
+            return;
+          }
+          if (message.type === 'LOAD_BOARD') {
+            const parsed = LoadBoardSnapshotSchema.safeParse(message.payload);
+            if (!parsed.success || !shouldAcceptLoadBoardWsSeq(latestLoadBoardSeq, message.seq)) return;
+            latestLoadBoardSeq = message.seq;
+            publishLoadBoardUpdate({ payload: parsed.data, receivedAtMs: Date.now() });
             return;
           }
           if (message.type !== 'ADMIN_SNAPSHOT' || !message.payload || typeof message.serverTimeMs !== 'number') return;

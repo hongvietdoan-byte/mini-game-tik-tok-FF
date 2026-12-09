@@ -3,8 +3,8 @@ import './loadBoard.css';
 
 const TONES = { ok: '#8a8473', warn: '#e2b04f', bad: '#ff8f78' } as const;
 
-export function formatLoadValue(value: number) {
-  return value.toLocaleString('vi-VN', { maximumFractionDigits: 1 });
+export function formatLoadValue(value: number | null) {
+  return value === null ? '—' : value.toLocaleString('vi-VN', { maximumFractionDigits: 1 });
 }
 
 function Sparkline({ metric }: { metric: LoadMetricView }) {
@@ -34,6 +34,11 @@ const LOAD_LABELS: Record<LoadBoardView['level'], string> = {
   bad: 'TẢI CAO',
 };
 
+const LOAD_ADVICE: Record<Exclude<LoadBoardView['level'], 'ok'>, string> = {
+  warn: 'Hạn chế mở câu hỏi khảo sát, cân nhắc giảm tương tác.',
+  bad: 'Đang giảm tải. Tạm hạn chế tương tác thêm.',
+};
+
 export function LoadBoard({ view, variant = 'cinema' }: { view: LoadBoardView | null; variant?: 'cinema' | 'quiz' }) {
   if (!view) {
     return variant === 'cinema'
@@ -45,12 +50,10 @@ export function LoadBoard({ view, variant = 'cinema' }: { view: LoadBoardView | 
     // P5
   };
   const appliedLevel = view.appliedLevel ?? view.activeLevel;
-  const title = view.level === 'bad' ? `${appliedLevel} · ${LOAD_LABELS.bad}` : LOAD_LABELS[view.level];
-  const advice = view.level === 'warn'
-    ? 'Phòng đang đông dần. Hạn chế mở bình chọn, cân nhắc giảm tương tác.'
-    : view.level === 'bad'
-      ? `Đang giảm tải ${appliedLevel}. Tạm hạn chế tương tác thêm.`
-      : null;
+  const title = view.source === 'live'
+    ? `${view.appliedLevel ?? 'L0'} · ${LOAD_LABELS[view.level]}`
+    : view.level === 'bad' ? `${appliedLevel} · ${LOAD_LABELS.bad}` : LOAD_LABELS[view.level];
+  const advice = view.advice ?? (view.level === 'ok' ? null : LOAD_ADVICE[view.level]);
   const head = <div className="load-board-head">
     <div><span className="eyebrow">TẢI HỆ THỐNG · 5 PHÚT GẦN NHẤT</span><h2>Đo tải</h2></div>
     <div className="load-board-side">

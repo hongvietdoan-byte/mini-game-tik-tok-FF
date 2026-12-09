@@ -168,6 +168,9 @@ async function launchRealDashboard(page: Page) {
   await expect(cinemaTab).toBeVisible();
   await cinemaTab.click();
   await expect(page.getByTestId('cinema-dashboard')).toBeVisible();
+  const loadBoard = page.getByTestId('load-board');
+  await expect(loadBoard).toHaveAttribute('data-source', 'live', { timeout: 10_000 });
+  await expect(page.getByTestId('load-metric-viewers')).toBeVisible();
 }
 
 async function postMockComments(request: APIRequestContext, sessionId: string, texts: string[], iteration: number) {
@@ -263,6 +266,12 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
       await pollPanel.getByRole('button', { name: '+ Thêm lựa chọn' }).click();
     await pollPanel.getByRole('textbox', { name: 'Lựa chọn 3' }).fill('Charlie');
     await pollPanel.getByRole('button', { name: 'Mở bình chọn' }).click();
+    const loadConfirmation = page.getByRole('dialog', { name: 'Phòng đang đông' });
+    if (await loadConfirmation.isVisible().catch(() => false)) {
+      await expect(loadConfirmation.getByTestId('load-metric-commentsPerSec')).toBeVisible();
+      await expect(loadConfirmation.getByTestId('load-metric-eventLoopP99Ms')).toBeVisible();
+      await loadConfirmation.getByRole('button', { name: 'Vẫn mở' }).click();
+    }
     const overlayTally = overlay.getByTestId('cinema-poll-tally');
     await expect(overlay.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'POLL', { timeout: 10_000 });
     await expect(overlayTally.getByTestId('cinema-poll-tally-option')).toHaveCount(3);

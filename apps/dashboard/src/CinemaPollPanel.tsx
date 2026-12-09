@@ -48,7 +48,7 @@ function SoftBlockDialog({ view, onCancel, onContinue, cancelRef, dialogRef }: {
   cancelRef: RefObject<HTMLButtonElement>;
   dialogRef: RefObject<HTMLDivElement>;
 }) {
-  const metrics = view.metrics.filter((item) => ['commentsPerSecond', 'processingP99Ms'].includes(item.id));
+  const metrics = view.metrics.filter((item) => ['commentsPerSecond', 'processingP99Ms', 'commentsPerSec', 'eventLoopP99Ms'].includes(item.id));
   return <div className="cinema-p3-modal-bg" data-p3="modal" onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>
     <div className="cinema-p3-modal" role="dialog" aria-modal="true" aria-labelledby="cinema-poll-softblock-title" ref={dialogRef} tabIndex={-1} onKeyDown={(event) => {
       if (event.key === 'Escape') { event.preventDefault(); onCancel(); return; }

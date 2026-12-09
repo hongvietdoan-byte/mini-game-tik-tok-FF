@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CinemaStatePushPayloadSchema, DEFAULT_CINEMA_FX } from '@quiz/contracts';
-import { apiClient, shouldAcceptCinemaWsRevision, type CinemaWsUpdate } from './client';
+import { CinemaStatePushPayloadSchema, DEFAULT_CINEMA_FX, LoadBoardSnapshotSchema } from '@quiz/contracts';
+import { apiClient, shouldAcceptCinemaWsRevision, shouldAcceptLoadBoardWsSeq, type CinemaWsUpdate, type LoadBoardWsUpdate } from './client';
 
 class TestWebSocket {
   static latest: TestWebSocket | null = null;
@@ -98,6 +98,87 @@ describe('dashboard Cinema WebSocket revisions', () => {
     } finally {
       unsubscribeSocket();
       unsubscribeCinema();
+    }
+  });
+});
+
+describe('dashboard LOAD_BOARD WebSocket sequence', () => {
+  it('accepts current/new sequences and rejects older or invalid values', () => {
+    expect(shouldAcceptLoadBoardWsSeq(-1, 0)).toBe(true);
+    expect(shouldAcceptLoadBoardWsSeq(12, 13)).toBe(true);
+    expect(shouldAcceptLoadBoardWsSeq(13, 13)).toBe(true);
+    expect(shouldAcceptLoadBoardWsSeq(13, 12)).toBe(false);
+    expect(shouldAcceptLoadBoardWsSeq(-1, -1)).toBe(false);
+    expect(shouldAcceptLoadBoardWsSeq(0, Number.NaN)).toBe(false);
+  });
+
+  it('publishes only schema-valid, non-stale LOAD_BOARD frames and resets seq on reconnect', () => {
+    vi.stubGlobal('location', { protocol: 'http:', host: 'localhost' });
+    const reconnectCallbacks: Array<() => void> = [];
+    vi.stubGlobal('window', {
+      setTimeout: (callback: () => void) => { reconnectCallbacks.push(callback); return reconnectCallbacks.length; },
+      clearTimeout: () => undefined,
+    });
+    vi.stubGlobal('WebSocket', TestWebSocket);
+
+    const payload = {
+      viewers: 12,
+      commentsPerSec: 2.4,
+      likesPerSec: 3.2,
+      eventLoopP99Ms: 10.1,
+      commentQueueLagMs: 100,
+      rssMb: 60.3,
+      level: 'L0',
+      forcedLevel: null,
+      history: [{
+        atMs: 1_796_788_576_000,
+        viewers: 12,
+        commentsPerSec: 2.4,
+        likesPerSec: 3.2,
+        eventLoopP99Ms: 10.1,
+        commentQueueLagMs: 100,
+        rssMb: 60.3,
+        level: 'L0',
+      }],
+    };
+    expect(LoadBoardSnapshotSchema.safeParse(payload).success).toBe(true);
+
+    const updates: LoadBoardWsUpdate[] = [];
+    const subscribeLoadBoard = apiClient.subscribeLoadBoard;
+    if (!subscribeLoadBoard) throw new Error('Dashboard client does not expose load-board push updates.');
+    const unsubscribeLoadBoard = subscribeLoadBoard((update) => updates.push(update));
+    updates.length = 0;
+    const unsubscribeSocket = apiClient.subscribe('admin-token', () => undefined, () => undefined);
+    try {
+      const socket = TestWebSocket.latest;
+      if (!socket) throw new Error('WebSocket test double was not constructed.');
+
+      socket.open();
+      socket.deliver({ v: 1, type: 'LOAD_BOARD', seq: 20, sessionId: 'app', stateVersion: 20, serverTimeMs: 1_796_788_576_000, payload });
+      expect(updates).toHaveLength(1);
+      const first = updates[0];
+      if (!first) throw new Error('LOAD_BOARD frame was not published.');
+      expect(first.payload).toEqual(payload);
+
+      socket.deliver({ v: 1, type: 'LOAD_BOARD', seq: 19, payload });
+      socket.deliver({ v: 1, type: 'LOAD_BOARD', seq: 21, payload: { ...payload, unexpected: true } });
+      expect(updates).toHaveLength(1);
+
+      socket.onclose?.({} as CloseEvent);
+      const runReconnect = reconnectCallbacks[0];
+      if (!runReconnect) throw new Error('WebSocket reconnect was not scheduled.');
+      runReconnect();
+      const reconnectedSocket = TestWebSocket.latest;
+      if (!reconnectedSocket || reconnectedSocket === socket) throw new Error('WebSocket did not reconnect.');
+      reconnectedSocket.open();
+      reconnectedSocket.deliver({ v: 1, type: 'LOAD_BOARD', seq: 2, payload });
+      expect(updates).toHaveLength(2);
+      const afterReconnect = updates[1];
+      if (!afterReconnect) throw new Error('LOAD_BOARD frame was not accepted after reconnect.');
+      expect(afterReconnect.payload).toEqual(payload);
+    } finally {
+      unsubscribeSocket();
+      unsubscribeLoadBoard();
     }
   });
 });
