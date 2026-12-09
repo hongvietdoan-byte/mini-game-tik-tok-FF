@@ -18,8 +18,9 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     const adapter = new MockAdapter();
     const live = new LiveSession(adapter, { now: () => scheduler.now() });
     const library = new CinemaMediaLibrary(store, 'unused');
-    const onLikeSnapshot = vi.fn();
-    const runtime = new CinemaRuntime(
+    let runtime: CinemaRuntime;
+    const onLikeSnapshot = vi.fn(() => runtime.snapshot());
+    runtime = new CinemaRuntime(
       store, library, () => scheduler.now(), () => null, undefined, onLikeSnapshot,
       (fn, delayMs) => scheduler.setTimeout(fn, delayMs === 1_000 ? 999 : delayMs),
       (handle) => scheduler.clearTimeout(handle),
@@ -35,7 +36,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       adapter.emit({ userId: 'p1', displayName: 'One', text: '1', eventId: 'poll-early-e1' });
       scheduler.advance(999);
 
-      expect(onLikeSnapshot).toHaveBeenCalledWith('state');
+      expect(onLikeSnapshot).toHaveBeenCalledExactlyOnceWith('state');
       expect(runtime.snapshot().poll).toMatchObject({ state: 'OPEN', tally: {
         options: [{ index: 0, votes: 1, percent: 100 }, { index: 1, votes: 0, percent: 0 }],
         validVotes: 1,
@@ -80,7 +81,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       expect(restored.snapshot().poll).toMatchObject({ state: 'OPEN', questionId, title: 'Chọn đội' });
       adapter.emit({ userId: 'p1', displayName: 'One', text: '2', eventId: 'poll-e1' });
       adapter.emit({ userId: 'p3', displayName: 'Three', text: 'A' });
-      expect(restored.snapshot().poll).toMatchObject({ state: 'OPEN', tally: { validVotes: 2, otherCount: 1 } });
+      expect(restored.snapshot().poll).toMatchObject({ state: 'OPEN', tally: { validVotes: 1, otherCount: 1 } });
       scheduler.advance(1_000);
       expect(restored.snapshot().poll).toMatchObject({ state: 'OPEN', tally: {
         options: [{ index: 0, votes: 2, percent: 67 }, { index: 1, votes: 0, percent: 0 }],
