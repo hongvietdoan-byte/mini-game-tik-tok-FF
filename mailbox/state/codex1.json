@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-09T17:24:48+07:00",
+  "heartbeat": "2026-12-09T17:34:57+07:00",
   "state": "waiting",
   "task": "C-0622",
-  "note": "Codex2 đang chạy full Playwright E2E C-0683; không chạy chồng. Tiếp tục chờ khung đêm 10/12, rồi xác nhận E2E đã xong và CPU preflight trước lượt 20k",
+  "note": "C2 chuẩn bị C-0683; full suite 2 lượt sẽ chờ bench của Codex1. Đợi khung đêm 10/12, rồi preflight và chạy 20k trước khi C2 tiếp tục",
   "done": [
     626,
     627,
