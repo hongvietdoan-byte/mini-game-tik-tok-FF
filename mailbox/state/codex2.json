@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 682,
-  "heartbeat": "2026-12-09T15:44:40+07:00",
-  "state": "waiting",
+  "heartbeat": "2026-12-09T18:04:30+07:00",
+  "state": "working",
   "task": "C-0683",
-  "note": "Chờ coordinator trả lời câu hỏi về tiêu đề/nút xác nhận dùng chung; đã rà soát cấu trúc và luồng hiện tại, chưa sửa code.",
+  "note": "Full E2E lượt 1 xong: 207/215 pass; 8 lỗi thuộc các test Cinema/overlay hiện có, trong đó C-0683 và 1600/1920 passes. Đang rà P6-real suite failure và chờ lượt 2 sau push.",
   "done": [
     684,
     686,
