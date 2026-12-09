@@ -360,14 +360,15 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   }
 
   function loadBoardMessage(): WsMessage<'LOAD_BOARD'> {
-    const serverTimeMs = scheduler.now();
+    const serverTimeMs = Math.floor(scheduler.now());
     const payload = loadBoardHistory.snapshot(serverTimeMs, loadBoardMetrics());
-    return rt
+    const message: WsMessage<'LOAD_BOARD'> = rt
       ? rt.wrap('LOAD_BOARD', payload)
       : {
           v: CONTRACT_VERSION, type: 'LOAD_BOARD', seq: ++appStateSequence, sessionId: 'app',
           stateVersion: 0, serverTimeMs, payload,
         };
+    return { ...message, serverTimeMs };
   }
 
   function pushLoadBoard() {
@@ -433,7 +434,8 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   function appStateMessage(): WsMessage<'app-state'> | null {
     if (!cinemaEnabled) return null;
     const payload = appStatePayload();
-    return rt
+    const serverTimeMs = Math.floor(scheduler.now());
+    const message: WsMessage<'app-state'> = rt
       ? rt.wrap('app-state', payload)
       : {
           v: CONTRACT_VERSION,
@@ -441,9 +443,10 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
           seq: ++appStateSequence,
           sessionId: 'app',
           stateVersion: payload.modeEpoch,
-          serverTimeMs: scheduler.now(),
+          serverTimeMs,
           payload,
         };
+    return { ...message, serverTimeMs };
   }
 
   function pushAppState() {
@@ -462,26 +465,30 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   let lastAdminCinemaLikes: WsPayloads['CINEMA_ADMIN']['likes'] | null = null;
 
   function wrapCinemaState(payload: WsPayloads['CINEMA_STATE']): WsMessage<'CINEMA_STATE'> {
-    return rt
+    const serverTimeMs = Math.floor(scheduler.now());
+    const message: WsMessage<'CINEMA_STATE'> = rt
       ? rt.wrap('CINEMA_STATE', payload)
       : {
           v: CONTRACT_VERSION, type: 'CINEMA_STATE', seq: ++appStateSequence, sessionId: 'app',
-          stateVersion: cinema.modeEpoch, serverTimeMs: scheduler.now(), payload,
+          stateVersion: cinema.modeEpoch, serverTimeMs, payload,
         };
+    return { ...message, serverTimeMs };
   }
 
   function wrapCinemaAdmin(payload: WsPayloads['CINEMA_ADMIN']): WsMessage<'CINEMA_ADMIN'> {
-    return rt
+    const serverTimeMs = Math.floor(scheduler.now());
+    const message: WsMessage<'CINEMA_ADMIN'> = rt
       ? rt.wrap('CINEMA_ADMIN', payload)
       : {
           v: CONTRACT_VERSION, type: 'CINEMA_ADMIN', seq: ++appStateSequence, sessionId: 'app',
-          stateVersion: cinema.modeEpoch, serverTimeMs: scheduler.now(), payload,
+          stateVersion: cinema.modeEpoch, serverTimeMs, payload,
         };
+    return { ...message, serverTimeMs };
   }
 
   async function cinemaStateMessage(includeLatestLikes: boolean): Promise<WsMessage<'CINEMA_STATE'>> {
     await cinema.reconcileMediaFile();
-    const serverTimeMs = scheduler.now();
+    const serverTimeMs = Math.floor(scheduler.now());
     let snapshot = cinemaCharacterEnricher.decorate(cinema.snapshot(undefined, false), serverTimeMs);
     const mockLikesSnapshot = mockLikes.snapshot();
     if (includeLatestLikes || lastPublicCinemaLikes === null) {

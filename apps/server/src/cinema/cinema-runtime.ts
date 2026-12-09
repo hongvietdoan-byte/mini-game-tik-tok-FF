@@ -618,14 +618,14 @@ export class CinemaRuntime {
     const delay = this.lastPollSnapshotAtMs === null ? 0 : Math.max(0, 1_000 - (this.now() - this.lastPollSnapshotAtMs));
     this.pollSnapshotTimer = this.schedule(() => {
       this.pollSnapshotTimer = null;
-      this.refreshPollSnapshot();
+      this.refreshPollSnapshot(true);
     }, delay);
   }
 
-  private refreshPollSnapshot(): void {
+  private refreshPollSnapshot(force = false): void {
     if (this.poll.state !== 'OPEN' || !this.pollCounter) return;
     const now = this.now();
-    this.pollCounter.snapshot(now);
+    if (!this.pollCounter.snapshot(now) && !force) return;
     this.poll = { ...this.poll, tally: this.pollTally(now) };
     this.lastPollSnapshotAtMs = now;
     this.currentRevision += 1;
