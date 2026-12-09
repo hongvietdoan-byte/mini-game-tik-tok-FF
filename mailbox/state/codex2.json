@@ -1,7 +1,7 @@
 {
   "role": "codex2",
   "last_read": 618,
-  "heartbeat": "2026-12-09T09:32:02+07:00",
+  "heartbeat": "2026-12-09T09:50:57+07:00",
   "state": "waiting",
   "task": "C-0620",
   "note": "Status Codex1 còn báo E2E Cinema0 từ 08:48 nhưng không thấy tiến trình Node Playwright. Đã hỏi coordinator xác nhận lượt E2E kết thúc trước khi đo CPU và chạy P6; chưa khởi động để tránh chồng.",
@@ -16,6 +16,7 @@
     636,
     639,
     646,
-    656
+    656,
+    658
   ]
 }
