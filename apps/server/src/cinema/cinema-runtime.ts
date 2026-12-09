@@ -625,8 +625,7 @@ export class CinemaRuntime {
   private refreshPollSnapshot(): void {
     if (this.poll.state !== 'OPEN' || !this.pollCounter) return;
     const now = this.now();
-    const snapshot = this.pollCounter.snapshot(now);
-    if (!snapshot) return;
+    this.pollCounter.snapshot(now);
     this.poll = { ...this.poll, tally: this.pollTally(now) };
     this.lastPollSnapshotAtMs = now;
     this.currentRevision += 1;
