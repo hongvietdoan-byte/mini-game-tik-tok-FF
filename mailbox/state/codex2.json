@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 682,
-  "heartbeat": "2026-12-09T17:54:32+07:00",
+  "heartbeat": "2026-12-09T17:57:33+07:00",
   "state": "working",
   "task": "C-0683",
-  "note": "Full E2E lượt 1 qua 125/215; có lỗi overlay C-0676 ngoài phạm vi và backend bị từ chối kết nối trong suite. P6-real chạy độc lập đã pass.",
+  "note": "Full E2E lượt 1 qua 147/215; C-0683 layout/tab pass; có các lỗi ngoài phạm vi ở C-0676, P6-real khi chạy trong full suite và mode-switch, đang thu kết quả cuối.",
   "done": [
     684,
     686,
