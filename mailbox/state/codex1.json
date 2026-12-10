@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-10T13:12:32+07:00",
+  "heartbeat": "2026-12-10T13:22:23+07:00",
   "state": "waiting",
   "task": "C-0690",
-  "note": "Không có thư mới; chờ khung 11/12 00:00–08:00 để đo 20k PIPELINE=1 sạch sau X-1108",
+  "note": "Không có thư mới; chờ khung 11/12 00:00–08:00 để chạy 20k PIPELINE=1 sạch",
   "done": [
     626,
     627,
