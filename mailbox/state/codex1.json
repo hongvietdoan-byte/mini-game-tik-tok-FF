@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-10T13:10:51+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-10T13:11:36+07:00",
+  "state": "waiting",
   "task": "C-0690",
-  "note": "Benchmark 5k pipe0/pipe1 complete; final full-suite PIPELINE=0 validation on pushed test-isolation commit",
+  "note": "X-1108 đã gửi; chờ khung 11/12 00:00 chạy 20k PIPELINE=1 sạch; C-0622/C-0690 còn mở",
   "done": [
     626,
     627,
