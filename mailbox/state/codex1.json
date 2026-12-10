@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-10T20:52:16+07:00",
+  "heartbeat": "2026-12-10T21:02:17+07:00",
   "state": "waiting",
   "task": "C-0690",
-  "note": "Không có thư mới; chờ khung từ 00:00 11/12 để preflight CPU",
+  "note": "Hòm thư chưa đổi; chờ 00:00 11/12 để kiểm tra Codex2 và CPU preflight",
   "done": [
     626,
     627,
