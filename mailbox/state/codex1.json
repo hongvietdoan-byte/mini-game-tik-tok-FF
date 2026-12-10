@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-11T01:33:20+07:00",
+  "heartbeat": "2026-12-11T01:43:18+07:00",
   "state": "waiting",
   "task": "C-0690",
-  "note": "Preflight off-app lần 2 dự kiến 01:38; kiểm OBS/Free Fire và thư mới trước khi đo",
+  "note": "Theo C-0700: đo preflight chỉ khi OBS và Free Fire cùng dừng; hạn bắt đầu 06:00",
   "done": [
     626,
     627,
