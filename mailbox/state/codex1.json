@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-11T00:53:26+07:00",
+  "heartbeat": "2026-12-11T01:03:23+07:00",
   "state": "waiting",
   "task": "C-0690",
-  "note": "Chờ OBS và Free Fire tắt trước preflight; nếu chưa bắt đầu trước 06:00 thì report không có cửa sổ",
+  "note": "Chờ OBS và Free Fire tắt; nếu chưa có cửa sổ trước 06:00, không chạy theo C-0700",
   "done": [
     626,
     627,
