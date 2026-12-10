@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-11T01:53:11+07:00",
-  "state": "waiting",
+  "heartbeat": "2026-12-11T01:55:27+07:00",
+  "state": "working",
   "task": "C-0690",
-  "note": "Chờ OBS/Free Fire dừng; chỉ preflight khi cả hai tắt và dừng nếu chưa bắt đầu lúc 06:00",
+  "note": "Đang chạy lượt 20k NOISY theo C-0700; run-id c0622-p5-20261211-0153-c0690-noisy1",
   "done": [
     626,
     627,
