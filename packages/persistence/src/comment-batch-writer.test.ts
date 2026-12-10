@@ -409,6 +409,7 @@ describe('CommentBatchWriter', () => {
 
   it('coalesces adjacent atomic payloads up to 4,000 rows and ACKs the highest sequence', async () => {
     vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '0');
     const { store } = fixture();
     const writer = new CommentBatchWriter(store.path, { warn: () => {} });
     const acknowledgements: number[] = [];
@@ -447,6 +448,7 @@ describe('CommentBatchWriter', () => {
 
   it('sends an oversized atomic segment alone before later atomic work', async () => {
     vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '0');
     const { store } = fixture();
     const writer = new CommentBatchWriter(store.path, { warn: () => {} });
     try {
@@ -1249,6 +1251,7 @@ describe('CommentBatchWriter', () => {
   }, 15_000);
 
   it('falls back after a 10-second missing ACK without a long event-loop stall', async () => {
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '0');
     const { store } = fixture();
     const warnings: string[] = [];
     const workerStore = new Store(store.path, {
