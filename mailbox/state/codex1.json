@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-10T23:53:09+07:00",
+  "heartbeat": "2026-12-11T00:05:11+07:00",
   "state": "waiting",
   "task": "C-0690",
-  "note": "Còn 8 phút tới cửa sổ 00:00; chuẩn bị kiểm Codex2, CPU preflight 30s",
+  "note": "Preflight 00:00 avg 18.95% p95 43.02%, gate trượt; chờ CPU yên để đo lại trước 08:00",
   "done": [
     626,
     627,
