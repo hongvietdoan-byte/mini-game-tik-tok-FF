@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 695,
-  "heartbeat": "2026-12-11T03:33:36+07:00",
+  "heartbeat": "2026-12-11T03:53:35+07:00",
   "state": "waiting",
   "task": "C-0691",
-  "note": "Mailbox trống, không có việc mới cho Codex2. Đang chờ thư điều phối.",
+  "note": "Inbox Codex2 trống; chưa có việc mới. Chờ coordinator gửi task.",
   "done": []
 }
