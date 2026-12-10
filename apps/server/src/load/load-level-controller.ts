@@ -7,8 +7,9 @@ const L1_P99_SUSTAINED_MS = 30_000;
 const L2_P99_MS = 80;
 const L2_P99_CONSECUTIVE_SAMPLES = 3;
 const L2_QUEUE_LAG_MS = 5_000;
-const L3_LOOP_MS = 200;
-const L3_LOOP_REPEATS = 2;
+const L3_P99_MS = 200;
+const L3_P99_CONSECUTIVE_SAMPLES = 3;
+const L3_LOOP_MAX_EMERGENCY_MS = 1_000;
 const WARMUP_MS = 5_000;
 const RECOVERY_STABLE_MS = 60_000;
 export const DEFAULT_LOAD_L3_RSS_THRESHOLD_MB = 1_024;
@@ -27,7 +28,7 @@ export type LoadLevelState = { level: LoadLevel; forcedLevel: LoadLevel | null }
 export class LoadLevelController {
   private autoLevel: LoadLevel = 'L0';
   private forcedLevel: LoadLevel | null = null;
-  private severeLoopSamples = 0;
+  private l3P99Samples = 0;
   private l2P99Samples = 0;
   private l1P99SinceMs: number | null = null;
   private warmupUntilMs: number | null = null;
@@ -57,7 +58,7 @@ export class LoadLevelController {
   /** Starts a fresh 5-second p99-only warm-up after a round or LIVE connection begins. */
   beginWarmup(nowMs: number): void {
     this.warmupUntilMs = nowMs + WARMUP_MS;
-    this.severeLoopSamples = 0;
+    this.l3P99Samples = 0;
     this.l2P99Samples = 0;
     this.l1P99SinceMs = null;
   }
@@ -73,26 +74,31 @@ export class LoadLevelController {
     const queueLag = finiteNonNegative(metrics.commentQueueLagMs);
     const rssMb = finiteNonNegative(metrics.rssMb);
 
-    this.severeLoopSamples = loopMax > L3_LOOP_MS
-      ? this.severeLoopSamples + 1 : 0;
-
     const p99Warmup = nowMs < this.warmupUntilMs;
     if (p99Warmup) {
       this.l2P99Samples = 0;
+      this.l3P99Samples = 0;
       this.l1P99SinceMs = null;
     } else {
       this.l2P99Samples = p99 > L2_P99_MS ? this.l2P99Samples + 1 : 0;
+      this.l3P99Samples = p99 > L3_P99_MS ? this.l3P99Samples + 1 : 0;
       this.l1P99SinceMs = p99 > L1_P99_MS ? (this.l1P99SinceMs ?? nowMs) : null;
     }
 
+    const currentIndex = LEVELS.indexOf(this.autoLevel);
     let target: LoadLevel | null = null;
     let reason: string | null = null;
     if (rssMb >= this.rssThresholdMb) {
       target = 'L3';
       reason = `RSS >= ${this.rssThresholdMb} MB`;
-    } else if (this.severeLoopSamples >= L3_LOOP_REPEATS) {
+    } else if (loopMax > L3_LOOP_MAX_EMERGENCY_MS) {
       target = 'L3';
-      reason = `eventLoopMax > ${L3_LOOP_MS} ms for ${L3_LOOP_REPEATS} consecutive windows`;
+      reason = `eventLoopMax > ${L3_LOOP_MAX_EMERGENCY_MS} ms (emergency)`;
+    } else if (this.l3P99Samples >= L3_P99_CONSECUTIVE_SAMPLES) {
+      // Sustained severe p99 may promote L2 to L3; lower levels climb one
+      // step at a time and cannot jump directly to L3.
+      target = currentIndex >= LEVELS.indexOf('L2') ? 'L3' : 'L2';
+      reason = `eventLoopP99 > ${L3_P99_MS} ms for ${L3_P99_CONSECUTIVE_SAMPLES} consecutive windows`;
     } else if (queueLag > L2_QUEUE_LAG_MS) {
       target = 'L2';
       reason = `queueLag > ${L2_QUEUE_LAG_MS} ms`;
@@ -107,12 +113,15 @@ export class LoadLevelController {
       reason = `p99 > ${L1_P99_MS} ms sustained for ${L1_P99_SUSTAINED_MS} ms`;
     }
 
-    const currentIndex = LEVELS.indexOf(this.autoLevel);
     if (target !== null && LEVELS.indexOf(target) > currentIndex) {
-      this.autoLevel = target;
+      const urgent = rssMb >= this.rssThresholdMb || loopMax > L3_LOOP_MAX_EMERGENCY_MS;
+      this.autoLevel = LEVELS[urgent ? LEVELS.length - 1 : Math.min(currentIndex + 1, LEVELS.indexOf(target))]!;
       this.recoverySinceMs = null;
-      this.lastTransitionReason = reason;
-    } else if (this.autoLevel !== 'L0' && this.stableBelowCurrentThreshold(this.autoLevel, p99, queueLag, rssMb)) {
+      this.lastTransitionReason = this.autoLevel === target || urgent
+        ? reason
+        : `${reason}; stepped to ${this.autoLevel} toward ${target}`;
+    } else if (this.autoLevel !== 'L0' &&
+      this.stableBelowCurrentThreshold(this.autoLevel, p99, loopMax, queueLag, rssMb)) {
       this.recoverySinceMs ??= nowMs;
       if (nowMs - this.recoverySinceMs >= RECOVERY_STABLE_MS) {
         this.autoLevel = LEVELS[Math.max(0, currentIndex - 1)]!;
@@ -125,9 +134,9 @@ export class LoadLevelController {
     return this.state();
   }
 
-  private stableBelowCurrentThreshold(level: LoadLevel, p99: number, queueLag: number, rssMb: number): boolean {
-    if (rssMb >= this.rssThresholdMb || this.severeLoopSamples > 0) return false;
-    if (level === 'L3') return p99 <= L2_P99_MS && queueLag <= L2_QUEUE_LAG_MS;
+  private stableBelowCurrentThreshold(level: LoadLevel, p99: number, loopMax: number, queueLag: number, rssMb: number): boolean {
+    if (rssMb >= this.rssThresholdMb || loopMax > L3_LOOP_MAX_EMERGENCY_MS) return false;
+    if (level === 'L3') return p99 <= L2_P99_MS && queueLag <= L1_QUEUE_LAG_MS;
     if (level === 'L2') return p99 <= L1_P99_MS && queueLag <= L1_QUEUE_LAG_MS;
     return p99 <= L1_P99_MS && queueLag <= L1_QUEUE_LAG_MS;
   }

@@ -166,9 +166,16 @@ describe('LOAD_BOARD WebSocket', () => {
       expect(LoadBoardSnapshotSchema.parse((await l0Promise).payload).levelTransition).toMatchObject({
         level: 'L0', reason: 'admin removed forced level',
       });
-      expect(info).toHaveBeenCalledTimes(2);
-      expect(info.mock.calls[0]?.[0]).toContain('"queueLag":null');
-      expect(info.mock.calls[0]?.[0]).toContain('"rss":');
+      const logs = info.mock.calls.map(([line]) => String(line));
+      expect(logs.filter((line) => line.startsWith('[load-level] '))).toHaveLength(2);
+      const windowLogs = logs.filter((line) => line.startsWith('[load-window] '));
+      expect(windowLogs).toHaveLength(3);
+      const firstWindow = JSON.parse(windowLogs[0]!.slice('[load-window] '.length)) as Record<string, unknown>;
+      expect(firstWindow).toEqual(expect.objectContaining({
+        t: expect.any(Number), level: 'L0', queueLag: null, rss: expect.any(Number),
+      }));
+      expect(firstWindow).toHaveProperty('p99');
+      expect(firstWindow).toHaveProperty('max');
     } finally {
       await closeSocket(admin);
       await quiz.close();

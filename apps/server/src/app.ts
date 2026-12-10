@@ -373,6 +373,16 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     const state = loadLevelsEnabled
       ? loadLevelController.sample({ ...publicMetrics, eventLoopP99Ms: eventLoopSampleP99Ms, eventLoopMaxMs, eventLoopWindowMs }, serverTimeMs)
       : { level: 'L0' as const, forcedLevel: null };
+    if (loadLevelsEnabled) {
+      console.info(`[load-window] ${JSON.stringify({
+        t: serverTimeMs,
+        level: state.level,
+        p99: eventLoopSampleP99Ms,
+        max: eventLoopMaxMs,
+        queueLag: publicMetrics.commentQueueLagMs,
+        rss: publicMetrics.rssMb,
+      })}`);
+    }
     if (state.level !== lastObservedLoadLevel) {
       lastLoadLevelTransition = {
         atMs: serverTimeMs,
