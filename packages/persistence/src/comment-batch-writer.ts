@@ -2,6 +2,8 @@ import { Worker } from 'node:worker_threads';
 import { statSync } from 'node:fs';
 
 const WRITE_BATCH_ROWS = 4_000;
+const PIPELINE_WRITE_BATCH_ROWS = 16_000;
+const PIPELINE_MAX_IN_FLIGHT = 2;
 const ANSWER_DISPATCH_ROWS = 1_000;
 const WRITE_BATCH_INTERVAL_MS = 100;
 const WORKER_RETRY_MS = 100;
@@ -39,6 +41,7 @@ export type CommentBatchWriterDiagnostics = {
   workerReady: boolean;
   workerActivity: { operation: string; seq: number | null; startedAtMs: number; elapsedMs: number } | null;
   walPhysicalBytes: number;
+  inFlightBatchCount?: number;
 };
 
 function summarizeSamples(samples: number[]): NumericSummary {
@@ -52,10 +55,13 @@ function summarizeSamples(samples: number[]): NumericSummary {
     max: rounded(sorted.at(-1) ?? 0),
   };
 }
+function monotonicMs() {
+  return Number(process.hrtime.bigint()) / 1_000_000;
+}
 export type CommentCheckpointResult = { durationMs: number; result: unknown };
 
 type WorkerMessage = { type: 'ready' }
-  | { type: 'ack'; seq: number; timing?: WorkerBatchTiming }
+  | { type: 'ack'; seq: number; timing?: WorkerBatchTiming; ackSentAtMs?: number }
   | { type: 'error'; seq: number; message?: string; tables?: string[] }
   | { type: 'worker-activity'; phase: 'start' | 'end'; operation: string; seq: number | null; atMs: number }
   | { type: 'checkpoint-span'; label: string; startMs: number; endMs: number }
@@ -72,12 +78,18 @@ export class CommentBatchWriter {
   private inFlightSeq: number | null = null;
   private inFlightRows = 0;
   private inFlightStartedAtMs = 0;
+  private readonly inFlightBatches = new Map<number, { rows: number; startedAtMs: number }>();
+  private readonly responseTimers = new Map<number, ReturnType<typeof setTimeout>>();
+  private dispatchedSeq = 0;
   private workerActivity: { operation: string; seq: number | null; startedAtMs: number } | null = null;
   private readonly queue: WorkItem[] = [];
   private queuedRows = 0;
   private maxQueuedRows = 0;
   private readonly commitLagSamplesMs: number[] = [];
   private readonly answerToPostMessageSamplesMs: number[] = [];
+  private readonly dispatchWaitForSlotSamplesMs: number[] = [];
+  private readonly dispatchTimerWaitSamplesMs: number[] = [];
+  private readonly ackToNextPostMessageSamplesMs: number[] = [];
   private readonly workerReceiveToTransactionSamplesMs: number[] = [];
   private readonly workerTransactionCommitSamplesMs: number[] = [];
   private readonly workerRowsPerSecondSamples: number[] = [];
@@ -99,6 +111,9 @@ export class CommentBatchWriter {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private startupTimer: ReturnType<typeof setTimeout> | null = null;
   private responseTimer: ReturnType<typeof setTimeout> | null = null;
+  private timerScheduledAtMs: number | null = null;
+  private dispatchBlockedAtMs: number | null = null;
+  private pendingAckSentAtMs: number | null = null;
   private timerElapsed = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private retryDelayMs = WORKER_RETRY_MS;
@@ -110,6 +125,9 @@ export class CommentBatchWriter {
   private readonly failedWorkers = new WeakSet<Worker>();
   private readonly workerDeathsByRound = new Map<string, number>();
   private readonly coalesceAtomicPayloads: boolean;
+  private readonly persistPipeline: boolean;
+  private readonly batchRows: number;
+  private readonly maxInFlightBatches: number;
   private currentRoundId: string | null = null;
   private pendingSinceMs: number | null = null;
   private dispatchPausedForTest = false;
@@ -131,6 +149,9 @@ export class CommentBatchWriter {
     this.profilePragmas = options.profilePragmas ?? false;
     this.onBenchSpan = options.onBenchSpan;
     this.coalesceAtomicPayloads = process.env.QUIZ_PERSIST_COALESCE === '1';
+    this.persistPipeline = process.env.QUIZ_PERSIST_PIPELINE === '1' && this.coalesceAtomicPayloads;
+    this.batchRows = this.persistPipeline ? PIPELINE_WRITE_BATCH_ROWS : WRITE_BATCH_ROWS;
+    this.maxInFlightBatches = this.persistPipeline ? PIPELINE_MAX_IN_FLIGHT : 1;
     this.startWorker();
   }
 
@@ -191,8 +212,8 @@ export class CommentBatchWriter {
 
     let logicalBatchLastSeq = this.acknowledgedSeq;
     for (const { table, rows } of segments) {
-      for (let offset = 0; offset < rows.length; offset += WRITE_BATCH_ROWS) {
-        const chunk = rows.slice(offset, offset + WRITE_BATCH_ROWS);
+      for (let offset = 0; offset < rows.length; offset += this.batchRows) {
+        const chunk = rows.slice(offset, offset + this.batchRows);
         if (this.queue.length === 0) this.pendingSinceMs = Date.now();
         const seq = ++this.nextSeq;
         this.queue.push({ seq, table, rows: chunk });
@@ -256,6 +277,7 @@ export class CommentBatchWriter {
       workerReady: this.worker !== null && this.worker === this.readyWorker,
       workerActivity: activity ? { ...activity, elapsedMs: Math.max(0, now - activity.startedAtMs) } : null,
       walPhysicalBytes,
+      ...(this.persistPipeline ? { inFlightBatchCount: this.inFlightBatches.size } : {}),
     };
   }
 
@@ -269,6 +291,9 @@ export class CommentBatchWriter {
       commitLagMs: summarizeSamples(this.commitLagSamplesMs),
       commitLagStages: {
         answerReceivedToPostMessageMs: summarizeSamples(this.answerToPostMessageSamplesMs),
+        dispatchWaitForPriorBatchMs: summarizeSamples(this.dispatchWaitForSlotSamplesMs),
+        dispatchTimerWaitMs: summarizeSamples(this.dispatchTimerWaitSamplesMs),
+        ackToNextPostMessageMs: summarizeSamples(this.ackToNextPostMessageSamplesMs),
         workerReceiveToTransactionStartMs: summarizeSamples(this.workerReceiveToTransactionSamplesMs),
         workerTransactionCommitMs: summarizeSamples(this.workerTransactionCommitSamplesMs),
         workerRowsPerSecond: summarizeSamples(this.workerRowsPerSecondSamples),
@@ -337,11 +362,10 @@ export class CommentBatchWriter {
     if (this.stopping) return;
     this.stopping = true;
     if (this.startupTimer) clearTimeout(this.startupTimer);
-    if (this.responseTimer) clearTimeout(this.responseTimer);
+    this.clearInFlightBatches();
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.startupTimer = null;
-    this.responseTimer = null;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
     const worker = this.worker;
@@ -349,10 +373,6 @@ export class CommentBatchWriter {
     this.readyWorker = null;
     if (worker) this.resolveCheckpointWaiters(worker, null);
     if (worker) await worker.terminate();
-    this.inFlight = false;
-    this.inFlightSeq = null;
-    this.inFlightRows = 0;
-    this.inFlightStartedAtMs = 0;
     this.workerActivity = null;
   }
 
@@ -366,6 +386,7 @@ export class CommentBatchWriter {
     this.inFlightRows = 0;
     this.inFlightStartedAtMs = 0;
     this.acknowledgedSeq = this.nextSeq;
+    this.clearInFlightBatches();
     this.ackCallbacks.clear();
     this.resolveWaiters();
   }
@@ -446,8 +467,12 @@ export class CommentBatchWriter {
       return;
     }
     if (!this.timer) {
+      this.timerScheduledAtMs = monotonicMs();
       this.timer = setTimeout(() => {
         this.timer = null;
+        if (this.profilePragmas && this.timerScheduledAtMs !== null)
+          this.dispatchTimerWaitSamplesMs.push(monotonicMs() - this.timerScheduledAtMs);
+        this.timerScheduledAtMs = null;
         this.timerElapsed = true;
         this.dispatch();
       }, WRITE_BATCH_INTERVAL_MS);
@@ -521,6 +546,19 @@ export class CommentBatchWriter {
           void worker.terminate();
           return;
         }
+        if (this.persistPipeline) {
+          const ackStatus = this.classifyPipelineAck(message.seq);
+          if (ackStatus === 'duplicate') return;
+          if (ackStatus !== 'expected') {
+            const expectedSeq = this.inFlightBatches.keys().next().value as number | undefined;
+            const reason = `ACK không theo thứ tự: nhận seq=${message.seq}, chờ seq=${expectedSeq ?? 'none'}`;
+            if (this.handleWorkerFailure(worker, reason)) return;
+            this.warn(`[quiz] SQLite worker ${reason}; sẽ phát lại các lô chưa ACK.`);
+            this.noteWorkerDeath(worker);
+            void worker.terminate();
+            return;
+          }
+        }
         if (this.profilePragmas && message.timing) {
           this.workerReceiveToTransactionSamplesMs.push(message.timing.receiveToTransactionStartMs);
           for (const transaction of message.timing.transactions) {
@@ -555,11 +593,16 @@ export class CommentBatchWriter {
         }
         if (this.responseTimer) clearTimeout(this.responseTimer);
         this.responseTimer = null;
-        this.inFlight = false;
-        this.inFlightSeq = null;
-        this.inFlightRows = 0;
-        this.inFlightStartedAtMs = 0;
+        const responseTimer = this.responseTimers.get(message.seq);
+        if (responseTimer) clearTimeout(responseTimer);
+        this.responseTimers.delete(message.seq);
+        this.inFlightBatches.delete(message.seq);
+        this.syncInFlightDiagnostics();
         this.acknowledgedSeq = message.seq;
+        if (!this.inFlightBatches.size) this.dispatchedSeq = this.acknowledgedSeq;
+        this.pendingAckSentAtMs = this.profilePragmas && this.queue.some((item) => item.seq > message.seq)
+          ? message.ackSentAtMs ?? null
+          : null;
         this.retryDelayMs = WORKER_RETRY_MS;
         this.ackCallbacks.forEach((callbacks, seq) => {
           if (seq > this.acknowledgedSeq) return;
@@ -572,6 +615,8 @@ export class CommentBatchWriter {
           this.timerElapsed = false;
           if (this.timer) clearTimeout(this.timer);
           this.timer = null;
+          this.timerScheduledAtMs = null;
+          this.dispatchBlockedAtMs = null;
         } else if (this.timerElapsed || this.pendingRows >= this.dispatchThresholdRows || this.stopping) this.dispatch();
         else this.scheduleDispatch(false);
       });
@@ -582,10 +627,7 @@ export class CommentBatchWriter {
         this.resolveCheckpointWaiters(worker, null);
         if (this.worker === worker) this.worker = null;
         if (this.readyWorker === worker) this.readyWorker = null;
-        this.inFlight = false;
-        this.inFlightSeq = null;
-        this.inFlightRows = 0;
-        this.inFlightStartedAtMs = 0;
+        this.clearInFlightBatches();
         this.workerActivity = null;
         this.scheduleRetry();
       });
@@ -595,10 +637,7 @@ export class CommentBatchWriter {
         if (this.handleWorkerFailure(worker, `worker thoát với mã ${code}`)) return;
         this.worker = null;
         if (this.readyWorker === worker) this.readyWorker = null;
-        this.inFlight = false;
-        this.inFlightSeq = null;
-        this.inFlightRows = 0;
-        this.inFlightStartedAtMs = 0;
+        this.clearInFlightBatches();
         this.workerActivity = null;
         if (this.stopping) return;
         this.noteWorkerDeath(worker);
@@ -621,89 +660,148 @@ export class CommentBatchWriter {
     if (this.failureNotified) return;
     if (this.dispatchPausedForTest) return;
     const worker = this.worker;
-    const head = this.queue[0];
-    if (!worker || this.readyWorker !== worker || !head || this.inFlight || this.stopping && this.acknowledgedSeq === this.nextSeq) return;
+    if (!worker || this.readyWorker !== worker || !this.queue.length || this.stopping && this.acknowledgedSeq === this.nextSeq) return;
     if (!this.timerElapsed && this.pendingRows < this.dispatchThresholdRows && !this.stopping) return;
-    const items: WorkItem[] = [];
-    let rows = 0;
-    if (head.atomic) {
-      if (!this.coalesceAtomicPayloads) {
-        for (const item of this.queue) {
-          if (!item.atomic || item.seq !== head.seq) break;
-          items.push(item);
+    if (this.inFlightBatches.size >= this.maxInFlightBatches) {
+      if (this.profilePragmas && this.queue.some((item) => item.seq > this.dispatchedSeq) && this.dispatchBlockedAtMs === null)
+        this.dispatchBlockedAtMs = monotonicMs();
+      return;
+    }
+    if (this.profilePragmas && this.dispatchBlockedAtMs !== null) {
+      this.dispatchWaitForSlotSamplesMs.push(monotonicMs() - this.dispatchBlockedAtMs);
+      this.dispatchBlockedAtMs = null;
+    }
+    while (this.inFlightBatches.size < this.maxInFlightBatches) {
+      const startIndex = this.queue.findIndex((item) => item.seq > this.dispatchedSeq);
+      if (startIndex < 0) return;
+      const pending = this.queue.slice(startIndex);
+      const head = pending[0]!;
+      const items: WorkItem[] = [];
+      let rows = 0;
+      if (head.atomic) {
+        if (!this.coalesceAtomicPayloads) {
+          for (const item of pending) {
+            if (!item.atomic || item.seq !== head.seq) break;
+            items.push(item);
+          }
+        } else {
+          let index = 0;
+          while (index < pending.length) {
+            const first = pending[index]!;
+            if (!first.atomic) break;
+            const seq = first.seq;
+            const segment: WorkItem[] = [];
+            let segmentRows = 0;
+            while (index < pending.length) {
+              const item = pending[index]!;
+              if (!item.atomic || item.seq !== seq) break;
+              segment.push(item);
+              segmentRows += item.rows.length;
+              index += 1;
+            }
+            // A logical atomic enqueue stays intact, even if it alone exceeds the cap.
+            if (items.length && rows + segmentRows > this.batchRows) break;
+            items.push(...segment);
+            rows += segmentRows;
+            if (rows >= this.batchRows) break;
+          }
         }
       } else {
-        let index = 0;
-        while (index < this.queue.length) {
-          const first = this.queue[index]!;
-          if (!first.atomic) break;
-          const seq = first.seq;
-          const segment: WorkItem[] = [];
-          let segmentRows = 0;
-          while (index < this.queue.length) {
-            const item = this.queue[index]!;
-            if (!item.atomic || item.seq !== seq) break;
-            segment.push(item);
-            segmentRows += item.rows.length;
-            index += 1;
-          }
-          // A logical atomic enqueue is indivisible. If it alone exceeds the
-          // normal chunk limit, send it alone as before instead of splitting it.
-          if (items.length && rows + segmentRows > WRITE_BATCH_ROWS) break;
-          items.push(...segment);
-          rows += segmentRows;
-          if (rows >= WRITE_BATCH_ROWS) break;
+        for (const item of pending) {
+          if (item.atomic || (items.length && rows + item.rows.length > this.batchRows)) break;
+          items.push(item);
+          rows += item.rows.length;
+          if (rows >= this.batchRows) break;
         }
       }
-    } else {
-      for (const item of this.queue) {
-        if (item.atomic || (items.length && rows + item.rows.length > WRITE_BATCH_ROWS)) break;
-        items.push(item);
-        rows += item.rows.length;
-        if (rows >= WRITE_BATCH_ROWS) break;
+      if (!items.length) return;
+      const seq = items.at(-1)!.seq;
+      const batchRows = items.reduce((sum, item) => sum + item.rows.length, 0);
+      const startedAtMs = Date.now();
+      const workerItems: WorkerItem[] = [];
+      for (const item of items) {
+        const previous = workerItems.at(-1);
+        if (previous?.table === item.table) previous.rows.push(...item.rows);
+        else workerItems.push({ table: item.table, rows: [...item.rows] });
       }
-    }
-    if (!items.length) return;
-    this.inFlight = true;
-    this.inFlightSeq = items.at(-1)!.seq;
-    this.inFlightRows = items.reduce((sum, item) => sum + item.rows.length, 0);
-    this.inFlightStartedAtMs = Date.now();
-    const workerItems: WorkerItem[] = [];
-    for (const item of items) {
-      const previous = workerItems.at(-1);
-      if (previous?.table === item.table) previous.rows.push(...item.rows);
-      else workerItems.push({ table: item.table, rows: [...item.rows] });
-    }
-    try {
-      const postedAtMs = Date.now();
-      if (this.profilePragmas) {
-        for (const item of workerItems) {
-          if (item.table !== 'answers') continue;
-          for (const row of item.rows) {
-            const receivedAtMs = Number(row[4]);
-            const elapsedMs = postedAtMs - receivedAtMs;
-            if (Number.isFinite(receivedAtMs) && Number.isFinite(elapsedMs) && elapsedMs >= 0)
-              this.answerToPostMessageSamplesMs.push(elapsedMs);
+      try {
+        const postedAtMs = Date.now();
+        if (this.profilePragmas) {
+          for (const item of workerItems) {
+            if (item.table !== 'answers') continue;
+            for (const row of item.rows) {
+              const receivedAtMs = Number(row[4]);
+              const elapsedMs = postedAtMs - receivedAtMs;
+              if (Number.isFinite(receivedAtMs) && Number.isFinite(elapsedMs) && elapsedMs >= 0)
+                this.answerToPostMessageSamplesMs.push(elapsedMs);
+            }
           }
         }
+        worker.postMessage({ items: workerItems, ackSeq: seq });
+        if (this.profilePragmas && this.pendingAckSentAtMs !== null) {
+          this.ackToNextPostMessageSamplesMs.push(monotonicMs() - this.pendingAckSentAtMs);
+          this.pendingAckSentAtMs = null;
+        }
+        this.inFlightBatches.set(seq, { rows: batchRows, startedAtMs });
+        this.dispatchedSeq = seq;
+        this.syncInFlightDiagnostics();
+        if (this.persistPipeline) {
+          this.responseTimers.set(seq, setTimeout(() => {
+            this.handleWorkerFailure(worker, `không có ACK seq=${seq} sau ${COMMENT_WORKER_RESPONSE_TIMEOUT_MS} ms`);
+          }, COMMENT_WORKER_RESPONSE_TIMEOUT_MS));
+        } else {
+          if (this.responseTimer) clearTimeout(this.responseTimer);
+          this.responseTimer = setTimeout(() => {
+            this.handleWorkerFailure(worker, `không có ACK sau ${COMMENT_WORKER_RESPONSE_TIMEOUT_MS} ms`);
+          }, COMMENT_WORKER_RESPONSE_TIMEOUT_MS);
+        }
       }
-      worker.postMessage({ items: workerItems, ackSeq: items.at(-1)!.seq });
-      if (this.responseTimer) clearTimeout(this.responseTimer);
-      this.responseTimer = setTimeout(() => {
-        this.handleWorkerFailure(worker, `không có ACK sau ${COMMENT_WORKER_RESPONSE_TIMEOUT_MS} ms`);
-      }, COMMENT_WORKER_RESPONSE_TIMEOUT_MS);
+      catch (error) {
+        this.inFlightBatches.delete(seq);
+        this.dispatchedSeq = this.inFlightBatches.size
+          ? [...this.inFlightBatches.keys()].at(-1)!
+          : this.acknowledgedSeq;
+        this.syncInFlightDiagnostics();
+        const reason = `không gửi được lô seq=${head.seq}: ${error instanceof Error ? error.message : String(error)}`;
+        if (this.handleWorkerFailure(worker, reason)) return;
+        this.warn(`[quiz] Không gửi được lô SQLite seq=${head.seq}: ${error instanceof Error ? error.message : String(error)}.`);
+        this.noteWorkerDeath(worker);
+        void worker.terminate();
+        return;
+      }
     }
-    catch (error) {
-      this.inFlight = false;
-      this.inFlightSeq = null;
-      this.inFlightRows = 0;
-      this.inFlightStartedAtMs = 0;
-      const reason = `không gửi được lô seq=${head.seq}: ${error instanceof Error ? error.message : String(error)}`;
-      if (this.handleWorkerFailure(worker, reason)) return;
-      this.warn(`[quiz] Không gửi được lô SQLite seq=${head.seq}: ${error instanceof Error ? error.message : String(error)}.`);
-      this.noteWorkerDeath(worker);
-      void worker.terminate();
+    if (this.profilePragmas
+      && this.inFlightBatches.size >= this.maxInFlightBatches
+      && this.queue.some((item) => item.seq > this.dispatchedSeq)
+      && this.dispatchBlockedAtMs === null) {
+      this.dispatchBlockedAtMs = monotonicMs();
     }
+  }
+
+  private syncInFlightDiagnostics() {
+    const [seq, batch] = this.inFlightBatches.entries().next().value ?? [];
+    this.inFlight = this.inFlightBatches.size > 0;
+    this.inFlightSeq = seq ?? null;
+    this.inFlightRows = batch?.rows ?? 0;
+    this.inFlightStartedAtMs = batch?.startedAtMs ?? 0;
+  }
+
+  private classifyPipelineAck(seq: number): 'expected' | 'duplicate' | 'out-of-order' {
+    if (seq <= this.acknowledgedSeq) return 'duplicate';
+    const expectedSeq = this.inFlightBatches.keys().next().value as number | undefined;
+    return seq === expectedSeq ? 'expected' : 'out-of-order';
+  }
+
+  private clearInFlightBatches() {
+    if (this.responseTimer) clearTimeout(this.responseTimer);
+    this.responseTimer = null;
+    for (const timer of this.responseTimers.values()) clearTimeout(timer);
+    this.responseTimers.clear();
+    this.inFlightBatches.clear();
+    this.dispatchedSeq = this.acknowledgedSeq;
+    this.dispatchBlockedAtMs = null;
+    this.pendingAckSentAtMs = null;
+    this.syncInFlightDiagnostics();
   }
 
   private handleWorkerFailure(worker: Worker | null, reason: string) {
@@ -711,18 +809,16 @@ export class CommentBatchWriter {
     if (this.failureNotified) return true;
     this.failureNotified = true;
     if (this.startupTimer) clearTimeout(this.startupTimer);
-    if (this.responseTimer) clearTimeout(this.responseTimer);
+    this.clearInFlightBatches();
     if (this.timer) clearTimeout(this.timer);
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.startupTimer = null;
-    this.responseTimer = null;
     this.timer = null;
+    this.timerScheduledAtMs = null;
+    this.dispatchBlockedAtMs = null;
+    this.pendingAckSentAtMs = null;
     this.retryTimer = null;
     if (worker && this.worker === worker) this.readyWorker = null;
-    this.inFlight = false;
-    this.inFlightSeq = null;
-    this.inFlightRows = 0;
-    this.inFlightStartedAtMs = 0;
     this.workerActivity = null;
     if (worker) this.resolveCheckpointWaiters(worker, null);
     queueMicrotask(() => {

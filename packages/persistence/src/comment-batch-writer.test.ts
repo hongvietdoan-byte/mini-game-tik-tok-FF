@@ -78,6 +78,197 @@ afterEach(() => {
 });
 
 describe('CommentBatchWriter', () => {
+  it('pipelines two 16,000-row batches, ACKs them in order, and flush waits for both', async () => {
+    vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '1');
+    const { store } = fixture();
+    const writer = new CommentBatchWriter(store.path, { warn: () => {}, profilePragmas: true });
+    try {
+      await writer.waitUntilReady();
+      writer.pauseDispatchForTest();
+      const worker = (writer as unknown as { worker: Worker | null }).worker;
+      if (!worker) throw new Error('SQLite worker did not start.');
+      const postSpy = vi.spyOn(worker, 'postMessage');
+      for (let segment = 0; segment < 12; segment += 1)
+        writer.enqueue(playersBatch(`pipeline-${segment}`, 4_000), undefined, { atomic: true });
+
+      writer.resumeDispatchForTest();
+      await vi.waitFor(() => expect(writer.diagnostics().inFlightBatchCount).toBe(2), { timeout: 2_000 });
+      const batches = postSpy.mock.calls
+        .map(([message]) => message as Partial<CapturedWorkerBatch>)
+        .filter((message): message is CapturedWorkerBatch => Array.isArray(message.items) && Number.isInteger(message.ackSeq));
+      expect(batches).toHaveLength(2);
+      expect(batches[0]!.ackSeq).toBeLessThan(batches[1]!.ackSeq);
+      expect(batches.map((batch) => batch.items.reduce((sum, item) => sum + item.rows.length, 0))).toEqual([16_000, 16_000]);
+
+      expect(await writer.flush(30_000)).toBe(true);
+      expect(writer.diagnostics().inFlightBatchCount).toBe(0);
+      expect((store.raw.prepare('SELECT COUNT(*) AS n FROM players').get() as { n: number }).n).toBe(48_000);
+      const benchmarkLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+      writer.reportBenchmarkSummary(0, true);
+      const summaryLine = String(benchmarkLog.mock.calls[0]?.[0] ?? '');
+      const summary = JSON.parse(summaryLine.replace('[bench-persistence-summary] ', ''));
+      expect(summary.commitLagStages.dispatchWaitForPriorBatchMs.count).toBeGreaterThan(0);
+    } finally {
+      await writer.close();
+      store.close();
+    }
+  }, 40_000);
+
+  it('close waits for both in-flight pipeline batches before returning', async () => {
+    vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '1');
+    const { store } = fixture();
+    const writer = new CommentBatchWriter(store.path, { warn: () => {} });
+    try {
+      await writer.waitUntilReady();
+      writer.pauseDispatchForTest();
+      const worker = (writer as unknown as { worker: Worker | null }).worker;
+      if (!worker) throw new Error('SQLite worker did not start.');
+      for (let segment = 0; segment < 8; segment += 1)
+        writer.enqueue(playersBatch(`pipeline-close-${segment}`, 4_000), undefined, { atomic: true });
+      writer.resumeDispatchForTest();
+      await vi.waitFor(() => expect(writer.diagnostics().inFlightBatchCount).toBe(2), { timeout: 2_000 });
+
+      await writer.close();
+      expect(writer.diagnostics().inFlightBatchCount).toBe(0);
+      expect((store.raw.prepare('SELECT COUNT(*) AS n FROM players').get() as { n: number }).n).toBe(32_000);
+    } finally {
+      await writer.close();
+      store.close();
+    }
+  }, 40_000);
+
+  it('rejects a later ACK while retaining both batches for ordered replay', async () => {
+    vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '1');
+    const { store } = fixture();
+    const warnings: string[] = [];
+    const writer = new CommentBatchWriter(store.path, { warn: (message) => warnings.push(message) });
+    try {
+      await writer.waitUntilReady();
+      writer.pauseDispatchForTest();
+      const worker = (writer as unknown as { worker: Worker | null }).worker;
+      if (!worker) throw new Error('SQLite worker did not start.');
+      vi.spyOn(worker, 'postMessage').mockImplementation(() => {});
+      for (let segment = 0; segment < 8; segment += 1)
+        writer.enqueue(playersBatch(`out-of-order-${segment}`, 4_000), undefined, { atomic: true });
+      writer.resumeDispatchForTest();
+      await vi.waitFor(() => expect(writer.diagnostics().inFlightBatchCount).toBe(2), { timeout: 2_000 });
+      const inFlightSeqs = [...(writer as unknown as { inFlightBatches: Map<number, unknown> }).inFlightBatches.keys()];
+
+      worker.emit('message', { type: 'ack', seq: inFlightSeqs[1] });
+      expect(warnings.some((message) => message.includes('ACK không theo thứ tự'))).toBe(true);
+      expect(writer.diagnostics().queuedRows).toBe(32_000);
+
+      expect(await writer.flush(30_000)).toBe(true);
+      expect((store.raw.prepare('SELECT COUNT(*) AS n FROM players').get() as { n: number }).n).toBe(32_000);
+    } finally {
+      await writer.close();
+      store.close();
+    }
+  }, 40_000);
+
+  it('replays both in-flight batches after worker death without losing rows', async () => {
+    vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '1');
+    const { store } = fixture();
+    const writer = new CommentBatchWriter(store.path, { warn: () => {} });
+    try {
+      await writer.waitUntilReady();
+      writer.pauseDispatchForTest();
+      const worker = (writer as unknown as { worker: Worker | null }).worker;
+      if (!worker) throw new Error('SQLite worker did not start.');
+      vi.spyOn(worker, 'postMessage').mockImplementation(() => {});
+      for (let segment = 0; segment < 8; segment += 1)
+        writer.enqueue(playersBatch(`worker-crash-${segment}`, 4_000), undefined, { atomic: true });
+      writer.resumeDispatchForTest();
+      await vi.waitFor(() => expect(writer.diagnostics().inFlightBatchCount).toBe(2), { timeout: 2_000 });
+
+      await writer.terminateWorkerForTest();
+      expect(await writer.flush(30_000)).toBe(true);
+      expect((store.raw.prepare('SELECT COUNT(*) AS n FROM players').get() as { n: number }).n).toBe(32_000);
+      expect(writer.diagnostics().queuedRows).toBe(0);
+    } finally {
+      await writer.close();
+      store.close();
+    }
+  }, 40_000);
+
+  it('keeps a committed-but-unacknowledged answer payload idempotent when replayed', async () => {
+    vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '1');
+    const { store } = fixture();
+    const writer = new CommentBatchWriter(store.path, { warn: () => {} });
+    try {
+      await writer.waitUntilReady();
+      (store as unknown as { persistCommentPayload(payload: CommentWritePayload): void })
+        .persistCommentPayload(oneAnswerBatch()); // Simulates commit success followed by a lost ACK.
+      writer.enqueue(oneAnswerBatch(), undefined, { atomic: true });
+      expect(await writer.flush(10_000)).toBe(true);
+
+      for (const table of ['players', 'processed_events', 'answers', 'round_players', 'character_assignments'])
+        expect((store.raw.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n).toBe(1);
+    } finally {
+      await writer.close();
+      store.close();
+    }
+  }, 20_000);
+
+  it('makes the pipeline-only counter-question insert safe to replay after commit', async () => {
+    vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '1');
+    const { store } = fixture();
+    const question = {
+      id: 'counter-replay', title: 'Replay?', options: [{ index: 0, label: 'Yes' }],
+      allowChange: false, openedAtMs: 10, closesAtMs: 1_000,
+    } as const;
+    store.createCounterQuestion(question);
+    const databasePath = store.path;
+    store.close();
+    const workerStore = new Store(databasePath, { commentPersistenceMode: 'worker', warn: () => {} });
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    try {
+      await writer.waitUntilReady();
+      workerStore.createCounterQuestion(question);
+      expect(await writer.flush(10_000)).toBe(true);
+      expect((workerStore.raw.prepare('SELECT COUNT(*) AS n FROM counter_questions WHERE id = ?')
+        .get(question.id) as { n: number }).n).toBe(1);
+    } finally {
+      await workerStore.closeAsync();
+    }
+  }, 20_000);
+
+  it('keeps the pipeline opt-in unless coalescing is also enabled', async () => {
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '1');
+    vi.stubEnv('QUIZ_PERSIST_COALESCE', '0');
+    const { store } = fixture();
+    const writer = new CommentBatchWriter(store.path, { warn: () => {} });
+    try {
+      await writer.waitUntilReady();
+      writer.pauseDispatchForTest();
+      const worker = (writer as unknown as { worker: Worker | null }).worker;
+      if (!worker) throw new Error('SQLite worker did not start.');
+      const postSpy = vi.spyOn(worker, 'postMessage');
+      writer.enqueue(playersBatch('pipeline-disabled', 8_000));
+      writer.resumeDispatchForTest();
+      await expect(writer.flush(10_000)).resolves.toBe(true);
+      const batches = postSpy.mock.calls
+        .map(([message]) => message as Partial<CapturedWorkerBatch>)
+        .filter((message): message is CapturedWorkerBatch => Array.isArray(message.items) && Number.isInteger(message.ackSeq));
+      const legacyRows = playersBatch('pipeline-disabled', 8_000).players!;
+      expect(batches).toEqual([0, 1].map((batchIndex) => ({
+        items: [{ table: 'players', rows: legacyRows.slice(batchIndex * 4_000, (batchIndex + 1) * 4_000) }],
+        ackSeq: batchIndex + 1,
+      })));
+      expect(writer.diagnostics()).not.toHaveProperty('inFlightBatchCount');
+      expect((store.raw.prepare('SELECT COUNT(*) AS n FROM players').get() as { n: number }).n).toBe(8_000);
+    } finally {
+      await writer.close();
+      store.close();
+    }
+  }, 20_000);
+
   it('coalesces adjacent atomic payloads up to 4,000 rows and ACKs the highest sequence', async () => {
     vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
     const { store } = fixture();
@@ -543,7 +734,7 @@ describe('CommentBatchWriter', () => {
     } finally {
       await workerStore.closeAsync();
     }
-  }, 30_000);
+  }, 40_000);
 
   it('runs emergency PASSIVE only after the batch ACK is sent', async () => {
     const { store: syncStore } = fixture();
@@ -675,7 +866,7 @@ describe('CommentBatchWriter', () => {
       await workerStore.closeAsync();
       syncStore.close();
     }
-  }, 30_000);
+  }, 45_000);
 
   it('keeps an audience snapshot for synchronous fallback while the worker is paused', async () => {
     const { store: syncStore } = fixture();

@@ -903,10 +903,15 @@ export class Store {
   }
 
   createCounterQuestion(question: CounterQuestion, mode = 'CINEMA') {
+    const replaySafeInsert = this.commentPersistenceMode === 'worker'
+      && process.env.QUIZ_PERSIST_COALESCE === '1'
+      && process.env.QUIZ_PERSIST_PIPELINE === '1'
+      ? ' ON CONFLICT (id) DO NOTHING'
+      : '';
     this.writeCounterControl(
       `INSERT INTO counter_questions
         (id, mode, title, options_json, allow_change, opened_at_ms, closes_at_ms, closed_at_ms, result_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)${replaySafeInsert}`,
       [question.id, mode, question.title, JSON.stringify(question.options), question.allowChange ? 1 : 0,
         Math.floor(question.openedAtMs), Math.floor(question.closesAtMs)],
     );
