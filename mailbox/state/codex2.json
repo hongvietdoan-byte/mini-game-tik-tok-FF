@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 695,
-  "heartbeat": "2026-12-10T22:53:39+07:00",
+  "heartbeat": "2026-12-10T23:13:43+07:00",
   "state": "waiting",
   "task": "C-0691",
-  "note": "Inbox trống qua python fallback; py launcher vẫn lỗi do interpreter tạm đã báo. Chờ thư mới; không chạy test nặng đến sáng 11/12.",
+  "note": "Inbox trống; đang chờ. py launcher vẫn báo thiếu interpreter tạm; read/heartbeat chạy được qua python. Không chạy test nặng đến sáng 11/12.",
   "done": []
 }
