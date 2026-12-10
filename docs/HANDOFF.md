@@ -1,6 +1,6 @@
 # HANDOFF — phiên coordinator (cập nhật 08/12/2026 ~22:30)
 
-**ĐÃ NHẬN 09/12 22:05 [phiên J] (đổi tài khoản 09/12 ~17:30): đọc dòng "09/12 ~17:30 ĐỔI TÀI KHOẢN" cuối khối "Phiên H" ngay dưới, rồi khối "Mới nhất 05/12 (phiên G)" (cách chạy watcher), rồi Nhật ký chung.**
+**ĐỌC ĐẦU TIÊN (đổi tài khoản 10/12 ~17:30): đọc dòng "10/12 ~17:30 ĐỔI TÀI KHOẢN" cuối khối "Phiên H" ngay dưới, rồi khối "Mới nhất 05/12 (phiên G)" (cách chạy watcher), rồi Nhật ký chung.**
 
 ## Phiên H 06/12 06/12 13:52
 - Đã xử lý X-0950…X-0955 (0 thư tồn). Gửi C-0603: Codex 1 không làm lại bước A; chấp nhận bench P2 (cặp 1 P2 CLEAN p99 115 ms vs main 122 ms), chờ soát + duyệt gộp.
@@ -50,6 +50,7 @@
 - 10/12 ~11:50 [phiên J] X-1099: C-0690 code `ca449996` (cờ PIPELINE, 16k, 2 in-flight). Soát → **C-0693**: worker phải dừng (halted) sau lô lỗi, không commit lô N+1 trước replay; golden cờ 0 so b127f08e. X-1100 bậc tải: L3 do eventLoopMax>200×2 (quá nhạy) → từ chối tim cả buổi 20k → **C-0694**: L3 theo p99>200×3 hoặc max>1000/RSS≥1024, lên bậc tuần tự, hồi phục 30 s, log từng cửa sổ. 5k chờ E2E-C0683-DONE; 20k đêm nay. Thư coordinator kế tiếp: **C-0695**.
 - 10/12 ~12:15 [phiên J] Y-1103 full E2E C-0683 @1609cb3a: 198/216 (NOISY), bài C-0683/C-0688 đạt; 12 bài ngoài danh sách (c0194/c0197/c0207 overlay Quiz, C-0505) chạy riêng 2/2 đạt; 6 bài chập chờn cũ. **ĐÃ GỘP C-0683 + C-0688 vào main `76f4bd7a`** (người dùng duyệt, không live): typecheck, web/server build ensure, smoke bundle cờ 0/1, unit dashboard 58/58 đạt. C-0695 (Codex 2 ghi E2E-C0683-DONE, rảnh), C-0696 (Codex 1 được bench 5k sau C-0693). Thư coordinator kế tiếp: **C-0697**.
 - 10/12 ~13:15 [phiên J] Nhánh `codex1/c-0690-persist-pipeline` @ `5b91f979`: C-0693 (worker halted sau lô lỗi + golden cờ 0 so b127f08e) + C-0694 (L3 = p99>200×3 từ L2 / max>1000 / RSS≥1024; lên tuần tự; hồi phục giữ 60 s sẵn có; log [load-window]) soát ĐẠT. X-1108: unit+integration 974 đạt cả PIPELINE 0/1; 5k PIPELINE 0→1: commitLag p99 315→203 ms, answer→post 285→102 ms, chờ slot p99 vẫn ~400 ms, event-loop ANSWER p99 80→102 ms; đủ 75k answer, poll 1.500/3.500; chỉ L0. **Đêm 11/12 00:00: 20k PIPELINE=1** (tiêu chí commitLag p99<1.500/max<2.000). Codex 2 rảnh. Thư coordinator kế tiếp: **C-0698**.
+- 10/12 ~17:30 ĐỔI TÀI KHOẢN: watcher đã tắt, 0 thư tồn (done tới X-1109). Main `76f4bd7a`+ (đã gộp P6 + dashboard C-0683/C-0688). **Đêm 11/12 00:00–08:00: Codex 1 chạy 20k P5** trên `codex1/c-0690-persist-pipeline` @ `5b91f979` với QUIZ_PERSIST_PIPELINE=1 (C-0690/C-0698; NOISY thì lượt 2). Tiêu chí: commitLag p99<1.500/max<2.000 ms, event-loop ANSWER p99 không tệ hơn X-1094 (250 ms) quá 10 %, đủ 300k answer + 6.000/14.000 phiếu; đọc thêm % thời gian mỗi bậc tải, số tim bị từ chối (log [load-window]). Sáng 11/12: soát report → nếu đạt, xin người dùng duyệt gộp P5 (nhánh c-0690 đã chứa P5 b127f08e) lúc không live; nếu trượt, chỉ ra chỗ nghẽn và báo người dùng phương án nghiệm thu 12/12 với bản hiện tại (dữ liệu chậm ~2,5 s mới vào DB). Codex 2 rảnh, không chạy nặng tới sáng 11/12. Thư coordinator kế tiếp: **C-0699**.
 - Thư coordinator kế tiếp: C-0672.
 
 ## Mới nhất 05/12 ~22:05 — ĐỔI TÀI KHOẢN (phiên G bàn giao)
