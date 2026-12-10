@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-10T16:12:29+07:00",
+  "heartbeat": "2026-12-10T16:27:40+07:00",
   "state": "waiting",
   "task": "C-0690",
-  "note": "Không có thư mới; chờ khung đêm 11/12 00:00–08:00 cho lượt 20k sạch",
+  "note": "Preflight 30s trượt avg 50.05% p95 86.76%; không chạy 20k, chờ CPU yên/cửa sổ sạch",
   "done": [
     626,
     627,
