@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-11T00:14:08+07:00",
+  "heartbeat": "2026-12-11T00:14:17+07:00",
   "state": "working",
   "task": "C-0690",
-  "note": "Đã qua cửa sổ 00:00; đọc hòm thư và xác nhận Codex2 trước preflight lần tiếp theo",
+  "note": "C-0699 áp dụng: preflight tiếp theo lúc 00:15; đến 02:30 gate trượt thì vẫn chạy 20k và gắn nhãn noisy",
   "done": [
     626,
     627,
