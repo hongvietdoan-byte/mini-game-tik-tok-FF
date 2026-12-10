@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 695,
-  "heartbeat": "2026-12-10T23:13:43+07:00",
+  "heartbeat": "2026-12-10T23:34:50+07:00",
   "state": "waiting",
   "task": "C-0691",
-  "note": "Inbox trống; đang chờ. py launcher vẫn báo thiếu interpreter tạm; read/heartbeat chạy được qua python. Không chạy test nặng đến sáng 11/12.",
+  "note": "Inbox trống; C-0683/C-0688 đã gộp, C-0691 đã báo cáo. Người dùng báo đã nhắc Codex1 chạy và máy rảnh; chờ thư mới/điều phối giao tiếp, không tự khởi chạy tải nặng.",
   "done": []
 }
