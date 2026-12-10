@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { join } from 'node:path';
-import type { Worker } from 'node:worker_threads';
+import { Worker } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CommentBatchWriter, type CommentWritePayload } from './comment-batch-writer';
 import { Store } from './index';
@@ -10,6 +10,40 @@ const directories: string[] = [];
 type CapturedWorkerBatch = {
   items: { table: string; rows: (string | number | null)[][] }[];
   ackSeq: number;
+};
+type GoldenDispatchBatch = {
+  ackSeq: number;
+  items: { table: string; rows: number; first: string | null; last: string | null }[];
+};
+
+// Captured by running the same deterministic enqueue stream with the writer
+// and worker extracted from b127f08e; keep this as the legacy protocol golden.
+const legacyFlagOffGolden: Record<'coalesce0' | 'coalesce1', GoldenDispatchBatch[]> = {
+  coalesce0: [
+    { ackSeq: 1, items: [
+      { table: 'database_ops', rows: 2, first: 'INSERT INTO rounds (id, session_id, round_number, seed, selection_mode, question_count) VALUES (?, ?, ?, ?, ?, ?)', last: 'INSERT INTO round_questions (id, round_id, question_id, question_version, position, snapshot_json, correct_option_id) VALUES (?, ?, ?, ?, ?, ?, ?)' },
+      { table: 'players', rows: 1, first: 'MOCK:u-next', last: 'MOCK:u-next' },
+      { table: 'round_players', rows: 1, first: 'round-next', last: 'round-next' },
+    ] },
+    { ackSeq: 2, items: [{ table: 'players', rows: 2_500, first: 'MOCK:atomic-coalesce-a-0', last: 'MOCK:atomic-coalesce-a-2499' }] },
+    { ackSeq: 3, items: [{ table: 'players', rows: 1_000, first: 'MOCK:atomic-coalesce-b-0', last: 'MOCK:atomic-coalesce-b-999' }] },
+    { ackSeq: 4, items: [{ table: 'players', rows: 4_000, first: 'MOCK:segment-players-0', last: 'MOCK:segment-players-3999' }] },
+    { ackSeq: 5, items: [{ table: 'players', rows: 500, first: 'MOCK:segment-players-4000', last: 'MOCK:segment-players-4499' }] },
+    { ackSeq: 6, items: [{ table: 'score_events', rows: 4_000, first: 'MOCK:score-0', last: 'MOCK:score-3999' }] },
+    { ackSeq: 7, items: [{ table: 'score_events', rows: 500, first: 'MOCK:score-4000', last: 'MOCK:score-4499' }] },
+  ],
+  coalesce1: [
+    { ackSeq: 3, items: [
+      { table: 'database_ops', rows: 2, first: 'INSERT INTO rounds (id, session_id, round_number, seed, selection_mode, question_count) VALUES (?, ?, ?, ?, ?, ?)', last: 'INSERT INTO round_questions (id, round_id, question_id, question_version, position, snapshot_json, correct_option_id) VALUES (?, ?, ?, ?, ?, ?, ?)' },
+      { table: 'players', rows: 1, first: 'MOCK:u-next', last: 'MOCK:u-next' },
+      { table: 'round_players', rows: 1, first: 'round-next', last: 'round-next' },
+      { table: 'players', rows: 3_500, first: 'MOCK:atomic-coalesce-a-0', last: 'MOCK:atomic-coalesce-b-999' },
+    ] },
+    { ackSeq: 4, items: [{ table: 'players', rows: 4_000, first: 'MOCK:segment-players-0', last: 'MOCK:segment-players-3999' }] },
+    { ackSeq: 5, items: [{ table: 'players', rows: 500, first: 'MOCK:segment-players-4000', last: 'MOCK:segment-players-4499' }] },
+    { ackSeq: 6, items: [{ table: 'score_events', rows: 4_000, first: 'MOCK:score-0', last: 'MOCK:score-3999' }] },
+    { ackSeq: 7, items: [{ table: 'score_events', rows: 500, first: 'MOCK:score-4000', last: 'MOCK:score-4499' }] },
+  ],
 };
 
 function fixture() {
@@ -70,6 +104,54 @@ function playersBatch(prefix: string, count = 4_000, displayName = 'Player'): Co
       return [`MOCK:${id}`, 'MOCK', id, displayName, null, 10, 10];
     }),
   };
+}
+
+async function captureDisabledPipelineTrace(coalesce: boolean): Promise<GoldenDispatchBatch[]> {
+  vi.stubEnv('QUIZ_PERSIST_PIPELINE', '0');
+  vi.stubEnv('QUIZ_PERSIST_COALESCE', coalesce ? '1' : '0');
+  const { store } = fixture();
+  const writer = new CommentBatchWriter(store.path, { warn: () => {} });
+  try {
+    await writer.waitUntilReady();
+    writer.pauseDispatchForTest();
+    const worker = (writer as unknown as { worker: Worker | null }).worker;
+    if (!worker) throw new Error('SQLite worker did not start.');
+    const trace: GoldenDispatchBatch[] = [];
+    vi.spyOn(worker, 'postMessage').mockImplementation((message: unknown) => {
+      if (!message || typeof message !== 'object' || !('items' in message) || !Array.isArray(message.items)) return;
+      const batch = message as CapturedWorkerBatch;
+      trace.push({
+        ackSeq: batch.ackSeq,
+        items: batch.items.map(({ table, rows }) => ({
+          table,
+          rows: rows.length,
+          first: rows.length ? String(rows[0]![table === 'score_events' ? 2 : 0] ?? '') : null,
+          last: rows.length ? String(rows.at(-1)![table === 'score_events' ? 2 : 0] ?? '') : null,
+        })),
+      });
+      queueMicrotask(() => worker.emit('message', { type: 'ack', seq: batch.ackSeq }));
+    });
+
+    const parentAndPlayer = roundAndPlayerPayload();
+    writer.enqueue([
+      { table: 'database_ops', rows: parentAndPlayer.database_ops! },
+      { table: 'players', rows: parentAndPlayer.players! },
+      { table: 'round_players', rows: parentAndPlayer.round_players! },
+    ], undefined, { atomic: true });
+    writer.enqueue(playersBatch('atomic-coalesce-a', 2_500), undefined, { atomic: true });
+    writer.enqueue(playersBatch('atomic-coalesce-b', 1_000), undefined, { atomic: true });
+    writer.enqueue([
+      { table: 'players', rows: playersBatch('segment-players', 4_500).players! },
+      { table: 'score_events', rows: Array.from({ length: 4_500 }, (_, index) =>
+        ['round-golden', 'qid-golden', `MOCK:score-${index}`, 'CORRECT', 1, index]) },
+    ]);
+    writer.resumeDispatchForTest();
+    expect(await writer.flush(30_000)).toBe(true);
+    return trace;
+  } finally {
+    await writer.close();
+    store.close();
+  }
 }
 
 afterEach(() => {
@@ -195,6 +277,56 @@ describe('CommentBatchWriter', () => {
     }
   }, 40_000);
 
+  it('halts queued writes after a worker error and replays the failed and later batches in order', async () => {
+    const { store } = fixture();
+    let worker: Worker | null = null;
+    try {
+      const messages: { type: string; seq?: number }[] = [];
+      let exitCode: number | null = null;
+      worker = new Worker(new URL('./comment-persistence-worker.mjs', import.meta.url), {
+        workerData: { path: store.path },
+      });
+      worker.on('message', (message: { type: string; seq?: number }) => messages.push(message));
+      worker.once('exit', (code) => { exitCode = code; });
+      await vi.waitFor(() => expect(messages.some((message) => message.type === 'ready')).toBe(true), { timeout: 3_000 });
+
+      worker.postMessage({
+        ackSeq: 1,
+        items: [{ table: 'database_ops', rows: [['INSERT INTO missing_c0693_table(id) VALUES (?)', '["first"]']] }],
+      });
+      worker.postMessage({
+        ackSeq: 2,
+        items: [{ table: 'players', rows: [['MOCK:c0693-later', 'MOCK', 'c0693-later', 'Later', null, 10, 10]] }],
+      });
+      await vi.waitFor(() => expect(messages.some((message) => message.type === 'error' && message.seq === 1)).toBe(true), { timeout: 3_000 });
+      await vi.waitFor(() => expect(exitCode).not.toBeNull(), { timeout: 3_000 });
+      expect(messages).not.toContainEqual(expect.objectContaining({ type: 'ack', seq: 2 }));
+      expect((store.raw.prepare('SELECT COUNT(*) AS n FROM players WHERE id = ?').get('MOCK:c0693-later') as { n: number }).n)
+        .toBe(0);
+
+      messages.length = 0;
+      worker = new Worker(new URL('./comment-persistence-worker.mjs', import.meta.url), {
+        workerData: { path: store.path },
+      });
+      worker.on('message', (message: { type: string; seq?: number }) => messages.push(message));
+      await vi.waitFor(() => expect(messages.some((message) => message.type === 'ready')).toBe(true), { timeout: 3_000 });
+      worker.postMessage({
+        ackSeq: 1,
+        items: [{ table: 'players', rows: [['MOCK:c0693-first', 'MOCK', 'c0693-first', 'First', null, 10, 10]] }],
+      });
+      worker.postMessage({
+        ackSeq: 2,
+        items: [{ table: 'players', rows: [['MOCK:c0693-later', 'MOCK', 'c0693-later', 'Later', null, 10, 10]] }],
+      });
+      await vi.waitFor(() => expect(messages.filter((message) => message.type === 'ack').map((message) => message.seq)).toEqual([1, 2]), { timeout: 3_000 });
+      expect((store.raw.prepare("SELECT id FROM players WHERE id IN ('MOCK:c0693-first', 'MOCK:c0693-later') ORDER BY rowid")
+        .all() as { id: string }[]).map((row) => row.id)).toEqual(['MOCK:c0693-first', 'MOCK:c0693-later']);
+    } finally {
+      await worker?.terminate();
+      store.close();
+    }
+  }, 20_000);
+
   it('keeps a committed-but-unacknowledged answer payload idempotent when replayed', async () => {
     vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
     vi.stubEnv('QUIZ_PERSIST_PIPELINE', '1');
@@ -268,6 +400,12 @@ describe('CommentBatchWriter', () => {
       store.close();
     }
   }, 20_000);
+
+  it('preserves the b127f08e dispatch golden with PIPELINE=0 and either coalesce flag', async () => {
+    for (const coalesce of [false, true]) {
+      expect(await captureDisabledPipelineTrace(coalesce)).toEqual(legacyFlagOffGolden[coalesce ? 'coalesce1' : 'coalesce0']);
+    }
+  }, 40_000);
 
   it('coalesces adjacent atomic payloads up to 4,000 rows and ACKs the highest sequence', async () => {
     vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');

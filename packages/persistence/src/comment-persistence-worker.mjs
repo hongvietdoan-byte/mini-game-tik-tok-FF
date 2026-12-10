@@ -20,6 +20,7 @@ const diagnosticActivity = workerData.diagnosticActivity === true;
 let checkpointSafeWindow = workerData.checkpointSafeWindow === true;
 let lastQuestionInstanceId = null;
 let activeAckSeq = null;
+let halted = false;
 const walPageBytes = Number(db.pragma('page_size', { simple: true }));
 const checkpointSamples = [];
 
@@ -347,6 +348,8 @@ function schedulePassiveCheckpoint() {
 }
 
 parentPort.on('message', (message) => {
+  if (halted) return;
+
   if (message?.type === 'checkpoint-window') {
     const previous = checkpointSafeWindow;
     checkpointSafeWindow = message.safe === true;
@@ -441,6 +444,9 @@ parentPort.on('message', (message) => {
     maybePassiveCheckpoint();
     schedulePassiveCheckpoint();
   } catch (error) {
+    // Do not let a later queued batch commit after this sequence failed. The
+    // parent terminates this worker and replays every unacknowledged sequence.
+    halted = true;
     parentPort.postMessage({
       type: 'error',
       seq: ackSeq,
