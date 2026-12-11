@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-11T21:15:58+07:00",
+  "heartbeat": "2026-12-11T21:25:23+07:00",
   "state": "waiting",
   "task": "C-0704",
-  "note": "Mailbox không có việc mới; Bước A report X-1124. Chờ khung 12/12 00:00–06:00 để preflight/bench theo C-0704.",
+  "note": "Không có thư mới; Bước A đã report X-1124. Chờ 12/12 00:00–06:00 để kiểm tra preflight và chạy Bước B.",
   "done": [
     626,
     627,
