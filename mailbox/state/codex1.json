@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 621,
-  "heartbeat": "2026-12-11T22:25:24+07:00",
+  "heartbeat": "2026-12-11T22:28:20+07:00",
   "state": "waiting",
   "task": "C-0704",
-  "note": "Không có thư mới; Bước A X-1124 đã report. Chờ 12/12 00:00–06:00 rồi kiểm tra app/cổng/CPU và bench.",
+  "note": "Preflight 30s lần 1 trượt: CPU avg 20.23%, p95 30.15% (ngưỡng <15/<25); app obs/Free Fire tắt, cổng 8787 trống. Theo C-0699/C-0700 đợi 15 phút đo lại; chỉ chạy NOISY sau 2 lần trượt liên tiếp.",
   "done": [
     626,
     627,
