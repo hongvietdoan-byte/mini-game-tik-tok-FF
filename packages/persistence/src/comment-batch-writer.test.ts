@@ -3,7 +3,7 @@ import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CommentBatchWriter, type CommentWritePayload } from './comment-batch-writer';
+import { CommentBatchWriter, parsePipelineMaxInFlight, type CommentWritePayload } from './comment-batch-writer';
 import { Store } from './index';
 
 const directories: string[] = [];
@@ -160,6 +160,13 @@ afterEach(() => {
 });
 
 describe('CommentBatchWriter', () => {
+  it('parses the pipeline in-flight limit only for integer values from one through four', () => {
+    for (const value of [undefined, '', '0', '5', 'abc'])
+      expect(parsePipelineMaxInFlight(value)).toBeNull();
+    for (const value of ['1', '2', '3', '4'])
+      expect(parsePipelineMaxInFlight(value)).toBe(Number(value));
+  });
+
   it('pipelines two 16,000-row batches, ACKs them in order, and flush waits for both', async () => {
     vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
     vi.stubEnv('QUIZ_PERSIST_PIPELINE', '1');
@@ -191,15 +198,20 @@ describe('CommentBatchWriter', () => {
       const summaryLine = String(benchmarkLog.mock.calls[0]?.[0] ?? '');
       const summary = JSON.parse(summaryLine.replace('[bench-persistence-summary] ', ''));
       expect(summary.commitLagStages.dispatchWaitForPriorBatchMs.count).toBeGreaterThan(0);
+      expect(summary.commitLagStages.workerBusyBySecond).toMatchObject({ windowMs: 1_000 });
+      expect(summary.commitLagStages.workerBusyBySecond.count).toBeGreaterThan(0);
+      expect(Number.isFinite(summary.commitLagStages.workerBusyBySecond.averageBusyPercent)).toBe(true);
+      expect(Number.isFinite(summary.commitLagStages.workerBusyBySecond.maxRowsPerSecond)).toBe(true);
     } finally {
       await writer.close();
       store.close();
     }
   }, 40_000);
 
-  it('close waits for both in-flight pipeline batches before returning', async () => {
+  it('drains three in-flight pipeline batches in ACK order without losing or duplicating rows', async () => {
     vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
     vi.stubEnv('QUIZ_PERSIST_PIPELINE', '1');
+    vi.stubEnv('QUIZ_PERSIST_MAX_IN_FLIGHT', '3');
     const { store } = fixture();
     const writer = new CommentBatchWriter(store.path, { warn: () => {} });
     try {
@@ -207,14 +219,30 @@ describe('CommentBatchWriter', () => {
       writer.pauseDispatchForTest();
       const worker = (writer as unknown as { worker: Worker | null }).worker;
       if (!worker) throw new Error('SQLite worker did not start.');
-      for (let segment = 0; segment < 8; segment += 1)
+      const acknowledgements: number[] = [];
+      worker.on('message', (message: { type?: string; seq?: number }) => {
+        if (message.type === 'ack' && typeof message.seq === 'number') acknowledgements.push(message.seq);
+      });
+      const postSpy = vi.spyOn(worker, 'postMessage');
+      for (let segment = 0; segment < 12; segment += 1)
         writer.enqueue(playersBatch(`pipeline-close-${segment}`, 4_000), undefined, { atomic: true });
       writer.resumeDispatchForTest();
-      await vi.waitFor(() => expect(writer.diagnostics().inFlightBatchCount).toBe(2), { timeout: 2_000 });
+      await vi.waitFor(() => expect(writer.diagnostics().inFlightBatchCount).toBe(3), { timeout: 2_000 });
+      const batches = postSpy.mock.calls
+        .map(([message]) => message as Partial<CapturedWorkerBatch>)
+        .filter((message): message is CapturedWorkerBatch => Array.isArray(message.items) && Number.isInteger(message.ackSeq));
+      expect(batches).toHaveLength(3);
+      expect(batches.map((batch) => batch.ackSeq)).toEqual([...batches.map((batch) => batch.ackSeq)].sort((a, b) => a - b));
+      expect(batches.map((batch) => batch.items.reduce((sum, item) => sum + item.rows.length, 0)))
+        .toEqual([16_000, 16_000, 16_000]);
 
       await writer.close();
       expect(writer.diagnostics().inFlightBatchCount).toBe(0);
-      expect((store.raw.prepare('SELECT COUNT(*) AS n FROM players').get() as { n: number }).n).toBe(32_000);
+      expect(acknowledgements).toEqual(batches.map((batch) => batch.ackSeq));
+      const counts = store.raw.prepare('SELECT COUNT(*) AS total, COUNT(DISTINCT id) AS distinctRows FROM players').get() as {
+        total: number; distinctRows: number;
+      };
+      expect(counts).toEqual({ total: 48_000, distinctRows: 48_000 });
     } finally {
       await writer.close();
       store.close();
@@ -374,10 +402,12 @@ describe('CommentBatchWriter', () => {
   it('keeps the pipeline opt-in unless coalescing is also enabled', async () => {
     vi.stubEnv('QUIZ_PERSIST_PIPELINE', '1');
     vi.stubEnv('QUIZ_PERSIST_COALESCE', '0');
+    vi.stubEnv('QUIZ_PERSIST_MAX_IN_FLIGHT', '3');
     const { store } = fixture();
     const writer = new CommentBatchWriter(store.path, { warn: () => {} });
     try {
       await writer.waitUntilReady();
+      expect((writer as unknown as { maxInFlightBatches: number }).maxInFlightBatches).toBe(1);
       writer.pauseDispatchForTest();
       const worker = (writer as unknown as { worker: Worker | null }).worker;
       if (!worker) throw new Error('SQLite worker did not start.');

@@ -4,10 +4,19 @@ import { statSync } from 'node:fs';
 const WRITE_BATCH_ROWS = 4_000;
 const PIPELINE_WRITE_BATCH_ROWS = 16_000;
 const PIPELINE_MAX_IN_FLIGHT = 2;
+const PIPELINE_MAX_IN_FLIGHT_ENV = 'QUIZ_PERSIST_MAX_IN_FLIGHT';
+const WORKER_BUSY_WINDOW_MS = 1_000;
 const ANSWER_DISPATCH_ROWS = 1_000;
 const WRITE_BATCH_INTERVAL_MS = 100;
 const WORKER_RETRY_MS = 100;
+let warnedInvalidPipelineMaxInFlight = false;
 export const COMMENT_WORKER_RESPONSE_TIMEOUT_MS = 10_000;
+
+export function parsePipelineMaxInFlight(value: string | undefined): number | null {
+  if (value === undefined || value.trim() === '') return null;
+  const parsed = Number(value.trim());
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 4 ? parsed : null;
+}
 
 export type CommentWriteTable = 'players' | 'processed_events' | 'answers' | 'round_players' | 'character_assignments' | 'score_events' | 'round_player_scores' | 'touches' | 'heartbeats' | 'audience_states' | 'counter_events' | 'database_ops';
 export type CommentWritePayload = Partial<Record<CommentWriteTable, (string | number | null)[][]>>;
@@ -27,9 +36,11 @@ type WorkerTransactionTiming = {
   rowsSubmitted: number;
   rowsPerSecond: number;
 };
+type WorkerBusyWindow = { durationMs: number; busyMs: number; rowsSubmitted: number };
 type WorkerBatchTiming = {
   receiveToTransactionStartMs: number;
   transactions: WorkerTransactionTiming[];
+  busyWindows?: WorkerBusyWindow[];
 };
 export type CommentBatchWriterDiagnostics = {
   queuedRows: number;
@@ -93,6 +104,8 @@ export class CommentBatchWriter {
   private readonly workerReceiveToTransactionSamplesMs: number[] = [];
   private readonly workerTransactionCommitSamplesMs: number[] = [];
   private readonly workerRowsPerSecondSamples: number[] = [];
+  private readonly workerBusyPercentBySecondSamples: number[] = [];
+  private readonly workerRowsPerSecondBySecondSamples: number[] = [];
   private workerRowsSubmitted = 0;
   private workerTransactionElapsedMs = 0;
   private readonly questionBoundaryQueueRows: number[] = [];
@@ -151,8 +164,19 @@ export class CommentBatchWriter {
     this.coalesceAtomicPayloads = process.env.QUIZ_PERSIST_COALESCE === '1';
     this.persistPipeline = process.env.QUIZ_PERSIST_PIPELINE === '1' && this.coalesceAtomicPayloads;
     this.batchRows = this.persistPipeline ? PIPELINE_WRITE_BATCH_ROWS : WRITE_BATCH_ROWS;
-    this.maxInFlightBatches = this.persistPipeline ? PIPELINE_MAX_IN_FLIGHT : 1;
+    this.maxInFlightBatches = this.persistPipeline ? this.pipelineMaxInFlightFromEnv() : 1;
     this.startWorker();
+  }
+
+  private pipelineMaxInFlightFromEnv() {
+    const configured = process.env[PIPELINE_MAX_IN_FLIGHT_ENV];
+    const parsed = parsePipelineMaxInFlight(configured);
+    if (parsed !== null) return parsed;
+    if (!warnedInvalidPipelineMaxInFlight) {
+      warnedInvalidPipelineMaxInFlight = true;
+      this.warn(`[quiz] ${PIPELINE_MAX_IN_FLIGHT_ENV}=${configured ?? '(unset)'} không hợp lệ; dùng mặc định ${PIPELINE_MAX_IN_FLIGHT} (chấp nhận số nguyên 1–4).`);
+    }
+    return PIPELINE_MAX_IN_FLIGHT;
   }
 
   private readonly walAutoCheckpointPages?: number;
@@ -297,6 +321,16 @@ export class CommentBatchWriter {
         workerReceiveToTransactionStartMs: summarizeSamples(this.workerReceiveToTransactionSamplesMs),
         workerTransactionCommitMs: summarizeSamples(this.workerTransactionCommitSamplesMs),
         workerRowsPerSecond: summarizeSamples(this.workerRowsPerSecondSamples),
+        workerBusyBySecond: {
+          windowMs: WORKER_BUSY_WINDOW_MS,
+          count: this.workerBusyPercentBySecondSamples.length,
+          averageBusyPercent: Number((this.workerBusyPercentBySecondSamples.reduce((sum, value) => sum + value, 0)
+            / Math.max(1, this.workerBusyPercentBySecondSamples.length)).toFixed(2)),
+          maxBusyPercent: Number(this.workerBusyPercentBySecondSamples.reduce((max, value) => Math.max(max, value), 0).toFixed(2)),
+          averageRowsPerSecond: Number((this.workerRowsPerSecondBySecondSamples.reduce((sum, value) => sum + value, 0)
+            / Math.max(1, this.workerRowsPerSecondBySecondSamples.length)).toFixed(2)),
+          maxRowsPerSecond: Number(this.workerRowsPerSecondBySecondSamples.reduce((max, value) => Math.max(max, value), 0).toFixed(2)),
+        },
         workerThroughput: {
           rowsSubmitted: this.workerRowsSubmitted,
           transactionMs: Number(this.workerTransactionElapsedMs.toFixed(2)),
@@ -566,6 +600,11 @@ export class CommentBatchWriter {
             this.workerRowsPerSecondSamples.push(transaction.rowsPerSecond);
             this.workerRowsSubmitted += transaction.rowsSubmitted;
             this.workerTransactionElapsedMs += transaction.durationMs;
+          }
+          for (const window of message.timing.busyWindows ?? []) {
+            if (window.durationMs <= 0) continue;
+            this.workerBusyPercentBySecondSamples.push(window.busyMs * 100 / window.durationMs);
+            this.workerRowsPerSecondBySecondSamples.push(window.rowsSubmitted * 1_000 / window.durationMs);
           }
         }
         if (!this.queue.some((item) => item.seq === message.seq)) {

@@ -113,6 +113,25 @@ async function openLobby(harness: Harness) {
 }
 
 describe('ghế giành được ở LOBBY', () => {
+  it('trả mã từ chối theo từng batch mock ingest', async () => {
+    const { runtime } = await makeRuntime();
+    const { batchId } = runtime.mockCommentBatch([
+      { userId: '', displayName: 'Invalid', text: 'FF', eventId: 'invalid-user' },
+      { userId: 'valid-user', displayName: 'Valid', text: 'FF', eventId: 'valid-user' },
+    ]);
+    let status: ReturnType<SessionRuntime['mockCommentBatchStatus']> = null;
+    await vi.waitFor(() => {
+      status = runtime.mockCommentBatchStatus(batchId);
+      expect(status?.done).toBe(true);
+    }, { timeout: 2_000 });
+
+    expect(status).toMatchObject({
+      received: 2,
+      rejectedByCode: { INVALID_EVENT: 1 },
+      done: true,
+    });
+  });
+
   it('chia 200 comment theo lát 8 ms, giữ nguyên thứ tự và xử lý đủ số', async () => {
     const harness = await makeRuntime();
     await openLobby(harness);

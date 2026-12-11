@@ -12,6 +12,7 @@ const WAL_PASSIVE_THRESHOLD_BYTES = 128 * 1024;
 const WAL_TRUNCATE_PHYSICAL_THRESHOLD_BYTES = 256 * 1024;
 const WAL_EMERGENCY_PASSIVE_BYTES = 8 * 1024 * 1024;
 const WAL_PASSIVE_IDLE_MS = 5_000;
+const WORKER_BUSY_WINDOW_MS = 1_000;
 const minimalBenchLogs = process.env.QUIZ_BENCH_LOG_MODE === 'minimal';
 let passiveCheckpointTimer = null;
 const traceCheckpoints = workerData.traceCheckpoints === true;
@@ -23,6 +24,9 @@ let activeAckSeq = null;
 let halted = false;
 const walPageBytes = Number(db.pragma('page_size', { simple: true }));
 const checkpointSamples = [];
+let workerBusyProfileOriginMs = null;
+let nextWorkerBusyWindowIndex = 0;
+const workerBusyWindows = new Map();
 
 function recordCheckpointSample(mode, durationMs, walBytesBefore, walBytesAfter) {
   checkpointSamples.push({ mode, durationMs, walBytesBefore, walBytesAfter });
@@ -50,6 +54,42 @@ function checkpointSummary() {
 
 function monotonicMs() {
   return Number(process.hrtime.bigint()) / 1_000_000;
+}
+
+function recordWorkerTransactionBusy(startedAtMs, endedAtMs, rowsSubmitted) {
+  if (workerBusyProfileOriginMs === null) workerBusyProfileOriginMs = startedAtMs;
+  const durationMs = endedAtMs - startedAtMs;
+  if (durationMs <= 0) return;
+  const firstWindowIndex = Math.floor((startedAtMs - workerBusyProfileOriginMs) / WORKER_BUSY_WINDOW_MS);
+  const lastWindowIndex = Math.max(firstWindowIndex,
+    Math.ceil((endedAtMs - workerBusyProfileOriginMs) / WORKER_BUSY_WINDOW_MS) - 1);
+  for (let index = firstWindowIndex; index <= lastWindowIndex; index += 1) {
+    const windowStartedAtMs = workerBusyProfileOriginMs + index * WORKER_BUSY_WINDOW_MS;
+    const windowEndedAtMs = windowStartedAtMs + WORKER_BUSY_WINDOW_MS;
+    const overlapMs = Math.max(0, Math.min(endedAtMs, windowEndedAtMs) - Math.max(startedAtMs, windowStartedAtMs));
+    if (overlapMs <= 0) continue;
+    const window = workerBusyWindows.get(index) ?? { busyMs: 0, rowsSubmitted: 0 };
+    window.busyMs += overlapMs;
+    window.rowsSubmitted += rowsSubmitted * overlapMs / durationMs;
+    workerBusyWindows.set(index, window);
+  }
+}
+
+function takeCompletedWorkerBusyWindows(nowMs) {
+  if (workerBusyProfileOriginMs === null) return [];
+  const completedWindowCount = Math.floor((nowMs - workerBusyProfileOriginMs) / WORKER_BUSY_WINDOW_MS);
+  const completed = [];
+  while (nextWorkerBusyWindowIndex < completedWindowCount) {
+    const window = workerBusyWindows.get(nextWorkerBusyWindowIndex) ?? { busyMs: 0, rowsSubmitted: 0 };
+    completed.push({
+      durationMs: WORKER_BUSY_WINDOW_MS,
+      busyMs: Number(window.busyMs.toFixed(2)),
+      rowsSubmitted: Number(window.rowsSubmitted.toFixed(2)),
+    });
+    workerBusyWindows.delete(nextWorkerBusyWindowIndex);
+    nextWorkerBusyWindowIndex += 1;
+  }
+  return completed;
 }
 
 function reportCheckpoint(label, startMs, endMs) {
@@ -227,8 +267,10 @@ function insertRowsTransactionMeasured(items, timing) {
     timing.receiveToTransactionStartMs = startedAtMs - timing.receivedAtPerformanceMs;
   insertRowsTransaction(items);
   if (timing) {
-    const durationMs = performance.now() - startedAtMs;
+    const endedAtMs = performance.now();
+    const durationMs = endedAtMs - startedAtMs;
     const rowsSubmitted = items.reduce((total, item) => total + item.rows.length, 0);
+    recordWorkerTransactionBusy(startedAtMs, endedAtMs, rowsSubmitted);
     timing.transactions.push({
       durationMs: Number(durationMs.toFixed(2)),
       rowsSubmitted,
@@ -410,6 +452,7 @@ parentPort.on('message', (message) => {
       transactions: [],
     } : null;
     insertRows(items, timing);
+    const busyWindows = timing ? takeCompletedWorkerBusyWindows(performance.now()) : [];
     if (traceWalPayloads && !minimalBenchLogs) {
       let walBytesAfter = 0;
       try { walBytesAfter = statSync(`${workerData.path}-wal`).size; } catch { /* A checkpoint may remove an empty WAL. */ }
@@ -434,6 +477,7 @@ parentPort.on('message', (message) => {
     const batchTiming = timing ? {
       receiveToTransactionStartMs: Number((timing.receiveToTransactionStartMs ?? 0).toFixed(2)),
       transactions: timing.transactions,
+      busyWindows,
     } : undefined;
     parentPort.postMessage({
       type: 'ack',

@@ -123,6 +123,7 @@ async function run(options) {
   const totals = {
     lobbySent: 0, lobbyReceived: 0, lobbyJoined: 0,
     answerSent: 0, answerReceived: 0, answerAccepted: 0,
+    answerRejectedByCode: {},
     questions: 0,
     maxDispatchMs: 0,
     slowDispatchPhases: [],
@@ -212,25 +213,39 @@ async function run(options) {
         const sentBefore = totals.answerSent;
         const receivedBefore = totals.answerReceived;
         const acceptedBefore = totals.answerAccepted;
+        const rejectedByCode = {};
         const { dispatchMs, responseMs } = await sendPreparedBatches({
           base, token, sessionId, batches: preparedQuestion.batches,
           onSent: (count) => { totals.answerSent += count; },
           onResult: (result) => {
             totals.answerReceived += Number(result.received) || 0;
             totals.answerAccepted += Number(result.accepted) || 0;
+            for (const [code, rawCount] of Object.entries(result.rejectedByCode ?? {})) {
+              const count = Number(rawCount) || 0;
+              if (count <= 0) continue;
+              rejectedByCode[code] = (rejectedByCode[code] ?? 0) + count;
+              totals.answerRejectedByCode[code] = (totals.answerRejectedByCode[code] ?? 0) + count;
+            }
           },
         });
         recordDispatch(`QUESTION:${totals.questions}`, dispatchMs);
-        console.log(`LOAD_QUESTION producer=${producerId} question=${question.questionInstanceId} sent=${totals.answerSent - sentBefore} received=${totals.answerReceived - receivedBefore} accepted=${totals.answerAccepted - acceptedBefore} dispatchMs=${dispatchMs} responseMs=${responseMs}`);
+        const questionSent = totals.answerSent - sentBefore;
+        const questionAccepted = totals.answerAccepted - acceptedBefore;
+        const questionRejected = Object.values(rejectedByCode).reduce((sum, count) => sum + count, 0);
+        console.log(`LOAD_QUESTION producer=${producerId} question=${question.questionInstanceId} sent=${questionSent} received=${totals.answerReceived - receivedBefore} accepted=${questionAccepted} missing=${questionSent - questionAccepted} rejected=${questionRejected} rejectedByCode=${JSON.stringify(rejectedByCode)} dispatchMs=${dispatchMs} responseMs=${responseMs}`);
         preparedQuestion = null;
       } else {
         await wait(POLL_MS);
       }
     }
-    console.log(`LOAD_TOTAL producer=${producerId} questions=${totals.questions} lobbySent=${totals.lobbySent} lobbyReceived=${totals.lobbyReceived} lobbyJoined=${totals.lobbyJoined} answerSent=${totals.answerSent} answerReceived=${totals.answerReceived} answerAccepted=${totals.answerAccepted}`);
+    const answerRejectedCount = Object.values(totals.answerRejectedByCode)
+      .reduce((sum, count) => sum + Number(count || 0), 0);
+    const answerMissing = totals.answerSent - totals.answerAccepted;
+    console.log(`LOAD_TOTAL producer=${producerId} questions=${totals.questions} lobbySent=${totals.lobbySent} lobbyReceived=${totals.lobbyReceived} lobbyJoined=${totals.lobbyJoined} answerSent=${totals.answerSent} answerReceived=${totals.answerReceived} answerAccepted=${totals.answerAccepted} answerMissing=${answerMissing} answerRejectedCount=${answerRejectedCount} answerRejectedByCode=${JSON.stringify(totals.answerRejectedByCode)}`);
     if (!lobbySent || totals.lobbySent !== players || totals.lobbyReceived !== players || totals.lobbyJoined !== players
       || totals.questions === 0 || totals.answerSent !== players * totals.questions
-      || totals.answerReceived !== totals.answerSent || totals.answerAccepted !== totals.answerSent)
+      || totals.answerReceived !== totals.answerSent || totals.answerAccepted !== totals.answerSent
+      || answerMissing !== answerRejectedCount)
       throw new Error(`Producer ${producerId}: tổng phát tải không khớp: ${JSON.stringify(totals)}.`);
     console.log(`LOAD_PRODUCER_DISPATCH producer=${producerId} maxMs=${totals.maxDispatchMs} limitMs=${BURST_LIMIT_MS} slowPhases=${totals.slowDispatchPhases.length ? totals.slowDispatchPhases.join(',') : 'none'}`);
     process.send?.({ type: 'producer_complete', producerId, ...totals, totalPlayers });

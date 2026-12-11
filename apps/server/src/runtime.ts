@@ -446,7 +446,8 @@ export class SessionRuntime {
   private activeBenchIngestBatchId: string | null = null;
   private nextBenchIngestBatchId = 0;
   private readonly benchIngestBatches = new Map<string, {
-    remaining: number; received: number; accepted: number; audienceAdded: number; done: boolean; error: string | null;
+    remaining: number; received: number; accepted: number; audienceAdded: number;
+    rejectedByCode: Record<string, number>; done: boolean; error: string | null;
   }>();
   private deferredTimerFire: (() => void) | null = null;
   private deferredTimerDeadlineMs: number | null = null;
@@ -3130,12 +3131,15 @@ export class SessionRuntime {
           const acceptedBefore = this.metrics.accepted;
           const receivedBefore = this.metrics.received;
           const audienceBefore = this.audience.totalPlayers;
+          const previousBenchBatchId = this.activeBenchIngestBatchId;
+          this.activeBenchIngestBatchId = benchBatchId;
           try {
             this.ingestInternal(comment, true, receivedAtMs);
           } catch {
             failedComments += 1;
             this.reject('INVALID_EVENT', this.scheduler.now());
           } finally {
+            this.activeBenchIngestBatchId = previousBenchBatchId;
             if (benchBatchId) {
               const batch = this.benchIngestBatches.get(benchBatchId);
               if (batch) {
@@ -3199,6 +3203,10 @@ export class SessionRuntime {
     this.metrics.rejected[reason] += 1;
     if (this.engine.round && this.engine.round.roundId === this.telemetryRoundId)
       this.health.rejectedThisRound[reason] += 1;
+    if (this.activeBenchIngestBatchId) {
+      const batch = this.benchIngestBatches.get(this.activeBenchIngestBatchId);
+      if (batch) batch.rejectedByCode[reason] = (batch.rejectedByCode[reason] ?? 0) + 1;
+    }
     this.rejections.push({ atMs: now, reason });
     if (this.rejections.length > MAX_REJECTIONS) this.rejections.shift();
     return { accepted: false as const, reason };
@@ -3649,6 +3657,7 @@ export class SessionRuntime {
       received: 0,
       accepted: 0,
       audienceAdded: 0,
+      rejectedByCode: {},
       done: comments.length === 0,
       error: null,
     });
@@ -3671,7 +3680,7 @@ export class SessionRuntime {
   mockCommentBatchStatus(batchId: string) {
     const batch = this.benchIngestBatches.get(batchId);
     if (!batch) return null;
-    const result = { ...batch };
+    const result = { ...batch, rejectedByCode: { ...batch.rejectedByCode } };
     if (batch.done) this.benchIngestBatches.delete(batchId);
     return result;
   }
