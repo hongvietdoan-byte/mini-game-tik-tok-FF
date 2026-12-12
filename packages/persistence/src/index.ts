@@ -38,7 +38,7 @@ const INGEST_WRITE_BATCH_SIZE = 1_000;
 const KNOWN_PLAYER_CACHE_MAX = 50_000;
 const PROCESSED_EVENT_CACHE_MAX = 600_000;
 const PROCESSED_EVENT_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000;
-const PLAYER_TOUCH_INTERVAL_MS = 30_000;
+const PLAYER_TOUCH_INTERVAL_MS = 60_000; // Keep last_seen fresh at most once per minute; identity changes bypass this throttle.
 const SYNC_FALLBACK_TRANSACTION_ROWS = 5_000;
 const BATCH_VALUES = (width: number, count: number) =>
   Array.from({ length: count }, () => `(${Array.from({ length: width }, () => '?').join(', ')})`).join(', ');

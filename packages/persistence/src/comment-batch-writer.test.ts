@@ -1342,6 +1342,62 @@ describe('CommentBatchWriter', () => {
     }
   }, 15_000);
 
+  it('coalesces unchanged player touches to at most once per minute and persists changed identity', async () => {
+    const { store: seedStore } = fixture();
+    seedStore.raw.prepare(
+      'INSERT INTO players (id, source, source_user_id, display_name, unique_id, first_seen_at_ms, last_seen_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).run('MOCK:viewer', 'MOCK', 'viewer', 'Viewer', 'viewer-id', 1, 1);
+    const workerStore = new Store(seedStore.path, { commentPersistenceMode: 'worker', warn: () => {} });
+    seedStore.close();
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    const enqueue = vi.spyOn(writer, 'enqueue');
+    const touchInBatch = (displayName: string, now: number, uniqueId: string | null = 'viewer-id') => {
+      workerStore.beginCommentBatch({
+        roundId: 'round', questionInstanceId: 'qid',
+        answeredPlayerIds: new Set(), roundPlayerIds: new Set(), characters: new Map(),
+      });
+      workerStore.touchPlayer('MOCK:viewer', displayName, now, uniqueId);
+      workerStore.commitCommentBatch();
+    };
+    try {
+      await workerStore.awaitCommentPersistenceReady();
+      touchInBatch('Viewer', 10_000);
+      await workerStore.flushCommentPersistence(5_000, false, 'initial-player-touch');
+      expect(enqueue).toHaveBeenCalledTimes(1);
+      expect((enqueue.mock.calls[0]?.[0] as CommentWritePayload | undefined)?.touches).toHaveLength(1);
+
+      touchInBatch('Viewer', 11_000);
+      touchInBatch('Viewer', 69_999);
+      expect(enqueue).toHaveBeenCalledTimes(1);
+      expect((workerStore.raw.prepare('SELECT last_seen_at_ms FROM players WHERE id = ?').get('MOCK:viewer') as { last_seen_at_ms: number }).last_seen_at_ms)
+        .toBe(10_000);
+
+      touchInBatch('Viewer', 70_000);
+      await workerStore.flushCommentPersistence(5_000, false, 'minute-player-touch');
+      expect(enqueue).toHaveBeenCalledTimes(2);
+      expect((enqueue.mock.calls[1]?.[0] as CommentWritePayload | undefined)?.touches).toHaveLength(1);
+      expect((workerStore.raw.prepare('SELECT last_seen_at_ms FROM players WHERE id = ?').get('MOCK:viewer') as { last_seen_at_ms: number }).last_seen_at_ms)
+        .toBe(70_000);
+
+      touchInBatch('Viewer renamed', 70_100, 'viewer-id-new');
+      await workerStore.flushCommentPersistence(5_000, false, 'changed-player-identity');
+      expect(enqueue).toHaveBeenCalledTimes(3);
+      expect((enqueue.mock.calls[2]?.[0] as CommentWritePayload | undefined)?.touches).toHaveLength(1);
+      expect(workerStore.raw.prepare('SELECT display_name, unique_id, last_seen_at_ms FROM players WHERE id = ?').get('MOCK:viewer'))
+        .toEqual({ display_name: 'Viewer renamed', unique_id: 'viewer-id-new', last_seen_at_ms: 70_100 });
+    } finally {
+      await workerStore.closeAsync();
+    }
+
+    const reopenedStore = new Store(seedStore.path);
+    try {
+      expect(reopenedStore.raw.prepare('SELECT display_name, unique_id, last_seen_at_ms FROM players WHERE id = ?').get('MOCK:viewer'))
+        .toEqual({ display_name: 'Viewer renamed', unique_id: 'viewer-id-new', last_seen_at_ms: 70_100 });
+    } finally {
+      reopenedStore.close();
+    }
+  }, 15_000);
+
   it('falls back after a 10-second missing ACK without a long event-loop stall', async () => {
     vi.stubEnv('QUIZ_PERSIST_PIPELINE', '0');
     const { store } = fixture();
