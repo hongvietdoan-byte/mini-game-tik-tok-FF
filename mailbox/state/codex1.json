@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 705,
-  "heartbeat": "2026-12-13T02:26:28+07:00",
+  "heartbeat": "2026-12-13T02:36:49+07:00",
   "state": "waiting",
   "task": "C-0706",
-  "note": "Preflight 02:24 CPU 30s avg 99.98%, p95 100%; may gan nhu full, khong chay tai. Thu lai luc 02:30.",
+  "note": "Preflight 02:30 CPU 30s avg 100%, p95 100%; snapshot 3s thay Blender PID 23612 ~98.9% CPU. Khong dung tien trinh; chua chay bench, thu lai 02:45.",
   "done": []
 }
