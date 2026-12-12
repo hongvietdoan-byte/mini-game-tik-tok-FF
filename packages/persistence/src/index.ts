@@ -1176,6 +1176,18 @@ export class Store {
     ).run(key, JSON.stringify(value), Math.floor(now));
   }
 
+  /** Persist a non-critical snapshot through the comment worker when it is available. */
+  setJsonSettingThroughCommentWorker(key: string, value: unknown, now: number, onAck?: () => void): void {
+    const sql = 'INSERT INTO settings (key, value_json, updated_at_ms) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms';
+    const params = [key, JSON.stringify(value), Math.floor(now)];
+    if (this.usesCommentPersistenceWorker || this.stagedWorkerPayload) {
+      this.transaction(() => this.writeOrQueue(sql, params, onAck), { atomicWorkerPayload: true });
+      return;
+    }
+    this.raw.prepare(sql).run(...params);
+    onAck?.();
+  }
+
   listQuestions(packId: string): Question[] {
     const rows = this.raw.prepare('SELECT * FROM questions WHERE pack_id = ? ORDER BY id').all(packId) as any[];
     return rows.map((r) => ({

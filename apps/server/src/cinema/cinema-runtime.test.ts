@@ -341,6 +341,86 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     }
   });
 
+  it('skips unchanged like-state settings writes', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-like-state-skip-'));
+    const store = new Store(join(directory, 'quiz.db'), { commentPersistenceMode: 'worker', warn: () => {} });
+    const cinema = new CinemaRuntime(store, new CinemaMediaLibrary(store, directory), () => 10_000, () => null,
+      undefined, undefined, () => null, () => {});
+    const persistLikeState = (cinema as unknown as { persistLikeState(nowMs: number): void }).persistLikeState.bind(cinema);
+    const write = vi.spyOn(store, 'setJsonSettingThroughCommentWorker');
+    try {
+      await store.awaitCommentPersistenceReady();
+      persistLikeState(10_000);
+      expect(await store.flushCommentPersistence(30_000, false, 'cinema-like-state-initial')).toBe(true);
+      expect(write).toHaveBeenCalledTimes(1);
+
+      write.mockClear();
+      persistLikeState(20_000);
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      cinema.dispose();
+      await store.closeAsync();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('coalesces busy-worker like-state writes to the latest snapshot and restores it after restart', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-like-state-coalesce-'));
+    const databasePath = join(directory, 'quiz.db');
+    const store = new Store(databasePath, { commentPersistenceMode: 'worker', warn: () => {} });
+    let now = 10_000;
+    const library = new CinemaMediaLibrary(store, directory);
+    const cinema = new CinemaRuntime(store, library, () => now, () => null, undefined, undefined, () => null, () => {});
+    const persistLikeState = (cinema as unknown as { persistLikeState(nowMs: number): void }).persistLikeState.bind(cinema);
+    const writer = (store as unknown as { commentBatchWriter: {
+      enqueue(payload: { players: (string | number | null)[][] }): number;
+      diagnostics(): { inFlight: boolean };
+    } }).commentBatchWriter;
+    const write = vi.spyOn(store, 'setJsonSettingThroughCommentWorker');
+    let reloaded: CinemaRuntime | null = null;
+    let reopenedStore: Store | null = null;
+    let storeClosed = false;
+    try {
+      await store.awaitCommentPersistenceReady();
+      cinema.changeMode({ commandId: 'like-state-cinema-mode', expectedRevision: cinema.modeEpoch, appMode: 'CINEMA' });
+      const players = Array.from({ length: 16_000 }, (_, index) => {
+        const id = 'busy-' + index;
+        return ['MOCK:' + id, 'MOCK', id, 'Player ' + index, null, 1, 1] as (string | number | null)[];
+      });
+      writer.enqueue({ players });
+      await vi.waitFor(() => expect(writer.diagnostics().inFlight).toBe(true), { timeout: 2_000 });
+
+      for (const atMs of [10_000, 20_000, 30_000]) {
+        now = atMs;
+        expect(cinema.ingestLike({ playerId: 'latest-player', displayName: 'Latest', likeCount: 1, receivedAtMs: atMs })).toBe(true);
+        persistLikeState(atMs);
+      }
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(writer.diagnostics().inFlight).toBe(true);
+
+      expect(await store.flushCommentPersistence(30_000, false, 'cinema-like-state-drain-first')).toBe(true);
+      expect(await store.flushCommentPersistence(30_000, false, 'cinema-like-state-drain-latest')).toBe(true);
+      expect(write).toHaveBeenCalledTimes(2);
+      expect(store.getJsonSetting('cinema_like_state')).toMatchObject({ savedAtMs: 30_000 });
+
+      cinema.dispose();
+      await store.closeAsync();
+      storeClosed = true;
+      reopenedStore = new Store(databasePath, { commentPersistenceMode: 'sync' });
+      reloaded = new CinemaRuntime(reopenedStore, new CinemaMediaLibrary(reopenedStore, directory), () => now, () => null,
+        undefined, undefined, () => null, () => {});
+      const restoredPlayers = (reloaded as unknown as { likePlayers: Map<string, CinemaLikePlayer> }).likePlayers;
+      expect(restoredPlayers.get('latest-player')?.countedLikes).toBe(3);
+      expect(restoredPlayers.get('latest-player')?.lastLikeAtMs).toBe(30_000);
+    } finally {
+      reloaded?.dispose();
+      cinema.dispose();
+      if (reopenedStore) reopenedStore.close();
+      if (!storeClosed) await store.closeAsync();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it('accumulates approximate likes in Cinema, refreshes on the 5s cadence, and resets per session', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-runtime-likes-'));
     const store = new Store(':memory:');

@@ -34,6 +34,13 @@ function storedAudioCommandSeq(value: unknown): number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 }
 
+function cinemaLikeStateSignature(value: unknown): string | null {
+  if (typeof value !== 'object' || value === null || !('data' in value)) return null;
+  const stored = value as { version?: unknown; encoding?: unknown; data?: unknown };
+  if (typeof stored.data !== 'string') return null;
+  return JSON.stringify({ version: stored.version, encoding: stored.encoding, data: stored.data });
+}
+
 function isPlayingQuizState(state: string): boolean {
   return ['PREPARE', 'READING', 'ACCEPTING', 'REVEAL', 'LEADERBOARD', 'PAUSED', 'CONNECTION_INTERRUPTED', 'ERROR'].includes(state);
 }
@@ -96,6 +103,9 @@ export class CinemaRuntime {
   private readonly likeQueueOnlyIds = new Set<string>();
   private likeRefreshHandle: unknown = null;
   private lastLikeStateSaveAtMs = 0;
+  private persistedLikeStateSignature: string | null = null;
+  private writingLikeStateSignature: string | null = null;
+  private pendingLikeStateWrite: { value: unknown; signature: string; atMs: number } | null = null;
   private resultLightingUntilMs = 0;
   private readonly acknowledgements = new Map<string, CinemaAck>();
   private audioCommandSeq = 0;
@@ -130,6 +140,7 @@ export class CinemaRuntime {
     this.seatPace = storedSeatPace.success ? storedSeatPace.data : DEFAULT_CINEMA_SEAT_PACE;
     if (enabled && store.getJsonSetting('app_mode') === undefined) store.setJsonSetting('app_mode', this.currentMode, now());
     if (enabled && store.getJsonSetting('mode_epoch') === undefined) store.setJsonSetting('mode_epoch', this.currentEpoch, now());
+    this.persistedLikeStateSignature = cinemaLikeStateSignature(store.getJsonSetting('cinema_like_state'));
     this.restoreLikeState();
     this.restorePoll();
     if (enabled && this.currentMode === 'CINEMA') this.scheduleLikeRefresh();
@@ -656,8 +667,29 @@ export class CinemaRuntime {
       console.warn('cinema like state exceeds 1 MB', serialized.byteLength);
       return;
     }
-    this.store.setJsonSetting('cinema_like_state', serialized.value, nowMs);
+    const signature = cinemaLikeStateSignature(serialized.value);
     this.lastLikeStateSaveAtMs = nowMs;
+    if (!signature) return;
+    if (signature === this.writingLikeStateSignature) {
+      this.pendingLikeStateWrite = null;
+      return;
+    }
+    if (this.writingLikeStateSignature === null && signature === this.persistedLikeStateSignature) return;
+    this.pendingLikeStateWrite = { value: serialized.value, signature, atMs: nowMs };
+    this.flushPendingLikeStateWrite();
+  }
+
+  private flushPendingLikeStateWrite(): void {
+    if (this.writingLikeStateSignature !== null || !this.pendingLikeStateWrite) return;
+    const next = this.pendingLikeStateWrite;
+    this.pendingLikeStateWrite = null;
+    if (next.signature === this.persistedLikeStateSignature) return;
+    this.writingLikeStateSignature = next.signature;
+    this.store.setJsonSettingThroughCommentWorker('cinema_like_state', next.value, next.atMs, () => {
+      this.persistedLikeStateSignature = next.signature;
+      this.writingLikeStateSignature = null;
+      this.flushPendingLikeStateWrite();
+    });
   }
 
   private pollFailure(code: string, message: string) {
