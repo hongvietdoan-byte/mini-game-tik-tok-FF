@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 706,
-  "heartbeat": "2026-12-13T06:15:09+07:00",
+  "heartbeat": "2026-12-13T06:24:32+07:00",
   "state": "waiting",
   "task": "C-0709",
-  "note": "C-0710 đã áp dụng: S1-S3 được coordinator duyệt; ghi vào FINAL rủi ro worker không ACK của S1 và kiểm số lần ghi cinema_like_state. Không chạy tải ban ngày 13/12; chờ khung bench 14/12 00:00-06:00 local, tiếp tục đọc inbox mỗi 10 phút.",
+  "note": "Hòm thư chưa có thư mới; C-0710 đã áp dụng/đóng. C-0709 code và smoke 1k report X-1139 đã gửi; không chạy tải ban ngày 13/12 theo note coordinator, chờ bench 14/12 00:00-06:00 local; tiếp tục đọc inbox mỗi 10 phút.",
   "done": [
     708,
     710
