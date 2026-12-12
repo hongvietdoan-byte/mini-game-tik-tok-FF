@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 705,
-  "heartbeat": "2026-12-13T02:47:01+07:00",
+  "heartbeat": "2026-12-13T02:56:19+07:00",
   "state": "waiting",
   "task": "C-0706",
-  "note": "Preflight 02:45 CPU avg/p95 100%/100%; Blender PID 23612 dang ~98.9%, minh khong dung. Da hoi nguoi dung tam dung Blender; thu lai 03:00.",
+  "note": "Preflight 02:55 CPU avg 99.99%, p95 100%; Blender PID 23612, khong dung; chua chay tai. Cho lan kiem tiep 03:00.",
   "done": []
 }
