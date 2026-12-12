@@ -1,6 +1,5 @@
-import type { AdminSnapshot } from '@quiz/contracts';
+import type { AdminSnapshot, McDirectorState } from '@quiz/contracts';
 import type { DashboardClient } from './api/client';
-import type { P3McDirector } from './mock/p3Fixtures';
 import { cinemaApi } from './cinemaApi';
 import { useMcChat, MC_CHAT_STATUS_TEXT } from './useMcChat';
 
@@ -8,7 +7,7 @@ export function CinemaMcPanel({ client, token, snapshot, director, canControl, o
   client: DashboardClient;
   token: string;
   snapshot: AdminSnapshot;
-  director: P3McDirector;
+  director: McDirectorState;
   canControl: boolean;
   onRefresh: () => Promise<void>;
   initialText?: string;
@@ -17,7 +16,7 @@ export function CinemaMcPanel({ client, token, snapshot, director, canControl, o
   const speaking = director.visible && (director.cueId !== null || director.pose.toUpperCase().includes('SPEAK'));
   const status = !director.visible ? 'ĐANG ẨN' : speaking ? 'ĐANG NÓI' : 'ĐANG HIỆN';
   const statusTone = director.visible ? 'ok' : 'mute';
-  const setMode = async (mode: P3McDirector['mode']) => {
+  const setMode = async (mode: McDirectorState['mode']) => {
     if (!canControl) return;
     try {
       const ack = await cinemaApi.setMcVisibility(token, mode);
@@ -35,7 +34,7 @@ export function CinemaMcPanel({ client, token, snapshot, director, canControl, o
         {([
           ['AUTO', 'Tự động'], ['MANUAL_SHOW', 'Luôn hiện'], ['MANUAL_HIDE', 'Luôn ẩn'],
         ] as const).map(([mode, label]) => <button type="button" key={mode} aria-pressed={director.mode === mode} disabled={!canControl}
-          title={!canControl ? 'Chỉ điều khiển MC khi có mã quản trị và Cinema đang hoạt động.' : undefined} onClick={() => void setMode(mode)}>{label}</button>)}
+          title={mode === 'MANUAL_HIDE' ? 'Luôn ẩn: ẩn hình MC, vẫn đọc giọng' : !canControl ? 'Chỉ điều khiển MC khi có mã quản trị và Cinema đang hoạt động.' : undefined} onClick={() => void setMode(mode)}>{label}</button>)}
       </div>
       <p className="cinema-p3-help">Tự động: hiện khi MC nói, ẩn sau {Math.round(director.autoHideAfterMs / 1_000)} giây.</p>
     </div>

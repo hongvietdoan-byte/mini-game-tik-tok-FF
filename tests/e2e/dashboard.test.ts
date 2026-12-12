@@ -1100,6 +1100,7 @@ test('C-0505 renders and controls house-light FX without submitting slider movem
   await launchDashboard(page, { cinema: true });
   await page.getByRole('button', { name: 'Tạo phiên và mở Live Control' }).click();
   await page.getByRole('button', { name: 'Cinema', exact: true }).click();
+  await page.getByRole('tab', { name: 'Không khí' }).click();
   const panel = page.getByTestId('cinema-fx-panel');
   await expect(panel).toBeVisible();
   await expect(panel.getByTestId('cinema-fx-status')).toContainText('TỰ ĐỘNG');
@@ -1228,6 +1229,7 @@ test('C-0578 renders and controls the two-track Cinema waiting music panel', asy
   await launchDashboard(page, { cinema: true });
   await page.getByRole('button', { name: 'Tạo phiên và mở Live Control' }).click();
   await page.getByRole('button', { name: 'Cinema', exact: true }).click();
+  await page.getByRole('tab', { name: 'Không khí' }).click();
   const panel = page.getByTestId('cinema-audio-panel');
   await expect(panel.getByRole('heading', { name: 'Nhạc nền' })).toBeVisible();
   await expect(panel.getByTestId('cinema-audio-track-title')).toHaveText('Disco funk');
@@ -1333,6 +1335,7 @@ test('C-0525 shows the score, counted likes, and seat label in the Cinema Top li
   });
   await page.route('**/api/cinema/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
+    console.log(`[C-0568 route] ${route.request().method()} ${path}`);
     if (path === '/api/cinema/state') return route.fulfill({ json: {
       appMode: 'CINEMA', modeEpoch: 1, revision: 1, modeSwitchDisabledReason: null, serverTimeMs: Date.now(),
       seatPace: { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 },
@@ -1353,6 +1356,7 @@ test('C-0525 shows the score, counted likes, and seat label in the Cinema Top li
     return route.continue();
   });
   await page.getByRole('button', { name: 'Cinema', exact: true }).click();
+  await page.getByRole('tab', { name: 'Khán giả' }).click();
   const leaderboard = page.getByTestId('cinema-like-leaderboard');
   await expect(leaderboard.getByRole('heading', { name: 'Top 20 thả tim' })).toBeVisible();
   await expect.poll(() => topLikesRequests).toBeGreaterThan(0);
@@ -1400,6 +1404,7 @@ test('C-0568 Cinema enabled explicitly: switch both ways, then start a Quiz mock
     },
     seatPace: { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 },
   });
+  await page.route('**/api/mc/visibility', (route) => route.fulfill({ json: { ok: true, revision } }));
   await page.route('**/api/cinema/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/cinema/state') return route.fulfill({ json: cinemaState() });
@@ -1418,6 +1423,7 @@ test('C-0568 Cinema enabled explicitly: switch both ways, then start a Quiz mock
   await page.getByRole('button', { name: 'Tạo phiên và mở Live Control' }).click();
   const modeSwitch = page.getByRole('switch', { name: 'Đổi giữa Quiz và Cinema' });
   await expect(modeSwitch).toBeVisible();
+  await expect(modeSwitch).toBeEnabled();
   await modeSwitch.click();
   await expect(modeSwitch).toHaveAttribute('aria-checked', 'true');
   await expect(page.getByTestId('cinema-dashboard')).toBeVisible();

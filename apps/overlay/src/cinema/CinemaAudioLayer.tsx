@@ -32,11 +32,13 @@ function serverTime(state: CinemaStateResponse) {
   return Date.now() + (state.serverTimeMs - Date.now());
 }
 
-export function CinemaAudioLayer({ state }: { state: CinemaStateResponse }) {
+export function CinemaAudioLayer({ state, mcVoiceActive = false }: { state: CinemaStateResponse; mcVoiceActive?: boolean }) {
   const audioSnapshot = state.cinema.audio ?? { seq: 0, command: null, playback: null };
   const audioElements = useRef<Array<HTMLAudioElement | null>>([]);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const mcVoiceActiveRef = useRef(mcVoiceActive);
+  mcVoiceActiveRef.current = mcVoiceActive;
   const activeIndex = useRef<number | null>(null);
   const pendingIndex = useRef<number | null>(null);
   const initialTrackIndex = cinemaTrackIndex(state.cinema.audio?.playback?.trackId);
@@ -65,6 +67,7 @@ export function CinemaAudioLayer({ state }: { state: CinemaStateResponse }) {
   };
 
   const publish = (next: AudioState) => setReportedState(next);
+  const musicVolumeGoal = () => (stateRef.current.cinema.fx.waitingMusicVolumePercent / 100) * (mcVoiceActiveRef.current ? 0.3 : 1);
 
   const report = async (playback: Omit<CinemaAudioPlayback, 'updatedAtMs'>) => {
     try {
@@ -155,7 +158,7 @@ export function CinemaAudioLayer({ state }: { state: CinemaStateResponse }) {
       fadeTimer.current = window.setInterval(() => {
         if (myTransition !== transitionId.current) return;
         const progress = Math.min(1, (Date.now() - started) / fadeInMs);
-        target.volume = (stateRef.current.cinema.fx.waitingMusicVolumePercent / 100) * progress;
+        target.volume = musicVolumeGoal() * progress;
         oldAudio.volume = oldVolume * (1 - progress);
         if (progress >= 1) {
           window.clearInterval(fadeTimer.current!);
@@ -170,14 +173,14 @@ export function CinemaAudioLayer({ state }: { state: CinemaStateResponse }) {
       fadeTimer.current = window.setInterval(() => {
         if (myTransition !== transitionId.current) return;
         const progress = Math.min(1, (Date.now() - started) / fadeInMs);
-        const goal = stateRef.current.cinema.fx.waitingMusicVolumePercent / 100;
+        const goal = musicVolumeGoal();
         target.volume = initial + (goal - initial) * progress;
         if (progress >= 1) {
           window.clearInterval(fadeTimer.current!);
           fadeTimer.current = null;
         }
       }, FADE_TICK_MS);
-    } else target.volume = stateRef.current.cinema.fx.waitingMusicVolumePercent / 100;
+    } else target.volume = musicVolumeGoal();
   };
 
   const fadeOut = (durationMs: number, finalState: AudioState) => {
@@ -391,11 +394,12 @@ export function CinemaAudioLayer({ state }: { state: CinemaStateResponse }) {
     if (!audio || reportedState !== 'PLAYING' || fadeTimer.current !== null) return;
     if (volumeTimer.current !== null) window.clearInterval(volumeTimer.current);
     const initial = audio.volume;
-    const goal = state.cinema.fx.waitingMusicVolumePercent / 100;
+    const goal = musicVolumeGoal();
     const started = Date.now();
+    const durationMs = mcVoiceActive ? 80 : 450;
     volumeTimer.current = window.setInterval(() => {
-      const progress = Math.min(1, (Date.now() - started) / 300);
-      audio.volume = initial + (goal - initial) * progress;
+      const progress = Math.min(1, (Date.now() - started) / durationMs);
+      audio.volume = initial + (musicVolumeGoal() - initial) * progress;
       if (progress >= 1) {
         if (volumeTimer.current !== null) window.clearInterval(volumeTimer.current);
         volumeTimer.current = null;
@@ -405,7 +409,7 @@ export function CinemaAudioLayer({ state }: { state: CinemaStateResponse }) {
       if (volumeTimer.current !== null) window.clearInterval(volumeTimer.current);
       volumeTimer.current = null;
     };
-  }, [reportedState, state.cinema.fx.waitingMusicVolumePercent]);
+  }, [mcVoiceActive, reportedState, state.cinema.fx.waitingMusicVolumePercent]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {

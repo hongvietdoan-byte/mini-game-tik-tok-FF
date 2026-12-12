@@ -239,6 +239,7 @@ function App() {
   const cycleIntervalMs = Number.isFinite(requestedCycleMs) && requestedCycleMs >= 100 && requestedCycleMs <= 10_000 ? requestedCycleMs : 3_000;
   const fxLow = query.get('fx') === 'low';
   const [audioState, setAudioState] = useState<AudioEngineState>('disabled');
+  const [cinemaMcVoiceActive, setCinemaMcVoiceActive] = useState(false);
   const [cycleScene, setCycleScene] = useState('lobby');
   const mockScene = requestedMock === 'cycle' ? cycleScene : requestedMock;
   const mockCinemaEnabled = mockScene !== null && query.get('cinema') === '1';
@@ -267,6 +268,7 @@ function App() {
     channel.close();
   }, [overlayRole, audioState]);
   const snapshot = networkSnapshot;
+  const cinemaMode = networkSnapshot?.features?.cinema === true && cinemaRuntime.state?.appMode === 'CINEMA';
   const debug = query.get('debug') === '1';
   const remainingMs = useTimer(snapshot ?? ({ timer: null } as PublicSnapshot), serverTimeMs, clockOffsetMs);
   const guides = debug && (query.get('guides') === '1' || hud);
@@ -280,9 +282,9 @@ function App() {
   } : undefined;
 
   return <ThemeProvider themeVersion={networkSnapshot?.themeVersion} mock={mockScene !== null}><ThemeHudConfigProvider config={hudConfig}><main className={`viewport viewport-${overlayRole}`} data-fit={fit} data-role={overlayRole}>
-    {networkSnapshot?.features?.cinema === true && cinemaRuntime.state?.appMode === 'CINEMA' ? <div id="stage" className="cinema-mode-stage" data-testid="stage" data-scene="CINEMA" data-state={cinemaRuntime.state.cinema.media.state} data-fx-level="cinema" style={{
+    {cinemaMode && cinemaRuntime.state ? <div id="stage" className="cinema-mode-stage" data-testid="stage" data-scene="CINEMA" data-state={cinemaRuntime.state.cinema.media.state} data-fx-level="cinema" style={{
       transform: `translate(-50%, -50%) scale(${scale})`,
-    } as React.CSSProperties}><CinemaStage state={cinemaRuntime.state} clockOffsetMs={cinemaRuntime.clockOffsetMs} /></div>
+    } as React.CSSProperties}><CinemaStage state={cinemaRuntime.state} clockOffsetMs={cinemaRuntime.clockOffsetMs} mcVoiceActive={cinemaMcVoiceActive} /></div>
       : snapshot ? <div id="stage" className={fxLow ? 'fx-low' : undefined} data-testid="stage" data-scene={snapshot.scene} data-state={snapshot.state} data-fx-level={fxLow ? 'low' : 'full'} style={{
       transform: `translate(-50%, -50%) scale(${scale})`,
       '--safe-top': `${safeZone!.top}px`,
@@ -310,8 +312,8 @@ function App() {
       {snapshot.paused && <div className="paused-overlay"><b>TẠM DỪNG</b></div>}
     </div> : <div className="waiting-card"><div className="brand-mark">BV</div><h1>ĐANG KẾT NỐI</h1><p>{connection === 'reconnecting' ? 'Đang thử kết nối lại…' : 'Đang chờ phiên LIVE'}</p></div>}
     {hud && <TikTokHudSimulator debug={debug} tall={tallHud} />}
-    {snapshot && !(networkSnapshot?.features?.cinema === true && cinemaRuntime.state?.appMode === 'CINEMA') && <AudioFxLayer snapshot={snapshot} remainingMs={remainingMs} clockOffsetMs={clockOffsetMs} role={overlayRole} onAudioStateChange={setAudioState} />}
-    {overlayRole === 'program' && networkSnapshot?.features?.cinema === true && cinemaRuntime.state?.appMode === 'CINEMA' && cinemaRuntime.state && <CinemaAudioLayer state={cinemaRuntime.state} />}
+    {snapshot && <AudioFxLayer snapshot={snapshot} remainingMs={remainingMs} clockOffsetMs={clockOffsetMs} role={overlayRole} voiceOnly={cinemaMode} onAudioStateChange={setAudioState} onMcVoiceActivityChange={setCinemaMcVoiceActive} />}
+    {overlayRole === 'program' && cinemaMode && cinemaRuntime.state && <CinemaAudioLayer state={cinemaRuntime.state} mcVoiceActive={cinemaMcVoiceActive} />}
   </main></ThemeHudConfigProvider></ThemeProvider>;
 }
 

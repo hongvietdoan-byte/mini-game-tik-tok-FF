@@ -59,7 +59,7 @@ if (isMock) {
   mockClient.setP3Scenario(p3Scene);
   mockClient.setCinemaEnabled(p3Scene === null
     ? new URLSearchParams(location.search).get('cinema') === '1'
-    : Number(p3Scene) < 5);
+    : Number(p3Scene) <= 7);
 }
 
 type RecoveryDecision = 'RESUME' | 'VOID' | 'STOP';
@@ -92,7 +92,7 @@ function App() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [needsSession, setNeedsSession] = useState(isMock);
-  const [page, setPage] = useState<'live' | 'checks' | 'obs' | 'questions' | 'moderation' | 'hud' | 'theme' | 'winners' | 'cinema'>(p3Scene && Number(p3Scene) < 5 ? 'cinema' : 'live');
+  const [page, setPage] = useState<'live' | 'checks' | 'obs' | 'questions' | 'moderation' | 'hud' | 'theme' | 'winners' | 'cinema'>(p3Scene && Number(p3Scene) <= 7 ? 'cinema' : 'live');
   const [createMode, setCreateMode] = useState<'MOCK' | 'TIKTOK'>('MOCK');
   const [questionsPerRound, setQuestionsPerRound] = useState(15);
   const [speedBonusMax, setSpeedBonusMax] = useState(50);
@@ -563,7 +563,7 @@ function App() {
     return `${Math.floor(seconds / 60)} phút ${seconds % 60} giây`;
   };
 
-  return <main className="app-shell">
+  return <main className={'app-shell' + (page === 'cinema' ? ' cinema-app-shell' : '')}>
     <header className="topbar">
       <div className="brand"><span className="brand-mark">NT</span><div><b className="brand-product-name">NHÀ THÔNG THÁI</b><span className="brand-product-tagline">FREE FIRE · LIVE CONTROL</span></div></div>
       <div className="topbar-right">

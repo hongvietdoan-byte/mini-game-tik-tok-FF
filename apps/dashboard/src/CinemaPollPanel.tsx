@@ -1,22 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
 import { cinemaApi } from './cinemaApi';
 import type { RefObject } from 'react';
-import type { P3Poll, P3PollDisplay } from './mock/p3Fixtures';
+import type { CinemaPoll, CinemaPollDisplay } from '@quiz/contracts';
 import type { LoadBoardView } from './load/loadTypes';
 import { LoadMetricCards } from './load/LoadBoard';
-import { buildPollOpenInput, formatPollTime, pollRemainingMs, validatePollDraft } from './p3Ui';
+import { buildPollOpenInput, formatPollTime, pollLeadOptionIndexes, pollRemainingMs, validatePollDraft } from './p3Ui';
 
-const INITIAL_DRAFT = { title: '', subtitle: '', options: ['', ''], durationSec: 60, display: 'FULL' as P3PollDisplay, allowChange: false };
+const INITIAL_DRAFT = { title: '', subtitle: '', options: ['', ''], durationSec: 60, display: 'FULL' as CinemaPollDisplay, allowChange: false };
 
 function formatClosedAt(ms: number) {
   return new Date(ms).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 }
 
-function PollBars({ poll, updatedLabel }: { poll: Extract<P3Poll, { state: 'OPEN' | 'RESULT' }>; updatedLabel: string }) {
+function PollBars({ poll, updatedLabel }: { poll: Extract<CinemaPoll, { state: 'OPEN' | 'RESULT' }>; updatedLabel: string }) {
   const tally = poll.state === 'OPEN' ? poll.tally : poll;
-  const options = poll.state === 'OPEN' ? tally.options : poll.options;
+  if (!tally) return null;
+  const options = poll.state === 'OPEN'
+    ? poll.options.map((option) => {
+      const result = tally.options.find((item) => item.index === option.index);
+      return { ...option, votes: result?.votes ?? 0, percent: result?.percent ?? 0 };
+    })
+    : poll.options;
+  const leadOptionIndexes = pollLeadOptionIndexes(options, tally.otherCount);
   const rows = [
-    ...options.map((option) => ({ index: String(option.index), label: option.label, count: option.votes, percent: option.percent, lead: option.index === 1, other: false })),
+    ...options.map((option) => ({ index: String(option.index), label: option.label, count: option.votes, percent: option.percent, lead: leadOptionIndexes.has(option.index), other: false })),
     { index: '–', label: 'Khác', count: tally.otherCount, percent: tally.otherPercent, lead: false, other: true },
   ];
   const maxCount = Math.max(1, ...rows.map((row) => row.count));
@@ -42,7 +49,7 @@ function SoftBlockDialog({ view, onCancel, onContinue, cancelRef, dialogRef }: {
   cancelRef: RefObject<HTMLButtonElement>;
   dialogRef: RefObject<HTMLDivElement>;
 }) {
-  const metrics = view.metrics.filter((item) => ['commentsPerSecond', 'processingP99Ms'].includes(item.id));
+  const metrics = view.metrics.filter((item) => ['commentsPerSecond', 'processingP99Ms', 'commentsPerSec', 'eventLoopP99Ms'].includes(item.id));
   return <div className="cinema-p3-modal-bg" data-p3="modal" onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>
     <div className="cinema-p3-modal" role="dialog" aria-modal="true" aria-labelledby="cinema-poll-softblock-title" ref={dialogRef} tabIndex={-1} onKeyDown={(event) => {
       if (event.key === 'Escape') { event.preventDefault(); onCancel(); return; }
@@ -65,13 +72,14 @@ function SoftBlockDialog({ view, onCancel, onContinue, cancelRef, dialogRef }: {
   </div>;
 }
 
-export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canControl, onRefresh }: {
+export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canControl, onRefresh, onRequestConfirm }: {
   token: string;
-  poll: P3Poll;
+  poll: CinemaPoll;
   serverTimeMs: number;
   loadView: LoadBoardView | null;
   canControl: boolean;
   onRefresh: () => Promise<void>;
+  onRequestConfirm: (body: string, onContinue: () => void) => void;
 }) {
   const fixtureDraft = cinemaApi.getP3Fixture()?.pollDraft;
   const [draft, setDraft] = useState(() => fixtureDraft ? { ...fixtureDraft, options: [...fixtureDraft.options] } : INITIAL_DRAFT);
@@ -114,39 +122,53 @@ export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canContro
     } catch (cause) { setActionError(cause instanceof Error ? cause.message : 'Không mở được bình chọn.'); }
   }
 
-  async function runPollAction(action: 'display' | 'close' | 'clear', display?: P3PollDisplay) {
+  async function runPollAction(action: 'display' | 'close' | 'clear', display?: CinemaPollDisplay) {
     setActionError('');
     try {
       const ack = action === 'display'
-        ? await cinemaApi.displayPoll(token, display ?? (poll.state === 'IDLE' ? draft.display : poll.display))
+        ? await cinemaApi.displayPoll(token, display ?? (poll.state === 'OPEN' ? poll.display : draft.display))
         : action === 'close' ? await cinemaApi.closePoll(token) : await cinemaApi.clearPoll(token);
       if (!ack.ok) throw new Error(ack.message ?? 'Không cập nhật được bình chọn.');
       await onRefresh();
     } catch (cause) { setActionError(cause instanceof Error ? cause.message : 'Không cập nhật được bình chọn.'); }
   }
 
-  async function newQuestion() {
-    if (poll.state === 'RESULT') setDraft((current) => ({ ...current, title: poll.title, subtitle: poll.subtitle ?? '', options: poll.options.map((item) => item.label), display: poll.display }));
-    await runPollAction('clear');
+  function requestClearPoll(afterClear?: () => void) {
+    onRequestConfirm('Xoá bình chọn hiện tại?', () => {
+      afterClear?.();
+      void runPollAction('clear');
+    });
+  }
+
+  function newQuestion() {
+    requestClearPoll(() => {
+      if (poll.state === 'RESULT') setDraft((current) => ({ ...current, title: poll.title, subtitle: '', options: poll.options.map((item) => item.label) }));
+    });
   }
 
   const closeSoftBlock = () => setSoftBlock(false);
-  const openDisplay = poll.state === 'IDLE' ? draft.display : poll.display;
+  const openDisplay = poll.state === 'OPEN' ? poll.display : draft.display;
   const closedLabel = poll.state === 'RESULT' ? `Đóng lúc ${formatClosedAt(poll.closedAtMs)}` : 'Cập nhật mỗi giây';
   const resultPoll = poll.state === 'OPEN' || poll.state === 'RESULT' ? poll : null;
 
   return <>
-    <section className="cinema-card" data-p3="poll" data-testid="cinema-poll-panel">
+    <section className="cinema-card cinema-poll-fixed" data-p3="poll" data-testid="cinema-poll-panel">
       {poll.state === 'IDLE' ? <>
         <div className="cinema-p3-head"><div><span className="eyebrow">BÌNH CHỌN</span><h2>Câu hỏi bình chọn</h2></div><span className="cinema-p3-pill mute"><i />CHƯA MỞ</span></div>
         <div className="cinema-p3-block">
           <label className="cinema-p3-label" htmlFor="cinema-poll-title">Câu hỏi</label>
-          <input id="cinema-poll-title" className="cinema-p3-input" value={draft.title} aria-invalid={Boolean(errors.title)} onChange={(event) => setDraft((current) => ({ ...current, title: event.currentTarget.value }))} />
+          <input id="cinema-poll-title" className="cinema-p3-input" value={draft.title} aria-invalid={Boolean(errors.title)} onChange={(event) => {
+            const title = event.currentTarget.value;
+            setDraft((current) => ({ ...current, title }));
+          }} />
           {errors.title && <p className="cinema-p3-poll-error" role="alert">{errors.title}</p>}
         </div>
         <div className="cinema-p3-block cinema-p3-poll-subtitle">
           <label className="cinema-p3-label" htmlFor="cinema-poll-subtitle">Dòng phụ (không bắt buộc)</label>
-          <input id="cinema-poll-subtitle" className="cinema-p3-input" value={draft.subtitle} onChange={(event) => setDraft((current) => ({ ...current, subtitle: event.currentTarget.value }))} />
+          <input id="cinema-poll-subtitle" className="cinema-p3-input" value={draft.subtitle} onChange={(event) => {
+            const subtitle = event.currentTarget.value;
+            setDraft((current) => ({ ...current, subtitle }));
+          }} />
         </div>
         <div className="cinema-p3-block">
           <span className="cinema-p3-label">Lựa chọn · {draft.options.length}/6</span>
@@ -154,7 +176,10 @@ export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canContro
             {draft.options.map((option, index) => <div className="cinema-p3-option" key={index}>
               <span>{index + 1}</span>
               <input className="cinema-p3-input" aria-label={`Lựa chọn ${index + 1}`} aria-invalid={Boolean(errors.options[index])} value={option}
-                onChange={(event) => setDraft((current) => ({ ...current, options: current.options.map((item, itemIndex) => itemIndex === index ? event.currentTarget.value : item) }))} />
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  setDraft((current) => ({ ...current, options: current.options.map((item, itemIndex) => itemIndex === index ? value : item) }));
+                }} />
               <button type="button" aria-label={`Xoá lựa chọn ${index + 1}`} disabled={draft.options.length <= 2} onClick={() => setDraft((current) => ({ ...current, options: current.options.filter((_, itemIndex) => itemIndex !== index) }))}>×</button>
               {errors.options[index] && <p className="cinema-p3-poll-error">{errors.options[index]}</p>}
             </div>)}
@@ -164,7 +189,10 @@ export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canContro
           {errors.form && <p className="cinema-p3-poll-error" role="alert">{errors.form}</p>}
         </div>
         <div className="cinema-p3-grid2 cinema-p3-block">
-          <label className="cinema-p3-field"><span className="cinema-p3-label">Thời gian</span><select className="cinema-p3-select" value={draft.durationSec} onChange={(event) => setDraft((current) => ({ ...current, durationSec: Number(event.currentTarget.value) as typeof current.durationSec }))}>
+          <label className="cinema-p3-field"><span className="cinema-p3-label">Thời gian</span><select className="cinema-p3-select" value={draft.durationSec} onChange={(event) => {
+            const durationSec = Number(event.currentTarget.value) as typeof draft.durationSec;
+            setDraft((current) => ({ ...current, durationSec }));
+          }}>
             {[30, 60, 90, 120, 180, 300].map((seconds) => <option value={seconds} key={seconds}>{seconds} giây</option>)}
           </select></label>
           <div><span className="cinema-p3-label">Kiểu hiển thị</span><div className="cinema-p3-seg" role="group" aria-label="Kiểu hiển thị bình chọn">
@@ -174,7 +202,10 @@ export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canContro
         </div>
         {actionError && <p className="cinema-p3-poll-error" role="alert">{actionError}</p>}
         <div className="cinema-p3-row cinema-p3-divider">
-          <label className="cinema-p3-check"><input type="checkbox" checked={draft.allowChange} onChange={(event) => setDraft((current) => ({ ...current, allowChange: event.currentTarget.checked }))} />Cho đổi ý (tính phiếu cuối)</label>
+          <label className="cinema-p3-check"><input type="checkbox" checked={draft.allowChange} onChange={(event) => {
+            const allowChange = event.currentTarget.checked;
+            setDraft((current) => ({ ...current, allowChange }));
+          }} />Cho đổi ý (tính phiếu cuối)</label>
           <span className="cinema-p3-spacer" />
           <button ref={openButtonRef} type="button" className="cinema-p3-btn primary" disabled={!canControl} title={!canControl ? 'Chỉ mở bình chọn khi có mã quản trị và Cinema đang hoạt động.' : undefined} onClick={() => void openPoll()}>Mở bình chọn</button>
         </div>
@@ -192,7 +223,7 @@ export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canContro
             <span className="cinema-p3-spacer" />
             <button type="button" className="cinema-p3-btn" disabled={!canControl} onClick={() => void runPollAction('close')}>Đóng ngay</button>
           </> : <>
-            <button type="button" className="cinema-p3-btn ghost" disabled={!canControl} onClick={() => void runPollAction('clear')}>Ẩn kết quả</button>
+            <button type="button" className="cinema-p3-btn ghost" disabled={!canControl} onClick={() => requestClearPoll()}>Xoá bình chọn</button>
             <span className="cinema-p3-spacer" />
             <button type="button" className="cinema-p3-btn primary" disabled={!canControl} onClick={() => void newQuestion()}>Câu hỏi mới</button>
           </>}

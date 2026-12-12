@@ -141,6 +141,21 @@ describe('Cinema media link jobs', () => {
     } finally { h.close(); }
   });
 
+  it('cancels as soon as the temporary writer is created and waits for cleanup', async () => {
+    const h = await harness((_path, response) => {
+      response.writeHead(200, { 'content-type': 'video/mp4' });
+      response.write(mp4);
+    });
+    try {
+      const job = h.jobs.create(h.url('/early-cancel.mp4'));
+      await waitFor(async () => (await readdir(h.directory)).some((name) => name.endsWith('.download')));
+      expect(h.jobs.cancel(job.id)).toBe(true);
+      await waitFor(() => h.jobs.list().length === 0);
+      await waitFor(async () => (await readdir(h.directory)).length === 0);
+      expect(h.store.raw.prepare('SELECT COUNT(*) AS count FROM cinema_media').get()).toEqual({ count: 0 });
+    } finally { h.close(); }
+  });
+
   it('runs no more than two jobs concurrently and keeps the third queued', async () => {
     const pending: ServerResponse[] = [];
     let active = 0;

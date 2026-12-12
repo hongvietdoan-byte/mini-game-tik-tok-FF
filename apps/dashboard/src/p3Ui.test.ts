@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { p3LoadScenario } from './mock/p3Fixtures';
-import { buildPollOpenInput, cinemaPageStatus, formatBytes, formatPollTime, pollRemainingMs, validateDirectVideoUrl, validatePollDraft } from './p3Ui';
+import { buildPollOpenInput, cinemaPageStatus, formatBytes, formatPollTime, pollLeadOptionIndexes, pollRemainingMs, validateDirectVideoUrl, validatePollDraft } from './p3Ui';
 
 describe('P3 dashboard helpers', () => {
   it('formats bytes with Vietnamese decimal punctuation and one digit', () => {
@@ -32,6 +32,14 @@ describe('P3 dashboard helpers', () => {
   it('includes allowChange in the open-poll request input', () => {
     expect(buildPollOpenInput({ title: ' Câu hỏi ', subtitle: '', options: [' A ', 'B'], durationSec: 60, allowChange: true, display: 'FULL' }))
       .toEqual({ title: 'Câu hỏi', subtitle: null, options: ['A', 'B'], durationSec: 60, allowChange: true, display: 'FULL' });
+  });
+
+  it('marks only nonzero options tied for the maximum across options and Khác', () => {
+    const options = (counts: number[]) => counts.map((votes, index) => ({ index: index + 1, votes }));
+    expect([...pollLeadOptionIndexes(options([1, 2, 3, 4, 5, 9]), 2)]).toEqual([6]);
+    expect([...pollLeadOptionIndexes(options([9, 4, 9, 1]), 2)]).toEqual([1, 3]);
+    expect([...pollLeadOptionIndexes(options([0, 0, 0, 0]), 0)]).toEqual([]);
+    expect([...pollLeadOptionIndexes(options([4, 5, 2]), 8)]).toEqual([]);
   });
 
   it('does not report loading before an empty media state is available', () => {

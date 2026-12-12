@@ -368,7 +368,10 @@ export class OverlayAudioEngine {
     this.synthesize(cue, remainingSecond);
   }
 
-  async playMcVoice(cue: McVoiceCue, clockOffsetMs: number, options: { preserveScheduledCountdown?: boolean } = {}) {
+  async playMcVoice(cue: McVoiceCue, clockOffsetMs: number, options: {
+    preserveScheduledCountdown?: boolean;
+    onPlaybackActivity?: (active: boolean) => void;
+  } = {}) {
     const generation = ++this.voiceGeneration;
     const context = this.context;
     const voice = this.voice;
@@ -404,6 +407,7 @@ export class OverlayAudioEngine {
         this.voiceSource = null;
         if (this.activeVoiceSources.size === 0) this.setDucking(this.ducking);
       }
+      if (this.activeVoiceSources.size === 0) options.onPlaybackActivity?.(false);
     };
     this.voiceSource = source;
     this.activeSources.add(source);
@@ -411,6 +415,7 @@ export class OverlayAudioEngine {
     this.scheduleVoiceDucking(startAt, startAt + playbackSeconds, options.preserveScheduledCountdown === true);
     try {
       source.start(startAt, offsetSeconds, playbackSeconds);
+      options.onPlaybackActivity?.(true);
     } catch {
       this.activeSources.delete(source);
       this.activeVoiceSources.delete(source);
