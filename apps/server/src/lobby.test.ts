@@ -106,6 +106,23 @@ function internals(runtime: SessionRuntime) {
   return runtime as unknown as RuntimeInternals;
 }
 
+function stubImmediateQueue() {
+  const scheduled: Array<() => void> = [];
+  vi.stubGlobal('setImmediate', ((callback: () => void) => {
+    scheduled.push(callback);
+    return undefined as unknown as ReturnType<typeof setImmediate>;
+  }) as typeof setImmediate);
+  return {
+    drain() {
+      let turns = 0;
+      while (scheduled.length > 0) {
+        if (++turns > 10_000) throw new Error('setImmediate queue did not drain.');
+        scheduled.shift()!();
+      }
+    },
+  };
+}
+
 async function openLobby(harness: Harness) {
   const { runtime, scheduler } = harness;
   expect(command(runtime, scheduler, { type: 'OPEN_LOBBY' }).result.ok).toBe(true);
@@ -129,6 +146,72 @@ describe('ghế giành được ở LOBBY', () => {
       received: 2,
       rejectedByCode: { INVALID_EVENT: 1 },
       done: true,
+    });
+  });
+
+  it('queues mock batches immediately, chunks by 250, and preserves FIFO across consecutive batches', async () => {
+    const { runtime, adapter } = await makeRuntime();
+    const immediates = stubImmediateQueue();
+    const emittedIds: string[] = [];
+    const chunkSizes: number[] = [];
+    const emitBatch = vi.spyOn(adapter, 'emitBatch').mockImplementation((comments) => {
+      if (comments.length > 0) {
+        chunkSizes.push(comments.length);
+        emittedIds.push(...comments.map((comment) => comment.eventId ?? ''));
+      }
+      return MockAdapter.prototype.emitBatch.call(adapter, comments);
+    });
+
+    const empty = runtime.mockCommentBatch([]);
+    const firstComments = Array.from({ length: 500 }, (_, index) => ({
+      userId: `fifo-first-${index}`, displayName: `First ${index}`, text: 'FF', eventId: `first-${index}`,
+    }));
+    const secondComments = Array.from({ length: 3 }, (_, index) => ({
+      userId: `fifo-second-${index}`, displayName: `Second ${index}`, text: 'FF', eventId: `second-${index}`,
+    }));
+    const first = runtime.mockCommentBatch(firstComments);
+    const second = runtime.mockCommentBatch(secondComments);
+
+    expect(empty.ok).toBe(true);
+    expect(runtime.mockCommentBatchStatus(empty.batchId)).toMatchObject({ done: true, remaining: 0 });
+    expect(first).toMatchObject({ ok: true, received: 500 });
+    expect(second).toMatchObject({ ok: true, received: 3 });
+    expect(emitBatch).not.toHaveBeenCalled();
+
+    immediates.drain();
+
+    expect(chunkSizes).toEqual([250, 250, 3]);
+    expect(emittedIds).toEqual([
+      ...firstComments.map((comment) => comment.eventId),
+      ...secondComments.map((comment) => comment.eventId),
+    ]);
+    expect(runtime.mockCommentBatchStatus(first.batchId)).toMatchObject({ done: true, remaining: 0, received: 500 });
+    expect(runtime.mockCommentBatchStatus(second.batchId)).toMatchObject({ done: true, remaining: 0, received: 3 });
+  });
+
+  it('finishes a bench batch with an error if the mock adapter refuses a later chunk', async () => {
+    const { runtime, adapter } = await makeRuntime();
+    const immediates = stubImmediateQueue();
+    const emitBatch = vi.spyOn(adapter, 'emitBatch');
+    const realEmitBatch = MockAdapter.prototype.emitBatch.bind(adapter);
+    let nonEmptyCalls = 0;
+    emitBatch.mockImplementation((comments) => {
+      if (comments.length > 0 && ++nonEmptyCalls === 2) return false;
+      return realEmitBatch(comments);
+    });
+    const comments = Array.from({ length: 500 }, (_, index) => ({
+      userId: `refused-${index}`, displayName: `Refused ${index}`, text: 'FF', eventId: `refused-${index}`,
+    }));
+
+    const queued = runtime.mockCommentBatch(comments);
+    expect(queued).toMatchObject({ ok: true, received: 500 });
+    expect(emitBatch).not.toHaveBeenCalled();
+
+    immediates.drain();
+
+    expect(nonEmptyCalls).toBe(2);
+    expect(runtime.mockCommentBatchStatus(queued.batchId)).toMatchObject({
+      done: true, remaining: 0, received: 250, error: 'Mock adapter did not accept the benchmark batch.',
     });
   });
 

@@ -690,7 +690,8 @@ export class CinemaRuntime {
   private ingestPollComment(event: LiveSessionEnvelope<RawComment>): void {
     if (this.currentMode !== 'CINEMA' || this.poll.state !== 'OPEN' || !this.pollCounter) return;
     const comment = event.value;
-    if (comment.eventId && this.store.hasCounterEventReceipt(comment.source, comment.eventId)) return;
+    // The poll-scoped counter already restores and tracks source+eventId in RAM.
+    // Avoid a synchronous SQLite lookup for every comment on this hot path.
     const accepted = this.pollCounter.ingest({
       source: comment.source, eventId: comment.eventId, userId: comment.userId, text: comment.text,
       sequence: event.sequence, receivedAtMs: this.now(),

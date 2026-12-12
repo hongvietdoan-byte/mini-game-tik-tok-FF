@@ -102,6 +102,40 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     }
   });
 
+  it('deduplicates poll event IDs in memory without a per-comment SQLite receipt lookup', async () => {
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(10_000);
+    const adapter = new MockAdapter();
+    const live = new LiveSession(adapter, { now: () => scheduler.now() });
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null);
+    const receiptLookup = vi.spyOn(store, 'hasCounterEventReceipt').mockImplementation(() => {
+      throw new Error('Cinema comment hot path must not query SQLite for dedupe.');
+    });
+    try {
+      await live.connect();
+      runtime.attachLiveSession(live);
+      runtime.changeMode({ commandId: 'poll-memory-dedupe', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      const opened = runtime.openPoll({ title: 'Chọn đội', options: ['A', 'B'], durationSec: 10, allowChange: true, display: 'FULL' });
+      if (!opened.ok) throw new Error('poll did not open');
+      const activePoll = runtime.snapshot().poll;
+      if (activePoll.state !== 'OPEN') throw new Error('poll snapshot is not open');
+
+      const comment = { userId: 'p1', displayName: 'One', text: '1', eventId: 'poll-memory-duplicate' };
+      adapter.emit(comment);
+      adapter.emit({ ...comment, text: '2' });
+      scheduler.advance(1_000);
+
+      expect(receiptLookup).not.toHaveBeenCalled();
+      expect(runtime.snapshot().poll).toMatchObject({ state: 'OPEN', tally: { validVotes: 1, otherCount: 0 } });
+      expect(store.loadCounterEventIds(activePoll.questionId)).toHaveLength(1);
+    } finally {
+      runtime.dispose();
+      await live.dispose();
+      store.close();
+    }
+  });
+
   it('counts 100 producer-style POLL A comments as valid votes', async () => {
     const store = new Store(':memory:');
     const scheduler = new ManualScheduler(10_000);

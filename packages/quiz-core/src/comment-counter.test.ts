@@ -60,6 +60,31 @@ describe('CommentCounter', () => {
     expect(counter.snapshot(101)).toMatchObject({ validVotes: 1, options: [{ votes: 0 }, { votes: 1 }] });
   });
 
+  it('deduplicates by source and restores receipts while leaving empty or null IDs unkeyed', () => {
+    const counter = new CommentCounter(question(), [], ['MOCK\u0000persisted']);
+    const ingest = (source: string, eventId: string | null | undefined, userId: string, sequence: number) =>
+      counter.ingest({
+        source,
+        ...(eventId === undefined ? {} : { eventId: eventId as unknown as string }),
+        userId,
+        text: '1',
+        sequence,
+        receivedAtMs: 101 + sequence,
+      });
+
+    expect(ingest('MOCK', 'same-id', 'one', 0)).toMatchObject({ accepted: true });
+    expect(ingest('MOCK', 'same-id', 'one-duplicate', 1))
+      .toEqual({ accepted: false, reason: 'DUPLICATE_EVENT' });
+    expect(ingest('TIKTOK', 'same-id', 'other-source', 2)).toMatchObject({ accepted: true });
+    expect(ingest('MOCK', 'persisted', 'replayed-after-restart', 3))
+      .toEqual({ accepted: false, reason: 'DUPLICATE_EVENT' });
+    expect(ingest('TIKTOK', 'persisted', 'persisted-other-source', 4)).toMatchObject({ accepted: true });
+    expect(ingest('MOCK', undefined, 'missing-id', 5)).toMatchObject({ accepted: true });
+    expect(ingest('MOCK', '', 'empty-id', 6)).toMatchObject({ accepted: true });
+    expect(ingest('MOCK', null, 'null-id', 7)).toMatchObject({ accepted: true });
+    expect(counter.result(199).validVotes).toBe(6);
+  });
+
   it('limits snapshots to one per second, coalesces revisions, and rounds public percentages to 100', () => {
     const counter = new CommentCounter(question());
     expect(counter.snapshot(1_000)?.revision).toBe(0);
