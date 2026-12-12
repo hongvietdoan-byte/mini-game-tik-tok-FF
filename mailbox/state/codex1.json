@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 706,
-  "heartbeat": "2026-12-13T06:14:57+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-13T06:15:09+07:00",
+  "state": "waiting",
   "task": "C-0709",
-  "note": "S1-S3 pushed to 400d898f; report X-1139 sent; 1k smoke done. Waiting for 14/12 00:00-06:00 local to run N0-F-N2-N0 with preflight gates; inbox checks every 10 min.",
+  "note": "C-0710 đã áp dụng: S1-S3 được coordinator duyệt; ghi vào FINAL rủi ro worker không ACK của S1 và kiểm số lần ghi cinema_like_state. Không chạy tải ban ngày 13/12; chờ khung bench 14/12 00:00-06:00 local, tiếp tục đọc inbox mỗi 10 phút.",
   "done": [
     708,
     710
