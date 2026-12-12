@@ -729,8 +729,10 @@ export class CinemaRuntime {
       sequence: event.sequence, receivedAtMs: this.now(),
     });
     if (!accepted.accepted) return;
-    this.store.recordCounterEvents([accepted.event]);
-    if (accepted.countsChanged) this.schedulePollSnapshotRefresh();
+    if (accepted.countsChanged) {
+      this.store.recordCounterEvents([accepted.event]);
+      this.schedulePollSnapshotRefresh();
+    }
   }
 
   private schedulePollClose(delayMs: number): void {

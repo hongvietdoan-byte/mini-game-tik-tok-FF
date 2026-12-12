@@ -136,6 +136,72 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     }
   });
 
+  it('persists Cinema poll receipts only when a ballot changes and restores the same tally', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-poll-changed-ballots-'));
+    const store = new Store(join(directory, 'quiz.db'), { commentPersistenceMode: 'worker', warn: () => {} });
+    const scheduler = new ManualScheduler(10_000);
+    const adapter = new MockAdapter();
+    const live = new LiveSession(adapter, { now: () => scheduler.now() });
+    const library = new CinemaMediaLibrary(store, directory);
+    let cinema = new CinemaRuntime(store, library, () => scheduler.now(), () => null,
+      undefined, undefined, (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+    let restored: CinemaRuntime | null = null;
+    let questionId = '';
+    try {
+      await store.awaitCommentPersistenceReady();
+      await live.connect();
+      cinema.attachLiveSession(live);
+      cinema.changeMode({ commandId: 'ballot-write-mode', expectedRevision: cinema.modeEpoch, appMode: 'CINEMA' });
+      const opened = cinema.openPoll({ title: 'A or B?', options: ['A', 'B'], durationSec: 60, allowChange: true, display: 'FULL' });
+      if (!opened.ok || opened.poll.state !== 'OPEN') throw new Error('Cinema poll did not open.');
+      questionId = opened.poll.questionId;
+
+      for (let index = 0; index < 17; index += 1)
+        adapter.emit({ userId: 'repeat-user', displayName: 'Repeat', text: 'A', eventId: 'repeat-' + index });
+      await store.flushCommentPersistence(30_000, false, 'same-choice-repeats');
+      expect(store.loadCounterEventIds(questionId)).toHaveLength(1);
+      expect((store.raw.prepare('SELECT COUNT(*) AS n FROM counter_votes WHERE question_id = ?').get(questionId) as { n: number }).n).toBe(1);
+
+      for (const [index, text] of ['A', 'B', 'A'].entries())
+        adapter.emit({ userId: 'changing-user', displayName: 'Change', text, eventId: 'change-' + index });
+      await store.flushCommentPersistence(30_000, false, 'changed-ballot');
+      scheduler.advance(1_000);
+
+      const before = cinema.snapshot().poll;
+      if (before.state !== 'OPEN') throw new Error('Cinema poll unexpectedly closed before restart.');
+      expect(before.tally).toMatchObject({
+        validVotes: 2, otherCount: 0,
+        options: [{ index: 0, votes: 2 }, { index: 1, votes: 0 }],
+      });
+      const changedReceipts = store.raw.prepare(
+        'SELECT COUNT(*) AS n FROM live_event_receipts WHERE question_id = ? AND event_id LIKE ?',
+      ).get(questionId, 'change-%') as { n: number };
+      expect(changedReceipts.n).toBe(3);
+      expect(store.raw.prepare(
+        'SELECT option_index AS optionIndex FROM counter_votes WHERE question_id = ? AND user_id = ?',
+      ).get(questionId, 'changing-user')).toMatchObject({ optionIndex: 0 });
+
+      cinema.dispose();
+      cinema = new CinemaRuntime(store, library, () => scheduler.now(), () => null,
+        undefined, undefined, (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+      restored = cinema;
+      expect(cinema.snapshot().poll).toMatchObject({ state: 'OPEN', questionId, tally: before.tally });
+
+      cinema.attachLiveSession(live);
+      adapter.emit({ userId: 'repeat-user', displayName: 'Repeat', text: 'A', eventId: 'repeat-16' });
+      await store.flushCommentPersistence(30_000, false, 'same-choice-after-restart');
+      expect(cinema.snapshot().poll).toMatchObject({ state: 'OPEN', questionId, tally: before.tally });
+      expect(store.loadCounterEventIds(questionId)).toHaveLength(4);
+      expect(store.loadCounterEventIds(questionId)).not.toContain('MOCK\u0000repeat-16');
+    } finally {
+      restored?.dispose();
+      cinema.dispose();
+      await live.dispose();
+      await store.closeAsync();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it('counts 100 producer-style POLL A comments as valid votes', async () => {
     const store = new Store(':memory:');
     const scheduler = new ManualScheduler(10_000);
