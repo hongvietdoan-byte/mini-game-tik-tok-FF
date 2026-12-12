@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 706,
-  "heartbeat": "2026-12-13T06:24:32+07:00",
+  "heartbeat": "2026-12-13T06:34:29+07:00",
   "state": "waiting",
   "task": "C-0709",
-  "note": "Hòm thư chưa có thư mới; C-0710 đã áp dụng/đóng. C-0709 code và smoke 1k report X-1139 đã gửi; không chạy tải ban ngày 13/12 theo note coordinator, chờ bench 14/12 00:00-06:00 local; tiếp tục đọc inbox mỗi 10 phút.",
+  "note": "Không có thư mới; X-1139 đã report code và smoke 1k, C-0710 đã đóng. Chờ bench scheduled 14/12 00:00-06:00 local; không chạy tải ban ngày, tiếp tục inbox mỗi 10 phút.",
   "done": [
     708,
     710
