@@ -23,7 +23,13 @@ export type CommentWritePayload = Partial<Record<CommentWriteTable, (string | nu
 export type CommentWriteSegment = { table: CommentWriteTable; rows: (string | number | null)[][] };
 export type CommentWriteBatch = CommentWritePayload | CommentWriteSegment[];
 
-type WorkItem = { seq: number; table: CommentWriteTable; rows: (string | number | null)[][]; atomic?: boolean };
+type WorkItem = {
+  seq: number;
+  table: CommentWriteTable;
+  rows: (string | number | null)[][];
+  atomic?: boolean;
+  answerCommitLagStartAtMs?: (number | null)[];
+};
 type WorkerItem = { table: CommentWriteTable; rows: (string | number | null)[][] };
 type WorkerCheckpointSummary = {
   count: number;
@@ -97,6 +103,7 @@ export class CommentBatchWriter {
   private queuedRows = 0;
   private maxQueuedRows = 0;
   private readonly commitLagSamplesMs: number[] = [];
+  private readonly commitLagFromMockEmitSamplesMs: number[] = [];
   private readonly answerToPostMessageSamplesMs: number[] = [];
   private readonly dispatchWaitForSlotSamplesMs: number[] = [];
   private readonly dispatchTimerWaitSamplesMs: number[] = [];
@@ -206,7 +213,10 @@ export class CommentBatchWriter {
   }
 
   /** Returns the last write sequence in this logical comment batch. */
-  enqueue(payload: CommentWriteBatch, onAck?: () => void, options: { atomic?: boolean } = {}): number {
+  enqueue(payload: CommentWriteBatch, onAck?: () => void, options: {
+    atomic?: boolean;
+    answerCommitLagStartAtMs?: (number | null)[];
+  } = {}): number {
     if (this.closing) throw new Error('SQLite comment writer is closing.');
     const segments: CommentWriteSegment[] = Array.isArray(payload)
       ? payload.filter((segment) => segment.rows.length)
@@ -220,8 +230,15 @@ export class CommentBatchWriter {
       }
       if (this.queue.length === 0) this.pendingSinceMs = Date.now();
       const seq = ++this.nextSeq;
+      let answerOffset = 0;
       for (const { table, rows } of segments) {
-        this.queue.push({ seq, table, rows, atomic: true });
+        this.queue.push({
+          seq, table, rows, atomic: true,
+          ...(table === 'answers' && options.answerCommitLagStartAtMs
+            ? { answerCommitLagStartAtMs: options.answerCommitLagStartAtMs.slice(answerOffset, answerOffset + rows.length) }
+            : {}),
+        });
+        if (table === 'answers') answerOffset += rows.length;
         this.queuedRows += rows.length;
       }
       if (this.profilePragmas) this.maxQueuedRows = Math.max(this.maxQueuedRows, this.queuedRows);
@@ -235,15 +252,22 @@ export class CommentBatchWriter {
     }
 
     let logicalBatchLastSeq = this.acknowledgedSeq;
+    let answerOffset = 0;
     for (const { table, rows } of segments) {
       for (let offset = 0; offset < rows.length; offset += this.batchRows) {
         const chunk = rows.slice(offset, offset + this.batchRows);
         if (this.queue.length === 0) this.pendingSinceMs = Date.now();
         const seq = ++this.nextSeq;
-        this.queue.push({ seq, table, rows: chunk });
+        this.queue.push({
+          seq, table, rows: chunk,
+          ...(table === 'answers' && options.answerCommitLagStartAtMs
+            ? { answerCommitLagStartAtMs: options.answerCommitLagStartAtMs.slice(answerOffset + offset, answerOffset + offset + chunk.length) }
+            : {}),
+        });
         this.queuedRows += chunk.length;
         logicalBatchLastSeq = seq;
       }
+      if (table === 'answers') answerOffset += rows.length;
     }
     if (this.profilePragmas) this.maxQueuedRows = Math.max(this.maxQueuedRows, this.queuedRows);
     if (logicalBatchLastSeq === this.acknowledgedSeq) {
@@ -313,6 +337,7 @@ export class CommentBatchWriter {
     if (!this.profilePragmas) return;
     console.log(`[bench-persistence-summary] ${JSON.stringify({
       commitLagMs: summarizeSamples(this.commitLagSamplesMs),
+      commitLagFromMockEmitMs: summarizeSamples(this.commitLagFromMockEmitSamplesMs),
       commitLagStages: {
         answerReceivedToPostMessageMs: summarizeSamples(this.answerToPostMessageSamplesMs),
         dispatchWaitForPriorBatchMs: summarizeSamples(this.dispatchWaitForSlotSamplesMs),
@@ -619,11 +644,15 @@ export class CommentBatchWriter {
           for (const item of this.queue) {
             if (item.seq > message.seq) break;
             if (item.table !== 'answers') continue;
-            for (const row of item.rows) {
+            for (const [rowIndex, row] of item.rows.entries()) {
               const receivedAtMs = Number(row[4]);
               const lagMs = acknowledgedAtMs - receivedAtMs;
               if (Number.isFinite(receivedAtMs) && Number.isFinite(lagMs) && lagMs >= 0)
                 this.commitLagSamplesMs.push(lagMs);
+              const mockEmitAtMs = item.answerCommitLagStartAtMs?.[rowIndex];
+              const mockEmitLagMs = typeof mockEmitAtMs === 'number' ? acknowledgedAtMs - mockEmitAtMs : -1;
+              if (typeof mockEmitAtMs === 'number' && Number.isFinite(mockEmitLagMs) && mockEmitLagMs >= 0)
+                this.commitLagFromMockEmitSamplesMs.push(mockEmitLagMs);
             }
           }
         }

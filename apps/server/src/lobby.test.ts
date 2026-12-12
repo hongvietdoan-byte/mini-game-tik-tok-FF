@@ -19,7 +19,7 @@ type Harness = {
   adapter: MockAdapter;
   setPreflightStatus: (status: 'PASS' | 'WARN' | 'FAIL') => void;
 };
-type PendingComment = { comment: RawComment; receivedAtMs: number; benchBatchId: string | null };
+type PendingComment = { comment: RawComment; receivedAtMs: number; benchBatchId: string | null; benchEmitAtMs?: number | null };
 type RuntimeInternals = {
   preparedLobbyRound: { selection: { snapshots: QuestionSnapshot[] } } | null;
   readyQuestionVoiceKeys: Set<string>;
@@ -150,7 +150,7 @@ describe('ghế giành được ở LOBBY', () => {
   });
 
   it('queues mock batches immediately, chunks by 250, and preserves FIFO across consecutive batches', async () => {
-    const { runtime, adapter } = await makeRuntime();
+    const { runtime, adapter, scheduler } = await makeRuntime();
     const immediates = stubImmediateQueue();
     const emittedIds: string[] = [];
     const chunkSizes: number[] = [];
@@ -178,6 +178,7 @@ describe('ghế giành được ở LOBBY', () => {
     expect(second).toMatchObject({ ok: true, received: 3 });
     expect(emitBatch).not.toHaveBeenCalled();
 
+    scheduler.advance(7);
     immediates.drain();
 
     expect(chunkSizes).toEqual([250, 250, 3]);
@@ -185,8 +186,12 @@ describe('ghế giành được ở LOBBY', () => {
       ...firstComments.map((comment) => comment.eventId),
       ...secondComments.map((comment) => comment.eventId),
     ]);
-    expect(runtime.mockCommentBatchStatus(first.batchId)).toMatchObject({ done: true, remaining: 0, received: 500 });
-    expect(runtime.mockCommentBatchStatus(second.batchId)).toMatchObject({ done: true, remaining: 0, received: 3 });
+    const firstStatus = runtime.mockCommentBatchStatus(first.batchId);
+    const secondStatus = runtime.mockCommentBatchStatus(second.batchId);
+    expect(firstStatus).toMatchObject({ done: true, remaining: 0, received: 500 });
+    expect(secondStatus).toMatchObject({ done: true, remaining: 0, received: 3 });
+    expect(firstStatus?.mockQueueWaitMs).toMatchObject({ count: 2, p50: 7, p99: 7, max: 7 });
+    expect(firstStatus?.mockQueueWaitMsSamples).toEqual([7, 7]);
   });
 
   it('finishes a bench batch with an error if the mock adapter refuses a later chunk', async () => {

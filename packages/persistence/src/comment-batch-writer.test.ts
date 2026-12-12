@@ -208,6 +208,67 @@ describe('CommentBatchWriter', () => {
     }
   }, 40_000);
 
+  it('reports commit lag from mock chunk emission without changing persisted answer timestamps', async () => {
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '0');
+    const { store } = fixture();
+    const writer = new CommentBatchWriter(store.path, { warn: () => {}, profilePragmas: true });
+    const benchmarkLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const emitAtMs = Date.now() - 100;
+    try {
+      await writer.waitUntilReady();
+      writer.enqueue(oneAnswerBatch(), undefined, { answerCommitLagStartAtMs: [emitAtMs] });
+      expect(await writer.flush(10_000)).toBe(true);
+      expect((store.raw.prepare('SELECT received_at_ms AS receivedAtMs FROM answers WHERE question_instance_id = ?').get('qid') as { receivedAtMs: number }).receivedAtMs).toBe(10);
+
+      writer.reportBenchmarkSummary(0, true);
+      const summaryLine = String(benchmarkLog.mock.calls.at(-1)?.[0] ?? '');
+      const summary = JSON.parse(summaryLine.replace('[bench-persistence-summary] ', ''));
+      expect(summary.commitLagMs.count).toBe(1);
+      expect(summary.commitLagFromMockEmitMs.count).toBe(1);
+      expect(summary.commitLagFromMockEmitMs.max).toBeGreaterThanOrEqual(100);
+    } finally {
+      await writer.close();
+      store.close();
+    }
+  });
+
+  it('carries per-answer mock emit timestamps through Store comment batches', async () => {
+    const { directory, store: initialStore } = fixture();
+    initialStore.close();
+    const store = new Store(join(directory, 'quiz.db'), { commentPersistenceMode: 'worker', profilePragmas: true });
+    const benchmarkLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+    let closed = false;
+    try {
+      await store.awaitCommentPersistenceReady();
+      store.raw.prepare(`INSERT INTO players (id, source, source_user_id, display_name, first_seen_at_ms, last_seen_at_ms)
+        VALUES (?, 'MOCK', ?, 'Player 1', 10, 10)`).run('MOCK:u1', 'u1');
+      const emitAtMs = Date.now() - 100;
+      store.beginCommentBatch({
+        roundId: 'round', questionInstanceId: 'qid',
+        answeredPlayerIds: new Set(), roundPlayerIds: new Set(), characters: new Map(),
+      });
+      expect(store.insertAnswerWithJoin({
+        questionInstanceId: 'qid', roundId: 'round', playerId: 'MOCK:u1', option: 'A',
+        receivedAtMs: 10, sourceEventId: 'event-1',
+      }, true, emitAtMs)).toMatchObject({ inserted: true, participantAdded: true });
+      store.commitCommentBatch();
+      store.endCommentBatch();
+      expect(await store.flushCommentPersistence(10_000, false, 'test')).toBe(true);
+      expect((store.raw.prepare('SELECT received_at_ms AS receivedAtMs FROM answers WHERE question_instance_id = ?').get('qid') as { receivedAtMs: number }).receivedAtMs).toBe(10);
+      await store.closeAsync();
+      closed = true;
+
+      const summaryLine = benchmarkLog.mock.calls.map(([line]) => String(line))
+        .find((line) => line.startsWith('[bench-persistence-summary] '));
+      expect(summaryLine).toBeDefined();
+      const summary = JSON.parse(summaryLine!.replace('[bench-persistence-summary] ', ''));
+      expect(summary.commitLagFromMockEmitMs.count).toBe(1);
+      expect(summary.commitLagFromMockEmitMs.max).toBeGreaterThanOrEqual(100);
+    } finally {
+      if (!closed) await store.closeAsync();
+    }
+  });
+
   it('drains three in-flight pipeline batches in ACK order without losing or duplicating rows', async () => {
     vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
     vi.stubEnv('QUIZ_PERSIST_PIPELINE', '1');

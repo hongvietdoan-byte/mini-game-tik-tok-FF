@@ -52,6 +52,7 @@ type PendingCommentBatch = {
   newEvents: (string | number | null)[][];
   answeredPlayerIds: Set<string>;
   newAnswers: (string | number | null)[][];
+  newAnswerCommitLagStartAtMs: (number | null)[];
   roundPlayerIds: Set<string>;
   newRoundPlayers: (string | number | null)[][];
   characters: Map<string, string>;
@@ -244,6 +245,7 @@ export class Store {
   private commentIngestCacheReady = false;
   private stagedWorkerPayload: CommentWriteBatch | null = null;
   private stagedWorkerAtomicPayload = false;
+  private stagedWorkerAnswerCommitLagStartAtMs: (number | null)[] = [];
   private stagedWorkerAckCallbacks: (() => void)[] = [];
   private stagedWorkerRollbackCallbacks: (() => void)[] = [];
   private readonly pendingFallbackAckCallbacks = new Map<number, (() => void)[]>();
@@ -605,24 +607,27 @@ export class Store {
       const rollbackCallbacks: (() => void)[] = [];
       this.stagedWorkerPayload = payload;
       this.stagedWorkerAtomicPayload = options.atomicWorkerPayload === true;
+      this.stagedWorkerAnswerCommitLagStartAtMs = [];
       this.stagedWorkerAckCallbacks = ackCallbacks;
       this.stagedWorkerRollbackCallbacks = rollbackCallbacks;
       try {
         const result = fn();
         const atomicWorkerPayload = this.stagedWorkerAtomicPayload;
+        const answerCommitLagStartAtMs = this.stagedWorkerAnswerCommitLagStartAtMs;
         this.stagedWorkerPayload = null;
         this.stagedWorkerAtomicPayload = false;
+        this.stagedWorkerAnswerCommitLagStartAtMs = [];
         this.stagedWorkerAckCallbacks = [];
         this.stagedWorkerRollbackCallbacks = [];
-        this.enqueueWorkerPayload(
-          payload,
-          () => ackCallbacks.forEach((callback) => callback()),
-          atomicWorkerPayload ? { atomic: true } : undefined,
-        );
+        this.enqueueWorkerPayload(payload, () => ackCallbacks.forEach((callback) => callback()), {
+          ...(atomicWorkerPayload ? { atomic: true } : {}),
+          ...(answerCommitLagStartAtMs.length ? { answerCommitLagStartAtMs } : {}),
+        });
         return result;
       } catch (error) {
         this.stagedWorkerPayload = null;
         this.stagedWorkerAtomicPayload = false;
+        this.stagedWorkerAnswerCommitLagStartAtMs = [];
         this.stagedWorkerAckCallbacks = [];
         this.stagedWorkerRollbackCallbacks = [];
         for (let i = rollbackCallbacks.length - 1; i >= 0; i -= 1) rollbackCallbacks[i]!();
@@ -759,6 +764,7 @@ export class Store {
       newEvents: [],
       answeredPlayerIds: input.answeredPlayerIds,
       newAnswers: [],
+      newAnswerCommitLagStartAtMs: [],
       roundPlayerIds: input.roundPlayerIds,
       newRoundPlayers: [],
       characters: input.characters,
@@ -830,16 +836,22 @@ export class Store {
     const acknowledgements = batch.databaseOps.flatMap(({ onAck }) => onAck ? [onAck] : []);
     return this.enqueueWorkerPayload(payload, acknowledgements.length ? () => {
       for (const acknowledge of acknowledgements) acknowledge();
-    } : undefined);
+    } : undefined, batch.newAnswerCommitLagStartAtMs.length
+      ? { answerCommitLagStartAtMs: batch.newAnswerCommitLagStartAtMs }
+      : undefined);
   }
 
   private enqueueWorkerPayload(
     payload: CommentWriteBatch,
     onAck?: () => void,
-    options?: { atomic?: boolean },
+    options?: { atomic?: boolean; answerCommitLagStartAtMs?: (number | null)[] },
   ): number | null {
     if (this.stagedWorkerPayload) {
       for (const [table, rows] of commentWriteEntries(payload)) appendCommentWriteSegment(this.stagedWorkerPayload, table, rows);
+      const answerRows = commentWriteRows(payload, 'answers');
+      const answerStartTimes = options?.answerCommitLagStartAtMs ?? [];
+      for (let index = 0; index < answerRows.length; index += 1)
+        this.stagedWorkerAnswerCommitLagStartAtMs.push(answerStartTimes[index] ?? null);
       if (onAck) this.stagedWorkerAckCallbacks.push(onAck);
       return null;
     }
@@ -1741,7 +1753,7 @@ export class Store {
     option: OptionId;
     receivedAtMs: number;
     sourceEventId: string | null;
-  }, ensureRoundParticipant = true): { inserted: boolean; participantAdded: boolean } {
+  }, ensureRoundParticipant = true, commitLagStartAtMs?: number): { inserted: boolean; participantAdded: boolean } {
     const batch = this.pendingCommentBatch;
     if (batch?.roundId === a.roundId && batch.questionInstanceId === a.questionInstanceId) {
       if (batch.answeredPlayerIds.has(a.playerId)) return { inserted: false, participantAdded: false };
@@ -1754,6 +1766,7 @@ export class Store {
         Math.floor(a.receivedAtMs),
         a.sourceEventId,
       ]);
+      batch.newAnswerCommitLagStartAtMs.push(Number.isFinite(commitLagStartAtMs) ? commitLagStartAtMs! : null);
       if (!ensureRoundParticipant || batch.roundPlayerIds.has(a.playerId))
         return { inserted: true, participantAdded: false };
       batch.roundPlayerIds.add(a.playerId);

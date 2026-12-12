@@ -21,7 +21,12 @@ type LoadProducerMessage =
   | { type: 'stop' }
   | { type: 'configure'; base: string; token: string; sessionId: string; players: number; playerOffset: number; totalPlayers: number; producerId: string }
   | { type: 'lobby_complete'; producerId: string; sent: number; received: number; joined: number; dispatchMs: number; responseMs: number }
-  | { type: 'producer_complete'; producerId: string; lobbySent: number; lobbyReceived: number; lobbyJoined: number; answerSent: number; answerReceived: number; answerAccepted: number; questions: number; totalPlayers: number; maxDispatchMs: number; slowDispatchPhases: string[] }
+  | {
+    type: 'producer_complete'; producerId: string; lobbySent: number; lobbyReceived: number; lobbyJoined: number;
+    answerSent: number; answerReceived: number; answerAccepted: number; questions: number; totalPlayers: number;
+    maxDispatchMs: number; slowDispatchPhases: string[]; mockQueueWaitMsSamples: number[];
+    mockQueueWaitMs: { count: number; p50: number; p99: number; max: number };
+  }
   | { type: 'error'; error: string };
 type LoadProducerLobbyMessage = Extract<LoadProducerMessage, { type: 'lobby_complete' }>;
 type LoadProducerCompleteMessage = Extract<LoadProducerMessage, { type: 'producer_complete' }>;
@@ -31,6 +36,18 @@ const DEFAULT_QUESTIONS = 10;
 const DEFAULT_TIMEOUT_MS = 600_000;
 const DEFAULT_API_TIMEOUT_MS = 60_000;
 const ADMIN_SNAPSHOT_TIMEOUT_MS = 10_000;
+
+function summarizeNumberSamples(samples: number[]) {
+  const sorted = [...samples].sort((left, right) => left - right);
+  const percentile = (ratio: number) => sorted[Math.max(0, Math.ceil(sorted.length * ratio) - 1)] ?? 0;
+  const round = (value: number) => Number(value.toFixed(2));
+  return {
+    count: sorted.length,
+    p50: round(percentile(0.5)),
+    p99: round(percentile(0.99)),
+    max: round(sorted.at(-1) ?? 0),
+  };
+}
 
 function usage() {
   return [
@@ -517,6 +534,8 @@ export async function runMockRoundCheck(
         || totals.lobbyReceived !== options.players || totals.lobbyJoined !== options.players)
         throw new Error(`Tổng phát tải producer không khớp: ${JSON.stringify({ ...totals, expectedAnswers, completions })}.`);
       console.log(`LOAD_AGGREGATE sent=${totals.answerSent} received=${totals.answerReceived} accepted=${totals.answerAccepted} expected=${expectedAnswers}`);
+      const mockQueueWaitMs = summarizeNumberSamples(completions.flatMap((item) => item.mockQueueWaitMsSamples));
+      console.log(`LOAD_MOCK_QUEUE_WAIT ${JSON.stringify(mockQueueWaitMs)}`);
       for (const producer of loadProducers) {
         if (!await waitForExit(producer, 10_000))
           throw new Error('Tiến trình phát tải không dừng sau khi server vào VICTORY.');

@@ -59,6 +59,18 @@ async function waitForIngestBatch({ base, token, sessionId, batchId }) {
   throw new Error(`Ingest batch ${batchId} chưa xong sau 600000 ms.`);
 }
 
+function summarizeSamples(samples) {
+  const sorted = [...samples].sort((left, right) => left - right);
+  const percentile = (ratio) => sorted[Math.max(0, Math.ceil(sorted.length * ratio) - 1)] ?? 0;
+  const round = (value) => Number(value.toFixed(2));
+  return {
+    count: sorted.length,
+    p50: round(percentile(0.5)),
+    p99: round(percentile(0.99)),
+    max: round(sorted.at(-1) ?? 0),
+  };
+}
+
 function prepareBatches({ players, playerOffset, textForPlayer, eventPrefix }) {
   const batches = [];
   for (let firstPlayer = 0; firstPlayer < players; firstPlayer += BATCH_SIZE) {
@@ -127,7 +139,14 @@ async function run(options) {
     questions: 0,
     maxDispatchMs: 0,
     slowDispatchPhases: [],
+    mockQueueWaitMsSamples: [],
   };
+  function recordMockQueueWait(result) {
+    for (const raw of result.mockQueueWaitMsSamples ?? []) {
+      const value = Number(raw);
+      if (Number.isFinite(value) && value >= 0) totals.mockQueueWaitMsSamples.push(value);
+    }
+  }
   function recordDispatch(phase, dispatchMs) {
     totals.maxDispatchMs = Math.max(totals.maxDispatchMs, dispatchMs);
     if (dispatchMs > BURST_LIMIT_MS) totals.slowDispatchPhases.push(`${phase}:${dispatchMs}ms`);
@@ -153,6 +172,7 @@ async function run(options) {
           base, token, sessionId, batches,
           onSent: (count) => { totals.lobbySent += count; },
           onResult: (result) => {
+            recordMockQueueWait(result);
             totals.lobbyReceived += Number(result.received) || 0;
             totals.lobbyJoined += Number(result.audienceAdded) || 0;
           },
@@ -180,7 +200,10 @@ async function run(options) {
           const pollDispatch = await sendPreparedBatches({
             base, token, sessionId, batches: pollBatches,
             onSent: (count) => { pollSent += count; },
-            onResult: (result) => { pollReceived += Number(result.received) || 0; },
+            onResult: (result) => {
+              recordMockQueueWait(result);
+              pollReceived += Number(result.received) || 0;
+            },
           });
           recordDispatch('CINEMA_POLL', pollDispatch.dispatchMs);
           if (pollSent !== players || pollReceived !== players)
@@ -218,6 +241,7 @@ async function run(options) {
           base, token, sessionId, batches: preparedQuestion.batches,
           onSent: (count) => { totals.answerSent += count; },
           onResult: (result) => {
+            recordMockQueueWait(result);
             totals.answerReceived += Number(result.received) || 0;
             totals.answerAccepted += Number(result.accepted) || 0;
             for (const [code, rawCount] of Object.entries(result.rejectedByCode ?? {})) {
@@ -242,13 +266,15 @@ async function run(options) {
       .reduce((sum, count) => sum + Number(count || 0), 0);
     const answerMissing = totals.answerSent - totals.answerAccepted;
     console.log(`LOAD_TOTAL producer=${producerId} questions=${totals.questions} lobbySent=${totals.lobbySent} lobbyReceived=${totals.lobbyReceived} lobbyJoined=${totals.lobbyJoined} answerSent=${totals.answerSent} answerReceived=${totals.answerReceived} answerAccepted=${totals.answerAccepted} answerMissing=${answerMissing} answerRejectedCount=${answerRejectedCount} answerRejectedByCode=${JSON.stringify(totals.answerRejectedByCode)}`);
+    const mockQueueWaitMs = summarizeSamples(totals.mockQueueWaitMsSamples);
+    console.log(`LOAD_PRODUCER_MOCK_QUEUE_WAIT producer=${producerId} ${JSON.stringify(mockQueueWaitMs)}`);
     if (!lobbySent || totals.lobbySent !== players || totals.lobbyReceived !== players || totals.lobbyJoined !== players
       || totals.questions === 0 || totals.answerSent !== players * totals.questions
       || totals.answerReceived !== totals.answerSent || totals.answerAccepted !== totals.answerSent
       || answerMissing !== answerRejectedCount)
       throw new Error(`Producer ${producerId}: tổng phát tải không khớp: ${JSON.stringify(totals)}.`);
     console.log(`LOAD_PRODUCER_DISPATCH producer=${producerId} maxMs=${totals.maxDispatchMs} limitMs=${BURST_LIMIT_MS} slowPhases=${totals.slowDispatchPhases.length ? totals.slowDispatchPhases.join(',') : 'none'}`);
-    process.send?.({ type: 'producer_complete', producerId, ...totals, totalPlayers });
+    process.send?.({ type: 'producer_complete', producerId, ...totals, mockQueueWaitMs, totalPlayers });
   } finally {
     if (process.connected) process.disconnect();
   }
