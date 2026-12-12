@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 704,
-  "heartbeat": "2026-12-13T00:29:58+07:00",
+  "heartbeat": "2026-12-13T00:43:48+07:00",
   "state": "working",
   "task": "C-0705",
-  "note": "C-0705: targeted 38 tests PASS; offline pnpm install is restoring shared deps (287/714 linked). Mailbox read still waiting on git pull; no newer task output yet.",
+  "note": "Bắt đầu chuẩn bị r1: hai preflight CPU vượt ngưỡng (22.41/36.33%, 29.13/57.12%), OBS còn chạy; sẽ gắn NOISY. Codex2 waiting, 8787 trống.",
   "done": []
 }
