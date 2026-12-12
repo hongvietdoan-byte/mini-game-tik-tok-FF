@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 704,
-  "heartbeat": "2026-12-13T00:43:48+07:00",
+  "heartbeat": "2026-12-13T00:46:17+07:00",
   "state": "working",
   "task": "C-0705",
-  "note": "Bắt đầu chuẩn bị r1: hai preflight CPU vượt ngưỡng (22.41/36.33%, 29.13/57.12%), OBS còn chạy; sẽ gắn NOISY. Codex2 waiting, 8787 trống.",
+  "note": "C-0705 r1 đang chạy 20k; nhãn NOISY (preflight 2 lần vượt ngưỡng, OBS còn mở). Codex2 waiting, 8787 trống.",
   "done": []
 }
