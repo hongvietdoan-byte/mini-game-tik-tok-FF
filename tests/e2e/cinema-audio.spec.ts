@@ -59,6 +59,12 @@ test('C-0578 program overlay applies increasing audio seq once and does not repl
   test.setTimeout(60_000);
   const state = makeCinemaState();
   let appMode: 'CINEMA' | 'QUIZ' = 'CINEMA';
+  const quizAudioAssetRequests: string[] = [];
+  page.on('request', (request) => {
+    const pathname = new URL(request.url()).pathname;
+    if (/^\/assets\/audio\/(?:bgm(?:-[^/]+)?\.(?:mp3|ogg)|(?:question-enter|countdown-tick|timeout|correct-answer|top10|victory|transition)\.(?:mp3|ogg))$/u.test(pathname))
+      quizAudioAssetRequests.push(pathname);
+  });
   await mockAudioAndStatus(page, () => ({ ...state, appMode }));
   await page.addInitScript(() => {
     const originalPlay = HTMLMediaElement.prototype.play;
@@ -76,7 +82,10 @@ test('C-0578 program overlay applies increasing audio seq once and does not repl
   await page.goto('/?mock=lobby&cinema=1&phase=IDLE&role=program');
   await expect(page.getByTestId('cinema-stage')).toBeVisible();
   await expect(page.getByTestId('cinema-audio-runtime')).toHaveAttribute('data-audio-state', 'PLAYING');
-  await expect(page.getByTestId('overlay-audio-runtime')).toHaveCount(0);
+  const quizAudio = page.getByTestId('overlay-audio-runtime');
+  await expect(quizAudio).toHaveAttribute('data-voice-only', 'true');
+  await expect(quizAudio).toHaveAttribute('data-cue-count', '0');
+  expect(quizAudioAssetRequests).toEqual([]);
   await expect.poll(() => page.evaluate(() => (window as unknown as { cinemaAudioPlayCount: number }).cinemaAudioPlayCount)).toBe(1);
   await expect.poll(() => state.cinema.audio.playback?.trackId).toBe('cinema-waiting-1');
 
@@ -98,11 +107,12 @@ test('C-0578 program overlay applies increasing audio seq once and does not repl
     appMode = 'QUIZ';
     state.revision += 1;
     await expect(page.getByTestId('cinema-audio-runtime')).toHaveCount(0);
-    await expect(page.getByTestId('overlay-audio-runtime')).toHaveCount(1);
+    await expect(quizAudio).toHaveAttribute('data-voice-only', 'false');
     appMode = 'CINEMA';
     state.revision += 1;
     await expect(page.getByTestId('cinema-audio-runtime')).toHaveAttribute('data-audio-state', 'PLAYING');
-    await expect(page.getByTestId('overlay-audio-runtime')).toHaveCount(0);
+    await expect(quizAudio).toHaveAttribute('data-voice-only', 'true');
+    await expect(quizAudio).toHaveAttribute('data-cue-count', '0');
   }
   await expect.poll(() => state.cinema.audio.playback?.trackId).toBe('cinema-waiting-2');
   expect(await page.evaluate(() => (window as unknown as { cinemaAudioPlayCount: number }).cinemaAudioPlayCount)).toBe(11);
