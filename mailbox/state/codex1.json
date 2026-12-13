@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 711,
-  "heartbeat": "2026-12-13T09:15:46+07:00",
-  "state": "waiting",
-  "task": "C-0711",
-  "note": "C-0711 hoàn tất; report FINAL X-1142 đã gửi, branch c1d63abd pushed. Chờ quyết định xử lý 4 E2E failures tái hiện ổn định hoặc task mới.",
+  "heartbeat": "2026-12-13T09:17:56+07:00",
+  "state": "working",
+  "task": "C-0712",
+  "note": "ACK C-0712 đã gửi; chuẩn bị worktree origin/main và chạy từng 4 spec E2E hai lần, so sánh với c1d63abd.",
   "done": []
 }
