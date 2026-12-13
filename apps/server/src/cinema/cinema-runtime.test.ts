@@ -430,6 +430,49 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     }
   });
 
+  it('retries a like-state snapshot after a 30s worker ACK timeout and halted writer', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-like-state-timeout-'));
+    const databasePath = join(directory, 'quiz.db');
+    const store = new Store(databasePath, { commentPersistenceMode: 'worker', warn: () => {} });
+    const ackTimeouts: (() => void)[] = [];
+    const schedule = vi.fn((fn: () => void, delayMs: number) => {
+      if (delayMs === 30_000) ackTimeouts.push(fn);
+      return delayMs;
+    });
+    const cinema = new CinemaRuntime(store, new CinemaMediaLibrary(store, directory), () => 10_000, () => null,
+      undefined, undefined, schedule, () => {});
+    const persistLikeState = (cinema as unknown as { persistLikeState(nowMs: number): void }).persistLikeState.bind(cinema);
+    const state = cinema as unknown as {
+      writingLikeStateSignature: string | null;
+      pendingLikeStateWrite: { value: unknown; signature: string; atMs: number } | null;
+    };
+    const write = vi.spyOn(store, 'setJsonSettingThroughCommentWorker').mockImplementationOnce(() => {});
+    const workerReady = vi.spyOn(store, 'usesCommentPersistenceWorker', 'get');
+    try {
+      await store.awaitCommentPersistenceReady();
+      persistLikeState(10_000);
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(state.writingLikeStateSignature).not.toBeNull();
+      expect(ackTimeouts).toHaveLength(1);
+
+      ackTimeouts[0]?.();
+      expect(state.writingLikeStateSignature).toBeNull();
+      expect(state.pendingLikeStateWrite).toMatchObject({ atMs: 10_000 });
+
+      workerReady.mockReturnValue(false);
+      persistLikeState(20_000);
+      expect(write).toHaveBeenCalledTimes(2);
+      expect(store.getJsonSetting('cinema_like_state')).toMatchObject({ savedAtMs: 10_000 });
+      expect(state.writingLikeStateSignature).toBeNull();
+      expect(state.pendingLikeStateWrite).toBeNull();
+    } finally {
+      workerReady.mockRestore();
+      cinema.dispose();
+      await store.closeAsync();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it('coalesces busy-worker like-state writes to the latest snapshot and restores it after restart', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-like-state-coalesce-'));
     const databasePath = join(directory, 'quiz.db');

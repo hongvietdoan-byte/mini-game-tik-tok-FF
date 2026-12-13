@@ -12,6 +12,7 @@ function snapshot(overrides: Record<string, unknown> = {}) {
     rssMb: 60.3,
     level: 'L0',
     forcedLevel: null,
+    levelTransition: null,
     history: [
       { atMs: 1_796_788_571_000, viewers: null, commentsPerSec: 1, likesPerSec: 2, eventLoopP99Ms: null, commentQueueLagMs: null, rssMb: 58, level: 'L0' },
       { atMs: 1_796_788_576_000, viewers: 12, commentsPerSec: 2.4, likesPerSec: 3.2, eventLoopP99Ms: 35, commentQueueLagMs: 1_400, rssMb: 60.3, level: 'L0' },

@@ -121,6 +121,7 @@ describe('dashboard Cinema WebSocket revisions', () => {
       rssMb: 128.5,
       level: 'L0',
       forcedLevel: null,
+      levelTransition: null,
       history: [{
         atMs: serverTimeMs,
         viewers: null,

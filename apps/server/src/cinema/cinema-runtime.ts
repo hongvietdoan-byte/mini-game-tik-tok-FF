@@ -46,6 +46,8 @@ function isPlayingQuizState(state: string): boolean {
 }
 
 const TOP_TIER_HOLD_MS = 30_000;
+const LIKE_STATE_WRITE_ACK_TIMEOUT_MS = 30_000;
+type CinemaLikeStateWrite = { value: unknown; signature: string; atMs: number };
 
 export function updateCinemaTopTiers(
   players: readonly CinemaLikePlayer[], seats: readonly CinemaLikeSeat[], previous: Record<string, number>, nowMs: number,
@@ -105,7 +107,10 @@ export class CinemaRuntime {
   private lastLikeStateSaveAtMs = 0;
   private persistedLikeStateSignature: string | null = null;
   private writingLikeStateSignature: string | null = null;
-  private pendingLikeStateWrite: { value: unknown; signature: string; atMs: number } | null = null;
+  private writingLikeStateWrite: CinemaLikeStateWrite | null = null;
+  private pendingLikeStateWrite: CinemaLikeStateWrite | null = null;
+  private likeStateWriteTimeoutHandle: unknown = null;
+  private likeStateWriteAttempt = 0;
   private resultLightingUntilMs = 0;
   private readonly acknowledgements = new Map<string, CinemaAck>();
   private audioCommandSeq = 0;
@@ -480,6 +485,7 @@ export class CinemaRuntime {
   dispose() {
     this.stopLikeRefresh();
     this.clearPollTimers();
+    this.clearLikeStateWriteTimeout();
     this.unsubscribeLiveLikes?.();
     this.unsubscribeLiveLikes = null;
     this.unsubscribeLiveComments?.();
@@ -657,7 +663,41 @@ export class CinemaRuntime {
     }
   }
 
+  private clearLikeStateWriteTimeout(): void {
+    if (this.likeStateWriteTimeoutHandle !== null) this.cancelSchedule(this.likeStateWriteTimeoutHandle);
+    this.likeStateWriteTimeoutHandle = null;
+  }
+
+  private likeStateWorkerHalted(): boolean {
+    return this.store.commentPersistenceMode === 'worker' &&
+      (!this.store.usesCommentPersistenceWorker || this.store.commentPersistenceFallbackReason !== null);
+  }
+
+  private recoverUnacknowledgedLikeStateWrite(): void {
+    const writing = this.writingLikeStateWrite;
+    if (writing) {
+      this.clearLikeStateWriteTimeout();
+      this.likeStateWriteAttempt += 1;
+      this.writingLikeStateWrite = null;
+      this.writingLikeStateSignature = null;
+      this.pendingLikeStateWrite = this.pendingLikeStateWrite ?? writing;
+    }
+    if (this.pendingLikeStateWrite) this.flushPendingLikeStateWrite();
+  }
+
+  private handleLikeStateWriteTimeout(attempt: number): void {
+    if (attempt !== this.likeStateWriteAttempt || !this.writingLikeStateWrite) return;
+    const writing = this.writingLikeStateWrite;
+    this.likeStateWriteTimeoutHandle = null;
+    this.likeStateWriteAttempt += 1;
+    this.writingLikeStateWrite = null;
+    this.writingLikeStateSignature = null;
+    this.pendingLikeStateWrite = this.pendingLikeStateWrite ?? writing;
+    if (this.likeStateWorkerHalted()) this.flushPendingLikeStateWrite();
+  }
+
   private persistLikeState(nowMs = this.now()) {
+    if (this.likeStateWorkerHalted()) this.recoverUnacknowledgedLikeStateWrite();
     const seatedIds = new Set(Object.values(this.likeSeats).flatMap((seats) => seats.map((seat) => seat.playerId)));
     const players = [...new Set([...this.likeCandidateIds, ...this.recentLikeIds, ...seatedIds])]
       .map((id) => this.likePlayers.get(id))
@@ -684,9 +724,19 @@ export class CinemaRuntime {
     const next = this.pendingLikeStateWrite;
     this.pendingLikeStateWrite = null;
     if (next.signature === this.persistedLikeStateSignature) return;
+    const attempt = ++this.likeStateWriteAttempt;
     this.writingLikeStateSignature = next.signature;
+    this.writingLikeStateWrite = next;
+    if (this.store.usesCommentPersistenceWorker) {
+      this.likeStateWriteTimeoutHandle = this.schedule(
+        () => this.handleLikeStateWriteTimeout(attempt), LIKE_STATE_WRITE_ACK_TIMEOUT_MS,
+      );
+    }
     this.store.setJsonSettingThroughCommentWorker('cinema_like_state', next.value, next.atMs, () => {
+      if (attempt !== this.likeStateWriteAttempt) return;
+      this.clearLikeStateWriteTimeout();
       this.persistedLikeStateSignature = next.signature;
+      this.writingLikeStateWrite = null;
       this.writingLikeStateSignature = null;
       this.flushPendingLikeStateWrite();
     });
