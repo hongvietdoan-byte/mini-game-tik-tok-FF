@@ -126,6 +126,26 @@ function compareRankInputs(a: RankInput, b: RankInput) {
     (a.playerId < b.playerId ? -1 : a.playerId > b.playerId ? 1 : 0);
 }
 const COMPACT_SCORE_REASON = 'CORRECT_TOTAL';
+const BENCH_MOCK_COMMENT_CHUNK_SIZE = 250;
+
+type PendingBenchMockCommentBatch = {
+  batchId: string;
+  comments: readonly Omit<RawComment, 'source'>[];
+  offset: number;
+  receivedAtMs: number;
+};
+
+function summarizeBenchSamples(samples: number[]) {
+  const sorted = [...samples].sort((left, right) => left - right);
+  const percentile = (ratio: number) => sorted[Math.max(0, Math.ceil(sorted.length * ratio) - 1)] ?? 0;
+  const round = (value: number) => Number(value.toFixed(2));
+  return {
+    count: sorted.length,
+    p50: round(percentile(0.5)),
+    p99: round(percentile(0.99)),
+    max: round(sorted.at(-1) ?? 0),
+  };
+}
 
 /** Persist one idempotent total per correct player/question instead of 2–3 reason rows. */
 function compactScoreLedgerRows(rows: readonly RuntimeRoundLedgerRow[]): RuntimeRoundLedgerRow[] {
@@ -440,13 +460,20 @@ export class SessionRuntime {
   private readonly sourceLatencySamples: number[] = Array.from({ length: SOURCE_LATENCY_SAMPLE_LIMIT }, () => 0);
   private sourceLatencySampleCount = 0;
   private sourceLatencySampleNext = 0;
-  private pendingCommentIngest: { comment: RawComment; receivedAtMs: number; benchBatchId: string | null }[] = [];
+  private pendingCommentIngest: {
+    comment: RawComment; receivedAtMs: number; benchBatchId: string | null; benchEmitAtMs?: number | null;
+  }[] = [];
   private pendingCommentIngestOffset = 0;
   private pendingCommentIngestScheduled = false;
   private activeBenchIngestBatchId: string | null = null;
+  private activeBenchIngestReceivedAtMs: number | null = null;
+  private activeBenchIngestEmitAtMs: number | null = null;
   private nextBenchIngestBatchId = 0;
+  private pendingBenchMockCommentBatches: PendingBenchMockCommentBatch[] = [];
+  private benchMockCommentBatchScheduled = false;
   private readonly benchIngestBatches = new Map<string, {
-    remaining: number; received: number; accepted: number; audienceAdded: number; done: boolean; error: string | null;
+    remaining: number; received: number; accepted: number; audienceAdded: number;
+    rejectedByCode: Record<string, number>; done: boolean; error: string | null; mockQueueWaitMsSamples: number[];
   }>();
   private deferredTimerFire: (() => void) | null = null;
   private deferredTimerDeadlineMs: number | null = null;
@@ -886,6 +913,7 @@ export class SessionRuntime {
     }
     this.pendingCommentIngest = [];
     this.pendingCommentIngestOffset = 0;
+    this.pendingBenchMockCommentBatches = [];
     this.revealPrep = null;
     this.deferredTimerFire = null;
     this.deferredTimerDeadlineMs = null;
@@ -1812,7 +1840,9 @@ export class SessionRuntime {
       this.timerHandle = null;
       if (this.disposed || this.engine.stateVersion !== version) return;
       const nextPendingComment = this.pendingCommentIngest[this.pendingCommentIngestOffset];
-      if (nextPendingComment && nextPendingComment.receivedAtMs <= deadline) {
+      const nextPendingBenchBatch = this.pendingBenchMockCommentBatches[0];
+      if ((nextPendingComment && nextPendingComment.receivedAtMs <= deadline) ||
+        (nextPendingBenchBatch && nextPendingBenchBatch.receivedAtMs <= deadline)) {
         this.deferredTimerFire = fire;
         this.deferredTimerDeadlineMs = deadline;
         return;
@@ -2797,6 +2827,7 @@ export class SessionRuntime {
     raw: RawComment,
     insideBatchTransaction: boolean,
     receivedAtMs = this.scheduler.now(),
+    commitLagStartAtMs?: number,
   ): { accepted: true } | { accepted: false; reason: RejectReason } {
     const transaction = <T>(fn: () => T): T => insideBatchTransaction ? fn() : this.store.transaction(fn);
     const now = this.scheduler.now();
@@ -2901,7 +2932,7 @@ export class SessionRuntime {
         option: decision.option,
         receivedAtMs: now,
         sourceEventId: ev.eventId ?? null,
-      }, !this.roundPlayerIds.has(playerId));
+      }, !this.roundPlayerIds.has(playerId), commitLagStartAtMs);
       if (outcome.inserted) this.audience.persistRoundCharacter(playerId, now);
       return { playerId, filtered, inserted: outcome.inserted, participantAdded: outcome.participantAdded };
     });
@@ -2998,10 +3029,12 @@ export class SessionRuntime {
     }
     // Capture receipt time before yielding so chunks keep the original deadline semantics.
     const receivedAtMs = this.scheduler.now();
+    const batchReceivedAtMs = this.activeBenchIngestReceivedAtMs ?? receivedAtMs;
     for (const comment of comments) this.pendingCommentIngest.push({
       comment,
-      receivedAtMs,
+      receivedAtMs: batchReceivedAtMs,
       benchBatchId: this.activeBenchIngestBatchId,
+      benchEmitAtMs: this.activeBenchIngestEmitAtMs,
     });
     this.processPendingCommentIngest();
   }
@@ -3081,6 +3114,12 @@ export class SessionRuntime {
   }
 
   private scheduleDeferredCommentTimerFire() {
+    const nextMockBatch = this.pendingBenchMockCommentBatches[0];
+    if (this.deferredTimerDeadlineMs !== null && nextMockBatch?.receivedAtMs !== undefined &&
+      nextMockBatch.receivedAtMs <= this.deferredTimerDeadlineMs) {
+      this.scheduleBenchMockCommentBatch();
+      return;
+    }
     const fire = this.deferredTimerFire;
     this.deferredTimerFire = null;
     this.deferredTimerDeadlineMs = null;
@@ -3094,7 +3133,7 @@ export class SessionRuntime {
   }
 
   private ingestBatchChunk(comments: {
-    comment: RawComment; receivedAtMs: number; benchBatchId: string | null;
+    comment: RawComment; receivedAtMs: number; benchBatchId: string | null; benchEmitAtMs?: number | null;
   }[], tickStartedAt: number) {
     const phaseProfile = process.env.QUIZ_BENCH_PROFILE_STEPS === '1'
       ? this.engine.state === 'ACCEPTING' ? 'ANSWER' : this.engine.state
@@ -3126,16 +3165,22 @@ export class SessionRuntime {
       try {
         let failedComments = 0;
         let processed = 0;
-        for (const { comment, receivedAtMs, benchBatchId } of comments) {
+        for (const { comment, receivedAtMs, benchBatchId, benchEmitAtMs } of comments) {
           const acceptedBefore = this.metrics.accepted;
           const receivedBefore = this.metrics.received;
           const audienceBefore = this.audience.totalPlayers;
+          const previousBenchBatchId = this.activeBenchIngestBatchId;
+          const previousBenchEmitAtMs = this.activeBenchIngestEmitAtMs;
+          this.activeBenchIngestBatchId = benchBatchId;
+          this.activeBenchIngestEmitAtMs = benchEmitAtMs ?? null;
           try {
-            this.ingestInternal(comment, true, receivedAtMs);
+            this.ingestInternal(comment, true, receivedAtMs, benchEmitAtMs ?? undefined);
           } catch {
             failedComments += 1;
             this.reject('INVALID_EVENT', this.scheduler.now());
           } finally {
+            this.activeBenchIngestBatchId = previousBenchBatchId;
+            this.activeBenchIngestEmitAtMs = previousBenchEmitAtMs;
             if (benchBatchId) {
               const batch = this.benchIngestBatches.get(benchBatchId);
               if (batch) {
@@ -3199,6 +3244,10 @@ export class SessionRuntime {
     this.metrics.rejected[reason] += 1;
     if (this.engine.round && this.engine.round.roundId === this.telemetryRoundId)
       this.health.rejectedThisRound[reason] += 1;
+    if (this.activeBenchIngestBatchId) {
+      const batch = this.benchIngestBatches.get(this.activeBenchIngestBatchId);
+      if (batch) batch.rejectedByCode[reason] = (batch.rejectedByCode[reason] ?? 0) + 1;
+    }
     this.rejections.push({ atMs: now, reason });
     if (this.rejections.length > MAX_REJECTIONS) this.rejections.shift();
     return { accepted: false as const, reason };
@@ -3640,7 +3689,7 @@ export class SessionRuntime {
     return { ok: adapter.emit(c) };
   }
 
-  /** Benchmark-only batch route reports the server-side ingest counters after synchronous delivery. */
+  /** Benchmark-only batch route queues a batch and reports its ID without delivering the whole batch synchronously. */
   mockCommentBatch(comments: readonly Omit<RawComment, 'source'>[]) {
     const adapter = this.mockAdapter();
     const batchId = `${this.id}:${++this.nextBenchIngestBatchId}`;
@@ -3649,29 +3698,95 @@ export class SessionRuntime {
       received: 0,
       accepted: 0,
       audienceAdded: 0,
+      rejectedByCode: {},
       done: comments.length === 0,
       error: null,
+      mockQueueWaitMsSamples: [],
     });
-    this.activeBenchIngestBatchId = batchId;
-    let ok = false;
-    try {
-      ok = adapter.emitBatch(comments);
-    } finally {
-      this.activeBenchIngestBatchId = null;
+    if (comments.length === 0) {
+      const ok = adapter.status() === 'CONNECTED';
+      if (!ok) this.failBenchMockCommentBatch(batchId, 'Mock adapter did not accept the benchmark batch.');
+      return { ok, received: 0, batchId };
     }
-    const batch = this.benchIngestBatches.get(batchId)!;
-    if (!ok) {
-      batch.error = 'Mock adapter did not accept the benchmark batch.';
+    if (adapter.status() !== 'CONNECTED') {
+      this.failBenchMockCommentBatch(batchId, 'Mock adapter did not accept the benchmark batch.');
+      return { ok: false, received: 0, batchId };
+    }
+    this.pendingBenchMockCommentBatches.push({ batchId, comments, offset: 0, receivedAtMs: this.scheduler.now() });
+    this.scheduleBenchMockCommentBatch();
+    return { ok: true, received: comments.length, batchId };
+  }
+
+  private failBenchMockCommentBatch(batchId: string, error: string) {
+    const batch = this.benchIngestBatches.get(batchId);
+    if (batch) {
+      batch.error = error;
       batch.remaining = 0;
       batch.done = true;
     }
-    return { ok, received: ok ? comments.length : 0, batchId };
+  }
+
+  private scheduleBenchMockCommentBatch() {
+    if (this.disposed || this.benchMockCommentBatchScheduled || this.pendingBenchMockCommentBatches.length === 0) return;
+    this.benchMockCommentBatchScheduled = true;
+    setImmediate(() => {
+      this.benchMockCommentBatchScheduled = false;
+      if (this.disposed) return;
+      const pending = this.pendingBenchMockCommentBatches[0];
+      if (!pending) return;
+      const end = Math.min(pending.comments.length, pending.offset + BENCH_MOCK_COMMENT_CHUNK_SIZE);
+      const chunk = pending.comments.slice(pending.offset, end);
+      const adapter = this.mockAdapter();
+      const previousBatchId = this.activeBenchIngestBatchId;
+      const previousReceivedAtMs = this.activeBenchIngestReceivedAtMs;
+      const previousEmitAtMs = this.activeBenchIngestEmitAtMs;
+      const emitAtMs = this.scheduler.now();
+      this.activeBenchIngestBatchId = pending.batchId;
+      this.activeBenchIngestReceivedAtMs = pending.receivedAtMs;
+      this.activeBenchIngestEmitAtMs = emitAtMs;
+      let accepted = false;
+      let error: string | null = null;
+      try {
+        accepted = adapter.emitBatch(chunk);
+        if (!accepted) error = 'Mock adapter did not accept the benchmark batch.';
+      } catch (cause) {
+        error = cause instanceof Error ? cause.message : String(cause);
+      } finally {
+        this.activeBenchIngestBatchId = previousBatchId;
+        this.activeBenchIngestReceivedAtMs = previousReceivedAtMs;
+        this.activeBenchIngestEmitAtMs = previousEmitAtMs;
+      }
+      if (accepted) {
+        const batch = this.benchIngestBatches.get(pending.batchId);
+        if (batch) batch.mockQueueWaitMsSamples.push(Math.max(0, emitAtMs - pending.receivedAtMs));
+      }
+      if (error) {
+        const unqueued = pending.comments.length - pending.offset;
+        const batch = this.benchIngestBatches.get(pending.batchId);
+        if (batch) {
+          batch.error = error;
+          // Chunks already emitted remain in the shared ingest queue; wait for them to drain.
+          batch.remaining = Math.max(0, batch.remaining - unqueued);
+          if (batch.remaining === 0) batch.done = true;
+        }
+        this.pendingBenchMockCommentBatches.shift();
+      } else {
+        pending.offset = end;
+        if (pending.offset >= pending.comments.length) this.pendingBenchMockCommentBatches.shift();
+      }
+      this.scheduleBenchMockCommentBatch();
+    });
   }
 
   mockCommentBatchStatus(batchId: string) {
     const batch = this.benchIngestBatches.get(batchId);
     if (!batch) return null;
-    const result = { ...batch };
+    const result = {
+      ...batch,
+      rejectedByCode: { ...batch.rejectedByCode },
+      mockQueueWaitMsSamples: batch.done ? [...batch.mockQueueWaitMsSamples] : [],
+      mockQueueWaitMs: batch.done ? summarizeBenchSamples(batch.mockQueueWaitMsSamples) : null,
+    };
     if (batch.done) this.benchIngestBatches.delete(batchId);
     return result;
   }

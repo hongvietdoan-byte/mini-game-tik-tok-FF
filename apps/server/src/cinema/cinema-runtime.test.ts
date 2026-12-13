@@ -102,6 +102,174 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     }
   });
 
+  it('deduplicates poll event IDs in memory without a per-comment SQLite receipt lookup', async () => {
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(10_000);
+    const adapter = new MockAdapter();
+    const live = new LiveSession(adapter, { now: () => scheduler.now() });
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null);
+    const receiptLookup = vi.spyOn(store, 'hasCounterEventReceipt').mockImplementation(() => {
+      throw new Error('Cinema comment hot path must not query SQLite for dedupe.');
+    });
+    try {
+      await live.connect();
+      runtime.attachLiveSession(live);
+      runtime.changeMode({ commandId: 'poll-memory-dedupe', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      const opened = runtime.openPoll({ title: 'Chọn đội', options: ['A', 'B'], durationSec: 10, allowChange: true, display: 'FULL' });
+      if (!opened.ok) throw new Error('poll did not open');
+      const activePoll = runtime.snapshot().poll;
+      if (activePoll.state !== 'OPEN') throw new Error('poll snapshot is not open');
+
+      const comment = { userId: 'p1', displayName: 'One', text: '1', eventId: 'poll-memory-duplicate' };
+      adapter.emit(comment);
+      adapter.emit({ ...comment, text: '2' });
+      scheduler.advance(1_000);
+
+      expect(receiptLookup).not.toHaveBeenCalled();
+      expect(runtime.snapshot().poll).toMatchObject({ state: 'OPEN', tally: { validVotes: 1, otherCount: 0 } });
+      expect(store.loadCounterEventIds(activePoll.questionId)).toHaveLength(1);
+    } finally {
+      runtime.dispose();
+      await live.dispose();
+      store.close();
+    }
+  });
+
+  it('persists Cinema poll receipts only when a ballot changes and restores the same tally', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-poll-changed-ballots-'));
+    const store = new Store(join(directory, 'quiz.db'), { commentPersistenceMode: 'worker', warn: () => {} });
+    const scheduler = new ManualScheduler(10_000);
+    const adapter = new MockAdapter();
+    const live = new LiveSession(adapter, { now: () => scheduler.now() });
+    const library = new CinemaMediaLibrary(store, directory);
+    let cinema = new CinemaRuntime(store, library, () => scheduler.now(), () => null,
+      undefined, undefined, (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+    let restored: CinemaRuntime | null = null;
+    let questionId = '';
+    try {
+      await store.awaitCommentPersistenceReady();
+      await live.connect();
+      cinema.attachLiveSession(live);
+      cinema.changeMode({ commandId: 'ballot-write-mode', expectedRevision: cinema.modeEpoch, appMode: 'CINEMA' });
+      const opened = cinema.openPoll({ title: 'A or B?', options: ['A', 'B'], durationSec: 60, allowChange: true, display: 'FULL' });
+      if (!opened.ok || opened.poll.state !== 'OPEN') throw new Error('Cinema poll did not open.');
+      questionId = opened.poll.questionId;
+
+      for (let index = 0; index < 17; index += 1)
+        adapter.emit({ userId: 'repeat-user', displayName: 'Repeat', text: 'A', eventId: 'repeat-' + index });
+      await store.flushCommentPersistence(30_000, false, 'same-choice-repeats');
+      expect(store.loadCounterEventIds(questionId)).toHaveLength(1);
+      expect((store.raw.prepare('SELECT COUNT(*) AS n FROM counter_votes WHERE question_id = ?').get(questionId) as { n: number }).n).toBe(1);
+
+      for (const [index, text] of ['A', 'B', 'A'].entries())
+        adapter.emit({ userId: 'changing-user', displayName: 'Change', text, eventId: 'change-' + index });
+      await store.flushCommentPersistence(30_000, false, 'changed-ballot');
+      scheduler.advance(1_000);
+
+      const before = cinema.snapshot().poll;
+      if (before.state !== 'OPEN') throw new Error('Cinema poll unexpectedly closed before restart.');
+      expect(before.tally).toMatchObject({
+        validVotes: 2, otherCount: 0,
+        options: [{ index: 0, votes: 2 }, { index: 1, votes: 0 }],
+      });
+      const changedReceipts = store.raw.prepare(
+        'SELECT COUNT(*) AS n FROM live_event_receipts WHERE question_id = ? AND event_id LIKE ?',
+      ).get(questionId, 'change-%') as { n: number };
+      expect(changedReceipts.n).toBe(3);
+      expect(store.raw.prepare(
+        'SELECT option_index AS optionIndex FROM counter_votes WHERE question_id = ? AND user_id = ?',
+      ).get(questionId, 'changing-user')).toMatchObject({ optionIndex: 0 });
+
+      cinema.dispose();
+      cinema = new CinemaRuntime(store, library, () => scheduler.now(), () => null,
+        undefined, undefined, (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+      restored = cinema;
+      expect(cinema.snapshot().poll).toMatchObject({ state: 'OPEN', questionId, tally: before.tally });
+
+      cinema.attachLiveSession(live);
+      adapter.emit({ userId: 'repeat-user', displayName: 'Repeat', text: 'A', eventId: 'repeat-16' });
+      await store.flushCommentPersistence(30_000, false, 'same-choice-after-restart');
+      expect(cinema.snapshot().poll).toMatchObject({ state: 'OPEN', questionId, tally: before.tally });
+      expect(store.loadCounterEventIds(questionId)).toHaveLength(4);
+      expect(store.loadCounterEventIds(questionId)).not.toContain('MOCK\u0000repeat-16');
+    } finally {
+      restored?.dispose();
+      cinema.dispose();
+      await live.dispose();
+      await store.closeAsync();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('counts 100 producer-style POLL A comments as valid votes', async () => {
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(10_000);
+    const adapter = new MockAdapter();
+    const live = new LiveSession(adapter, { now: () => scheduler.now() });
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null, undefined, undefined,
+      (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+    try {
+      await live.connect();
+      runtime.attachLiveSession(live);
+      runtime.changeMode({ commandId: 'producer-poll-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      const opened = runtime.openPoll({ title: 'Chọn đội', options: ['POLL A', 'POLL B', 'POLL C', 'POLL D'], durationSec: 60, allowChange: false, display: 'FULL' });
+      if (!opened.ok || opened.poll.state !== 'OPEN') throw new Error('Không mở được poll Cinema trong kiểm thử.');
+
+      for (let index = 0; index < 100; index += 1) {
+        const userId = `bench-${String(index + 1).padStart(5, '0')}`;
+        adapter.emit({ userId, displayName: `Khán giả ${index + 1}`, text: 'POLL A', eventId: `bench-cinema-poll-${userId}` });
+      }
+
+      const closed = runtime.closePoll();
+      expect(closed).toMatchObject({ ok: true, poll: {
+        state: 'RESULT', validVotes: 100, otherCount: 0,
+        options: [
+          { index: 0, label: 'POLL A', votes: 100 },
+          { index: 1, label: 'POLL B', votes: 0 },
+          { index: 2, label: 'POLL C', votes: 0 },
+          { index: 3, label: 'POLL D', votes: 0 },
+        ],
+      } });
+      expect(store.loadCounterBallots(opened.poll.questionId)).toHaveLength(100);
+    } finally {
+      runtime.dispose();
+      await live.dispose();
+      store.close();
+    }
+  });
+
+  it('keeps L3 poll votes exact while publishing the tally only every four seconds', async () => {
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(0);
+    const adapter = new MockAdapter();
+    const live = new LiveSession(adapter, { now: () => scheduler.now() });
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const cinema = new CinemaRuntime(store, library, () => scheduler.now(), () => null, undefined, undefined,
+      (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+    try {
+      await live.connect();
+      cinema.attachLiveSession(live);
+      cinema.changeMode({ commandId: 'load-poll-mode', expectedRevision: cinema.modeEpoch, appMode: 'CINEMA' });
+      const opened = cinema.openPoll({ title: 'Chọn A?', options: ['A', 'B'], durationSec: 10, allowChange: false, display: 'FULL' });
+      if (!opened.ok || opened.poll.state !== 'OPEN') throw new Error('Không mở được poll Cinema trong kiểm thử.');
+      const questionId = opened.poll.questionId;
+      cinema.setLoadLevel('L3');
+      adapter.emit({ userId: 'p1', displayName: 'One', text: 'A', eventId: 'l3-poll-vote' });
+      expect(store.loadCounterBallots(questionId)).toHaveLength(1);
+      expect(cinema.snapshot().poll).toMatchObject({ state: 'OPEN', tally: { validVotes: 0 } });
+      scheduler.advance(3_999);
+      expect(cinema.snapshot().poll).toMatchObject({ state: 'OPEN', tally: { validVotes: 0 } });
+      scheduler.advance(1);
+      expect(cinema.snapshot().poll).toMatchObject({ state: 'OPEN', tally: { validVotes: 1 } });
+    } finally {
+      cinema.dispose();
+      await live.dispose();
+      store.close();
+    }
+  });
+
   it('persists validated FX settings, merges partial commands, remembers duplicates, and rejects stale revisions', () => {
     const store = new Store(':memory:');
     const library = new CinemaMediaLibrary(store, 'unused');
@@ -239,16 +407,140 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     }
   });
 
+  it('skips unchanged like-state settings writes', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-like-state-skip-'));
+    const store = new Store(join(directory, 'quiz.db'), { commentPersistenceMode: 'worker', warn: () => {} });
+    const cinema = new CinemaRuntime(store, new CinemaMediaLibrary(store, directory), () => 10_000, () => null,
+      undefined, undefined, () => null, () => {});
+    const persistLikeState = (cinema as unknown as { persistLikeState(nowMs: number): void }).persistLikeState.bind(cinema);
+    const write = vi.spyOn(store, 'setJsonSettingThroughCommentWorker');
+    try {
+      await store.awaitCommentPersistenceReady();
+      persistLikeState(10_000);
+      expect(await store.flushCommentPersistence(30_000, false, 'cinema-like-state-initial')).toBe(true);
+      expect(write).toHaveBeenCalledTimes(1);
+
+      write.mockClear();
+      persistLikeState(20_000);
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      cinema.dispose();
+      await store.closeAsync();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('retries a like-state snapshot after a 30s worker ACK timeout and halted writer', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-like-state-timeout-'));
+    const databasePath = join(directory, 'quiz.db');
+    const store = new Store(databasePath, { commentPersistenceMode: 'worker', warn: () => {} });
+    const ackTimeouts: (() => void)[] = [];
+    const schedule = vi.fn((fn: () => void, delayMs: number) => {
+      if (delayMs === 30_000) ackTimeouts.push(fn);
+      return delayMs;
+    });
+    const cinema = new CinemaRuntime(store, new CinemaMediaLibrary(store, directory), () => 10_000, () => null,
+      undefined, undefined, schedule, () => {});
+    const persistLikeState = (cinema as unknown as { persistLikeState(nowMs: number): void }).persistLikeState.bind(cinema);
+    const state = cinema as unknown as {
+      writingLikeStateSignature: string | null;
+      pendingLikeStateWrite: { value: unknown; signature: string; atMs: number } | null;
+    };
+    const write = vi.spyOn(store, 'setJsonSettingThroughCommentWorker').mockImplementationOnce(() => {});
+    const workerReady = vi.spyOn(store, 'usesCommentPersistenceWorker', 'get');
+    try {
+      await store.awaitCommentPersistenceReady();
+      persistLikeState(10_000);
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(state.writingLikeStateSignature).not.toBeNull();
+      expect(ackTimeouts).toHaveLength(1);
+
+      ackTimeouts[0]?.();
+      expect(state.writingLikeStateSignature).toBeNull();
+      expect(state.pendingLikeStateWrite).toMatchObject({ atMs: 10_000 });
+
+      workerReady.mockReturnValue(false);
+      persistLikeState(20_000);
+      expect(write).toHaveBeenCalledTimes(2);
+      expect(store.getJsonSetting('cinema_like_state')).toMatchObject({ savedAtMs: 10_000 });
+      expect(state.writingLikeStateSignature).toBeNull();
+      expect(state.pendingLikeStateWrite).toBeNull();
+    } finally {
+      workerReady.mockRestore();
+      cinema.dispose();
+      await store.closeAsync();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('coalesces busy-worker like-state writes to the latest snapshot and restores it after restart', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-like-state-coalesce-'));
+    const databasePath = join(directory, 'quiz.db');
+    const store = new Store(databasePath, { commentPersistenceMode: 'worker', warn: () => {} });
+    let now = 10_000;
+    const library = new CinemaMediaLibrary(store, directory);
+    const cinema = new CinemaRuntime(store, library, () => now, () => null, undefined, undefined, () => null, () => {});
+    const persistLikeState = (cinema as unknown as { persistLikeState(nowMs: number): void }).persistLikeState.bind(cinema);
+    const writer = (store as unknown as { commentBatchWriter: {
+      enqueue(payload: { players: (string | number | null)[][] }): number;
+      diagnostics(): { inFlight: boolean };
+    } }).commentBatchWriter;
+    const write = vi.spyOn(store, 'setJsonSettingThroughCommentWorker');
+    let reloaded: CinemaRuntime | null = null;
+    let reopenedStore: Store | null = null;
+    let storeClosed = false;
+    try {
+      await store.awaitCommentPersistenceReady();
+      cinema.changeMode({ commandId: 'like-state-cinema-mode', expectedRevision: cinema.modeEpoch, appMode: 'CINEMA' });
+      const players = Array.from({ length: 16_000 }, (_, index) => {
+        const id = 'busy-' + index;
+        return ['MOCK:' + id, 'MOCK', id, 'Player ' + index, null, 1, 1] as (string | number | null)[];
+      });
+      writer.enqueue({ players });
+      await vi.waitFor(() => expect(writer.diagnostics().inFlight).toBe(true), { timeout: 2_000 });
+
+      for (const atMs of [10_000, 20_000, 30_000]) {
+        now = atMs;
+        expect(cinema.ingestLike({ playerId: 'latest-player', displayName: 'Latest', likeCount: 1, receivedAtMs: atMs })).toBe(true);
+        persistLikeState(atMs);
+      }
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(writer.diagnostics().inFlight).toBe(true);
+
+      expect(await store.flushCommentPersistence(30_000, false, 'cinema-like-state-drain-first')).toBe(true);
+      expect(await store.flushCommentPersistence(30_000, false, 'cinema-like-state-drain-latest')).toBe(true);
+      expect(write).toHaveBeenCalledTimes(2);
+      expect(store.getJsonSetting('cinema_like_state')).toMatchObject({ savedAtMs: 30_000 });
+
+      cinema.dispose();
+      await store.closeAsync();
+      storeClosed = true;
+      reopenedStore = new Store(databasePath, { commentPersistenceMode: 'sync' });
+      reloaded = new CinemaRuntime(reopenedStore, new CinemaMediaLibrary(reopenedStore, directory), () => now, () => null,
+        undefined, undefined, () => null, () => {});
+      const restoredPlayers = (reloaded as unknown as { likePlayers: Map<string, CinemaLikePlayer> }).likePlayers;
+      expect(restoredPlayers.get('latest-player')?.countedLikes).toBe(3);
+      expect(restoredPlayers.get('latest-player')?.lastLikeAtMs).toBe(30_000);
+    } finally {
+      reloaded?.dispose();
+      cinema.dispose();
+      if (reopenedStore) reopenedStore.close();
+      if (!storeClosed) await store.closeAsync();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it('accumulates approximate likes in Cinema, refreshes on the 5s cadence, and resets per session', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-runtime-likes-'));
     const store = new Store(':memory:');
     let now = 10_000;
     let scheduled: (() => void) | undefined;
     const cancelled: unknown[] = [];
+    const filterName = vi.fn((name: string) => name.normalize('NFC').trim());
     const library = new CinemaMediaLibrary(store, directory, () => now, async () => ({ durationMs: 10_000, videoCodec: 'h264', audioCodec: 'aac' }));
     const cinema = new CinemaRuntime(
       store, library, () => now, () => null,
-      (name) => name.normalize('NFC').trim(), () => undefined,
+      filterName, () => undefined,
       (callback, delayMs) => { expect(delayMs).toBe(5_000); scheduled = () => { scheduled = undefined; callback(); }; return 'like-refresh'; },
       (handle) => { cancelled.push(handle); scheduled = undefined; },
     );
@@ -256,9 +548,11 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       expect(cinema.ingestLike({ playerId: 'p1', displayName: 'Nguyễn Ánh', likeCount: 4, receivedAtMs: now })).toBe(false);
       cinema.changeMode({ commandId: 'to-cinema', expectedRevision: cinema.modeEpoch, appMode: 'CINEMA' });
       expect(cinema.ingestLike({ playerId: 'p1', displayName: 'Nguyễn Ánh', likeCount: 4, receivedAtMs: now })).toBe(true);
+      expect(filterName).not.toHaveBeenCalled();
       expect(cinema.topLikes()).toEqual([]);
       expect(scheduled).toBeDefined();
       scheduled?.();
+      expect(filterName).toHaveBeenCalledWith('Nguyễn Ánh', 'p1');
       expect(cinema.topLikes()).toEqual([{ rank: 1, safeDisplayName: 'Nguyễn Ánh', likeCount: 4, score: 2, countedLikes: 4, seatLabel: 'Chờ' }]);
 
       const video = await library.addFromStream('next.mp4', Readable.from([Buffer.from('fake-video')]), 'Video mới');
@@ -276,6 +570,66 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       store.close();
       await rm(directory, { recursive: true, force: true });
     }
+  });
+
+  it('applies L1/L2/L3 Cinema throttling and holds likes out of seating while L1 is active', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-runtime-load-level-'));
+    const store = new Store(':memory:');
+    let now = 1_000;
+    const scheduled: Array<{ fn: () => void; delayMs: number }> = [];
+    const cancelled: unknown[] = [];
+    const library = new CinemaMediaLibrary(store, directory, () => now, async () => ({ durationMs: 10_000, videoCodec: 'h264', audioCodec: 'aac' }));
+    const cinema = new CinemaRuntime(store, library, () => now, () => null, undefined, undefined,
+      (fn, delayMs) => { scheduled.push({ fn, delayMs }); return scheduled.length; },
+      (handle) => { cancelled.push(handle); });
+    try {
+      cinema.changeMode({ commandId: 'load-mode', expectedRevision: cinema.modeEpoch, appMode: 'CINEMA' });
+      cinema.setLoadLevel('L1');
+      expect(scheduled.at(-1)?.delayMs).toBe(10_000);
+      expect(cinema.ingestLike({ playerId: 'new', displayName: 'Người mới', likeCount: 60, receivedAtMs: now })).toBe(true);
+      expect(scheduled.at(-1)?.delayMs).toBe(10_000);
+
+      cinema.setLoadLevel('L2');
+      expect(cancelled.length).toBeGreaterThan(0);
+      expect(cinema.ingestLike({ playerId: 'new', displayName: 'Người mới', likeCount: 1, receivedAtMs: now })).toBe(false);
+      expect(cinema.ingestLike({ playerId: 'another', displayName: 'Người khác', likeCount: 1, receivedAtMs: now })).toBe(false);
+
+      cinema.setLoadLevel('L3');
+      expect(cinema.ingestLike({ playerId: 'new', displayName: 'Người mới', likeCount: 1, receivedAtMs: now })).toBe(false);
+    } finally {
+      cinema.dispose();
+      store.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps seated likes in L2 but batches their publish without re-ranking seats', () => {
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(0);
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const onLikeSnapshot = vi.fn();
+    const cinema = new CinemaRuntime(store, library, () => scheduler.now(), () => null, undefined, onLikeSnapshot,
+      (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+    try {
+      cinema.changeMode({ commandId: 'l2-seat-mode', expectedRevision: cinema.modeEpoch, appMode: 'CINEMA' });
+      expect(cinema.ingestLike({ playerId: 'seated', displayName: 'Seated', likeCount: 60, receivedAtMs: scheduler.now() })).toBe(true);
+      scheduler.advance(5_000);
+      scheduler.advance(5_000);
+      expect(cinema.snapshot().audience.slots.some((slot) => slot.playerId === 'seated')).toBe(false);
+      expect(cinema.ingestLike({ playerId: 'seated', displayName: 'Seated', likeCount: 60, receivedAtMs: scheduler.now() })).toBe(true);
+      scheduler.advance(5_000);
+      expect(cinema.snapshot().audience.slots.some((slot) => slot.playerId === 'seated')).toBe(true);
+
+      cinema.setLoadLevel('L2');
+      const beforePublish = onLikeSnapshot.mock.calls.length;
+      expect(cinema.ingestLike({ playerId: 'seated', displayName: 'Seated', likeCount: 1, receivedAtMs: scheduler.now() })).toBe(true);
+      expect(cinema.ingestLike({ playerId: 'new', displayName: 'New', likeCount: 60, receivedAtMs: scheduler.now() })).toBe(false);
+      scheduler.advance(9_999);
+      expect(onLikeSnapshot).toHaveBeenCalledTimes(beforePublish);
+      scheduler.advance(1);
+      expect(onLikeSnapshot).toHaveBeenCalledTimes(beforePublish + 1);
+      expect(cinema.snapshot().audience.slots.find((slot) => slot.playerId === 'seated')?.likeCount).toBe(121);
+    } finally { cinema.dispose(); store.close(); }
   });
 
   it('persists live seat pace settings and reloads them on a new runtime', () => {

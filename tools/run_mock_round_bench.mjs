@@ -14,7 +14,7 @@ for (let index = 2; index < process.argv.length; index += 2) {
   const key = process.argv[index];
   const value = process.argv[index + 1];
   if (!key?.startsWith('--') || !value || value.startsWith('--'))
-    throw new Error('Dùng: node tools/run_mock_round_bench.mjs [--players 20000] [--questions 15] [--timeout-ms 1200000] [--run-id name] [--artifact-dir path] [--cpu-profile-state ACCEPTING|ANSWER|REVEAL] [--log-mode full|minimal] [--flush-diagnostic 1] [--shutdown-grace-ms 120000] [--load-board-probe 1]');
+    throw new Error('Dùng: node tools/run_mock_round_bench.mjs [--players 20000] [--questions 15] [--timeout-ms 1200000] [--run-id name] [--artifact-dir path] [--cpu-profile-state ACCEPTING|ANSWER|REVEAL] [--log-mode full|minimal] [--flush-diagnostic 1] [--shutdown-grace-ms 120000] [--load-board-probe 1] [--cinema-poll-open 1] [--cinema-poll-valid-percent 30]');
   flags.set(key.slice(2), value);
 }
 
@@ -29,6 +29,8 @@ const logMode = flags.get('log-mode') ?? 'full';
 const persistMode = process.env.QUIZ_PERSIST_MODE ?? 'worker';
 const flushDiagnostic = flags.get('flush-diagnostic') === '1';
 const loadBoardProbeEnabled = flags.get('load-board-probe') === '1';
+const cinemaPollOpen = flags.get('cinema-poll-open') === '1';
+const cinemaPollValidPercent = Number(flags.get('cinema-poll-valid-percent') ?? 30);
 const shutdownGraceMs = Number(flags.get('shutdown-grace-ms') ?? 10_000);
 if (!Number.isInteger(players) || players < 1 || players > 20_000) throw new Error('--players phải từ 1 đến 20000.');
 if (![10, 15, 20].includes(questions)) throw new Error('--questions chỉ nhận 10, 15 hoặc 20.');
@@ -37,6 +39,10 @@ if (cpuProfileState && !['ACCEPTING', 'ANSWER', 'REVEAL'].includes(cpuProfileSta
   throw new Error('--cpu-profile-state chỉ nhận ACCEPTING, ANSWER hoặc REVEAL.');
 if (!['full', 'minimal'].includes(logMode)) throw new Error('--log-mode chỉ nhận full hoặc minimal.');
 if (!['worker', 'sync'].includes(persistMode)) throw new Error('QUIZ_PERSIST_MODE chỉ nhận worker hoặc sync.');
+if (flags.has('cinema-poll-open') && !['0', '1'].includes(flags.get('cinema-poll-open'))) throw new Error('--cinema-poll-open chỉ nhận 0 hoặc 1.');
+if (cinemaPollOpen && process.env.QUIZ_CINEMA_ENABLED !== '1') throw new Error('--cinema-poll-open 1 cần QUIZ_CINEMA_ENABLED=1.');
+if (!Number.isInteger(cinemaPollValidPercent) || cinemaPollValidPercent < 1 || cinemaPollValidPercent > 99)
+  throw new Error('--cinema-poll-valid-percent chỉ nhận số nguyên từ 1 đến 99.');
 if (!Number.isInteger(shutdownGraceMs) || shutdownGraceMs < 10_000 || shutdownGraceMs > 120_000)
   throw new Error('--shutdown-grace-ms phải từ 10000 đến 120000.');
 if (flags.has('load-board-probe') && !['0', '1'].includes(flags.get('load-board-probe')))
@@ -52,6 +58,7 @@ const cpuPath = join(artifactDir, `${runId}.cpu.ndjson`);
 const benchEnv = {
   ...process.env,
   QUIZ_BENCH_CPU_SELF_LOG: cpuSelfPath,
+  QUIZ_BENCH_CINEMA_POLL_VALID_PERCENT: cinemaPollOpen ? String(cinemaPollValidPercent) : '0',
   NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import ${pathToFileURL(resolve(root, 'tools/bench_cpu_self.mjs')).href}`.trim(),
 };
 writeFileSync(serverLogPath, '', { encoding: 'utf8', flag: 'wx' });
@@ -111,6 +118,7 @@ server.stderr.on('data', relayServer);
 
 let checker;
 let exitCode = 1;
+let cinemaPoll = null;
 const totalSamples = [];
 let cpuTimer = null;
 let cpuStartedAtMs = null;
@@ -120,6 +128,7 @@ let loadBoardStats = null;
 try {
   await waitForServer(server, base, serverLogPath, startup, logStartup);
   if (loadBoardProbeEnabled) loadBoardProbe = await startLoadBoardProbe(base, dataDir);
+  if (cinemaPollOpen) cinemaPoll = await openCinemaPoll(base, dataDir, runId);
   cpuStartedAtMs = Date.now();
   let previousCpu = cpuTimes();
   cpuTimer = setInterval(() => {
@@ -148,6 +157,37 @@ try {
   cpuEndedAtMs = Date.now();
   if (loadBoardProbe) loadBoardStats = await loadBoardProbe.stop();
   if (checker && checker.exitCode === null) checker.kill('SIGTERM');
+  if (cinemaPoll) {
+    try {
+      const result = await requestJson(base, cinemaPoll.token, '/api/cinema/poll/close', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      const poll = result?.poll;
+      if (result?.ok !== true || poll?.state !== 'RESULT') throw new Error('Server không trả kết quả poll Cinema sau khi đóng.');
+      const validVotes = Number(poll.validVotes) || 0;
+      const otherCount = Number(poll.otherCount) || 0;
+      const optionVotes = Array.isArray(poll.options)
+        ? poll.options.reduce((sum, option) => sum + (Number(option.votes) || 0), 0)
+        : 0;
+      const accountedVoters = validVotes + otherCount;
+      const sentComments = players * (questions + 1 + (cinemaPollOpen ? 1 : 0));
+      const validVotePercent = accountedVoters === 0 ? 0 : Number((validVotes * 100 / accountedVoters).toFixed(2));
+      const expectedValidVotes = Math.floor(players * cinemaPollValidPercent / 100);
+      console.log(`BENCH_CINEMA_POLL run=${runId} commentsSent=${sentComments} pollCommenters=${accountedVoters} targetValidPercent=${cinemaPollValidPercent} validVotePercent=${validVotePercent} validVotes=${validVotes} otherCount=${otherCount} optionVotes=${optionVotes} accountedVoters=${accountedVoters} expectedVoters=${players} elapsedMs=${Date.now() - cinemaPoll.startedAtMs}`);
+      if (accountedVoters !== players) {
+        console.error(`BENCH_CINEMA_POLL_MISMATCH run=${runId} expectedVoters=${players} accountedVoters=${accountedVoters}`);
+        exitCode = 1;
+      }
+      if (validVotes !== expectedValidVotes || otherCount !== players - expectedValidVotes) {
+        console.error(`BENCH_CINEMA_POLL_SHARE_MISMATCH run=${runId} expectedValidVotes=${expectedValidVotes} actualValidVotes=${validVotes} expectedOther=${players - expectedValidVotes} actualOther=${otherCount}`);
+        exitCode = 1;
+      }
+    } catch (error) {
+      console.error(`BENCH_CINEMA_POLL_FAILED run=${runId}: ${error instanceof Error ? error.message : String(error)}`);
+      exitCode = 1;
+    }
+  }
   if (server.exitCode === null) {
     const serverExit = waitForExit(server);
     if (server.connected) server.send('QUIZ_BENCH_SHUTDOWN');
@@ -173,7 +213,7 @@ try {
 
 console.log(`BENCH_ARTIFACTS run=${runId} serverLog=${serverLogPath} stallsLog=${stallsLogPath} cpuProfile=${cpuProfilePath || '(disabled)'} cpuSelf=${cpuSelfPath} cpu=${cpuPath}`);
 if (loadBoardStats) {
-  console.log(`BENCH_LOAD_BOARD run=${runId} messages=${loadBoardStats.messages} periodicMessages=${loadBoardStats.periodicMessages} elapsedSec=${loadBoardStats.elapsedSec.toFixed(2)} messagesPerSec=${loadBoardStats.messagesPerSec.toFixed(3)} initialBytes=${loadBoardStats.initialBytes} periodicBytes=${loadBoardStats.periodicBytes} messageBytesPerSec=${loadBoardStats.messageBytesPerSec.toFixed(1)} rssAvgMb=${loadBoardStats.rssAvgMb.toFixed(1)} eventLoopP99AvgMs=${loadBoardStats.eventLoopP99AvgMs.toFixed(2)} eventLoopP99MaxMs=${loadBoardStats.eventLoopP99MaxMs.toFixed(2)}`);
+  console.log(`BENCH_LOAD_BOARD run=${runId} messages=${loadBoardStats.messages} periodicMessages=${loadBoardStats.periodicMessages} elapsedSec=${loadBoardStats.elapsedSec.toFixed(2)} messagesPerSec=${loadBoardStats.messagesPerSec.toFixed(3)} initialBytes=${loadBoardStats.initialBytes} periodicBytes=${loadBoardStats.periodicBytes} messageBytesPerSec=${loadBoardStats.messageBytesPerSec.toFixed(1)} rssAvgMb=${loadBoardStats.rssAvgMb.toFixed(1)} eventLoopP99AvgMs=${loadBoardStats.eventLoopP99AvgMs.toFixed(2)} eventLoopP99MaxMs=${loadBoardStats.eventLoopP99MaxMs.toFixed(2)} levelCounts=${JSON.stringify(loadBoardStats.levelCounts)} levelTransitions=${JSON.stringify(loadBoardStats.levelTransitions)}`);
 }
 process.exitCode = exitCode;
 
@@ -193,6 +233,8 @@ async function startLoadBoardProbe(baseUrl, dataDir) {
   let messageBytes = 0;
   const rssSamples = [];
   const eventLoopSamples = [];
+  const levelCounts = { L0: 0, L1: 0, L2: 0, L3: 0 };
+  const levelTransitions = [];
   socket.on('message', (data) => {
     const text = data.toString();
     let message;
@@ -206,6 +248,11 @@ async function startLoadBoardProbe(baseUrl, dataDir) {
     if (messages === 0) initialBytes = bytes;
     messages += 1;
     messageBytes += bytes;
+    const level = message.payload?.level;
+    if (Object.hasOwn(levelCounts, level)) {
+      levelCounts[level] += 1;
+      if (levelTransitions.at(-1)?.level !== level) levelTransitions.push({ atMs: now - firstMessageAt, level });
+    }
     if (Number.isFinite(message.payload?.rssMb)) rssSamples.push(message.payload.rssMb);
     if (Number.isFinite(message.payload?.eventLoopP99Ms)) eventLoopSamples.push(message.payload.eventLoopP99Ms);
   });
@@ -236,6 +283,8 @@ async function startLoadBoardProbe(baseUrl, dataDir) {
         rssAvgMb: rssSamples.length ? rssSamples.reduce((sum, value) => sum + value, 0) / rssSamples.length : 0,
         eventLoopP99AvgMs: eventLoopSamples.length ? eventLoopSamples.reduce((sum, value) => sum + value, 0) / eventLoopSamples.length : 0,
         eventLoopP99MaxMs: sortedEventLoop.at(-1) ?? 0,
+        levelCounts,
+        levelTransitions,
       };
     },
   };
@@ -268,6 +317,56 @@ async function waitForServer(child, origin, logPath, startup, logStartup) {
   }
   const listenElapsedMs = startup.serverListenAtMs === null ? 'not-logged' : startup.serverListenAtMs - startup.startedAtMs;
   throw new Error(`Health ${origin}/health chưa trả 200 trong ${timeoutMs / 1_000} giây; serverListenElapsedMs=${listenElapsedMs}; xem ${logPath}.`);
+}
+
+async function openCinemaPoll(origin, dataDir, runId) {
+  const token = readFileSync(join(dataDir, 'admin-token.txt'), 'utf8').trim();
+  if (!token) throw new Error('Thiếu admin token để mở poll Cinema benchmark.');
+  const state = await requestJson(origin, token, '/api/cinema/state');
+  if (state.appMode !== 'CINEMA') {
+    const changed = await requestJson(origin, token, '/api/cinema/mode', {
+      method: 'PATCH',
+      body: JSON.stringify({
+        commandId: `${runId}-cinema-mode`,
+        expectedRevision: state.revision,
+        appMode: 'CINEMA',
+      }),
+    });
+    if (changed?.ok !== true) throw new Error(`Không chuyển được Cinema mode: ${changed?.code ?? 'unknown'}.`);
+  }
+  const opened = await requestJson(origin, token, '/api/cinema/poll/open', {
+    method: 'POST',
+    body: JSON.stringify({
+      title: 'Bench Cinema poll',
+      options: ['POLL A', 'POLL B', 'POLL C', 'POLL D'],
+      durationSec: 600,
+      allowChange: true,
+      display: 'COMPACT',
+    }),
+  });
+  if (opened?.ok !== true || opened?.poll?.state !== 'OPEN') throw new Error(`Không mở được Cinema poll: ${opened?.code ?? 'unknown'}.`);
+  console.log(`BENCH_CINEMA_POLL_STARTED run=${runId} questionId=${opened.poll.questionId} durationSec=600`);
+  return { token, startedAtMs: Date.now() };
+}
+
+async function requestJson(origin, token, path, init = {}) {
+  const response = await fetch(new URL(path, origin), {
+    ...init,
+    headers: {
+      authorization: `Bearer ${token}`,
+      ...(init.body ? { 'content-type': 'application/json' } : {}),
+      ...init.headers,
+    },
+    signal: AbortSignal.timeout(15_000),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = payload && typeof payload === 'object'
+      ? [payload.code, payload.message].filter((value) => typeof value === 'string').join(': ')
+      : '';
+    throw new Error(`HTTP ${response.status}${detail ? ` — ${detail}` : ''}`);
+  }
+  return payload;
 }
 
 function cpuTimes() {

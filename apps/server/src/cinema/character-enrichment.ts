@@ -32,11 +32,13 @@ function stableHash(value: string): number {
 export class CinemaCharacterEnricher {
   private readonly backIds = new Set<string>();
   private readonly backIdByCharacterId = new Map<string, string>();
+  private readonly backIndexById = new Map<string, number>();
 
   constructor(private readonly backSpriteIds: readonly string[], private readonly lookup: CharacterLookup) {
-    for (const backId of backSpriteIds) {
+    for (const [index, backId] of backSpriteIds.entries()) {
       this.backIds.add(backId);
       this.backIdByCharacterId.set(backId.replace(/-back$/, ''), backId);
+      this.backIndexById.set(backId, index);
     }
   }
 
@@ -54,7 +56,7 @@ export class CinemaCharacterEnricher {
       const characterId = slot.playerId ? assignments.get(slot.playerId) : undefined;
       const preferred = characterId ? this.backIdByCharacterId.get(characterId.replace(/-back$/, '')) : undefined;
       const start = preferred && this.backIds.has(preferred)
-        ? this.backSpriteIds.indexOf(preferred)
+        ? this.backIndexById.get(preferred) ?? stableHash(playerKey) % this.backSpriteIds.length
         : stableHash(playerKey) % this.backSpriteIds.length;
       let spriteId = this.backSpriteIds[start]!;
       for (let offset = 0; offset < this.backSpriteIds.length; offset += 1) {

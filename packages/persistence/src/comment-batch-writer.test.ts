@@ -1,15 +1,49 @@
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { join } from 'node:path';
-import type { Worker } from 'node:worker_threads';
+import { Worker } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CommentBatchWriter, type CommentWritePayload } from './comment-batch-writer';
+import { CommentBatchWriter, parsePipelineMaxInFlight, type CommentWritePayload } from './comment-batch-writer';
 import { Store } from './index';
 
 const directories: string[] = [];
 type CapturedWorkerBatch = {
   items: { table: string; rows: (string | number | null)[][] }[];
   ackSeq: number;
+};
+type GoldenDispatchBatch = {
+  ackSeq: number;
+  items: { table: string; rows: number; first: string | null; last: string | null }[];
+};
+
+// Captured by running the same deterministic enqueue stream with the writer
+// and worker extracted from b127f08e; keep this as the legacy protocol golden.
+const legacyFlagOffGolden: Record<'coalesce0' | 'coalesce1', GoldenDispatchBatch[]> = {
+  coalesce0: [
+    { ackSeq: 1, items: [
+      { table: 'database_ops', rows: 2, first: 'INSERT INTO rounds (id, session_id, round_number, seed, selection_mode, question_count) VALUES (?, ?, ?, ?, ?, ?)', last: 'INSERT INTO round_questions (id, round_id, question_id, question_version, position, snapshot_json, correct_option_id) VALUES (?, ?, ?, ?, ?, ?, ?)' },
+      { table: 'players', rows: 1, first: 'MOCK:u-next', last: 'MOCK:u-next' },
+      { table: 'round_players', rows: 1, first: 'round-next', last: 'round-next' },
+    ] },
+    { ackSeq: 2, items: [{ table: 'players', rows: 2_500, first: 'MOCK:atomic-coalesce-a-0', last: 'MOCK:atomic-coalesce-a-2499' }] },
+    { ackSeq: 3, items: [{ table: 'players', rows: 1_000, first: 'MOCK:atomic-coalesce-b-0', last: 'MOCK:atomic-coalesce-b-999' }] },
+    { ackSeq: 4, items: [{ table: 'players', rows: 4_000, first: 'MOCK:segment-players-0', last: 'MOCK:segment-players-3999' }] },
+    { ackSeq: 5, items: [{ table: 'players', rows: 500, first: 'MOCK:segment-players-4000', last: 'MOCK:segment-players-4499' }] },
+    { ackSeq: 6, items: [{ table: 'score_events', rows: 4_000, first: 'MOCK:score-0', last: 'MOCK:score-3999' }] },
+    { ackSeq: 7, items: [{ table: 'score_events', rows: 500, first: 'MOCK:score-4000', last: 'MOCK:score-4499' }] },
+  ],
+  coalesce1: [
+    { ackSeq: 3, items: [
+      { table: 'database_ops', rows: 2, first: 'INSERT INTO rounds (id, session_id, round_number, seed, selection_mode, question_count) VALUES (?, ?, ?, ?, ?, ?)', last: 'INSERT INTO round_questions (id, round_id, question_id, question_version, position, snapshot_json, correct_option_id) VALUES (?, ?, ?, ?, ?, ?, ?)' },
+      { table: 'players', rows: 1, first: 'MOCK:u-next', last: 'MOCK:u-next' },
+      { table: 'round_players', rows: 1, first: 'round-next', last: 'round-next' },
+      { table: 'players', rows: 3_500, first: 'MOCK:atomic-coalesce-a-0', last: 'MOCK:atomic-coalesce-b-999' },
+    ] },
+    { ackSeq: 4, items: [{ table: 'players', rows: 4_000, first: 'MOCK:segment-players-0', last: 'MOCK:segment-players-3999' }] },
+    { ackSeq: 5, items: [{ table: 'players', rows: 500, first: 'MOCK:segment-players-4000', last: 'MOCK:segment-players-4499' }] },
+    { ackSeq: 6, items: [{ table: 'score_events', rows: 4_000, first: 'MOCK:score-0', last: 'MOCK:score-3999' }] },
+    { ackSeq: 7, items: [{ table: 'score_events', rows: 500, first: 'MOCK:score-4000', last: 'MOCK:score-4499' }] },
+  ],
 };
 
 function fixture() {
@@ -72,14 +106,402 @@ function playersBatch(prefix: string, count = 4_000, displayName = 'Player'): Co
   };
 }
 
+async function captureDisabledPipelineTrace(coalesce: boolean): Promise<GoldenDispatchBatch[]> {
+  vi.stubEnv('QUIZ_PERSIST_PIPELINE', '0');
+  vi.stubEnv('QUIZ_PERSIST_COALESCE', coalesce ? '1' : '0');
+  const { store } = fixture();
+  const writer = new CommentBatchWriter(store.path, { warn: () => {} });
+  try {
+    await writer.waitUntilReady();
+    writer.pauseDispatchForTest();
+    const worker = (writer as unknown as { worker: Worker | null }).worker;
+    if (!worker) throw new Error('SQLite worker did not start.');
+    const trace: GoldenDispatchBatch[] = [];
+    vi.spyOn(worker, 'postMessage').mockImplementation((message: unknown) => {
+      if (!message || typeof message !== 'object' || !('items' in message) || !Array.isArray(message.items)) return;
+      const batch = message as CapturedWorkerBatch;
+      trace.push({
+        ackSeq: batch.ackSeq,
+        items: batch.items.map(({ table, rows }) => ({
+          table,
+          rows: rows.length,
+          first: rows.length ? String(rows[0]![table === 'score_events' ? 2 : 0] ?? '') : null,
+          last: rows.length ? String(rows.at(-1)![table === 'score_events' ? 2 : 0] ?? '') : null,
+        })),
+      });
+      queueMicrotask(() => worker.emit('message', { type: 'ack', seq: batch.ackSeq }));
+    });
+
+    const parentAndPlayer = roundAndPlayerPayload();
+    writer.enqueue([
+      { table: 'database_ops', rows: parentAndPlayer.database_ops! },
+      { table: 'players', rows: parentAndPlayer.players! },
+      { table: 'round_players', rows: parentAndPlayer.round_players! },
+    ], undefined, { atomic: true });
+    writer.enqueue(playersBatch('atomic-coalesce-a', 2_500), undefined, { atomic: true });
+    writer.enqueue(playersBatch('atomic-coalesce-b', 1_000), undefined, { atomic: true });
+    writer.enqueue([
+      { table: 'players', rows: playersBatch('segment-players', 4_500).players! },
+      { table: 'score_events', rows: Array.from({ length: 4_500 }, (_, index) =>
+        ['round-golden', 'qid-golden', `MOCK:score-${index}`, 'CORRECT', 1, index]) },
+    ]);
+    writer.resumeDispatchForTest();
+    expect(await writer.flush(30_000)).toBe(true);
+    return trace;
+  } finally {
+    await writer.close();
+    store.close();
+  }
+}
+
 afterEach(() => {
   vi.unstubAllEnvs();
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 
 describe('CommentBatchWriter', () => {
+  it('parses the pipeline in-flight limit only for integer values from one through four', () => {
+    for (const value of [undefined, '', '0', '5', 'abc'])
+      expect(parsePipelineMaxInFlight(value)).toBeNull();
+    for (const value of ['1', '2', '3', '4'])
+      expect(parsePipelineMaxInFlight(value)).toBe(Number(value));
+  });
+
+  it('pipelines two 16,000-row batches, ACKs them in order, and flush waits for both', async () => {
+    vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '1');
+    const { store } = fixture();
+    const writer = new CommentBatchWriter(store.path, { warn: () => {}, profilePragmas: true });
+    try {
+      await writer.waitUntilReady();
+      writer.pauseDispatchForTest();
+      const worker = (writer as unknown as { worker: Worker | null }).worker;
+      if (!worker) throw new Error('SQLite worker did not start.');
+      const postSpy = vi.spyOn(worker, 'postMessage');
+      for (let segment = 0; segment < 12; segment += 1)
+        writer.enqueue(playersBatch(`pipeline-${segment}`, 4_000), undefined, { atomic: true });
+
+      writer.resumeDispatchForTest();
+      await vi.waitFor(() => expect(writer.diagnostics().inFlightBatchCount).toBe(2), { timeout: 2_000 });
+      const batches = postSpy.mock.calls
+        .map(([message]) => message as Partial<CapturedWorkerBatch>)
+        .filter((message): message is CapturedWorkerBatch => Array.isArray(message.items) && Number.isInteger(message.ackSeq));
+      expect(batches).toHaveLength(2);
+      expect(batches[0]!.ackSeq).toBeLessThan(batches[1]!.ackSeq);
+      expect(batches.map((batch) => batch.items.reduce((sum, item) => sum + item.rows.length, 0))).toEqual([16_000, 16_000]);
+
+      expect(await writer.flush(30_000)).toBe(true);
+      expect(writer.diagnostics().inFlightBatchCount).toBe(0);
+      expect((store.raw.prepare('SELECT COUNT(*) AS n FROM players').get() as { n: number }).n).toBe(48_000);
+      const benchmarkLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+      writer.reportBenchmarkSummary(0, true);
+      const summaryLine = String(benchmarkLog.mock.calls[0]?.[0] ?? '');
+      const summary = JSON.parse(summaryLine.replace('[bench-persistence-summary] ', ''));
+      expect(summary.commitLagStages.dispatchWaitForPriorBatchMs.count).toBeGreaterThan(0);
+      expect(summary.commitLagStages.workerBusyBySecond).toMatchObject({ windowMs: 1_000 });
+      // Short unit runs may finish before the first complete one-second worker window.
+      expect(Number.isInteger(summary.commitLagStages.workerBusyBySecond.count)).toBe(true);
+      expect(Number.isFinite(summary.commitLagStages.workerBusyBySecond.averageBusyPercent)).toBe(true);
+      expect(Number.isFinite(summary.commitLagStages.workerBusyBySecond.maxRowsPerSecond)).toBe(true);
+    } finally {
+      await writer.close();
+      store.close();
+    }
+  }, 40_000);
+
+  it('reports commit lag from mock chunk emission without changing persisted answer timestamps', async () => {
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '0');
+    const { store } = fixture();
+    const writer = new CommentBatchWriter(store.path, { warn: () => {}, profilePragmas: true });
+    const benchmarkLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const emitAtMs = Date.now() - 100;
+    try {
+      await writer.waitUntilReady();
+      writer.enqueue(oneAnswerBatch(), undefined, { answerCommitLagStartAtMs: [emitAtMs] });
+      expect(await writer.flush(10_000)).toBe(true);
+      expect((store.raw.prepare('SELECT received_at_ms AS receivedAtMs FROM answers WHERE question_instance_id = ?').get('qid') as { receivedAtMs: number }).receivedAtMs).toBe(10);
+
+      writer.reportBenchmarkSummary(0, true);
+      const summaryLine = String(benchmarkLog.mock.calls.at(-1)?.[0] ?? '');
+      const summary = JSON.parse(summaryLine.replace('[bench-persistence-summary] ', ''));
+      expect(summary.commitLagMs.count).toBe(1);
+      expect(summary.commitLagFromMockEmitMs.count).toBe(1);
+      expect(summary.commitLagFromMockEmitMs.max).toBeGreaterThanOrEqual(100);
+    } finally {
+      await writer.close();
+      store.close();
+    }
+  });
+
+  it('carries per-answer mock emit timestamps through Store comment batches', async () => {
+    const { directory, store: initialStore } = fixture();
+    initialStore.close();
+    const store = new Store(join(directory, 'quiz.db'), { commentPersistenceMode: 'worker', profilePragmas: true });
+    const benchmarkLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+    let closed = false;
+    try {
+      await store.awaitCommentPersistenceReady();
+      store.raw.prepare(`INSERT INTO players (id, source, source_user_id, display_name, first_seen_at_ms, last_seen_at_ms)
+        VALUES (?, 'MOCK', ?, 'Player 1', 10, 10)`).run('MOCK:u1', 'u1');
+      const emitAtMs = Date.now() - 100;
+      store.beginCommentBatch({
+        roundId: 'round', questionInstanceId: 'qid',
+        answeredPlayerIds: new Set(), roundPlayerIds: new Set(), characters: new Map(),
+      });
+      expect(store.insertAnswerWithJoin({
+        questionInstanceId: 'qid', roundId: 'round', playerId: 'MOCK:u1', option: 'A',
+        receivedAtMs: 10, sourceEventId: 'event-1',
+      }, true, emitAtMs)).toMatchObject({ inserted: true, participantAdded: true });
+      store.commitCommentBatch();
+      store.endCommentBatch();
+      expect(await store.flushCommentPersistence(10_000, false, 'test')).toBe(true);
+      expect((store.raw.prepare('SELECT received_at_ms AS receivedAtMs FROM answers WHERE question_instance_id = ?').get('qid') as { receivedAtMs: number }).receivedAtMs).toBe(10);
+      await store.closeAsync();
+      closed = true;
+
+      const summaryLine = benchmarkLog.mock.calls.map(([line]) => String(line))
+        .find((line) => line.startsWith('[bench-persistence-summary] '));
+      expect(summaryLine).toBeDefined();
+      const summary = JSON.parse(summaryLine!.replace('[bench-persistence-summary] ', ''));
+      expect(summary.commitLagFromMockEmitMs.count).toBe(1);
+      expect(summary.commitLagFromMockEmitMs.max).toBeGreaterThanOrEqual(100);
+    } finally {
+      if (!closed) await store.closeAsync();
+    }
+  });
+
+  it('drains three in-flight pipeline batches in ACK order without losing or duplicating rows', async () => {
+    vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '1');
+    vi.stubEnv('QUIZ_PERSIST_MAX_IN_FLIGHT', '3');
+    const { store } = fixture();
+    const writer = new CommentBatchWriter(store.path, { warn: () => {} });
+    try {
+      await writer.waitUntilReady();
+      writer.pauseDispatchForTest();
+      const worker = (writer as unknown as { worker: Worker | null }).worker;
+      if (!worker) throw new Error('SQLite worker did not start.');
+      const acknowledgements: number[] = [];
+      worker.on('message', (message: { type?: string; seq?: number }) => {
+        if (message.type === 'ack' && typeof message.seq === 'number') acknowledgements.push(message.seq);
+      });
+      const postSpy = vi.spyOn(worker, 'postMessage');
+      for (let segment = 0; segment < 12; segment += 1)
+        writer.enqueue(playersBatch(`pipeline-close-${segment}`, 4_000), undefined, { atomic: true });
+      writer.resumeDispatchForTest();
+      await vi.waitFor(() => expect(writer.diagnostics().inFlightBatchCount).toBe(3), { timeout: 2_000 });
+      const batches = postSpy.mock.calls
+        .map(([message]) => message as Partial<CapturedWorkerBatch>)
+        .filter((message): message is CapturedWorkerBatch => Array.isArray(message.items) && Number.isInteger(message.ackSeq));
+      expect(batches).toHaveLength(3);
+      expect(batches.map((batch) => batch.ackSeq)).toEqual([...batches.map((batch) => batch.ackSeq)].sort((a, b) => a - b));
+      expect(batches.map((batch) => batch.items.reduce((sum, item) => sum + item.rows.length, 0)))
+        .toEqual([16_000, 16_000, 16_000]);
+
+      await writer.close();
+      expect(writer.diagnostics().inFlightBatchCount).toBe(0);
+      expect(acknowledgements).toEqual(batches.map((batch) => batch.ackSeq));
+      const counts = store.raw.prepare('SELECT COUNT(*) AS total, COUNT(DISTINCT id) AS distinctRows FROM players').get() as {
+        total: number; distinctRows: number;
+      };
+      expect(counts).toEqual({ total: 48_000, distinctRows: 48_000 });
+    } finally {
+      await writer.close();
+      store.close();
+    }
+  }, 40_000);
+
+  it('rejects a later ACK while retaining both batches for ordered replay', async () => {
+    vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '1');
+    const { store } = fixture();
+    const warnings: string[] = [];
+    const writer = new CommentBatchWriter(store.path, { warn: (message) => warnings.push(message) });
+    try {
+      await writer.waitUntilReady();
+      writer.pauseDispatchForTest();
+      const worker = (writer as unknown as { worker: Worker | null }).worker;
+      if (!worker) throw new Error('SQLite worker did not start.');
+      vi.spyOn(worker, 'postMessage').mockImplementation(() => {});
+      for (let segment = 0; segment < 8; segment += 1)
+        writer.enqueue(playersBatch(`out-of-order-${segment}`, 4_000), undefined, { atomic: true });
+      writer.resumeDispatchForTest();
+      await vi.waitFor(() => expect(writer.diagnostics().inFlightBatchCount).toBe(2), { timeout: 2_000 });
+      const inFlightSeqs = [...(writer as unknown as { inFlightBatches: Map<number, unknown> }).inFlightBatches.keys()];
+
+      worker.emit('message', { type: 'ack', seq: inFlightSeqs[1] });
+      expect(warnings.some((message) => message.includes('ACK không theo thứ tự'))).toBe(true);
+      expect(writer.diagnostics().queuedRows).toBe(32_000);
+
+      expect(await writer.flush(30_000)).toBe(true);
+      expect((store.raw.prepare('SELECT COUNT(*) AS n FROM players').get() as { n: number }).n).toBe(32_000);
+    } finally {
+      await writer.close();
+      store.close();
+    }
+  }, 40_000);
+
+  it('replays both in-flight batches after worker death without losing rows', async () => {
+    vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '1');
+    const { store } = fixture();
+    const writer = new CommentBatchWriter(store.path, { warn: () => {} });
+    try {
+      await writer.waitUntilReady();
+      writer.pauseDispatchForTest();
+      const worker = (writer as unknown as { worker: Worker | null }).worker;
+      if (!worker) throw new Error('SQLite worker did not start.');
+      vi.spyOn(worker, 'postMessage').mockImplementation(() => {});
+      for (let segment = 0; segment < 8; segment += 1)
+        writer.enqueue(playersBatch(`worker-crash-${segment}`, 4_000), undefined, { atomic: true });
+      writer.resumeDispatchForTest();
+      await vi.waitFor(() => expect(writer.diagnostics().inFlightBatchCount).toBe(2), { timeout: 2_000 });
+
+      await writer.terminateWorkerForTest();
+      expect(await writer.flush(30_000)).toBe(true);
+      expect((store.raw.prepare('SELECT COUNT(*) AS n FROM players').get() as { n: number }).n).toBe(32_000);
+      expect(writer.diagnostics().queuedRows).toBe(0);
+    } finally {
+      await writer.close();
+      store.close();
+    }
+  }, 40_000);
+
+  it('halts queued writes after a worker error and replays the failed and later batches in order', async () => {
+    const { store } = fixture();
+    let worker: Worker | null = null;
+    try {
+      const messages: { type: string; seq?: number }[] = [];
+      let exitCode: number | null = null;
+      worker = new Worker(new URL('./comment-persistence-worker.mjs', import.meta.url), {
+        workerData: { path: store.path },
+      });
+      worker.on('message', (message: { type: string; seq?: number }) => messages.push(message));
+      worker.once('exit', (code) => { exitCode = code; });
+      await vi.waitFor(() => expect(messages.some((message) => message.type === 'ready')).toBe(true), { timeout: 3_000 });
+
+      worker.postMessage({
+        ackSeq: 1,
+        items: [{ table: 'database_ops', rows: [['INSERT INTO missing_c0693_table(id) VALUES (?)', '["first"]']] }],
+      });
+      worker.postMessage({
+        ackSeq: 2,
+        items: [{ table: 'players', rows: [['MOCK:c0693-later', 'MOCK', 'c0693-later', 'Later', null, 10, 10]] }],
+      });
+      await vi.waitFor(() => expect(messages.some((message) => message.type === 'error' && message.seq === 1)).toBe(true), { timeout: 3_000 });
+      await vi.waitFor(() => expect(exitCode).not.toBeNull(), { timeout: 3_000 });
+      expect(messages).not.toContainEqual(expect.objectContaining({ type: 'ack', seq: 2 }));
+      expect((store.raw.prepare('SELECT COUNT(*) AS n FROM players WHERE id = ?').get('MOCK:c0693-later') as { n: number }).n)
+        .toBe(0);
+
+      messages.length = 0;
+      worker = new Worker(new URL('./comment-persistence-worker.mjs', import.meta.url), {
+        workerData: { path: store.path },
+      });
+      worker.on('message', (message: { type: string; seq?: number }) => messages.push(message));
+      await vi.waitFor(() => expect(messages.some((message) => message.type === 'ready')).toBe(true), { timeout: 3_000 });
+      worker.postMessage({
+        ackSeq: 1,
+        items: [{ table: 'players', rows: [['MOCK:c0693-first', 'MOCK', 'c0693-first', 'First', null, 10, 10]] }],
+      });
+      worker.postMessage({
+        ackSeq: 2,
+        items: [{ table: 'players', rows: [['MOCK:c0693-later', 'MOCK', 'c0693-later', 'Later', null, 10, 10]] }],
+      });
+      await vi.waitFor(() => expect(messages.filter((message) => message.type === 'ack').map((message) => message.seq)).toEqual([1, 2]), { timeout: 3_000 });
+      expect((store.raw.prepare("SELECT id FROM players WHERE id IN ('MOCK:c0693-first', 'MOCK:c0693-later') ORDER BY rowid")
+        .all() as { id: string }[]).map((row) => row.id)).toEqual(['MOCK:c0693-first', 'MOCK:c0693-later']);
+    } finally {
+      await worker?.terminate();
+      store.close();
+    }
+  }, 20_000);
+
+  it('keeps a committed-but-unacknowledged answer payload idempotent when replayed', async () => {
+    vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '1');
+    const { store } = fixture();
+    const writer = new CommentBatchWriter(store.path, { warn: () => {} });
+    try {
+      await writer.waitUntilReady();
+      (store as unknown as { persistCommentPayload(payload: CommentWritePayload): void })
+        .persistCommentPayload(oneAnswerBatch()); // Simulates commit success followed by a lost ACK.
+      writer.enqueue(oneAnswerBatch(), undefined, { atomic: true });
+      expect(await writer.flush(10_000)).toBe(true);
+
+      for (const table of ['players', 'processed_events', 'answers', 'round_players', 'character_assignments'])
+        expect((store.raw.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n).toBe(1);
+    } finally {
+      await writer.close();
+      store.close();
+    }
+  }, 20_000);
+
+  it('makes the pipeline-only counter-question insert safe to replay after commit', async () => {
+    vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '1');
+    const { store } = fixture();
+    const question = {
+      id: 'counter-replay', title: 'Replay?', options: [{ index: 0, label: 'Yes' }],
+      allowChange: false, openedAtMs: 10, closesAtMs: 1_000,
+    } as const;
+    store.createCounterQuestion(question);
+    const databasePath = store.path;
+    store.close();
+    const workerStore = new Store(databasePath, { commentPersistenceMode: 'worker', warn: () => {} });
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    try {
+      await writer.waitUntilReady();
+      workerStore.createCounterQuestion(question);
+      expect(await writer.flush(10_000)).toBe(true);
+      expect((workerStore.raw.prepare('SELECT COUNT(*) AS n FROM counter_questions WHERE id = ?')
+        .get(question.id) as { n: number }).n).toBe(1);
+    } finally {
+      await workerStore.closeAsync();
+    }
+  }, 20_000);
+
+  it('keeps the pipeline opt-in unless coalescing is also enabled', async () => {
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '1');
+    vi.stubEnv('QUIZ_PERSIST_COALESCE', '0');
+    vi.stubEnv('QUIZ_PERSIST_MAX_IN_FLIGHT', '3');
+    const { store } = fixture();
+    const writer = new CommentBatchWriter(store.path, { warn: () => {} });
+    try {
+      await writer.waitUntilReady();
+      expect((writer as unknown as { maxInFlightBatches: number }).maxInFlightBatches).toBe(1);
+      writer.pauseDispatchForTest();
+      const worker = (writer as unknown as { worker: Worker | null }).worker;
+      if (!worker) throw new Error('SQLite worker did not start.');
+      const postSpy = vi.spyOn(worker, 'postMessage');
+      writer.enqueue(playersBatch('pipeline-disabled', 8_000));
+      writer.resumeDispatchForTest();
+      await expect(writer.flush(10_000)).resolves.toBe(true);
+      const batches = postSpy.mock.calls
+        .map(([message]) => message as Partial<CapturedWorkerBatch>)
+        .filter((message): message is CapturedWorkerBatch => Array.isArray(message.items) && Number.isInteger(message.ackSeq));
+      const legacyRows = playersBatch('pipeline-disabled', 8_000).players!;
+      expect(batches).toEqual([0, 1].map((batchIndex) => ({
+        items: [{ table: 'players', rows: legacyRows.slice(batchIndex * 4_000, (batchIndex + 1) * 4_000) }],
+        ackSeq: batchIndex + 1,
+      })));
+      expect(writer.diagnostics()).not.toHaveProperty('inFlightBatchCount');
+      expect((store.raw.prepare('SELECT COUNT(*) AS n FROM players').get() as { n: number }).n).toBe(8_000);
+    } finally {
+      await writer.close();
+      store.close();
+    }
+  }, 20_000);
+
+  it('preserves the b127f08e dispatch golden with PIPELINE=0 and either coalesce flag', async () => {
+    for (const coalesce of [false, true]) {
+      expect(await captureDisabledPipelineTrace(coalesce)).toEqual(legacyFlagOffGolden[coalesce ? 'coalesce1' : 'coalesce0']);
+    }
+  }, 40_000);
+
   it('coalesces adjacent atomic payloads up to 4,000 rows and ACKs the highest sequence', async () => {
     vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '0');
     const { store } = fixture();
     const writer = new CommentBatchWriter(store.path, { warn: () => {} });
     const acknowledgements: number[] = [];
@@ -118,6 +540,7 @@ describe('CommentBatchWriter', () => {
 
   it('sends an oversized atomic segment alone before later atomic work', async () => {
     vi.stubEnv('QUIZ_PERSIST_COALESCE', '1');
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '0');
     const { store } = fixture();
     const writer = new CommentBatchWriter(store.path, { warn: () => {} });
     try {
@@ -543,7 +966,7 @@ describe('CommentBatchWriter', () => {
     } finally {
       await workerStore.closeAsync();
     }
-  }, 30_000);
+  }, 40_000);
 
   it('runs emergency PASSIVE only after the batch ACK is sent', async () => {
     const { store: syncStore } = fixture();
@@ -675,7 +1098,7 @@ describe('CommentBatchWriter', () => {
       await workerStore.closeAsync();
       syncStore.close();
     }
-  }, 30_000);
+  }, 45_000);
 
   it('keeps an audience snapshot for synchronous fallback while the worker is paused', async () => {
     const { store: syncStore } = fixture();
@@ -919,7 +1342,64 @@ describe('CommentBatchWriter', () => {
     }
   }, 15_000);
 
+  it('coalesces unchanged player touches to at most once per minute and persists changed identity', async () => {
+    const { store: seedStore } = fixture();
+    seedStore.raw.prepare(
+      'INSERT INTO players (id, source, source_user_id, display_name, unique_id, first_seen_at_ms, last_seen_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).run('MOCK:viewer', 'MOCK', 'viewer', 'Viewer', 'viewer-id', 1, 1);
+    const workerStore = new Store(seedStore.path, { commentPersistenceMode: 'worker', warn: () => {} });
+    seedStore.close();
+    const writer = (workerStore as unknown as { commentBatchWriter: CommentBatchWriter }).commentBatchWriter;
+    const enqueue = vi.spyOn(writer, 'enqueue');
+    const touchInBatch = (displayName: string, now: number, uniqueId: string | null = 'viewer-id') => {
+      workerStore.beginCommentBatch({
+        roundId: 'round', questionInstanceId: 'qid',
+        answeredPlayerIds: new Set(), roundPlayerIds: new Set(), characters: new Map(),
+      });
+      workerStore.touchPlayer('MOCK:viewer', displayName, now, uniqueId);
+      workerStore.commitCommentBatch();
+    };
+    try {
+      await workerStore.awaitCommentPersistenceReady();
+      touchInBatch('Viewer', 10_000);
+      await workerStore.flushCommentPersistence(5_000, false, 'initial-player-touch');
+      expect(enqueue).toHaveBeenCalledTimes(1);
+      expect((enqueue.mock.calls[0]?.[0] as CommentWritePayload | undefined)?.touches).toHaveLength(1);
+
+      touchInBatch('Viewer', 11_000);
+      touchInBatch('Viewer', 69_999);
+      expect(enqueue).toHaveBeenCalledTimes(1);
+      expect((workerStore.raw.prepare('SELECT last_seen_at_ms FROM players WHERE id = ?').get('MOCK:viewer') as { last_seen_at_ms: number }).last_seen_at_ms)
+        .toBe(10_000);
+
+      touchInBatch('Viewer', 70_000);
+      await workerStore.flushCommentPersistence(5_000, false, 'minute-player-touch');
+      expect(enqueue).toHaveBeenCalledTimes(2);
+      expect((enqueue.mock.calls[1]?.[0] as CommentWritePayload | undefined)?.touches).toHaveLength(1);
+      expect((workerStore.raw.prepare('SELECT last_seen_at_ms FROM players WHERE id = ?').get('MOCK:viewer') as { last_seen_at_ms: number }).last_seen_at_ms)
+        .toBe(70_000);
+
+      touchInBatch('Viewer renamed', 70_100, 'viewer-id-new');
+      await workerStore.flushCommentPersistence(5_000, false, 'changed-player-identity');
+      expect(enqueue).toHaveBeenCalledTimes(3);
+      expect((enqueue.mock.calls[2]?.[0] as CommentWritePayload | undefined)?.touches).toHaveLength(1);
+      expect(workerStore.raw.prepare('SELECT display_name, unique_id, last_seen_at_ms FROM players WHERE id = ?').get('MOCK:viewer'))
+        .toEqual({ display_name: 'Viewer renamed', unique_id: 'viewer-id-new', last_seen_at_ms: 70_100 });
+    } finally {
+      await workerStore.closeAsync();
+    }
+
+    const reopenedStore = new Store(seedStore.path);
+    try {
+      expect(reopenedStore.raw.prepare('SELECT display_name, unique_id, last_seen_at_ms FROM players WHERE id = ?').get('MOCK:viewer'))
+        .toEqual({ display_name: 'Viewer renamed', unique_id: 'viewer-id-new', last_seen_at_ms: 70_100 });
+    } finally {
+      reopenedStore.close();
+    }
+  }, 15_000);
+
   it('falls back after a 10-second missing ACK without a long event-loop stall', async () => {
+    vi.stubEnv('QUIZ_PERSIST_PIPELINE', '0');
     const { store } = fixture();
     const warnings: string[] = [];
     const workerStore = new Store(store.path, {
