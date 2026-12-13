@@ -145,6 +145,9 @@ test('C-0620 Quiz and Cinema switching preserves the live session and locks duri
   expect(openPoll.status(), await openPoll.text()).toBe(200);
 
   await modeSwitch.click();
+  const confirmDialog = page.getByRole('dialog', { name: 'Xác nhận thao tác' });
+  await expect(confirmDialog).toBeVisible();
+  await confirmDialog.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
   await expect(modeSwitch).toHaveAttribute('aria-checked', 'false');
   await expect.poll(async () => (await readCinemaState(request)).appMode).toBe('QUIZ');
   const connected = await request.get(`${serverUrl}/api/sessions/${sessionId}/state`, { headers: auth });
@@ -152,6 +155,8 @@ test('C-0620 Quiz and Cinema switching preserves the live session and locks duri
   expect((await connected.json() as { live: { status: string } }).live.status).toBe('CONNECTED');
 
   await modeSwitch.click();
+  await expect(confirmDialog).toBeVisible();
+  await confirmDialog.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
   await expect(modeSwitch).toHaveAttribute('aria-checked', 'true');
   await expect.poll(async () => (await readCinemaState(request)).appMode).toBe('CINEMA');
   const cleanState = await readCinemaState(request);
