@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 712,
-  "heartbeat": "2026-12-15T00:03:25+07:00",
+  "heartbeat": "2026-12-15T00:14:02+07:00",
   "state": "blocked",
   "task": "C-0714",
-  "note": "C-0714 vẫn là thư duy nhất; lần đo trước 23:51 +07 CPU avg 16.18%, P95 33.03%. Chờ đủ 15 phút giữa gate checks trước khi đo lại; E2E/20k chưa chạy.",
+  "note": "Gate chưa đạt lúc 00:13 +07: OBS PID 61808 đang mở; CPU 30s avg 21.28%, P95 33.65%; port 8787 trống. Không chạy E2E/20k; chờ ít nhất 15 phút rồi thử lại.",
   "done": [
     716
   ]
