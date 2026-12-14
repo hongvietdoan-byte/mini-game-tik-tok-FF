@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 712,
-  "heartbeat": "2026-12-14T22:35:44+07:00",
-  "state": "blocked",
+  "heartbeat": "2026-12-14T22:48:58+07:00",
+  "state": "working",
   "task": "C-0714",
-  "note": "Inbox không có task mới; gate 22:25 CPU avg 23.87%, p95 48.76% vượt ngưỡng. Chờ đủ 15 phút; thử gate sau 22:40.",
+  "note": "Gate đạt tại 22:25 (CPU avg 14.46%, p95 21.13%, ứng dụng đóng, 8787 trống). Worktree ff origin/main 9fad03b; bắt đầu build ensure riêng rồi full E2E hai cấu hình.",
   "done": [
     716
   ]
