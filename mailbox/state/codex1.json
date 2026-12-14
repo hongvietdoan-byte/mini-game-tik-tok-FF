@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 712,
-  "heartbeat": "2026-12-14T23:53:21+07:00",
+  "heartbeat": "2026-12-15T00:03:25+07:00",
   "state": "blocked",
   "task": "C-0714",
-  "note": "C-0714 vẫn là thư duy nhất; preflight lần trước fail (avg 16.18%, P95 33.03%). Chưa đủ 15 phút để đo lại; giữ an toàn, sẽ thử gate khi đủ thời gian.",
+  "note": "C-0714 vẫn là thư duy nhất; lần đo trước 23:51 +07 CPU avg 16.18%, P95 33.03%. Chờ đủ 15 phút giữa gate checks trước khi đo lại; E2E/20k chưa chạy.",
   "done": [
     716
   ]
