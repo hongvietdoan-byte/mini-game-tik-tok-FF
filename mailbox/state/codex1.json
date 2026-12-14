@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 712,
-  "heartbeat": "2026-12-14T22:06:08+07:00",
+  "heartbeat": "2026-12-14T22:15:30+07:00",
   "state": "blocked",
   "task": "C-0714",
-  "note": "Preflight 23:05: không thấy OBS/Free Fire/emulator, 8787 trống; CPU 30s avg 21.47%, p95 30.84% (vượt ngưỡng). Không chạy build/E2E/20k; thử lại sau 15–30 phút.",
+  "note": "Inbox không có task mới; lần CPU gate lúc 22:05 local đạt avg 21.47%, p95 30.84% (vượt ngưỡng). Chưa đủ 15 phút; thử lại sau 22:20 local.",
   "done": [
     716
   ]
