@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 712,
-  "heartbeat": "2026-12-15T00:54:03+07:00",
+  "heartbeat": "2026-12-15T01:38:40+07:00",
   "state": "working",
   "task": "C-0714",
-  "note": "Gate 00:53 +07 đạt (CPU avg 4.64%, P95 14.31%; không OBS/FreeFire, port 8787 trống). Bắt đầu E2E hai cấu hình trong worktree riêng.",
+  "note": "Gate đạt lúc 01:37 +07; hai full E2E đã chạy, bắt đầu rerun riêng từng test trượt 2 lần theo yêu cầu.",
   "done": [
     716
   ]
