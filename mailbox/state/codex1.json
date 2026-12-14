@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 712,
-  "heartbeat": "2026-12-15T00:43:16+07:00",
-  "state": "blocked",
+  "heartbeat": "2026-12-15T00:54:03+07:00",
+  "state": "working",
   "task": "C-0714",
-  "note": "C-0714 vẫn là thư duy nhất. Gate 00:33 +07 fail do CPU avg 38.50%, P95 100%; chờ đủ 15 phút giữa các gate checks rồi thử lại.",
+  "note": "Gate 00:53 +07 đạt (CPU avg 4.64%, P95 14.31%; không OBS/FreeFire, port 8787 trống). Bắt đầu E2E hai cấu hình trong worktree riêng.",
   "done": [
     716
   ]
