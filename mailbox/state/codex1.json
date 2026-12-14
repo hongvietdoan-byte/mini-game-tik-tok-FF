@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 712,
-  "heartbeat": "2026-12-14T23:51:49+07:00",
+  "heartbeat": "2026-12-14T23:53:21+07:00",
   "state": "blocked",
   "task": "C-0714",
-  "note": "Gate hậu build fail: CPU 30s avg 16.18%, P95 33.03% (ngưỡng avg<15%, P95<25%); OBS/Free Fire/emulator không chạy, port 8787 trống. Đã xong typecheck + build:web; chờ 15-30 phút rồi đo lại trước E2E.",
+  "note": "C-0714 vẫn là thư duy nhất; preflight lần trước fail (avg 16.18%, P95 33.03%). Chưa đủ 15 phút để đo lại; giữ an toàn, sẽ thử gate khi đủ thời gian.",
   "done": [
     716
   ]
