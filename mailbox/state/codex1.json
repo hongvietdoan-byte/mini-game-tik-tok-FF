@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-16T06:42:27+07:00",
+  "heartbeat": "2026-12-16T06:44:46+07:00",
   "state": "blocked",
   "task": "C-0727",
-  "note": "cb009908 đã push. Cấu hình Cinema=1: C-0720/C-0620 real pass; mode-switch vẫn loading sau 5s tại spec:153 (ModeSwitch.tsx:18,25), chưa sửa sản phẩm. Cấu hình Cinema=0: C-0720 pass, hai C-0620 skip đúng. C-0386 lượt 1/3 pass. Gate sau đó p95=27.33% nên dừng, chờ CLEAN.",
+  "note": "Hòm thư không có thư mới. C-0386 run 1/3 pass; gate 30s mới nhất avg 12.46%, p95 31.06% nên chưa chạy run 2/3. Ports trống, không thấy OBS/FreeFire/E2E runner. Chờ gate CLEAN.",
   "done": [
     722,
     724,
