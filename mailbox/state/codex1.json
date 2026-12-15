@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-15T23:47:24+07:00",
+  "heartbeat": "2026-12-15T23:57:28+07:00",
   "state": "blocked",
   "task": "C-0718",
-  "note": "Hòm thư không đổi; chờ cửa sổ 00:00–06:00 để đo lại cổng CLEAN. Cổng gần nhất 23:27:34 avg99.93%, p95 100%; chưa chạy test.",
+  "note": "Đợi đến 00:00 để đo lại CLEAN; gate gần nhất 23:27 avg99.93%, p95 100%, chưa chạy E2E/bench. Inbox không đổi, C-0725 đã ACK X-1169.",
   "done": [
     722,
     724
