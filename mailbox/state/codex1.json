@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-15T17:42:11+07:00",
+  "heartbeat": "2026-12-15T17:51:27+07:00",
   "state": "blocked",
   "task": "C-0718",
-  "note": "Gate CPU không đạt: lần 17:41 avg 15.58%, p95 29.66%; process cấm và port8787 đều trống. Chưa chạy typecheck/E2E; chờ >=15 phút rồi thử lại.",
+  "note": "Chờ đủ >=15 phút từ lần CPU gate trượt 17:41 (avg 15.58%, p95 29.66%); chưa chạy test",
   "done": []
 }
