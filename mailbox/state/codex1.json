@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-16T00:18:36+07:00",
+  "heartbeat": "2026-12-16T00:28:23+07:00",
   "state": "blocked",
   "task": "C-0718",
-  "note": "CLEAN gate 00:17:36: OBS/Free Fire không thấy, 8787 trống, CPU avg95.75%, p95 100%/30s; không đạt, chưa chạy full E2E/bench. Chờ đo lại ở lần kiểm tra sau.",
+  "note": "CLEAN gate 00:27:23: OBS/Free Fire không thấy, port 8787 trống, CPU avg93.76%, p95 100%/30s; không đạt, chưa chạy full E2E/bench. Chờ lần đo tiếp theo.",
   "done": [
     722,
     724
