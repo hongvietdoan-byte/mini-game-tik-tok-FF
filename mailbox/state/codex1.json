@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-15T19:07:24+07:00",
+  "heartbeat": "2026-12-15T19:09:28+07:00",
   "state": "blocked",
   "task": "C-0718",
-  "note": "Nhánh codex1/c-0718-e2e-chromium a6233d4e đã push; typecheck và focused tests ban ngày xong, C-0722/C-0724 đã áp dụng. Chờ sau 22:00 để merge tip Winterlands sau CSS C-0723; full E2E 2 cấu hình và bench 20k đợi 00:00–06:00 cùng strict CLEAN gate. N0 cũ thiếu env snapshot đầy đủ, sẽ pin env cho lượt đối chứng.",
+  "note": "Source diff và log N0 đã rà: runner/app default worker và persistence batch writer không đổi; main chỉ thêm cơ chế timeout ACK cho Cinema like-state. X-1140/X-1157 không lưu đầy đủ COALESCE/PIPELINE trong artifact, nên đối chứng đêm sẽ pin cùng env. Chờ 22:00 để merge tip Winterlands sau C-0723; full E2E/bench chờ 00:00–06:00 strict CLEAN.",
   "done": [
     722,
     724
