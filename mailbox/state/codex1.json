@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-15T18:11:29+07:00",
+  "heartbeat": "2026-12-15T19:05:43+07:00",
   "state": "blocked",
   "task": "C-0718",
-  "note": "CPU gate gần nhất (18:04) avg 14.03%, p95 31.68%; chờ >=15 phút giữa lần thử, chưa chạy typecheck/E2E",
+  "note": "Nhánh codex1/c-0718-e2e-chromium đã push a6233d4e; typecheck và focused tests ban ngày xong. Chờ khung 00:00–06:00 Asia/Saigon cho full E2E 2 cấu hình rồi bench 20k theo gate; đang rà đối chiếu env N0 cũ vì artifact không lưu đầy đủ.",
   "done": []
 }
