@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-16T05:34:59+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-16T05:49:03+07:00",
+  "state": "blocked",
   "task": "C-0718",
-  "note": "Full E2E Cinema=0/push=0 trên SHA 605d006d3d094e12e4e090944853df89947b1ded đang chạy; tiến độ 132/217. C-0676 pass; C-0620 đúng thiết kế được skip khi Cinema=0.",
+  "note": "Full E2E 2 cấu hình xong trên SHA 605d006d; CLEAN hiện avg 8.36%, p95 13.92%, nhưng còn khoảng 12 phút trước 06:00, không đủ an toàn cho chuỗi bench 4 lượt ~13-15 phút. Đã push nhánh; chờ cửa sổ 00:00-06:00 kế tiếp để chạy bench, chưa gửi report/done.",
   "done": [
     722,
     724
