@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-15T17:01:32+07:00",
+  "heartbeat": "2026-12-15T17:11:28+07:00",
   "state": "blocked",
   "task": "C-0718",
-  "note": "Đang chờ CPU gate; lần gần nhất avg 12.21%, p95 25.04%, không có OBS/Free Fire hay listener 8787; chưa chạy test",
+  "note": "Gate lần trước chưa đạt (CPU avg 12.21%, p95 25.04%); chưa đủ 15 phút giữa lần thử, chờ tiếp và chưa chạy test",
   "done": []
 }
