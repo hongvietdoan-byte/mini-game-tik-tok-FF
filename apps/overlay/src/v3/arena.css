@@ -2739,3 +2739,6 @@
 .v3-stage--has-throne.v3-stage--user-question-layout .v3-mc .v3-mc-figure img { max-height: none; }
 .v3-stage--has-throne[data-scene="LOBBY"] .v3-mc .v3-mc-figure { height: 218px; z-index: 0; }
 .v3-stage--has-throne .v3-mc .v3-mc-plate { z-index: 1; }
+
+/* C-0719: give the three-row board room inside a loaded K20 speech frame. */
+.viewport[data-theme-k20-loaded="true"] .v3-bubble:has(.v3-question-top3) { padding: 16px 14px !important; }

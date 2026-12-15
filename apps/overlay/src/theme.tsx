@@ -200,6 +200,7 @@ export function ThemeProvider({ themeVersion, mock = false, children }: { themeV
     document.head.append(skinStyle);
 
     let active = true;
+    document.querySelector('.viewport')?.removeAttribute('data-theme-k20-loaded');
     const loadSkinImages = async () => {
       const loaded = await Promise.all(skinTargets.map(async ({ target, selector, images, nineSlice }) => {
         let image: string | null = null;
@@ -233,6 +234,8 @@ export function ThemeProvider({ themeVersion, mock = false, children }: { themeV
           : `background-image:url("${image}")!important;background-size:100% 100%!important;background-position:center!important;background-repeat:no-repeat!important;background-origin:border-box!important`};background-color:transparent!important;border-color:transparent!important;${contentPadding}}`;
         const contentLayout = target.id === 'K02'
           ? `${scopedSelector}{grid-template-rows:22.1px 40.5px 17px!important;gap:0!important}${scopedSelector} .v3-round-title{font-size:22.1px!important;line-height:1!important;overflow:visible!important}${scopedSelector} .v3-round-count{font-size:40.5px!important;line-height:1!important}${scopedSelector} .v3-round-label{font-size:17px!important;line-height:1!important}`
+          : target.id === 'K18'
+            ? `${scopedSelector}>*{transform:translateY(-6px)!important}`
           : target.id === 'K20'
             ? `${scopedSelector}{gap:0!important}${scopedSelector} p{display:block!important;overflow:visible!important;-webkit-line-clamp:unset!important;line-clamp:unset!important;font-size:22.1px!important;line-height:1.08!important}${scopedSelector} .v3-top3-row,${scopedSelector} .v3-top3-rank,${scopedSelector} .v3-top3-name,${scopedSelector} .v3-top3-time{overflow:visible!important}`
           : target.id === 'K33'
@@ -242,7 +245,13 @@ export function ThemeProvider({ themeVersion, mock = false, children }: { themeV
         const hidePseudo = target.hidePseudo ? `${scopedSelector}::before,${scopedSelector}::after{display:none!important}` : '';
         return `${enableEffect}${skinRule}${contentLayout}${iconChildren}${hidePseudo}`;
       }));
-      if (active) skinStyle.textContent = loaded.filter((rule): rule is string => rule !== null).join('\n');
+      if (active) {
+        const viewport = document.querySelector('.viewport');
+        const k20Index = skinTargets.findIndex(({ target }) => target.id === 'K20');
+        if (k20Index >= 0 && loaded[k20Index] !== null) viewport?.setAttribute('data-theme-k20-loaded', 'true');
+        else viewport?.removeAttribute('data-theme-k20-loaded');
+        skinStyle.textContent = loaded.filter((rule): rule is string => rule !== null).join('\n');
+      }
     };
     void loadSkinImages();
     const faces: FontFace[] = [];
@@ -264,6 +273,7 @@ export function ThemeProvider({ themeVersion, mock = false, children }: { themeV
     void loadFonts();
     return () => {
       active = false;
+      document.querySelector('.viewport')?.removeAttribute('data-theme-k20-loaded');
       skinStyle.remove();
       for (const variable of appliedKeys) root.style.removeProperty(variable);
       for (const face of faces) document.fonts.delete(face);
