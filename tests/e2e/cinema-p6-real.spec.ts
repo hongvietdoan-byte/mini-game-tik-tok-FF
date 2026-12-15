@@ -124,12 +124,15 @@ async function readCinemaState(request: APIRequestContext) {
 }
 
 async function createMockSession(request: APIRequestContext) {
+  const config = { mode: 'MOCK' as const, packId: 'demo', questionsPerRound: 10, allowDemoQuestions: true, seed: 620 };
   const response = await request.post(`${serverUrl}/api/sessions`, { headers: auth, data: {
     name: 'C-0620 P6 real Cinema E2E',
-    config: { mode: 'MOCK', packId: 'demo', questionsPerRound: 10, allowDemoQuestions: true, seed: 620 },
+    config,
   } });
   expect(response.status(), await response.text()).toBe(201);
   const created = await response.json() as { sessionId: string };
+  const connect = await request.post(`${serverUrl}/api/live/connect`, { headers: auth, data: { config } });
+  expect(connect.status(), await connect.text()).toBe(200);
   await expect.poll(async () => {
     const state = await request.get(`${serverUrl}/api/sessions/${created.sessionId}/state`, { headers: auth });
     if (!state.ok()) return 'MISSING';
