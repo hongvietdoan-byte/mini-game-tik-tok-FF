@@ -234,8 +234,6 @@ export function ThemeProvider({ themeVersion, mock = false, children }: { themeV
           : `background-image:url("${image}")!important;background-size:100% 100%!important;background-position:center!important;background-repeat:no-repeat!important;background-origin:border-box!important`};background-color:transparent!important;border-color:transparent!important;${contentPadding}}`;
         const contentLayout = target.id === 'K02'
           ? `${scopedSelector}{grid-template-rows:22.1px 40.5px 17px!important;gap:0!important}${scopedSelector} .v3-round-title{font-size:22.1px!important;line-height:1!important;overflow:visible!important}${scopedSelector} .v3-round-count{font-size:40.5px!important;line-height:1!important}${scopedSelector} .v3-round-label{font-size:17px!important;line-height:1!important}`
-          : target.id === 'K18'
-            ? `${scopedSelector}>*{transform:translateY(-6px)!important}`
           : target.id === 'K20'
             ? `${scopedSelector}{gap:0!important}${scopedSelector} p{display:block!important;overflow:visible!important;-webkit-line-clamp:unset!important;line-clamp:unset!important;font-size:22.1px!important;line-height:1.08!important}${scopedSelector} .v3-top3-row,${scopedSelector} .v3-top3-rank,${scopedSelector} .v3-top3-name,${scopedSelector} .v3-top3-time{overflow:visible!important}`
           : target.id === 'K33'

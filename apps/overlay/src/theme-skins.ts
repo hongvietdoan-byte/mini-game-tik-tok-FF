@@ -52,7 +52,7 @@ export const THEME_SKIN_TARGETS: readonly ThemeSkinTarget[] = [
     { file: 'mo.png', selector: '.v3-option.is-hidden' },
   ], scenes: ['QUESTION', 'REVEAL'], nineSlice: { tren: 16, phai: 20, duoi: 16, trai: 20 }, ghiChu: 'Ô đáp án thường, đúng, sai và mờ.' },
   { id: 'K17', nhom: 'K', lop: 1, selector: '.v3-option-meter', scenes: ['REVEAL'], nineSlice: { tren: 6, phai: 10, duoi: 6, trai: 10 }, ghiChu: 'Thanh phần trăm trong ô đáp án.' },
-  { id: 'K18', nhom: 'K', lop: 1, selector: '.v3-lobby-status', scenes: ['LOBBY'], nineSlice: { tren: 14, phai: 18, duoi: 14, trai: 18 }, contentPadding: '0 0 32px', ghiChu: 'Khung SẮP BẮT ĐẦU/đếm ngược.' },
+  { id: 'K18', nhom: 'K', lop: 1, selector: '.v3-lobby-status', scenes: ['LOBBY'], nineSlice: { tren: 14, phai: 18, duoi: 14, trai: 18 }, contentPadding: '0 0 24px', ghiChu: 'Khung SẮP BẮT ĐẦU/đếm ngược.' },
   { id: 'K19', nhom: 'K', lop: 1, selector: '.v3-lobby-seat-summary', scenes: ['LOBBY'], nineSlice: { tren: 12, phai: 16, duoi: 12, trai: 16 }, ghiChu: 'Khung thống kê ghế.' },
   { id: 'K20', nhom: 'K', lop: 1, selector: '.v3-bubble', scenes: ['LOBBY', 'QUESTION', 'REVEAL', 'VICTORY', 'INTERIM_TOP10', 'INTERMISSION'], nineSlice: { tren: 24, phai: 30, duoi: 24, trai: 30 }, vienNhin: { tren: 15, phai: 26, duoi: 18, trai: 22 }, contentPadding: '20px 32px 20px', ghiChu: 'Bóng thoại MC.' },
   { id: 'K21', nhom: 'K', lop: 1, selector: '.v3-mc-plate', scenes: ['LOBBY', 'QUESTION', 'REVEAL', 'VICTORY', 'INTERIM_TOP10', 'INTERMISSION'], nineSlice: { tren: 12, phai: 16, duoi: 12, trai: 16 }, ghiChu: 'Bảng tên MC.' },

@@ -86,13 +86,53 @@ async function waitForScene(page: Page, theme: ResolvedTheme, mock: string, scen
   await expect(stage).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme-id', theme.id);
   if (theme.id !== 'default' && Object.keys(theme.skinAssets ?? {}).length) {
-    await expect.poll(() => page.locator('style[data-theme-skins]').textContent(), { timeout: 15_000 }).not.toBe('');
+    const expectedSelectors = THEME_SKIN_TARGETS
+      .filter((target) => theme.skinAssets?.[target.id])
+      .map((target) => target.selector.split(',').map((part) => `.viewport ${part.trim()}`).join(','));
+    await expect.poll(async () => {
+      const css = await page.locator('style[data-theme-skins]').textContent() ?? '';
+      return expectedSelectors.filter((selector) => css.includes(selector)).length;
+    }, { timeout: 30_000 }).toBe(expectedSelectors.length);
   }
   await page.evaluate(async () => {
     await document.fonts.ready;
     await new Promise<void>((resolveFrame) => requestAnimationFrame(() => requestAnimationFrame(() => resolveFrame())));
   });
   return stage;
+}
+
+async function brightIcePixelRows(page: Page, screenshot: Buffer, region: { x: number; y: number; width: number; height: number }) {
+  return page.evaluate(async ({ base64, region: box }) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${base64}`;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Canvas 2D context is unavailable');
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    const left = Math.max(0, Math.floor(box.x));
+    const right = Math.min(canvas.width, Math.ceil(box.x + box.width));
+    const top = Math.max(0, Math.floor(box.y));
+    const bottom = Math.min(canvas.height, Math.ceil(box.y + box.height));
+    const rows: Array<{ y: number; count: number }> = [];
+    for (let y = top; y < bottom; y += 1) {
+      let count = 0;
+      for (let x = left; x < right; x += 1) {
+        const index = (y * canvas.width + x) * 4;
+        const red = pixels[index]!;
+        const green = pixels[index + 1]!;
+        const blue = pixels[index + 2]!;
+        const brightIce = green >= 155 && blue >= 175 && blue >= red * 1.05 && red + green + blue >= 470;
+        const brightWhite = red >= 205 && green >= 210 && blue >= 215;
+        if (brightIce || brightWhite) count += 1;
+      }
+      if (count > 0) rows.push({ y, count });
+    }
+    return rows;
+  }, { base64: screenshot.toString('base64'), region });
 }
 
 async function glyphPixels(page: Page, locator: Locator) {
@@ -184,7 +224,7 @@ async function compareScreenshots(page: Page, before: Buffer, after: Buffer) {
   }, { beforePng: before.toString('base64'), afterPng: after.toString('base64') });
 }
 
-test('C-0719 đo pixel K18, giữ Top 3 trong K20 và chụp đủ biến thể Winterlands', async ({ page }) => {
+test('C-0720 đo pixel K18, bỏ K24 lồng Top 3 trong K20 và chụp đủ Winterlands', async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1080, height: 1920 });
   const defaultDirectory = resolve(process.cwd(), 'fixtures/themes/default');
@@ -193,7 +233,7 @@ test('C-0719 đo pixel K18, giữ Top 3 trong K20 và chụp đủ biến thể 
     ? resolve(configuredDirectory)
     : null;
   const winterlands = themeDirectory
-    ? parseTheme(themeDirectory, { onlyRequiredSkins: true })
+    ? parseTheme(themeDirectory)
     : syntheticTheme(defaultDirectory);
   const noK20Skins = { ...winterlands.skinAssets };
   delete noK20Skins.K20;
@@ -243,25 +283,17 @@ test('C-0719 đo pixel K18, giữ Top 3 trong K20 và chụp đủ biến thể 
     if (compareBaseline && baselinePath && existsSync(baselinePath) && !baselineMode) {
       const comparison = await compareScreenshots(page, readFileSync(baselinePath), png);
       expect(comparison, `${filename}: theme default/no-K20 must remain pixel-identical`).toMatchObject({ changed: 0 });
+      console.log(`C-0720 baseline ${filename}: changed=${comparison.changed}, size=${comparison.width}x${comparison.height}`);
     }
     return png;
   }
-  async function captureLobby(stage: Locator, filename: string) {
-    const board = await stage.locator('.v3-board').boundingBox();
-    const status = await stage.getByTestId('lobby-status').boundingBox();
-    expect(board).not.toBeNull();
-    expect(status).not.toBeNull();
-    const left = Math.max(0, Math.floor(Math.min(board!.x, status!.x)) - 8);
-    const top = Math.max(0, Math.floor(board!.y) - 8);
-    const viewport = page.viewportSize();
-    const right = Math.min(viewport?.width ?? Number.POSITIVE_INFINITY, Math.ceil(Math.max(board!.x + board!.width, status!.x + status!.width)) + 8);
-    const bottom = Math.min(viewport?.height ?? Number.POSITIVE_INFINITY, Math.ceil(Math.max(board!.y + board!.height, status!.y + status!.height)) + 8);
-    await page.screenshot({ path: join(outputDirectory, filename), clip: { x: left, y: top, width: right - left, height: bottom - top }, animations: 'disabled' });
+  async function captureLobby(filename: string) {
+    await page.screenshot({ path: join(outputDirectory, filename), animations: 'disabled' });
   }
 
   const lobbyCases = [
-    { mock: 'lobby-30-countdown', expected: '10', glyph: 'lobby-countdown', capture: 'lobby-30-countdown.png' },
-    { mock: 'lobby-30-countdown-5', expected: '5', glyph: 'lobby-countdown', capture: null },
+    { mock: 'lobby-30-countdown', expected: '10', glyph: 'lobby-countdown', capture: 'lobby-30-countdown-10.png' },
+    { mock: 'lobby-30-countdown-5', expected: '5', glyph: 'lobby-countdown', capture: 'lobby-30-countdown-5.png' },
   ];
   for (const entry of lobbyCases) {
     const stage = await open(winterlands, entry.mock, 'LOBBY');
@@ -274,18 +306,37 @@ test('C-0719 đo pixel K18, giữ Top 3 trong K20 và chụp đủ biến thể 
     await expect(countdown).toHaveText(entry.expected);
     const labelPixels = await glyphPixels(page, label);
     const countdownPixels = await glyphPixels(page, countdown);
-    const k09BottomBandTop = board!.y + board!.height - skinSlice(winterlands, 'K09').duoi;
-    const countdownGap = k09BottomBandTop - countdownPixels.bottom;
-    const labelGap = labelPixels.top - (summary!.y + summary!.height);
-    console.log(`C-0719 K18 ${entry.expected}: gap đáy K09=${countdownGap.toFixed(1)}px; label tới đáy K19=${labelGap.toFixed(1)}px`);
+    const screenshot = await page.screenshot({ animations: 'disabled' });
+    const k09Rows = await brightIcePixelRows(page, screenshot, {
+      x: board!.x,
+      y: board!.y + board!.height - 60,
+      width: board!.width,
+      height: 60,
+    });
+    const k19Rows = await brightIcePixelRows(page, screenshot, {
+      x: summary!.x,
+      y: summary!.y + summary!.height - 20,
+      width: summary!.width,
+      height: 20,
+    });
+    const k09Threshold = Math.max(8, Math.round(board!.width * 0.2));
+    const k19Threshold = Math.max(4, Math.round(summary!.width * 0.05));
+    const k09Anchor = k09Rows.find((row) => row.count >= k09Threshold);
+    const k19Anchor = [...k19Rows].reverse().find((row) => row.count >= k19Threshold);
+    expect(k09Anchor, 'K09 phải có hàng pixel sáng dài ở viền đáy').toBeDefined();
+    expect(k19Anchor, 'K19 phải có hàng pixel sáng ở nét đáy khung').toBeDefined();
+    const countdownGap = k09Anchor!.y - countdownPixels.bottom;
+    const labelGap = labelPixels.top - (k19Anchor!.y + 1);
+    console.log(`C-0720 K18 ${entry.expected}: countdown glyph x=${countdownPixels.left}..${countdownPixels.right}, y=${countdownPixels.top}..${countdownPixels.bottom}; K09 scan x=${Math.floor(board!.x)}..${Math.ceil(board!.x + board!.width)}, first bright row y=${k09Anchor!.y} (${k09Anchor!.count}px); VÀO glyph x=${labelPixels.left}..${labelPixels.right}, y=${labelPixels.top}..${labelPixels.bottom}; K19 scan x=${Math.floor(summary!.x)}..${Math.ceil(summary!.x + summary!.width)}, last bright row y=${k19Anchor!.y} (${k19Anchor!.count}px); gaps=${countdownGap.toFixed(1)}/${labelGap.toFixed(1)} CSS px`);
     if (!baselineMode) {
       expect(countdownGap, `K18 ${entry.expected} phải cách dải viền đáy K09 ít nhất 4 CSS px`).toBeGreaterThanOrEqual(4);
       expect(labelGap, 'VÀO TRẬN SAU phải cách khung K19 ít nhất 8 CSS px').toBeGreaterThanOrEqual(8);
     }
-    if (entry.capture) await captureLobby(stage, entry.capture);
+    if (entry.capture) await captureLobby(entry.capture);
   }
 
   for (const entry of [
+    { mock: 'lobby-7', text: 'lobby-reminder', capture: 'lobby-missing-seats.png' },
     { mock: 'lobby-30', text: 'lobby-full', capture: null },
     { mock: 'lobby', text: 'lobby-reminder', capture: null },
     { mock: 'lobby-queue', text: 'lobby-full', capture: 'lobby-queue.png' },
@@ -299,14 +350,14 @@ test('C-0719 đo pixel K18, giữ Top 3 trong K20 và chụp đủ biến thể 
     const bottomGap = board!.y + board!.height - skinSlice(winterlands, 'K09').duoi - pixels.bottom;
     console.log(`C-0719 K18 ${entry.text} (${entry.mock}): gap đáy K09=${bottomGap.toFixed(1)}px`);
     if (!baselineMode) expect(bottomGap, `${entry.text} phải nằm trên dải viền K09`).toBeGreaterThanOrEqual(4);
-    if (entry.capture) await captureLobby(stage, entry.capture);
+    if (entry.capture) await captureLobby(entry.capture);
   }
 
   const question = await open(winterlands, 'question', 'QUESTION');
   const questionBubble = question.locator('.v3-bubble').first();
   const questionPadding = await questionBubble.evaluate((element) => getComputedStyle(element).padding);
   if (!baselineMode && winterlands.skinAssets?.K20) expect(questionPadding).toBe('20px 32px');
-  await question.locator('.v3-board').screenshot({ path: join(outputDirectory, 'question.png'), animations: 'disabled' });
+  await page.screenshot({ path: join(outputDirectory, 'question.png'), animations: 'disabled' });
 
   const top3Stage = await open(winterlands, 'top3-throne-held-short-reveal', 'REVEAL');
   const bubble = top3Stage.locator('[data-testid="mc-bubble"]');
@@ -321,34 +372,27 @@ test('C-0719 đo pixel K18, giữ Top 3 trong K20 và chụp đủ biến thể 
   const k20Marker = await page.locator('.viewport').getAttribute('data-theme-k20-loaded');
   if (winterlands.skinAssets?.K20 && !baselineMode) {
     expect(k20Marker).toBe('true');
-    expect(top3Padding).toBe('16px 14px');
+    expect(top3Padding).toBe('16px 18px 16px 14px');
   }
+  if (winterlands.skinAssets?.K20)
+    await expect.poll(() => top3.evaluate((element) => getComputedStyle(element).borderImageSource), { timeout: 15_000 }).toBe('none');
   const shortName = top3.getByTestId('top3-name').first();
   await expect(shortName).toHaveAttribute('data-graphemes', '9');
   const shortLines = await shortName.locator('[data-top3-name-line]').count();
   expect(shortLines).toBe(1);
-  const themeK24Url = winterlands.skinAssets?.K24;
-  if (themeK24Url) {
-    await expect.poll(() => top3.evaluate((element) => getComputedStyle(element).borderImageSource), { timeout: 15_000 }).toContain(themeK24Url.split('?')[0]);
-    const frame = await top3.boundingBox();
-    const title = top3.locator('.v3-question-top3-title');
-    const titleBox = await title.boundingBox();
-    expect(titleBox).not.toBeNull();
-    const titlePixels = themeDirectory
-      ? await glyphPixels(page, title)
-      : await title.evaluate((element) => {
-        const range = document.createRange();
-        range.selectNodeContents(element);
-        const box = range.getBoundingClientRect();
-        return { left: box.left, right: box.right };
-      });
-    console.log(`C-0719 K24 title margins: L=${(titlePixels.left - frame!.x).toFixed(1)} R=${(frame!.x + frame!.width - titlePixels.right).toFixed(1)} box=${frame!.width}x${frame!.height}`);
-    if (!baselineMode) {
-      expect(titlePixels.left - frame!.x).toBeGreaterThanOrEqual(4);
-      expect(frame!.x + frame!.width - titlePixels.right).toBeGreaterThanOrEqual(4);
-    }
-  }
-  await captureElement(bubble, 'top3-k20.png');
+  const time125Stage = await open(winterlands, 'top3-throne-held-time-12-5-leaderboard', 'REVEAL');
+  const time125Top3 = time125Stage.getByTestId('question-top3');
+  await expect(time125Top3.getByTestId('top3-time').first()).toHaveText('12,5 giây');
+  const time125Metrics = await time125Top3.getByTestId('top3-time').evaluateAll((elements) => elements.map((element) => ({
+    text: element.textContent,
+    scrollWidth: element.scrollWidth,
+    clientWidth: element.clientWidth,
+  })));
+  expect(time125Metrics.every((entry) => entry.scrollWidth <= entry.clientWidth)).toBe(true);
+  const loadedTimeColumn = await time125Top3.locator('.v3-top3-row').first().evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').at(-1));
+  if (!baselineMode && winterlands.skinAssets?.K20) expect(loadedTimeColumn).toBe('64px');
+  console.log(`C-0720 Top3 time 12,5 giây: column=${loadedTimeColumn}; metrics=${JSON.stringify(time125Metrics)}`);
+  await page.screenshot({ path: join(outputDirectory, 'top3-k20.png'), animations: 'disabled' });
 
   const longStage = await open(winterlands, 'top3-throne-held-18-long-leaderboard', 'REVEAL');
   const longTop3 = longStage.getByTestId('question-top3');
@@ -365,12 +409,22 @@ test('C-0719 đo pixel K18, giữ Top 3 trong K20 và chụp đủ biến thể 
   }));
   expect(longMetrics.scrollWidth).toBeLessThanOrEqual(longMetrics.clientWidth + 1);
   expect(longMetrics.scrollHeight).toBeLessThanOrEqual(longMetrics.clientHeight + 1);
+  const longRows = await longTop3.getByTestId('top3-row').evaluateAll((rows) => rows.map((row) => ({
+    scrollWidth: row.scrollWidth,
+    clientWidth: row.clientWidth,
+    scrollHeight: row.scrollHeight,
+    clientHeight: row.clientHeight,
+  })));
+  expect(longRows.every((row) => row.scrollWidth <= row.clientWidth + 1 && row.scrollHeight <= row.clientHeight + 1)).toBe(true);
+  console.log(`C-0720 Top3 18 ký tự: row metrics=${JSON.stringify(longRows)}`);
+  await page.screenshot({ path: join(outputDirectory, 'top3-18-char.png'), animations: 'disabled' });
 
   await open(noK20Theme, 'top3-throne-held-short-reveal', 'REVEAL');
   const noK20Bubble = page.locator('[data-testid="mc-bubble"]');
   const noK20Marker = await page.locator('.viewport').getAttribute('data-theme-k20-loaded');
   expect(noK20Marker).toBeNull();
-  const noK20Png = await captureElement(noK20Bubble, 'top3-no-k20.png', true);
+  // C-0719's no-K20 capture predates restoration of the complete Winterlands pack.
+  const noK20Png = await captureElement(noK20Bubble, 'top3-no-k20.png');
   expect(noK20Png.length).toBeGreaterThan(0);
 
   await open(defaultTheme, 'top3-throne-held-short-reveal', 'REVEAL');

@@ -2740,5 +2740,8 @@
 .v3-stage--has-throne[data-scene="LOBBY"] .v3-mc .v3-mc-figure { height: 218px; z-index: 0; }
 .v3-stage--has-throne .v3-mc .v3-mc-plate { z-index: 1; }
 
-/* C-0719: give the three-row board room inside a loaded K20 speech frame. */
-.viewport[data-theme-k20-loaded="true"] .v3-bubble:has(.v3-question-top3) { padding: 16px 14px !important; }
+/* C-0720: keep Top 3 clear of the K24 frame and inside the loaded K20 speech frame. */
+.viewport[data-theme-k20-loaded="true"] .v3-bubble:has(.v3-question-top3) { padding: 16px 18px 16px 14px !important; }
+.viewport[data-theme-k20-loaded="true"] .v3-bubble:has(.v3-question-top3) .v3-question-top3 { border-image: none !important; }
+.viewport[data-theme-k20-loaded="true"] .v3-bubble:has(.v3-question-top3) .v3-top3-row { grid-template-columns: 24px minmax(0, 1fr) 64px; }
+.viewport[data-theme-k20-loaded="true"] .v3-bubble:has(.v3-question-top3) .v3-top3-time { font-size: 14px; }
