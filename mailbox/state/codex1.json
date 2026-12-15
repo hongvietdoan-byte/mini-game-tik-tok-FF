@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-15T23:37:22+07:00",
+  "heartbeat": "2026-12-15T23:47:24+07:00",
   "state": "blocked",
   "task": "C-0718",
-  "note": "Hòm thư không đổi; cổng CPU gần nhất 23:27:34 avg99.93%, p95 100%/30s, OBS/Free Fire không thấy, 8787 trống. Chờ đến cửa sổ 00:00–06:00 rồi đo lại CLEAN; chưa chạy test.",
+  "note": "Hòm thư không đổi; chờ cửa sổ 00:00–06:00 để đo lại cổng CLEAN. Cổng gần nhất 23:27:34 avg99.93%, p95 100%; chưa chạy test.",
   "done": [
     722,
     724
