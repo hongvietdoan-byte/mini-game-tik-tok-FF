@@ -1162,6 +1162,7 @@ test('C-0676 keeps live poll result counts inside their rows', async ({ page }) 
   ];
 
   for (const scenario of scenarios) {
+    activeCinemaMc = { visible: false, text: null };
     activeCinemaPoll = resultPollFixture(scenario.labels, scenario.votes);
     setCurrentMode('RESULT');
     await page.goto('/?mock=lobby&cinema=1&phase=RESULT');
