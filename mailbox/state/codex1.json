@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-15T23:08:39+07:00",
+  "heartbeat": "2026-12-15T23:18:29+07:00",
   "state": "blocked",
   "task": "C-0718",
-  "note": "Cổng 23:07:29: CPU avg99.32%, p95 100%/30s; OBS/Free Fire không thấy và 8787 trống. Không đạt cả gate ban ngày lẫn CLEAN, chưa chạy test; chờ đo lại trong cửa sổ 00:00–06:00. C-0725 đã ACK X-1169, chưa done vì E2E còn chưa chạy.",
+  "note": "Gate 23:17:28: OBS/Free Fire không thấy, 8787 trống, CPU avg100%, p95 100%/30s. Chưa chạy typecheck/test, chờ CLEAN gate 00:00–06:00. C-0725 đã ACK X-1169; ngay trước E2E sẽ fetch tip codex2 và cố định SHA cho cả hai cấu hình.",
   "done": [
     722,
     724
