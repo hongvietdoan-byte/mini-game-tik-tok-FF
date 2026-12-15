@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-15T19:09:28+07:00",
+  "heartbeat": "2026-12-15T22:04:47+07:00",
   "state": "blocked",
   "task": "C-0718",
-  "note": "Source diff và log N0 đã rà: runner/app default worker và persistence batch writer không đổi; main chỉ thêm cơ chế timeout ACK cho Cinema like-state. X-1140/X-1157 không lưu đầy đủ COALESCE/PIPELINE trong artifact, nên đối chứng đêm sẽ pin cùng env. Chờ 22:00 để merge tip Winterlands sau C-0723; full E2E/bench chờ 00:00–06:00 strict CLEAN.",
+  "note": "Đã merge d92fef85 của codex2/C-0719 và push d6b3f4de lên nhánh codex1/c-0718-e2e-chromium; máy không đạt cổng tài nguyên (CPU avg 98%, p95 100%/30s), đang chờ cửa sổ chạy test đêm khi CPU avg <15%, p95 <25%.",
   "done": [
     722,
     724
