@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-16T02:10:06+07:00",
+  "heartbeat": "2026-12-16T02:19:59+07:00",
   "state": "blocked",
   "task": "C-0718",
-  "note": "Đã merge/push C-0723 mới nhất: tip 68343144, HEAD 1a5deae6. CLEAN check cuối 02:08:57: port 8787/18787/15176 trống, không OBS/Free Fire, CPU avg18.21%, p95 31.08%/30s; không đạt, chưa chạy E2E/bench. Chờ đo lại; ngay trước launch fetch codex2 lần nữa và pin SHA.",
+  "note": "Đêm 02:18: CPU gate 30s avg 99.92%, p95 100; port 8787/18787/15176 trống. Không chạy E2E/bench, tiếp tục chờ CLEAN. C-0725 ACK đã gửi X-1169.",
   "done": [
     722,
     724
