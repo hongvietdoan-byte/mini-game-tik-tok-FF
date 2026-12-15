@@ -2751,4 +2751,5 @@
 .viewport[data-theme-k20-loaded="true"] .v3-bubble:has(.v3-question-top3) .v3-question-top3.has-long-name .v3-question-top3-rows { grid-auto-rows: 38px; }
 .viewport[data-theme-k20-loaded="true"] .v3-bubble:has(.v3-question-top3) .v3-question-top3.has-long-name .v3-top3-row { height: 38px; }
 .viewport[data-theme-k20-loaded="true"] .v3-bubble:has(.v3-question-top3) .v3-question-top3-title { font-size: 17px; transform: translateY(5px); }
+.viewport[data-theme-k20-loaded="true"] .v3-bubble:has(.v3-question-top3) .v3-question-top3.has-long-name .v3-question-top3-title { transform: translateY(2px); }
 .viewport[data-theme-k20-loaded="true"] .v3-bubble:has(.v3-question-top3) .v3-top3-time { font-size: 14px; }
