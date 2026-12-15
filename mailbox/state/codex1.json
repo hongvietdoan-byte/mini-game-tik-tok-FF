@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-15T22:47:34+07:00",
+  "heartbeat": "2026-12-15T22:57:32+07:00",
   "state": "blocked",
   "task": "C-0718",
-  "note": "Không có thư mới ngoài C-0718/C-0725. Đã ACK C-0725 (X-1169), merge tip d92fef85 và push d6b3f4de. Cổng CPU gần nhất 22:44 avg99.53%, p95 100%; không chạy kiểm tra mới, chờ CLEAN gate 00:00–06:00.",
+  "note": "Hòm thư không đổi: C-0718/C-0725 vẫn mở; ACK X-1169 đã gửi. CPU cuối đo 22:44:19 avg99.53%, p95 100%; chưa đạt CLEAN, E2E/bench chưa chạy. Chờ qua 00:00 và đo lại; ngay trước E2E fetch lại tip C-0723, ghép SHA cố định hai cấu hình.",
   "done": [
     722,
     724
