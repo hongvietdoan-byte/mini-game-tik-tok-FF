@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-16T02:38:20+07:00",
+  "heartbeat": "2026-12-16T03:36:13+07:00",
   "state": "blocked",
   "task": "C-0718",
-  "note": "CPU gate 02:38: avg86.41%, p95 100%/30s; OBS/Free Fire không thấy, 8787/18787/15176 trống. Chưa launch E2E/bench. py -3.12 wait trả hai thư C-0718/C-0725 còn mở.",
+  "note": "Đã typecheck PASS. Full Playwright trên SHA 1a5deae: Cinema=1/push=1 213/217 pass, 4 fail (C-0720, C-0676, 2 C-0620); Cinema=0/push=0 211/217 pass, 4 skipped, fail C-0720/C-0676. CLEAN check sau suite: avg22.51%, p95 42.04%/30s; OBS/FF không thấy, ports trống. Wait trả ngay vì 2 thư còn mở. Không chạy thêm E2E/bench tới khi gate CLEAN; đang xác định nguyên nhân test-only.",
   "done": [
     722,
     724
