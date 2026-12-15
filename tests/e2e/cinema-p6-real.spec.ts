@@ -138,6 +138,30 @@ async function createMockSession(request: APIRequestContext) {
   return created.sessionId;
 }
 
+async function stopCurrentSession(request: APIRequestContext) {
+  const current = await request.get(`${serverUrl}/api/sessions/current`);
+  const { sessionId } = await current.json() as { sessionId: string | null };
+  if (!sessionId) return;
+  const state = await request.get(`${serverUrl}/api/sessions/${sessionId}/state`, { headers: auth });
+  if (!state.ok()) return;
+  const snapshot = await state.json() as { public: { stateVersion: number }; sessionStatus: string };
+  if (snapshot.sessionStatus !== 'OPEN') return;
+  await request.post(`${serverUrl}/api/sessions/${sessionId}/commands`, { headers: auth, data: {
+    commandId: `c0718-cleanup-${Date.now()}`, expectedStateVersion: snapshot.public.stateVersion,
+    operatorId: 'e2e', requestedAtMs: Date.now(), command: { type: 'STOP', reason: 'Dọn phiên C-0620.' },
+  } });
+  await expect.poll(async () => {
+    const response = await request.get(`${serverUrl}/api/sessions/current`);
+    return (await response.json() as { sessionId: string | null }).sessionId;
+  }, { timeout: 5_000 }).toBeNull();
+}
+
+test.beforeEach(async ({ request }) => stopCurrentSession(request));
+test.afterEach(async ({ request }) => {
+  try { await stopCurrentSession(request); }
+  catch { /* Keep cleanup failures from hiding the test's primary assertion. */ }
+});
+
 async function ensureCinemaMode(request: APIRequestContext) {
   const state = await readCinemaState(request);
   if (state.appMode === 'CINEMA') return;
@@ -189,6 +213,7 @@ async function postMockComments(request: APIRequestContext, sessionId: string, t
 }
 
 test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice without stale votes', async ({ page, context, request }) => {
+  test.skip(process.env.QUIZ_CINEMA_ENABLED !== '1', 'C-0620 real Cinema cần QUIZ_CINEMA_ENABLED=1; khi tắt, route Cinema trả 404 theo thiết kế.');
   test.setTimeout(240_000);
   page.setDefaultTimeout(15_000);
   const pageErrors: string[] = [];

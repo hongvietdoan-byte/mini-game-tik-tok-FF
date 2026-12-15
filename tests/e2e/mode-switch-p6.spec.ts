@@ -70,6 +70,30 @@ async function issueMediaCommand(request: APIRequestContext, command: { type: 'S
   expect(response.status(), await response.text()).toBe(200);
 }
 
+async function stopCurrentSession(request: APIRequestContext) {
+  const current = await request.get(`${serverUrl}/api/sessions/current`);
+  const { sessionId } = await current.json() as { sessionId: string | null };
+  if (!sessionId) return;
+  const state = await request.get(`${serverUrl}/api/sessions/${sessionId}/state`, { headers: auth });
+  if (!state.ok()) return;
+  const snapshot = await state.json() as { public: { stateVersion: number }; sessionStatus: string };
+  if (snapshot.sessionStatus !== 'OPEN') return;
+  await request.post(`${serverUrl}/api/sessions/${sessionId}/commands`, { headers: auth, data: {
+    commandId: `c0718-cleanup-${Date.now()}`, expectedStateVersion: snapshot.public.stateVersion,
+    operatorId: 'e2e', requestedAtMs: Date.now(), command: { type: 'STOP', reason: 'Dọn phiên C-0620.' },
+  } });
+  await expect.poll(async () => {
+    const response = await request.get(`${serverUrl}/api/sessions/current`);
+    return (await response.json() as { sessionId: string | null }).sessionId;
+  }, { timeout: 5_000 }).toBeNull();
+}
+
+test.beforeEach(async ({ request }) => stopCurrentSession(request));
+test.afterEach(async ({ request }) => {
+  try { await stopCurrentSession(request); }
+  catch { /* Keep cleanup failures from hiding the test's primary assertion. */ }
+});
+
 test.beforeAll(async () => {
   mkdirSync(getE2eTempDirectory(), { recursive: true });
   execFileSync('ffmpeg', [
@@ -103,6 +127,7 @@ test.afterAll(async () => {
 });
 
 test('C-0620 Quiz and Cinema switching preserves the live session and locks during an active Quiz round', async ({ page, context, request }) => {
+  test.skip(process.env.QUIZ_CINEMA_ENABLED !== '1', 'C-0620 mode-switch cần QUIZ_CINEMA_ENABLED=1; khi tắt, route Cinema trả 404 theo thiết kế.');
   test.setTimeout(240_000);
   const consoleErrors: string[] = [];
   page.on('pageerror', (error) => consoleErrors.push(error.message));
