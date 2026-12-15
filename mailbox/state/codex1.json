@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-16T03:47:40+07:00",
+  "heartbeat": "2026-12-16T04:02:47+07:00",
   "state": "blocked",
   "task": "C-0718",
-  "note": "CLEAN check 03:47: avg18.37%, p95 65.95%/30s; OBS/FF vắng, ports 8787/18787/15176 trống, không có Playwright. Không chạy E2E/bench; wait thoát ngay vì C-0718/C-0725 vẫn mở.",
+  "note": "E2E held: CPU gate avg 14.42%, p95 36.58% (thresholds <15%/<25%); no OBS/Free Fire, ports free. Recheck gate before tests; C-0720 still needs coordinator's Winterlands fixture path.",
   "done": [
     722,
     724
