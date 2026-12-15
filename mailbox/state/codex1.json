@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-16T04:47:34+07:00",
-  "state": "blocked",
+  "heartbeat": "2026-12-16T04:59:19+07:00",
+  "state": "working",
   "task": "C-0718",
-  "note": "CPU gate vẫn fail: avg 19.95%, p95 51.09%/30s; OBS/Free Fire không thấy, ports trống, E2E runner không có. Giữ E2E/bench; chờ CLEAN.",
+  "note": "Full E2E config Cinema=1/push=1 đang chạy trên SHA 605d006d3d094e12e4e090944853df89947b1ded; CPU gate CLEAN ngay trước khi launch, Chromium workers=1, không msedge.",
   "done": [
     722,
     724
