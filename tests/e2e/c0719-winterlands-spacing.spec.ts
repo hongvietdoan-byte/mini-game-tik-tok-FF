@@ -372,7 +372,7 @@ test('C-0720 đo pixel K18, bỏ K24 lồng Top 3 trong K20 và chụp đủ Win
   const k20Marker = await page.locator('.viewport').getAttribute('data-theme-k20-loaded');
   if (winterlands.skinAssets?.K20 && !baselineMode) {
     expect(k20Marker).toBe('true');
-    expect(top3Padding).toBe('16px 18px 16px 14px');
+    expect(top3Padding).toBe('16px 20px 16px 18px');
   }
   if (winterlands.skinAssets?.K20)
     await expect.poll(() => top3.evaluate((element) => getComputedStyle(element).borderImageSource), { timeout: 15_000 }).toBe('none');
@@ -390,7 +390,7 @@ test('C-0720 đo pixel K18, bỏ K24 lồng Top 3 trong K20 và chụp đủ Win
   })));
   expect(time125Metrics.every((entry) => entry.scrollWidth <= entry.clientWidth)).toBe(true);
   const loadedTimeColumn = await time125Top3.locator('.v3-top3-row').first().evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').at(-1));
-  if (!baselineMode && winterlands.skinAssets?.K20) expect(loadedTimeColumn).toBe('64px');
+  if (!baselineMode && winterlands.skinAssets?.K20) expect(loadedTimeColumn).toBe('62px');
   console.log(`C-0720 Top3 time 12,5 giây: column=${loadedTimeColumn}; metrics=${JSON.stringify(time125Metrics)}`);
   await page.screenshot({ path: join(outputDirectory, 'top3-k20.png'), animations: 'disabled' });
 
