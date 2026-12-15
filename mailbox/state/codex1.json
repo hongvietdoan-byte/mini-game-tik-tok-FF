@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-16T04:37:35+07:00",
+  "heartbeat": "2026-12-16T04:47:34+07:00",
   "state": "blocked",
   "task": "C-0718",
-  "note": "CPU gate fail: avg 19.47%, p95 37.92%/30s; OBS/Free Fire không thấy, ports trống, không có E2E runner. Không chạy E2E/bench; chờ CLEAN.",
+  "note": "CPU gate vẫn fail: avg 19.95%, p95 51.09%/30s; OBS/Free Fire không thấy, ports trống, E2E runner không có. Giữ E2E/bench; chờ CLEAN.",
   "done": [
     722,
     724
