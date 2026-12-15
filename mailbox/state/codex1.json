@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-15T23:57:28+07:00",
+  "heartbeat": "2026-12-16T00:08:27+07:00",
   "state": "blocked",
   "task": "C-0718",
-  "note": "Đợi đến 00:00 để đo lại CLEAN; gate gần nhất 23:27 avg99.93%, p95 100%, chưa chạy E2E/bench. Inbox không đổi, C-0725 đã ACK X-1169.",
+  "note": "00:07 gate: không thấy OBS/Free Fire, 8787 trống, CPU avg32.95%, p95 49.15%/30s; không đạt CLEAN avg<15%, p95<25%, nên chưa chạy full E2E/bench. C-0725 ACK X-1169, thư chưa done vì phụ thuộc E2E.",
   "done": [
     722,
     724
