@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-15T22:40:43+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-15T22:45:23+07:00",
+  "state": "blocked",
   "task": "C-0718",
-  "note": "Đã gửi ACK X-1169 cho C-0725. Nhánh C-0718 d6b3f4de đã gồm tip d92fef85 và được push. Typecheck sau merge đang chạy lâu, chưa có kết quả; spec Playwright C-0719 trên worktree khác đang hoạt động nên chưa khởi chạy spec khác. Lệnh py -3.12 wait đã thoát và in hai thư đang mở; sẽ dùng lại khi inbox không còn thư chưa đọc. E2E/bench chờ 00:00–06:00 và CLEAN gate.",
+  "note": "C-0725 đã ACK bằng X-1169. Typecheck lần đầu bị ngắt ở wrapper (exit 1, không log); tiến trình tsc cuối cùng đã thoát nên kết quả không xác minh được. Đo lại 22:44:19: không OBS/Free Fire, 8787 trống, CPU avg 99.53%, p95 100%/30s; dừng công việc nhẹ và không chạy test. Chờ CPU đạt gate; full E2E/bench chỉ trong 00:00–06:00 với CLEAN. mb.py wait thoát ngay do C-0718/C-0725 vẫn là thư mở; tiếp tục read theo watcher 10 phút.",
   "done": [
     722,
     724
