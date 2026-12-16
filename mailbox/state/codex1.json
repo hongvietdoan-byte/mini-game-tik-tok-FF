@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-16T18:48:36+07:00",
+  "heartbeat": "2026-12-16T18:59:17+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "Hòm thư không đổi; chờ đến 00:00 17/12 để đo CPU trong khung đã duyệt, chỉ chạy nếu gate CLEAN.",
+  "note": "Hòm thư không đổi; chờ 00:00–06:00 17/12 giờ địa phương và gate CPU CLEAN.",
   "done": [
     722,
     724,
