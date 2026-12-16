@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-16T17:07:13+07:00",
+  "heartbeat": "2026-12-16T17:07:25+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "Không có thư mới; chờ 00:00–06:00 17/12 giờ địa phương para medir gate CPU e só executar E2E se CLEAN.",
+  "note": "Không có thư mới; chờ 00:00–06:00 17/12 giờ địa phương để đo cổng CPU và chỉ chạy E2E nếu CLEAN.",
   "done": [
     722,
     724,
