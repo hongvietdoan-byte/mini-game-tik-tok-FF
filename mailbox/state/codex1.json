@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T06:00:47+07:00",
+  "heartbeat": "2026-12-17T06:01:54+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "X-1180 đã báo coordinator: full E2E Cinema=1/push=1 tại 12d2f2c8 đạt 212/217, 5 fail; log E:/temp/c-0718/full-cinema1-push1.log. Theo C-0728 dừng sau lỗi, chờ hướng xử lý; chưa chạy cấu hình 0 hay bench.",
+  "note": "Không có thư mới sau X-1180; E2E Cinema=1/push=1 đạt 212/217, dừng theo C-0728; chờ hướng dẫn coordinator, ngoài khung 00:00–06:00 nên chưa chạy lại tests/bench",
   "done": [
     722,
     724,
