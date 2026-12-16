@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T00:07:25+07:00",
+  "heartbeat": "2026-12-17T00:15:27+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "Cổng CPU 30 mẫu đỏ (avg 89,73%, p95 100%); Blender tải máy mạnh (~69 CPU-s/5s). Không chạy specs; ports 8787/18787/15176 trống, OBS/FreeFire không thấy. Chờ gate CLEAN rồi tiếp tục.",
+  "note": "Cổng CPU mới 30 mẫu vẫn đỏ: avg 96,98%, p95 100%. Chưa chạy specs; chờ máy nhẹ hơn/gate CLEAN trong cửa sổ đến 06:00.",
   "done": [
     722,
     724,
