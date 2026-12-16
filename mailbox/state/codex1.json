@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T02:47:37+07:00",
+  "heartbeat": "2026-12-17T02:57:35+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "Không có thư mới sau kiểm tra 02:56; X-1178 đã báo timeout webServer và log. Chờ coordinator phản hồi; không chạy lại test/bench theo điều kiện dừng",
+  "note": "Không có thư mới lúc 03:57; X-1178 đã gửi log timeout webServer. Đã dừng theo điều kiện fail, chờ coordinator hướng dẫn trước khi chạy lại E2E/bench",
   "done": [
     722,
     724,
