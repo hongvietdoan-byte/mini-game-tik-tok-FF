@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-16T23:54:14+07:00",
+  "heartbeat": "2026-12-17T00:07:25+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "Không có thư mới; chờ 00:00–06:00 ngày 17/12 để đo gate CPU và chỉ chạy E2E nếu CLEAN.",
+  "note": "Cổng CPU 30 mẫu đỏ (avg 89,73%, p95 100%); Blender tải máy mạnh (~69 CPU-s/5s). Không chạy specs; ports 8787/18787/15176 trống, OBS/FreeFire không thấy. Chờ gate CLEAN rồi tiếp tục.",
   "done": [
     722,
     724,
