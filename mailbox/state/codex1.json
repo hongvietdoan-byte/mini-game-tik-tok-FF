@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T00:55:44+07:00",
+  "heartbeat": "2026-12-17T00:57:11+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "E2E C-0620 dừng ở webServer timeout 180s, chưa vào spec; report X-1178 đã gửi coordinator, log E:\\\\temp\\\\c-0718\\\\C-0620-cinema1-push1-retry.log; chờ hướng dẫn, chưa chạy tiếp/bench",
+  "note": "WebServer timeout 180s làm lượt Cinema=1 dừng trước spec; X-1178 report + log đã gửi coordinator. Không có thư mới sau read; chờ hướng dẫn/startup diagnosis, không rerun E2E/bench đến khi được unblock",
   "done": [
     722,
     724,
