@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T02:17:38+07:00",
+  "heartbeat": "2026-12-17T02:27:34+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "Không có thư mới; X-1178 đã gửi timeout log. Đang chờ coordinator xác nhận cách xử lý webServer readiness; không rerun E2E/bench khi chưa có hướng dẫn",
+  "note": "Mailbox vẫn không có thư mới. E2E đã dừng theo yêu cầu sau timeout webServer; X-1178 gửi log, chờ coordinator cho phép bước chẩn đoán/tiếp tục",
   "done": [
     722,
     724,
