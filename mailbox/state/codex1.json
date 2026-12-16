@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T00:25:01+07:00",
+  "heartbeat": "2026-12-17T00:35:52+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "Cổng CPU 30 mẫu giảm nhưng vẫn đỏ: avg 26,41%, p95 46,93% (cần avg<15%, p95<25%). Chưa chạy specs; chờ đo lại trong cửa sổ đêm.",
+  "note": "Cổng CPU 30 mẫu đỏ trở lại: avg 94,08%, p95 100%; tiến trình blender chiếm ~73,47 CPU-s/5s. Ports 8787/18787/15176 free, OBS/FreeFire không thấy. Chưa chạy E2E; chờ gate CLEAN.",
   "done": [
     722,
     724,
