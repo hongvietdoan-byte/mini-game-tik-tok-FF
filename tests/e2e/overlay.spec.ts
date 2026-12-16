@@ -173,12 +173,14 @@ async function countChangedPixels(page: Page, before: Buffer, after: Buffer, cli
       const pixel = index / 4;
       const px = pixel % width;
       const py = Math.floor(pixel / width);
-      const normalizedX = (px + 0.5) / width;
       const normalizedY = (py + 0.5) / height;
       const edgeInset = 0.071 * (normalizedY <= 0.5 ? 1 - normalizedY * 2 : (normalizedY - 0.5) * 2);
+      const insetPx = edgeInset * width + 2;
       // Compare the opaque hexagonal ribbon itself. Keep a three-pixel inset
       // beyond its 6.6% clip path to exclude antialiased edges over live content.
-      if (normalizedX < edgeInset || normalizedX > 1 - edgeInset) continue;
+      // `px` is an integer pixel index, so +2 leaves an approximately 3 px
+      // center-to-edge margin while keeping the compared area loss below 1%.
+      if (px < insetPx || px > width - 1 - insetPx) continue;
       if (beforePixels[index + 3] === 0 && afterPixels[index + 3] === 0) continue;
       compared += 1;
       if (beforePixels[index] !== afterPixels[index] || beforePixels[index + 1] !== afterPixels[index + 1] ||

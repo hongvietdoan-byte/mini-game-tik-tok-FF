@@ -91,7 +91,20 @@ async function stopCurrentSession(request: APIRequestContext) {
   }, { timeout: 5_000 }).toBeNull();
 }
 
-test.beforeEach(async ({ request }) => stopCurrentSession(request));
+async function ensureQuizMode(request: APIRequestContext) {
+  const state = await readCinemaState(request);
+  if (state.appMode === 'QUIZ') return;
+  const response = await request.patch(`${serverUrl}/api/cinema/mode`, { headers: auth, data: {
+    commandId: `c0620-mode-${Date.now()}-quiz`, expectedRevision: state.modeEpoch, appMode: 'QUIZ',
+  } });
+  expect(response.status(), await response.text()).toBe(200);
+  await expect.poll(async () => (await readCinemaState(request)).appMode, { timeout: 5_000 }).toBe('QUIZ');
+}
+
+test.beforeEach(async ({ request }) => {
+  await stopCurrentSession(request);
+  await ensureQuizMode(request);
+});
 test.afterEach(async ({ request }) => {
   try { await stopCurrentSession(request); }
   catch { /* Keep cleanup failures from hiding the test's primary assertion. */ }

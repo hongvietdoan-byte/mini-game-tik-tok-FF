@@ -161,7 +161,10 @@ async function stopCurrentSession(request: APIRequestContext) {
 
 test.beforeEach(async ({ request }) => stopCurrentSession(request));
 test.afterEach(async ({ request }) => {
-  try { await stopCurrentSession(request); }
+  try {
+    await stopCurrentSession(request);
+    await ensureQuizMode(request);
+  }
   catch { /* Keep cleanup failures from hiding the test's primary assertion. */ }
 });
 
@@ -172,6 +175,16 @@ async function ensureCinemaMode(request: APIRequestContext) {
     commandId: `c0620-mode-${Date.now()}`, expectedRevision: state.modeEpoch, appMode: 'CINEMA',
   } });
   expect(response.status(), await response.text()).toBe(200);
+}
+
+async function ensureQuizMode(request: APIRequestContext) {
+  const state = await readCinemaState(request);
+  if (state.appMode === 'QUIZ') return;
+  const response = await request.patch(`${serverUrl}/api/cinema/mode`, { headers: auth, data: {
+    commandId: `c0620-mode-${Date.now()}-quiz`, expectedRevision: state.modeEpoch, appMode: 'QUIZ',
+  } });
+  expect(response.status(), await response.text()).toBe(200);
+  await expect.poll(async () => (await readCinemaState(request)).appMode, { timeout: 5_000 }).toBe('QUIZ');
 }
 
 async function launchRealDashboard(page: Page) {
