@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-16T21:23:36+07:00",
+  "heartbeat": "2026-12-16T21:34:10+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "Không có thư mới; chờ 00:00–06:00 17/12 giờ địa phương, đo gate CPU mới rồi mới chạy E2E.",
+  "note": "Không có thư mới; chờ khung 00:00–06:00 17/12 giờ địa phương để đo gate CPU.",
   "done": [
     722,
     724,
