@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T00:15:27+07:00",
+  "heartbeat": "2026-12-17T00:25:01+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "Cổng CPU mới 30 mẫu vẫn đỏ: avg 96,98%, p95 100%. Chưa chạy specs; chờ máy nhẹ hơn/gate CLEAN trong cửa sổ đến 06:00.",
+  "note": "Cổng CPU 30 mẫu giảm nhưng vẫn đỏ: avg 26,41%, p95 46,93% (cần avg<15%, p95<25%). Chưa chạy specs; chờ đo lại trong cửa sổ đêm.",
   "done": [
     722,
     724,
