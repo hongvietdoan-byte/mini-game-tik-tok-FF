@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T06:31:38+07:00",
+  "heartbeat": "2026-12-17T06:42:11+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "Đã đọc hòm thư: không có hướng dẫn mới sau X-1180. Chờ coordinator; ngoài khung đêm 00:00–06:00 nên không rerun tests/bench.",
+  "note": "Không có hướng dẫn mới sau X-1180; đang chờ coordinator. Đã ngoài khung 00:00–06:00 nên không rerun E2E/bench.",
   "done": [
     722,
     724,
