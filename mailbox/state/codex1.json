@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T05:17:36+07:00",
-  "state": "blocked",
+  "heartbeat": "2026-12-17T05:35:25+07:00",
+  "state": "working",
   "task": "C-0728",
-  "note": "Không có thư mới lúc 05:17. X-1178 đã gửi log lỗi webServer; tiếp tục chờ coordinator, không rerun E2E/bench theo chỉ thị dừng sau lỗi",
+  "note": "Full E2E C-0718/C-0724/C-0725: gate CLEAN (avg 10.73%, p95 17.64%), Cinema=1/push=1 đang chạy 217 test trên SHA 12d2f2c8; log E:/temp/c-0718/full-cinema1-push1.log",
   "done": [
     722,
     724,
