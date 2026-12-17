@@ -148,7 +148,7 @@ export const CINEMA_ROW_GEOMETRY = [
 ] as const;
 export const CINEMA_COMMENT_REGION = { left: 29, top: 1407, right: 657, bottom: 1806 } as const;
 
-export { GLINT_ANCHORS, GLINT_DELAY_MS, LIGHT_TRANSITION_MS, nextGlint, nextSweep, resolveHouseLights, SWEEP_DELAY_MS } from './fx';
+export { FLOOR_SWEEP_DELAY_MS, GLINT_ANCHORS, GLINT_DELAY_MS, LIGHT_TRANSITION_MS, nextFloorSweepDelay, nextGlint, nextSweep, resolveHouseLights, SWEEP_DELAY_MS } from './fx';
 export type { SweepTarget } from './fx';
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -91,6 +91,7 @@
   overflow: hidden;
   background: #06060a;
 }
+.cinema-floor-edge-mask { position: absolute; z-index: 4; left: 0; top: 1672px; width: 1080px; height: 40px; pointer-events: none; background: #06060a; }
 .cinema-floor-line { position: absolute; z-index: 5; left: 0; top: 1712px; width: 1080px; height: 5px; pointer-events: none; }
 .cinema-floor-line::before {
   content: "";
@@ -229,14 +230,13 @@
 .cinema-nameplates { position: absolute; z-index: 10; inset: 0; pointer-events: none; }
 .cinema-nameplates .cinema-nameplate { pointer-events: auto; }
 .cinema-lighting { position: absolute; z-index: 11; inset: 0; opacity: 0; pointer-events: none; transition: opacity 600ms ease; }
-.cinema-lighting i { position: absolute; display: block; background: rgba(255, 150, 60, .0863); transition: background-color 600ms ease; }
+.cinema-lighting i { position: absolute; display: block; background: rgba(255, 150, 60, .12); transition: background-color 600ms ease; }
 .cinema-lighting i:nth-child(1) { inset: 0 0 auto; height: 352px; }
 .cinema-lighting i:nth-child(2) { left: 0; top: 352px; width: 28px; height: 576px; }
 .cinema-lighting i:nth-child(3) { right: 0; top: 352px; width: 28px; height: 576px; }
 .cinema-lighting i:nth-child(4) { inset: 928px 0 0; }
-.cinema-stage[data-state="POLL"] .cinema-lighting,
-.cinema-stage[data-state="RESULT"] .cinema-lighting { opacity: 1; }
-.cinema-stage[data-state="RESULT"] .cinema-lighting i { background: rgba(255, 195, 90, .1176); }
+.cinema-stage[data-lights="on"] .cinema-lighting { opacity: 1; }
+.cinema-stage[data-state="RESULT"][data-lights="on"] .cinema-lighting i { background: rgba(255, 195, 90, .18); }
 
 .cinema-screen-waiting { position: absolute; inset: 0; }
 .cinema-screen-waiting { position: absolute; inset: 0; }
@@ -362,8 +362,6 @@
 .cinema-screen-ended > small { color: #e9d8ad; font-size: 24px; font-weight: 600; }
 .cinema-result-kicker { color: #e4c376; font-size: 20px; font-weight: 700; }
 
-.cinema-silk { position: absolute; z-index: 6; inset: 0; pointer-events: none; }
-.cinema-silk img { position: absolute; left: 0; top: 1672px; display: block; width: 1080px; height: 248px; object-fit: fill; }
 .cinema-cue-layer { position: absolute; z-index: 12; inset: 0; pointer-events: none; }
 
 @property --spill { syntax: '<color>'; inherits: false; initial-value: rgb(40 120 255); }
@@ -380,6 +378,9 @@
 .cinema-sweep-logo { left:330px; top:105px; width:420px; height:121px; -webkit-mask-image:var(--cinema-logo-mask); mask-image:var(--cinema-logo-mask); -webkit-mask-size:100% 100%; mask-size:100% 100%; -webkit-mask-repeat:no-repeat; mask-repeat:no-repeat; }
 .cinema-sweep-bar { position:absolute; top:0; left:0; width:140px; height:100%; opacity:0; background:linear-gradient(90deg,transparent,rgba(255,236,190,.25),transparent); animation:cinema-sweep-frame 2500ms ease-in-out forwards; }
 .cinema-sweep-logo .cinema-sweep-bar { background:linear-gradient(90deg,transparent,rgba(255,236,190,.25),transparent); animation-name:cinema-sweep-logo; }
+.cinema-floor-sweep { position:absolute; left:0; top:1706px; width:1080px; height:18px; overflow:hidden; }
+.cinema-floor-sweep i { display:block; width:220px; height:100%; opacity:0; will-change:transform,opacity; background:linear-gradient(90deg,transparent,rgba(255,205,110,.18),rgba(255,232,170,.28),rgba(255,205,110,.18),transparent); animation:cinema-sweep-floor 2800ms ease-in-out forwards; }
+@keyframes cinema-sweep-floor { 0% { opacity:0; transform:translateX(-220px); } 24% { opacity:.72; } 72% { opacity:.72; } 100% { opacity:0; transform:translateX(1080px); } }
 @keyframes cinema-sweep-frame { 0% { opacity:0; transform:translateX(-140px); } 30% { opacity:.25; } 70% { opacity:.25; } 100% { opacity:0; transform:translateX(1022px); } }
 @keyframes cinema-sweep-logo { 0% { opacity:0; transform:translateX(-140px) skewX(-20deg); } 30% { opacity:.25; } 70% { opacity:.25; } 100% { opacity:0; transform:translateX(420px) skewX(-20deg); } }
 
@@ -389,6 +390,7 @@
   .cinema-lighting i,
   .cinema-glint,
   .cinema-sweep-bar,
+  .cinema-floor-sweep i,
   .cinema-result-card,
   .cinema-poll-card,
   .cinema-mc-layer,

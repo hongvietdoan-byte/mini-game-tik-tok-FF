@@ -76,7 +76,6 @@ export function useCinemaState(enabled: boolean, pushed: CinemaStatePushPayload 
 
 const CINEMA_LOGO_ASSET = '/assets/cinema-ffa/logo-ffa-tach-nen.png';
 const CINEMA_A01_ASSET = '/assets/cinema-ffa/v2-seated50/background/master-hall-fit-2160.png';
-const CINEMA_SILK_ASSET = '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-a01.png';
 
 function pollTimerText(closesAtMs: number, nowMs: number): string {
   const seconds = Math.max(0, Math.ceil((closesAtMs - nowMs) / 1_000));
@@ -91,12 +90,6 @@ function CinemaFloor() {
 
 function CinemaFloorLine() {
   return <i className="cinema-floor-line" data-testid="cinema-floor-line" aria-hidden="true" />;
-}
-
-function CinemaSilk() {
-  return <div className="cinema-silk" data-layer="8" aria-hidden="true">
-    <img src={CINEMA_SILK_ASSET} alt="" data-testid="cinema-silk-image" />
-  </div>;
 }
 
 function SeatChair({ item, reflection = false }: { item: CinemaAudiencePosition; reflection?: boolean }) {
@@ -458,6 +451,8 @@ export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }:
       : state.cinema.poll.state === 'OPEN' ? state.cinema.poll.display === 'COMPACT' ? 'POLLC' : 'POLL'
         : lighting === 'PLAYING' ? 'PLAYING' : lighting === 'RESULT' ? 'RESULT' : 'IDLE';
   const houseLights = resolveHouseLights(state.cinema.fx, viewState === 'POLLC' ? 'POLL' : viewState);
+  const floorSweepWaiting = viewState === 'IDLE' && state.cinema.poll.state === 'IDLE'
+    && ['EMPTY', 'READY', 'ERROR'].includes(state.cinema.media.state);
   const spillRef = useRef<HTMLDivElement>(null);
   const stageFxStyle = {
     '--house-dim': houseLights.dimOpacity,
@@ -476,6 +471,7 @@ export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }:
     style={stageFxStyle}
   >
     <div className="cinema-theater-background" data-layer="0" data-testid="cinema-background" style={{ backgroundImage: `url(${CINEMA_A01_ASSET})` }} />
+    <i className="cinema-floor-edge-mask" data-layer="4" data-testid="cinema-floor-edge-mask" aria-hidden="true" />
     <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} viewState={viewState} clockOffsetMs={clockOffsetMs} spillRef={spillRef} mcVisible={state.cinema.mc.visible} mcVoiceActive={mcVoiceActive} /></div>
     <i className="cinema-under-screen" data-layer="4" data-testid="cinema-under-screen" aria-hidden="true" />
     <div className="cinema-logo" data-layer="3" data-testid="cinema-logo"><img src={CINEMA_LOGO_ASSET} alt="FREE FIRE AWARDS" /></div>
@@ -484,9 +480,8 @@ export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }:
     <Audience snapshot={state.cinema} />
     <div className="cinema-lighting" data-layer="7" data-testid="cinema-lighting" aria-hidden="true"><i /><i /><i /><i /></div>
     <CinemaFloorLine />
-    <CinemaSilk />
     <CinemaFxLayer dimOpacity={houseLights.dimOpacity} transitionMs={houseLights.transitionMs} lightsOn={houseLights.lightsOn}
-      sparkleEnabled={state.cinema.fx.sparkleEnabled} videoSpillEnabled={state.cinema.fx.videoSpillEnabled} spillRef={spillRef} />
+      sparkleEnabled={state.cinema.fx.sparkleEnabled} waiting={floorSweepWaiting} videoSpillEnabled={state.cinema.fx.videoSpillEnabled} spillRef={spillRef} />
     <CinemaNameplates snapshot={state.cinema} />
     <CinemaMc snapshot={state.cinema} viewState={viewState} />
     <div className="cinema-cue-layer" data-layer="12" aria-hidden="true" />
