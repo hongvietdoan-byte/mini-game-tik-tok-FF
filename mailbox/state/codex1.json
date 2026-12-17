@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T19:36:19+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-17T19:39:29+07:00",
+  "state": "blocked",
   "task": "C-0739",
-  "note": "ACK X-1196; xác nhận nguyên nhân cache media/poll cũ sau ACK, sửa ModeSwitch và điều kiện test trước khi chạy 3/3 theo gate.",
+  "note": "Đã sửa snapshot sau ACK và test theo state; preflight CPU đạt nhưng phát hiện OBS64 đang chạy nên dừng trước Playwright theo C-0729. Chờ OBS tắt rồi đo gate mới.",
   "done": [
     722,
     724,
