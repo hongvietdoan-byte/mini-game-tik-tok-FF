@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 781,
-  "heartbeat": "2026-12-18T04:55:46+07:00",
-  "state": "waiting",
+  "heartbeat": "2026-12-18T05:06:26+07:00",
+  "state": "working",
   "task": "C-0782",
-  "note": "Mailbox không có thư mới. C-0782 còn chờ gate; CPU30 avg 19.2%, p95 40.2%, max 40.7%, các cổng E2E trống. X-1258 đã báo coordinator; không chạy E2E đến khi gate CLEAN.",
+  "note": "Gate CLEAN: CPU30 7.1/12.1/15.7%, cổng E2E trống. Đang chạy 3 spec WS_PUSH=1, mỗi lượt process/DB riêng, rồi full E2E hai cấu hình.",
   "done": []
 }
