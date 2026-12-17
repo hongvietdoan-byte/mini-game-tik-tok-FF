@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 765,
-  "heartbeat": "2026-12-18T02:18:39+07:00",
+  "heartbeat": "2026-12-18T02:28:29+07:00",
   "state": "waiting",
   "task": "C-0768",
-  "note": "Không có thư mới ngoài C-0768/C-0776. C-0780 đã áp dụng; 2 spec C0620 rồi full E2E Cinema=1/0 khi gate CLEAN. Gate gần nhất avg17.0% p9534.3%; cổng 8787 chưa xác nhận trống liên tục đủ 30 phút.",
+  "note": "Read xong, không có thư mới. C-0768/C-0776 tiếp tục chờ gate CLEAN; lần CPU gần nhất avg17.0% p9534.3%; chưa xác nhận cổng 8787 trống liên tục ≥30 phút.",
   "done": [
     770,
     772,
