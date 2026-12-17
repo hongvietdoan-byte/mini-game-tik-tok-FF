@@ -103,6 +103,7 @@ test.afterAll(async () => {
 });
 
 test('C-0620 Quiz and Cinema switching preserves the live session and locks during an active Quiz round', async ({ page, context, request }) => {
+  test.skip(process.env.QUIZ_CINEMA_ENABLED !== '1', 'C-0620 cần Cinema bật để kiểm tra route và chuyển mode.');
   test.setTimeout(240_000);
   const consoleErrors: string[] = [];
   page.on('pageerror', (error) => consoleErrors.push(error.message));
