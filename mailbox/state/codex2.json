@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T05:00:07+07:00",
+  "heartbeat": "2026-12-18T05:07:19+07:00",
   "state": "blocked",
   "task": "C-0783",
-  "note": "C0556 patch 6b7d379f đã push; chờ C1 xong và gate CLEAN (<15% avg, <25% p95), hiện CPU19.2/40.2 và BlueStacksServices=4; chưa chạy E2E.",
+  "note": "Gate CPU hiện CLEAN nhưng C1 đang chạy spec/full E2E WS_PUSH=1; không chạy song song, chờ C1 xong.",
   "done": [
     784,
     785
