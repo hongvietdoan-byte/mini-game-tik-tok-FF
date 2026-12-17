@@ -541,7 +541,7 @@ test.afterAll(() => { rmSync(mediaPath, { force: true }); rmSync(longFxMediaPath
 test('keeps P1 local video behavior and renders the seated audience without geometry drift', async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1080, height: 1920 });
-  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true };
+  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: false };
   await intercept(page, true);
 
   audienceCount = 50;
