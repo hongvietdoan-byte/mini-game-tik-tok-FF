@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 765,
-  "heartbeat": "2026-12-18T00:31:15+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-18T00:32:04+07:00",
+  "state": "waiting",
   "task": "C-0768",
-  "note": "Cổng trống >30 phút; CPU CLEAN (10 mẫu TB 10.2%, P95 11.5%). Bắt đầu rerun #1/#3/#4 trên nhánh c-0748 với Chromium; SHA tích hợp Codex2 vẫn chờ.",
+  "note": "Cinema=1 xong 215/217 trên a0e66621, report X-1242; 2 lỗi C-0620 cần phân loại/sửa riêng. Cấu hình 0 chờ CPU gate CLEAN (TB 25.3%, P95 47.5%), 8787 trống.",
   "done": [
     770,
     772,
