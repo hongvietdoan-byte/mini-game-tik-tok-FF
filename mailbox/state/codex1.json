@@ -1,7 +1,7 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T22:24:39+07:00",
+  "heartbeat": "2026-12-17T22:25:39+07:00",
   "state": "working",
   "task": "C-0747",
   "note": "Đã áp dụng C-0755 về hợp đồng DELETE/MAX/READY và C-0752 chọn YouTube tải về + tuỳ chọn embed sau các lỗi live",
@@ -21,6 +21,8 @@
     747,
     752,
     755,
-    757
+    757,
+    760,
+    763
   ]
 }
