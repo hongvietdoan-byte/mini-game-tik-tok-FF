@@ -1429,6 +1429,24 @@ export const CinemaMediaRecordSchema = z.object({
 }).strict();
 export type CinemaMediaRecord = z.infer<typeof CinemaMediaRecordSchema>;
 
+/** Shared limit for local and linked Cinema media imports (10 GiB). */
+export const MAX_CINEMA_MEDIA_BYTES = 10 * 1024 ** 3;
+
+/** Successful DELETE /api/cinema/media/:id response. */
+export const CinemaMediaDeleteResponseSchema = z.object({
+  ok: z.literal(true),
+  mediaId: z.string().trim().min(1).max(128),
+}).strict();
+export type CinemaMediaDeleteResponse = z.infer<typeof CinemaMediaDeleteResponseSchema>;
+
+/** Error response used by Cinema media deletion and other media operations. */
+export const CinemaMediaErrorResponseSchema = z.object({
+  ok: z.literal(false),
+  code: z.string().trim().min(1).max(128),
+  message: z.string().trim().min(1).max(500),
+}).strict();
+export type CinemaMediaErrorResponse = z.infer<typeof CinemaMediaErrorResponseSchema>;
+
 export const CinemaMediaJobSchema = z.object({
   id: z.string().min(1).max(128),
   source: z.literal('LINK'),
