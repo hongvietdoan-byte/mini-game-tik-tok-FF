@@ -105,6 +105,26 @@ function mock(name: string) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('overlay BGM playback', () => {
+  it('stops the quiz BGM and victory music when the overlay switches to voice-only mode', async () => {
+    const probe = installAudioApi(['bgm-lobby.mp3', 'victory-music-1.mp3']);
+    const engine = new OverlayAudioEngine(parseAudioMix(''), () => undefined);
+    engine.syncBgm(mock('lobby'));
+    await vi.waitFor(() => expect(probe.starts).toHaveLength(1));
+
+    engine.syncVictoryMusic(mock('victory'), false);
+    await vi.waitFor(() => expect(probe.starts).toHaveLength(2));
+    expect(probe.starts.map(({ label }) => label)).toEqual(['bgm-lobby.mp3', 'victory-music-1.mp3']);
+
+    engine.stopBgm();
+    engine.stopVictoryMusic();
+
+    expect(probe.ramps).toContainEqual({ value: 0, at: 13 });
+    expect(probe.ramps).toContainEqual({ value: 0, at: 12.5 });
+    expect(probe.stops).toContain(13.025);
+    expect(probe.stops).toContain(12.525);
+    engine.destroy();
+  });
+
   it('crossfades once per music group, mutes during victory, and stops sources on destroy', async () => {
     const probe = installAudioApi(['bgm-lobby.mp3', 'bgm-game.ogg']);
     const engine = new OverlayAudioEngine(parseAudioMix(''), () => undefined);
