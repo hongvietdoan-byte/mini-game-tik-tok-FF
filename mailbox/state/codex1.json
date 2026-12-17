@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T08:42:08+07:00",
+  "heartbeat": "2026-12-17T08:52:11+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "Không có thư mới sau X-1180; chờ coordinator. Lượt full E2E đã báo 212/217, không chạy tiếp khi chưa có hướng dẫn.",
+  "note": "Không có thư mới sau X-1180; chờ coordinator. Giữ nguyên nhánh và không rerun ngoài khung test.",
   "done": [
     722,
     724,
