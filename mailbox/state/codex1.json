@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T16:32:17+07:00",
+  "heartbeat": "2026-12-17T16:42:19+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "Mailbox không đổi; không có coordinator reply. E2E fail đã report, cửa sổ chạy 17/12 đã qua; chờ điều phối.",
+  "note": "Mailbox không thay đổi, chưa có hướng dẫn coordinator; C-0718/C-0725/C-0727/C-0728 còn mở. E2E fail đã báo, khung 17/12 đã hết; chờ.",
   "done": [
     722,
     724,
