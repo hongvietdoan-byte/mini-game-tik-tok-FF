@@ -327,13 +327,13 @@ export class CinemaRuntime {
       if (!this.media.mediaId) return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'CINEMA_MEDIA_EMPTY', message: 'Hãy chọn video trước khi phát.' });
       const record = this.library.get(this.media.mediaId);
       if (!record) next = transitionMedia(this.media, { type: 'ERROR', message: 'Không tìm thấy video đã chọn.' });
-      else next = transitionMedia(next, { type: 'PLAY', startsAtServerMs: command.startsAtServerMs ?? this.now() });
+      else next = transitionMedia(next, { type: 'PLAY', startsAtServerMs: command.startsAtServerMs ?? Math.floor(this.now()) });
     } else if (command.type === 'PAUSE') {
       next = transitionMedia(next, { type: 'PAUSE', positionMs: command.positionMs ?? mediaPositionAt(this.media, this.now()) });
     } else {
       next = transitionMedia(next, {
         type: 'SEEK', positionMs: command.positionMs,
-        ...(this.media.status === 'PLAYING' ? { startsAtServerMs: this.now() } : {}),
+        ...(this.media.status === 'PLAYING' ? { startsAtServerMs: Math.floor(this.now()) } : {}),
       });
     }
 
@@ -457,7 +457,7 @@ export class CinemaRuntime {
   }
 
   reportAudioPlayback(status: CinemaAudioStatus, updatedAtMs: number) {
-    this.audioPlayback = { ...status, updatedAtMs };
+    this.audioPlayback = { ...status, updatedAtMs: Math.max(0, Math.floor(updatedAtMs)) };
   }
 
   setSeatPace(command: CinemaSeatPaceCommand): CinemaAck {

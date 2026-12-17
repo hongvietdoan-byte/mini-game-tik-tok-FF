@@ -42,6 +42,11 @@ export function shouldAcceptCinemaWsRevision(currentRevision: number, incomingRe
   return Number.isSafeInteger(incomingRevision) && incomingRevision >= currentRevision;
 }
 
+export function shouldMarkCinemaPushSeen(update: { kind: CinemaWsUpdate['kind']; revision?: number }, currentStateRevision: number): boolean {
+  return update.kind === 'state' && update.revision !== undefined
+    && shouldAcceptCinemaWsRevision(currentStateRevision, update.revision);
+}
+
 export function shouldAcceptLoadBoardWsSeq(currentSeq: number, incomingSeq: number): boolean {
   return Number.isSafeInteger(incomingSeq) && incomingSeq >= 0 && incomingSeq >= currentSeq;
 }

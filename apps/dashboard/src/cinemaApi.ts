@@ -75,6 +75,7 @@ function p3State(): CinemaStateResponse {
     lighting: 'WAITING',
     fx: DEFAULT_CINEMA_FX,
     audio: { seq: 0, command: null, playback: null },
+    background: { mediaId: null },
   };
   return { appMode: 'CINEMA', modeEpoch: 1, revision: p3Revision, modeSwitchDisabledReason: null, cinema, seatPace: { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 }, serverTimeMs: Date.now() };
 }

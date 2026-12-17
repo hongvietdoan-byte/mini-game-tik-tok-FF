@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CinemaStatePushPayloadSchema, DEFAULT_CINEMA_FX, LoadBoardSnapshotSchema } from '@quiz/contracts';
-import { apiClient, shouldAcceptCinemaWsRevision, shouldAcceptLoadBoardWsSeq, type CinemaWsUpdate, type LoadBoardWsUpdate } from './client';
+import { apiClient, shouldAcceptCinemaWsRevision, shouldAcceptLoadBoardWsSeq, shouldMarkCinemaPushSeen, type CinemaWsUpdate, type LoadBoardWsUpdate } from './client';
 
 class TestWebSocket {
   static latest: TestWebSocket | null = null;
@@ -24,6 +24,14 @@ class TestWebSocket {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('dashboard Cinema WebSocket revisions', () => {
+  it('keeps polling until a current CINEMA_STATE frame is applied', () => {
+    expect(shouldMarkCinemaPushSeen({ kind: 'state', revision: 8 }, 7)).toBe(true);
+    expect(shouldMarkCinemaPushSeen({ kind: 'state', revision: 7 }, 8)).toBe(false);
+    expect(shouldMarkCinemaPushSeen({ kind: 'state', revision: Number.NaN }, 7)).toBe(false);
+    expect(shouldMarkCinemaPushSeen({ kind: 'admin', revision: 100 }, 7)).toBe(false);
+    expect(shouldMarkCinemaPushSeen({ kind: 'status' }, 7)).toBe(false);
+  });
+
   it('accepts current/new revisions and ignores stale or invalid values', () => {
     expect(shouldAcceptCinemaWsRevision(-1, 0)).toBe(true);
     expect(shouldAcceptCinemaWsRevision(7, 8)).toBe(true);

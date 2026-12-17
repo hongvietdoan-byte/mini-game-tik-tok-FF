@@ -55,7 +55,10 @@ describe('CinemaMockLikeLoad', () => {
       cinemaMode: () => true,
     });
 
-    expect(load.start({ viewers: 20_000, likesPerSecond: 2_000, durationSec: 120, seed: 77 }).ok).toBe(true);
+    expect(load.start({ viewers: 20_000, likesPerSecond: 2_000, durationSec: 120, seed: 77 })).toMatchObject({
+      ok: true,
+      state: { startedAtMs: Math.floor(startedAtMs), endsAtMs: Math.floor(endsAtMs), stoppedAtMs: null },
+    });
     const firstTick = nextTick;
     expect(firstTick).toBeDefined();
     firstTick!();
@@ -65,7 +68,9 @@ describe('CinemaMockLikeLoad', () => {
     expect(endingTick).toBeDefined();
     endingTick!();
 
-    expect(load.snapshot()).toMatchObject({ active: false, totalEmitted: 240_000, stopReason: 'duration-complete' });
+    expect(load.snapshot()).toMatchObject({
+      active: false, totalEmitted: 240_000, stoppedAtMs: Math.floor(endsAtMs), stopReason: 'duration-complete',
+    });
   });
 
   it('rejects missing sessions, non-Cinema mode, and disconnected adapters without scheduling timers', async () => {
