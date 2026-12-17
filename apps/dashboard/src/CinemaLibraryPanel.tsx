@@ -17,7 +17,8 @@ type FileJob = {
 type FixtureFileJob = Omit<CinemaMediaJob, 'source'> & { source: 'FILE' };
 type LibraryJob = CinemaMediaJob | FixtureFileJob | FileJob;
 
-const MAX_VIDEO_BYTES = 10 * 1024 * 1024 * 1024;
+// Provisional local copy until Codex1 lands the shared contracts export (C-0755).
+const MAX_CINEMA_MEDIA_BYTES = 10 * 1024 ** 3;
 function mediaDuration(durationMs: number | null) {
   if (durationMs === null) return 'Chưa rõ thời lượng';
   const seconds = Math.floor(durationMs / 1_000);
@@ -103,7 +104,7 @@ export function CinemaLibraryPanel({
     for (const file of Array.from(files)) {
       const job: FileJob = { id: `file-${crypto.randomUUID()}`, source: 'FILE', fileName: file.name, file, state: 'QUEUED', receivedBytes: 0, totalBytes: file.size, error: '' };
       if (!/\.(mp4|webm)$/iu.test(file.name)) invalid.push({ ...job, state: 'FAILED', error: 'Chỉ nhận video .mp4 hoặc .webm.' });
-      else if (file.size > MAX_VIDEO_BYTES) invalid.push({ ...job, state: 'FAILED', error: 'Video vượt giới hạn 10 GB.' });
+      else if (file.size > MAX_CINEMA_MEDIA_BYTES) invalid.push({ ...job, state: 'FAILED', error: 'Video vượt giới hạn 10 GB.' });
       else accepted.push(job);
     }
     if (invalid.length) setFileJobs((current) => [...current, ...invalid]);
