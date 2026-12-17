@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T04:32:28+07:00",
+  "heartbeat": "2026-12-18T04:44:11+07:00",
   "state": "blocked",
   "task": "C-0783",
-  "note": "Patch 6b7d379f đã push; không chạy E2E song song C0782, chờ Codex1 xong và gate CPU sạch.",
+  "note": "Codex1 chờ sau X1258; gate 30 mẫu avg26.8/p95 61.3 và BlueStacksServices=4, chưa chạy E2E.",
   "done": [
     784
   ]
