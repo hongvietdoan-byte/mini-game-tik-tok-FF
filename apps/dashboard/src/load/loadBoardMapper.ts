@@ -5,6 +5,9 @@ import type { LoadBoardView, LoadMetricView } from './loadTypes';
 const L1_EVENT_LOOP_P99_MS = 50;
 const L1_COMMENT_QUEUE_LAG_MS = 2_000;
 const EARLY_WARNING_RATIO = 0.7;
+const TRAFFIC_METRIC_IDS = new Set<string>([
+  'commentsPerSec', 'likesPerSec', 'commentsPerSecond', 'likesPerSecond',
+]);
 
 type MetricField = 'viewers' | 'commentsPerSec' | 'likesPerSec' | 'eventLoopP99Ms' | 'commentQueueLagMs' | 'rssMb';
 
@@ -66,6 +69,6 @@ export function shouldShowPollSoftBlock(view: LoadBoardView | null): boolean {
   if (!view || view.level === 'ok') return false;
   if (view.level === 'bad') return true;
   return view.metrics.some((metric) =>
-    (metric.id === 'commentsPerSec' || metric.id === 'likesPerSec')
+    TRAFFIC_METRIC_IDS.has(metric.id)
     && metric.value !== null && metric.value > 0);
 }
