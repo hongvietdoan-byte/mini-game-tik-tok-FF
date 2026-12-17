@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T19:16:13+07:00",
+  "heartbeat": "2026-12-17T19:18:41+07:00",
   "state": "working",
-  "task": "C-0734",
-  "note": "C-0735/C-0736 ap dung: dung worktree rieng detached tu origin/main SHA 40c118e2 (khong dung checkout chinh), bo qua CPU gate. Dang cai dependency offline trong worktree de chay cinema-p6-real push=0/1; port 8787 dang trong.",
+  "task": "C-0729",
+  "note": "Đã ACK X-1194; xác minh worktree, cổng và lấy mẫu CPU mới trước bước chẩn đoán trace.",
   "done": [
     722,
     724,
