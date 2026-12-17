@@ -1,9 +1,11 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T04:23:48+07:00",
+  "heartbeat": "2026-12-18T04:26:08+07:00",
   "state": "blocked",
   "task": "C-0783",
   "note": "C0556 patch 6b7d379f pushed; E2E/C0681 classification waiting for CPU gate (<15% avg, <25% p95), no tests launched.",
-  "done": []
+  "done": [
+    784
+  ]
 }
