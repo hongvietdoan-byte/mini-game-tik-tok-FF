@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T16:12:16+07:00",
+  "heartbeat": "2026-12-17T16:22:17+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "Không có thư mới hoặc coordinator guidance. Bốn task còn mở; lỗi E2E đã report và thời hạn 17/12 đã qua; chờ điều phối.",
+  "note": "Read mailbox: không có thư mới; 4 task còn mở, chưa có coordinator reply. Lỗi E2E và benchmark chưa đạt đã report, cửa sổ 17/12 hết; chờ chỉ đạo.",
   "done": [
     722,
     724,
