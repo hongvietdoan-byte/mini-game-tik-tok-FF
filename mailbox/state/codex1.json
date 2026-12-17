@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T21:02:30+07:00",
+  "heartbeat": "2026-12-17T21:08:25+07:00",
   "state": "blocked",
-  "task": "C-0729",
-  "note": "Đã gửi X-1208 phân loại 6 lỗi X-1204 và đóng C-0745; chờ game live tại 8787 dừng và cổng trống liên tục >=30 phút, không chạy test/bench trong lúc này",
+  "task": "C-0746",
+  "note": "Đã sửa/push test #5/#6 ở SHA 7ce5dde6, gửi X-1211; cổng 8787 vẫn có PID 39532 (game live), không chạy test/bench đến khi trống liên tục >=30 phút",
   "done": [
     722,
     724,
