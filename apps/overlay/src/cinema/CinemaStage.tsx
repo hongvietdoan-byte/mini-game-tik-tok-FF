@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import type { CinemaSnapshot, CinemaStatePushPayload, CinemaStateView } from '@quiz/contracts';
-import { resolveHouseLights, type CinemaState } from '@quiz/cinema-core';
+import { resolveHouseLights } from '@quiz/cinema-core';
 import { useTheme } from '../theme';
 import {
   cinemaAudienceLayout,
@@ -13,6 +13,7 @@ import { calculateCinemaResult, CINEMA_COPY, normalizeCinemaText } from './cinem
 import { CinemaFxLayer } from './CinemaFxLayer';
 import { CinemaMc } from './CinemaMc';
 import { CinemaPushRevisionGate, shouldAcceptCinemaHttpPoll } from './cinemaRevision';
+import { resolveCinemaViewState, shouldRenderCinemaResult, shouldUseCinemaResultPreview, type CinemaScreenViewState } from './cinemaViewState';
 import './cinema.css';
 
 export type CinemaStateResponse = CinemaStateView & {
@@ -83,7 +84,7 @@ function pollTimerText(closesAtMs: number, nowMs: number): string {
   return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-type CinemaViewState = CinemaState | 'POLLC';
+type CinemaViewState = CinemaScreenViewState;
 
 function CinemaFloor() {
   return <div className="cinema-floor" data-layer="6" data-testid="cinema-floor" aria-hidden="true" />;
@@ -222,7 +223,7 @@ function CinemaNameplates({ snapshot }: { snapshot: CinemaSnapshot }) {
   </section>;
 }
 
-function CinemaScreen({ state, viewState, clockOffsetMs, spillRef, mcVisible, mcVoiceActive }: { state: CinemaStateResponse; viewState: CinemaViewState; clockOffsetMs: number; spillRef: RefObject<HTMLDivElement>; mcVisible: boolean; mcVoiceActive: boolean }) {
+function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisible, mcVoiceActive }: { state: CinemaStateResponse; viewState: CinemaViewState; phase: string | null; clockOffsetMs: number; spillRef: RefObject<HTMLDivElement>; mcVisible: boolean; mcVoiceActive: boolean }) {
   const video = useRef<HTMLVideoElement>(null);
   const spillCanvas = useRef<HTMLCanvasElement | null>(null);
   const warnedSpill = useRef(false);
@@ -252,11 +253,12 @@ function CinemaScreen({ state, viewState, clockOffsetMs, spillRef, mcVisible, mc
   const hasWaitingImage = theme.cinemaAssets?.['cinema.waitingBackground'];
   const source = media.mediaId ? `/cinema/media/${encodeURIComponent(media.mediaId)}` : '';
   const pollResult = state.cinema.poll.state === 'RESULT' ? state.cinema.poll : null;
+  const showResultPreview = shouldUseCinemaResultPreview(phase, Boolean(pollResult));
   const result = pollResult
     ? calculateCinemaResult(pollResult.options.map((option) => ({ name: option.label, votes: option.votes })), pollResult.otherCount)
-    : calculateCinemaResult(CINEMA_COPY.resultRows, CINEMA_COPY.resultOtherVotes);
-  const resultRows = result.rows;
-  const resultFooter = result.footer;
+    : showResultPreview ? calculateCinemaResult(CINEMA_COPY.resultRows, CINEMA_COPY.resultOtherVotes) : null;
+  const resultRows = result?.rows ?? [];
+  const resultFooter = result?.footer ?? '';
   const canShowVideo = viewState === 'PLAYING' || viewState === 'POLLC';
 
   useEffect(() => { setVideoError(false); setNeedsAudioGesture(false); }, [media.mediaId]);
@@ -372,7 +374,7 @@ function CinemaScreen({ state, viewState, clockOffsetMs, spillRef, mcVisible, mc
       <span>{normalizeCinemaText('Thả nhiều nhất ngồi ghế VIP')}</span>
     </span>
   </div>;
-  if (viewState === 'RESULT') return <div className={`cinema-screen-result ${mcVisible ? 'is-mc-visible' : ''}`} data-layer="9" data-testid="cinema-screen-result">
+  if (shouldRenderCinemaResult(viewState, Boolean(pollResult), phase)) return <div className={`cinema-screen-result ${mcVisible ? 'is-mc-visible' : ''}`} data-layer="9" data-testid="cinema-screen-result">
     <i className="cinema-screen-dim" data-testid="cinema-screen-dim" aria-hidden="true" />
     <div className="cinema-result-card" data-testid="cinema-result-card-shell">
       <b className="cinema-result-heading" data-testid="cinema-result-heading">{normalizeCinemaText(CINEMA_COPY.resultHeading)}</b>
@@ -452,11 +454,12 @@ function CinemaScreen({ state, viewState, clockOffsetMs, spillRef, mcVisible, mc
 export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }: { state: CinemaStateResponse; clockOffsetMs?: number; mcVoiceActive?: boolean }) {
   const lighting = state.cinema.lighting;
   const phase = new URLSearchParams(window.location.search).get('phase');
-  const viewState: CinemaViewState = phase === 'PLAYING' || phase === 'POLL' || phase === 'POLLC' || phase === 'RESULT' || phase === 'IDLE'
-    ? phase
-    : state.cinema.poll.state === 'RESULT' ? 'RESULT'
-      : state.cinema.poll.state === 'OPEN' ? state.cinema.poll.display === 'COMPACT' ? 'POLLC' : 'POLL'
-        : lighting === 'PLAYING' ? 'PLAYING' : lighting === 'RESULT' ? 'RESULT' : 'IDLE';
+  const viewState: CinemaViewState = resolveCinemaViewState({
+    phase,
+    pollState: state.cinema.poll.state,
+    pollDisplay: state.cinema.poll.state === 'OPEN' ? state.cinema.poll.display : '',
+    lighting,
+  });
   const houseLights = resolveHouseLights(state.cinema.fx, viewState === 'POLLC' ? 'POLL' : viewState);
   const spillRef = useRef<HTMLDivElement>(null);
   const stageFxStyle = {
@@ -476,7 +479,7 @@ export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }:
     style={stageFxStyle}
   >
     <div className="cinema-theater-background" data-layer="0" data-testid="cinema-background" style={{ backgroundImage: `url(${CINEMA_A01_ASSET})` }} />
-    <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} viewState={viewState} clockOffsetMs={clockOffsetMs} spillRef={spillRef} mcVisible={state.cinema.mc.visible} mcVoiceActive={mcVoiceActive} /></div>
+    <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} viewState={viewState} phase={phase} clockOffsetMs={clockOffsetMs} spillRef={spillRef} mcVisible={state.cinema.mc.visible} mcVoiceActive={mcVoiceActive} /></div>
     <i className="cinema-under-screen" data-layer="4" data-testid="cinema-under-screen" aria-hidden="true" />
     <div className="cinema-logo" data-layer="3" data-testid="cinema-logo"><img src={CINEMA_LOGO_ASSET} alt="FREE FIRE AWARDS" /></div>
     <CinemaFloor />
