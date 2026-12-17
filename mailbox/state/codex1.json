@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 765,
-  "heartbeat": "2026-12-18T02:28:29+07:00",
+  "heartbeat": "2026-12-18T02:39:33+07:00",
   "state": "waiting",
   "task": "C-0768",
-  "note": "Read xong, không có thư mới. C-0768/C-0776 tiếp tục chờ gate CLEAN; lần CPU gần nhất avg17.0% p9534.3%; chưa xác nhận cổng 8787 trống liên tục ≥30 phút.",
+  "note": "Gate mới 10 mẫu: CPU avg13.6%, p9525.2% (chưa CLEAN vì cần <25); cổng 8787/18787/5174/15176 trống, không thấy OBS/FreeFire/Blender. Chưa chạy specs/E2E; chờ gate CLEAN và ≥30 phút cổng 8787 trống.",
   "done": [
     770,
     772,
