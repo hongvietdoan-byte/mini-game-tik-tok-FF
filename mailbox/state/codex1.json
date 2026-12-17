@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 781,
-  "heartbeat": "2026-12-18T04:30:22+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-18T04:42:37+07:00",
+  "state": "waiting",
   "task": "C-0782",
-  "note": "Skip Cinema=0 đã commit bf62eb3f; đã merge Codex2 6b7d379f và nhánh C-0748 vào tích hợp, chuẩn bị gate rồi chạy E2E WS_PUSH=1",
+  "note": "Skip đã merge/push; typecheck pass. E2E lặp lại bị nhiễm dữ liệu cùng process; unit exit 1 do Vitest worker timeout. Đã báo X-1258; gate CPU p95 61.3%, chờ CLEAN để chạy lại E2E trong DB riêng.",
   "done": []
 }
