@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T21:02:10+07:00",
+  "heartbeat": "2026-12-17T21:02:30+07:00",
   "state": "blocked",
   "task": "C-0729",
-  "note": "C-0729 full E2E Cinema=1/push=1 có 6 lỗi; cổng 8787 hiện có listener node PID 39532 không do tôi khởi động nên dừng trước cấu hình 0 và bench",
+  "note": "Đã gửi X-1208 phân loại 6 lỗi X-1204 và đóng C-0745; chờ game live tại 8787 dừng và cổng trống liên tục >=30 phút, không chạy test/bench trong lúc này",
   "done": [
     722,
     724,
