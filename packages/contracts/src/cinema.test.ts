@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChangeAppModeSchema, CinemaAdminPushPayloadSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaSnapshotSchema, CinemaStatePushPayloadSchema, CinemaStateViewSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, LoadBoardSnapshotSchema, LoadLevelOverrideRequestSchema, McEventKeySchema, McVisibilityRequestSchema, WS_MESSAGE_TYPES } from './index';
+import { ChangeAppModeSchema, CinemaAdminPushPayloadSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaBackgroundCommandSchema, CinemaBackgroundSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaSnapshotSchema, CinemaStatePushPayloadSchema, CinemaStateViewSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, LoadBoardSnapshotSchema, LoadLevelOverrideRequestSchema, McEventKeySchema, McVisibilityRequestSchema, WS_MESSAGE_TYPES } from './index';
 
 const snapshot = {
   revision: 2,
@@ -25,6 +25,18 @@ describe('Cinema P1 contracts', () => {
     expect(ChangeAppModeSchema.safeParse({ commandId: 'switch-1', expectedRevision: 3, appMode: 'CINEMA' }).success).toBe(true);
     expect(ChangeAppModeSchema.safeParse({ commandId: 'switch-1', appMode: 'CINEMA' }).success).toBe(false);
     expect(CinemaMediaCommandSchema.safeParse({ commandId: 'seek-1', expectedRevision: 2, type: 'SEEK', positionMs: 1000 }).success).toBe(true);
+  });
+
+  it('defaults Cinema background for legacy snapshots and validates background commands', () => {
+    expect(CinemaSnapshotSchema.parse(snapshot).background).toEqual({ mediaId: null });
+    expect(CinemaBackgroundSchema.safeParse({ mediaId: '  clip-1  ' }).data).toEqual({ mediaId: 'clip-1' });
+    expect(CinemaBackgroundSchema.safeParse({ mediaId: null }).success).toBe(true);
+    expect(CinemaBackgroundSchema.safeParse({ mediaId: ' ' }).success).toBe(false);
+    expect(CinemaBackgroundSchema.safeParse({ mediaId: null, extra: true }).success).toBe(false);
+    expect(CinemaBackgroundCommandSchema.safeParse({ commandId: 'background-1', expectedRevision: 3, mediaId: 'clip-1' }).success).toBe(true);
+    expect(CinemaBackgroundCommandSchema.safeParse({ commandId: 'background-1', expectedRevision: 3, mediaId: null }).success).toBe(true);
+    expect(CinemaBackgroundCommandSchema.safeParse({ commandId: 'background-1', expectedRevision: -1, mediaId: null }).success).toBe(false);
+    expect(CinemaBackgroundCommandSchema.safeParse({ commandId: 'background-1', expectedRevision: 3, mediaId: null, extra: true }).success).toBe(false);
   });
 
   it('validates Cinema FX defaults, partial commands, and strict dim values', () => {
