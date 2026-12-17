@@ -45,7 +45,7 @@ const p3ScenarioNumber = Number(p3Params.get('p3'));
 const p3Mock = p3Params.get('mock') === '1' && Number.isInteger(p3ScenarioNumber) && p3ScenarioNumber >= 1 && p3ScenarioNumber <= 7;
 let p3Fixture: P3CinemaFixture | null = p3Mock ? p3CinemaFixture(p3ScenarioNumber as 1 | 2 | 3 | 4 | 5 | 6 | 7) : null;
 let p3Revision = 1;
-let p3SelectedMediaId = 'p3-file-awards';
+let p3SelectedMediaId: string | null = 'p3-file-awards';
 let p3Playback: CinemaSnapshot['media'] | null = null;
 let p3CrowdVariant: CinemaCrowdVariant = 'A';
 
@@ -101,6 +101,24 @@ export const cinemaApi = {
   listMedia(token: string) {
     if (p3Mock && p3Fixture) return Promise.resolve({ media: p3Fixture.media, jobs: p3Fixture.jobs });
     return request<CinemaMediaListResponse>('/api/cinema/media', token);
+  },
+  deleteMedia(token: string, mediaId: string) {
+    if (p3Mock && p3Fixture) {
+      const current = p3Playback ?? p3State().cinema.media;
+      if (current.mediaId === mediaId && current.state === 'PLAYING') {
+        throw new ApiError('Không thể xoá video đang phát.', 409, 'CINEMA_MEDIA_IN_USE');
+      }
+      p3Fixture.media = p3Fixture.media.filter((item) => item.id !== mediaId);
+      if (p3SelectedMediaId === mediaId) {
+        p3SelectedMediaId = p3Fixture.media[0]?.id ?? null;
+        p3Playback = p3SelectedMediaId
+          ? { ...current, state: 'READY', mediaId: p3SelectedMediaId, positionMs: 0, startsAtServerMs: null, paused: true, error: null }
+          : { state: 'EMPTY', mediaId: null, kind: null, positionMs: 0, durationMs: null, paused: true, startsAtServerMs: null, error: null };
+      }
+      p3Revision += 1;
+      return Promise.resolve({ ok: true as const, mediaId });
+    }
+    return request<{ ok: true; mediaId: string }>(`/api/cinema/media/${encodeURIComponent(mediaId)}`, token, { method: 'DELETE' });
   },
   addLink(token: string, url: string) {
     if (p3Mock && p3Fixture) {

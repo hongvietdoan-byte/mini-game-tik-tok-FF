@@ -43,3 +43,22 @@ describe('Cinema API: top likes', () => {
     });
   });
 });
+
+describe('Cinema API: media library', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('deletes the encoded media id with the admin token', async () => {
+    const result = { ok: true, mediaId: 'media/a' };
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(result), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(cinemaApi.deleteMedia('admin-secret', 'media/a')).resolves.toEqual(result);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/cinema/media/media%2Fa');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('DELETE');
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer admin-secret');
+  });
+});

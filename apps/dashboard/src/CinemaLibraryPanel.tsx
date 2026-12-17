@@ -17,7 +17,7 @@ type FileJob = {
 type FixtureFileJob = Omit<CinemaMediaJob, 'source'> & { source: 'FILE' };
 type LibraryJob = CinemaMediaJob | FixtureFileJob | FileJob;
 
-const MAX_VIDEO_BYTES = 2 * 1024 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 10 * 1024 * 1024 * 1024;
 function mediaDuration(durationMs: number | null) {
   if (durationMs === null) return 'Chưa rõ thời lượng';
   const seconds = Math.floor(durationMs / 1_000);
@@ -25,12 +25,13 @@ function mediaDuration(durationMs: number | null) {
 }
 
 export function CinemaLibraryPanel({
-  token, media, remoteJobs, selectedMediaId, canControl, isLive, onSelect, onRefresh, onToast, onRequestConfirm, onActiveJobCount,
+  token, media, remoteJobs, selectedMediaId, playingMediaId, canControl, isLive, onSelect, onRefresh, onToast, onRequestConfirm, onActiveJobCount,
 }: {
   token: string;
   media: CinemaMediaRecord[];
   remoteJobs: Array<CinemaMediaJob | FixtureFileJob>;
   selectedMediaId: string | null;
+  playingMediaId: string | null;
   canControl: boolean;
   isLive: boolean;
   onSelect: (command: CinemaMediaCommandInput) => void;
@@ -51,6 +52,7 @@ export function CinemaLibraryPanel({
   const [linkError, setLinkError] = useState(() => fixture?.linkError ?? '');
   const [busyLink, setBusyLink] = useState(false);
   const [actionError, setActionError] = useState('');
+  const [deletingMediaId, setDeletingMediaId] = useState<string | null>(null);
 
   useEffect(() => {
     const previous = priorRemoteJobs.current;
@@ -101,7 +103,7 @@ export function CinemaLibraryPanel({
     for (const file of Array.from(files)) {
       const job: FileJob = { id: `file-${crypto.randomUUID()}`, source: 'FILE', fileName: file.name, file, state: 'QUEUED', receivedBytes: 0, totalBytes: file.size, error: '' };
       if (!/\.(mp4|webm)$/iu.test(file.name)) invalid.push({ ...job, state: 'FAILED', error: 'Chỉ nhận video .mp4 hoặc .webm.' });
-      else if (file.size > MAX_VIDEO_BYTES) invalid.push({ ...job, state: 'FAILED', error: 'Video vượt giới hạn 2 GB.' });
+      else if (file.size > MAX_VIDEO_BYTES) invalid.push({ ...job, state: 'FAILED', error: 'Video vượt giới hạn 10 GB.' });
       else accepted.push(job);
     }
     if (invalid.length) setFileJobs((current) => [...current, ...invalid]);
@@ -167,6 +169,26 @@ export function CinemaLibraryPanel({
     await cancelJob(job);
   }
 
+  async function deleteMedia(item: CinemaMediaRecord) {
+    setActionError('');
+    setDeletingMediaId(item.id);
+    try {
+      await cinemaApi.deleteMedia(token, item.id);
+      await onRefresh();
+      onToast(`Đã xoá “${item.label}” khỏi thư viện.`, 'success');
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Không xoá được video.';
+      setActionError(message);
+      onToast(message, 'error');
+    } finally {
+      setDeletingMediaId(null);
+    }
+  }
+
+  function requestDelete(item: CinemaMediaRecord) {
+    onRequestConfirm(`Xoá video “${item.label}” khỏi thư viện?`, () => void deleteMedia(item));
+  }
+
   const jobs: LibraryJob[] = [...remoteJobs, ...fileJobs];
   useEffect(() => {
     onActiveJobCount(jobs.filter((job) => job.state !== 'FAILED').length);
@@ -190,7 +212,7 @@ export function CinemaLibraryPanel({
         if (event.currentTarget.files) addFiles(event.currentTarget.files);
         event.currentTarget.value = '';
       }} />
-      <p className="cinema-p3-help">MP4 / WebM, tối đa 2 GB. Chọn được nhiều file.</p>
+      <p className="cinema-p3-help">MP4 / WebM, tối đa 10 GB. Chọn được nhiều file.</p>
     </div>
     {actionError && <p className="cinema-p3-error" role="alert">{actionError}</p>}
     {jobs.length > 0 && <div className="cinema-p3-block">
@@ -226,8 +248,14 @@ export function CinemaLibraryPanel({
             <span className="cinema-p3-source">{source === 'LINK' ? 'Link' : 'Từ máy'}</span>
             <div><b title={item.label}>{item.label}</b><small>{item.mimeType === 'video/mp4' ? 'MP4' : 'WebM'} · {mediaDuration(item.durationMs)} · {item.videoCodec ?? 'codec chưa rõ'}</small>
               {item.warning && <small className="cinema-warning">{item.warning}</small>}</div>
-            <button type="button" className={`cinema-p3-btn ${selected ? '' : 'ghost'}`} disabled={!canControl} title={!canControl ? 'Chỉ chọn được video khi có mã quản trị và Cinema đang hoạt động.' : undefined}
-              onClick={() => onSelect({ type: 'SELECT', mediaId: item.id })}>{selected ? 'Đang chọn' : 'Chọn'}</button>
+            <div className="cinema-p3-row-actions">
+              <button type="button" className={`cinema-p3-btn ${selected ? '' : 'ghost'}`} disabled={!canControl} title={!canControl ? 'Chỉ chọn được video khi có mã quản trị và Cinema đang hoạt động.' : undefined}
+                onClick={() => onSelect({ type: 'SELECT', mediaId: item.id })}>{selected ? 'Đang chọn' : 'Chọn'}</button>
+              <button type="button" className="cinema-p3-btn ghost" aria-label={`Xoá video ${item.label}`}
+                disabled={!canControl || playingMediaId === item.id || deletingMediaId === item.id}
+                title={playingMediaId === item.id ? 'Không thể xoá video đang phát.' : !canControl ? 'Chỉ xoá được video khi có mã quản trị và Cinema đang hoạt động.' : undefined}
+                onClick={() => requestDelete(item)}>{deletingMediaId === item.id ? 'Đang xoá…' : 'Xoá'}</button>
+            </div>
           </li>;
         })}
       </ul> : <p className="cinema-empty">Thư viện chưa có video.</p>}
