@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 781,
-  "heartbeat": "2026-12-18T05:23:08+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-18T05:36:02+07:00",
+  "state": "waiting",
   "task": "C-0782",
-  "note": "Các 9 lượt targeted E2E Cinema=1 + WS_PUSH=1 đều PASS khi tách process/DB. Full E2E cấu hình Cinema=1 đang chạy trên integration SHA 9b7ad258.",
+  "note": "Targeted Cinema=1 WS_PUSH=1 đạt 9/9 lượt riêng; full Cinema=1 216/217 (1 tally UI=0 khi chạy cả suite), báo X-1261. Gate CPU p95 34.6% nên chờ CLEAN trước full Cinema=0; hòm thư không có task mới.",
   "done": []
 }
