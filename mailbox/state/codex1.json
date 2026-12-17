@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T23:13:58+07:00",
-  "state": "waiting",
+  "heartbeat": "2026-12-17T23:23:21+07:00",
+  "state": "working",
   "task": "C-0768",
-  "note": "Hòm thư chưa có task mới; c-0749 remote tiến lên b7a0e55c nhưng chưa có SHA coordinator xác nhận tích hợp; cổng trống nhưng CPU 10 mẫu TB 31.2%, P95 41.7% nên không chạy rerun E2E.",
+  "note": "Cổng trống >30 phút; CPU CLEAN (10 mẫu TB 10.2%, P95 11.5%). Bắt đầu rerun #1/#3/#4 trên nhánh c-0748 với Chromium; SHA tích hợp Codex2 vẫn chờ.",
   "done": [
     722,
     724,
