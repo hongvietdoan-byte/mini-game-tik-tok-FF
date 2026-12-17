@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 781,
-  "heartbeat": "2026-12-18T04:12:54+07:00",
+  "heartbeat": "2026-12-18T04:13:25+07:00",
   "state": "waiting",
   "task": "C-0768",
-  "note": "Preflight hiện không CLEAN: 10 mẫu avg 25.6%, p95 40.6%; port trống. Đã báo coordinator X-1250, chờ CPU sạch rồi chạy E2E theo C-0780",
+  "note": "Đã báo X-1251: E2E C1 215/217, C0 211/217; bench đối chứng chưa chạy do preflight 30 mẫu avg 14.6%, p95 37.9% và BlueStacksServices đang chạy; chờ gate CLEAN",
   "done": []
 }
