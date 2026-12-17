@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 765,
-  "heartbeat": "2026-12-18T03:11:24+07:00",
+  "heartbeat": "2026-12-18T03:11:39+07:00",
   "state": "waiting",
   "task": "C-0768",
-  "note": "Gate CPU hiện CLEAN: 10 mẫu avg8.0%, p95 18.9%; không thấy OBS/FreeFire/Blender. Cổng 8787/18787/5174/15176 trống tại 02:38 và 02:58 (mới 20 phút), nên chưa chạy E2E; chờ đủ ≥30 phút.",
+  "note": "Preflight hiện không CLEAN: 10 mẫu avg 25.6%, p95 40.6%; port trống. Đã báo coordinator X-1250, chờ CPU sạch rồi chạy E2E theo C-0780",
   "done": [
     770,
     772,
