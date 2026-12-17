@@ -612,14 +612,7 @@ test('keeps P1 local video behavior and renders the seated audience without geom
   }
   expect(plates.some((plate) => plate.x < videoBox!.x + videoBox!.width && plate.x + plate.width > videoBox!.x
     && plate.y < videoBox!.y + videoBox!.height && plate.y + plate.height > videoBox!.y)).toBe(false);
-  const silk = page.getByTestId('cinema-silk-image');
-  await expect(silk).toHaveAttribute('src', '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-a01.png');
-  const silkBox = await silk.boundingBox();
-  expect(silkBox).not.toBeNull();
-  expect(Math.abs(silkBox!.x)).toBeLessThanOrEqual(1);
-  expect(Math.abs(silkBox!.y - 1672)).toBeLessThanOrEqual(1);
-  expect(Math.abs(silkBox!.width - 1080)).toBeLessThanOrEqual(1);
-  expect(Math.abs(silkBox!.height - 248)).toBeLessThanOrEqual(1);
+  await expect(page.getByTestId('cinema-silk-image')).toHaveCount(0);
 
   for (const mode of ['WAITING', 'RESULT', 'ENDED'] as const) {
     await openMode(page, mode);
@@ -711,7 +704,7 @@ test('uses CSS fallbacks when Cinema chair and character assets are missing', as
   await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
   await expect(page.getByTestId('cinema-seat-fallback')).toHaveCount(50);
   await expect(page.getByTestId('cinema-head-fallback')).toHaveCount(2);
-  await expect(page.getByTestId('cinema-silk-image')).toHaveAttribute('src', '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-a01.png');
+  await expect(page.getByTestId('cinema-silk-image')).toHaveCount(0);
   await expect(page.locator('.cinema-seat img, .cinema-occupant img')).toHaveCount(0);
 });
 
@@ -1150,6 +1143,7 @@ test('renders Cinema MC at position A, moves cards, pages speech, and keeps text
 
 test('C-0676 keeps live poll result counts inside their rows', async ({ page }) => {
   test.setTimeout(90_000);
+  activeCinemaMc = { visible: false, text: null };
   await page.setViewportSize({ width: 1080, height: 1920 });
   await intercept(page);
   const outputDirectory = process.env.C0676_OUTPUT_DIR?.trim() || 'E:\\temp\\c-0620';
