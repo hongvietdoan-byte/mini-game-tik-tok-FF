@@ -9,10 +9,11 @@ const media: CinemaMediaRecord[] = [{
   durationMs: 5_000, videoCodec: 'H.264', audioCodec: 'AAC', warning: null, source: 'FILE',
 }];
 
-function renderPanel(playingMediaId: string | null) {
+function renderPanel(playingMediaId: string | null, backgroundMediaId: string | null = null) {
   return renderToStaticMarkup(createElement(CinemaLibraryPanel, {
-    token: 'admin-secret', media, remoteJobs: [], selectedMediaId: 'media-1', playingMediaId,
+    token: 'admin-secret', media, remoteJobs: [], selectedMediaId: 'media-1', playingMediaId, backgroundMediaId,
     canControl: true, isLive: false, onSelect: vi.fn(), onRefresh: async () => undefined,
+    onSetBackground: vi.fn(),
     onToast: vi.fn(), onRequestConfirm: vi.fn(), onActiveJobCount: vi.fn(),
   }));
 }
@@ -28,5 +29,13 @@ describe('CinemaLibraryPanel', () => {
 
   it('shows the coordinated 10 GB file-size limit', () => {
     expect(renderPanel(null)).toContain('tối đa 10 GB');
+  });
+
+  it('offers a looping background action and labels the active background', () => {
+    expect(renderPanel(null)).toContain('Đặt video nền để phát lặp khi chờ');
+    expect(renderPanel(null)).toContain('Khuyến nghị video nền ≤720p');
+    expect(renderPanel(null)).toContain('aria-label="Đặt Mở màn làm video nền"');
+    expect(renderPanel(null, 'media-1')).toContain('aria-label="Bỏ video nền Mở màn"');
+    expect(renderPanel(null, 'media-1')).toContain('>Bỏ nền</button>');
   });
 });

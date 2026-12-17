@@ -24,16 +24,18 @@ function mediaDuration(durationMs: number | null) {
 }
 
 export function CinemaLibraryPanel({
-  token, media, remoteJobs, selectedMediaId, playingMediaId, canControl, isLive, onSelect, onRefresh, onToast, onRequestConfirm, onActiveJobCount,
+  token, media, remoteJobs, selectedMediaId, playingMediaId, backgroundMediaId, canControl, isLive, onSelect, onSetBackground, onRefresh, onToast, onRequestConfirm, onActiveJobCount,
 }: {
   token: string;
   media: CinemaMediaRecord[];
   remoteJobs: Array<CinemaMediaJob | FixtureFileJob>;
   selectedMediaId: string | null;
   playingMediaId: string | null;
+  backgroundMediaId: string | null;
   canControl: boolean;
   isLive: boolean;
   onSelect: (command: CinemaMediaCommandInput) => void;
+  onSetBackground: (mediaId: string | null) => void;
   onRefresh: () => Promise<void>;
   onToast: (message: string, kind?: 'success' | 'error' | 'info') => void;
   onRequestConfirm: (body: string, onContinue: () => void) => void;
@@ -239,6 +241,7 @@ export function CinemaLibraryPanel({
     </div>}
     <div className="cinema-p3-block">
       <span className="cinema-p3-label">Trong thư viện</span>
+      <p className="cinema-p3-help">Đặt video nền để phát lặp khi chờ; không chọn thì giữ nền tĩnh. Khuyến nghị video nền ≤720p.</p>
       {media.length > 0 ? <ul className="cinema-p3-media">
         {media.map((item) => {
           const selected = item.id === selectedMediaId;
@@ -254,6 +257,13 @@ export function CinemaLibraryPanel({
                 disabled={!canControl || playingMediaId === item.id || deletingMediaId === item.id}
                 title={playingMediaId === item.id ? 'Không thể xoá video đang phát.' : !canControl ? 'Chỉ xoá được video khi có mã quản trị và Cinema đang hoạt động.' : undefined}
                 onClick={() => requestDelete(item)}>{deletingMediaId === item.id ? 'Đang xoá…' : 'Xoá'}</button>
+              <button type="button" className={`cinema-p3-btn ${backgroundMediaId === item.id ? '' : 'ghost'}`}
+                aria-label={backgroundMediaId === item.id ? `Bỏ video nền ${item.label}` : `Đặt ${item.label} làm video nền`}
+                disabled={!canControl}
+                title={!canControl ? 'Chỉ đổi video nền khi có mã quản trị và Cinema đang hoạt động.' : 'Video phát lặp khi chờ. Khuyến nghị ≤720p.'}
+                onClick={() => onSetBackground(backgroundMediaId === item.id ? null : item.id)}>
+                {backgroundMediaId === item.id ? 'Bỏ nền' : 'Đặt làm nền'}
+              </button>
             </div>
           </li>;
         })}

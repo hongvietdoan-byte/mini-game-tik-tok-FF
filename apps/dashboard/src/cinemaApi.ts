@@ -1,4 +1,4 @@
-import { DEFAULT_CINEMA_FX, type AppMode, type CinemaAudioCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaMediaDeleteResponse, type CinemaMediaJob, type CinemaMediaRecord, type CinemaPollOpenRequest, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot, type McDirectorState } from '@quiz/contracts';
+import { DEFAULT_CINEMA_FX, type AppMode, type CinemaAudioCommand, type CinemaBackgroundCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaMediaDeleteResponse, type CinemaMediaJob, type CinemaMediaRecord, type CinemaPollOpenRequest, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot, type McDirectorState } from '@quiz/contracts';
 import { ApiError } from './api/client';
 import { p3CinemaFixture, type P3CinemaFixture, type P3CinemaJobView } from './mock/p3Fixtures';
 
@@ -11,7 +11,6 @@ export type CinemaStateResponse = {
   seatPace?: CinemaSeatPaceSettings;
   serverTimeMs: number;
 };
-
 export type CinemaMediaListResponse = { media: CinemaMediaRecord[]; jobs?: P3CinemaJobView[] };
 export type CinemaPollOpenInput = CinemaPollOpenRequest;
 
@@ -46,6 +45,7 @@ const p3Mock = p3Params.get('mock') === '1' && Number.isInteger(p3ScenarioNumber
 let p3Fixture: P3CinemaFixture | null = p3Mock ? p3CinemaFixture(p3ScenarioNumber as 1 | 2 | 3 | 4 | 5 | 6 | 7) : null;
 let p3Revision = 1;
 let p3SelectedMediaId: string | null = 'p3-file-awards';
+let p3BackgroundMediaId: string | null = null;
 let p3Playback: CinemaSnapshot['media'] | null = null;
 let p3CrowdVariant: CinemaCrowdVariant = 'A';
 
@@ -75,6 +75,7 @@ function p3State(): CinemaStateResponse {
     lighting: 'WAITING',
     fx: DEFAULT_CINEMA_FX,
     audio: { seq: 0, command: null, playback: null },
+    background: { mediaId: p3BackgroundMediaId },
   };
   return { appMode: 'CINEMA', modeEpoch: 1, revision: p3Revision, modeSwitchDisabledReason: null, cinema, seatPace: { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 }, serverTimeMs: Date.now() };
 }
@@ -115,6 +116,7 @@ export const cinemaApi = {
           ? { ...current, state: 'READY', mediaId: p3SelectedMediaId, positionMs: 0, startsAtServerMs: null, paused: true, error: null }
           : { state: 'EMPTY', mediaId: null, kind: null, positionMs: 0, durationMs: null, paused: true, startsAtServerMs: null, error: null };
       }
+      if (p3BackgroundMediaId === mediaId) p3BackgroundMediaId = null;
       p3Revision += 1;
       return Promise.resolve({ ok: true as const, mediaId });
     }
@@ -245,6 +247,19 @@ export const cinemaApi = {
     return request<CinemaAck>('/api/cinema/fx', token, {
       method: 'PATCH', body: JSON.stringify({ ...patch, commandId: crypto.randomUUID(), expectedRevision: revision }),
     });
+  },
+  setBackground(token: string, mediaId: string | null, revision: number) {
+    if (p3Mock && p3Fixture) {
+      if (revision !== p3Revision) throw new ApiError('Trạng thái Cinema vừa thay đổi. Hãy thử lại.', 409, 'STALE_REVISION');
+      if (mediaId && !p3Fixture.media.some((item) => item.id === mediaId)) {
+        throw new ApiError('Video nền không còn trong thư viện.', 409, 'CINEMA_BACKGROUND_MEDIA_NOT_FOUND');
+      }
+      p3BackgroundMediaId = mediaId;
+      p3Revision += 1;
+      return Promise.resolve(p3Ack());
+    }
+    const command: CinemaBackgroundCommand = { commandId: crypto.randomUUID(), expectedRevision: revision, mediaId };
+    return request<CinemaAck>('/api/cinema/background', token, { method: 'POST', body: JSON.stringify(command) });
   },
   commandAudio(token: string, command: CinemaAudioCommand, revision: number) {
     return request<CinemaAck>('/api/cinema/audio/command', token, {

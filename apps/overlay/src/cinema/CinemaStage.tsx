@@ -10,15 +10,13 @@ import {
   type CinemaAudiencePosition,
 } from './cinemaAudience';
 import { calculateCinemaResult, CINEMA_COPY, normalizeCinemaText } from './cinemaText';
+import { shouldPlayCinemaBackgroundVideo } from './cinemaBackground';
 import { CinemaFxLayer } from './CinemaFxLayer';
 import { CinemaMc } from './CinemaMc';
 import { CinemaPushRevisionGate, shouldAcceptCinemaHttpPoll } from './cinemaRevision';
 import './cinema.css';
 
-export type CinemaStateResponse = CinemaStateView & {
-  revision: number;
-  serverTimeMs: number;
-};
+export type CinemaStateResponse = CinemaStateView & { revision: number; serverTimeMs: number };
 
 export function useCinemaState(enabled: boolean, pushed: CinemaStatePushPayload | null, socketConnected: boolean, forceHttpPoll = false) {
   const [state, setState] = useState<CinemaStateResponse | null>(null);
@@ -80,6 +78,22 @@ const CINEMA_A01_ASSET = '/assets/cinema-ffa/v2-seated50/background/master-hall-
 function pollTimerText(closesAtMs: number, nowMs: number): string {
   const seconds = Math.max(0, Math.ceil((closesAtMs - nowMs) / 1_000));
   return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+function CinemaTheaterBackground({ imageUrl, mediaId, mediaState, pollState }: {
+  imageUrl: string | undefined;
+  mediaId: string | null;
+  mediaState: CinemaSnapshot['media']['state'];
+  pollState: CinemaSnapshot['poll']['state'];
+}) {
+  const [failedMediaId, setFailedMediaId] = useState<string | null>(null);
+  useEffect(() => setFailedMediaId(null), [mediaId]);
+  const playBackground = Boolean(mediaId && mediaId !== failedMediaId && shouldPlayCinemaBackgroundVideo(mediaState, pollState));
+  return <div className="cinema-theater-background" data-layer="0" data-testid="cinema-background" style={{ backgroundImage: imageUrl ? `url(${imageUrl})` : undefined }}>
+    {playBackground && mediaId && <video key={mediaId} className="cinema-theater-background-video" data-testid="cinema-background-video"
+      src={`/cinema/media/${encodeURIComponent(mediaId)}`} autoPlay loop muted playsInline preload="metadata" aria-hidden="true"
+      onError={() => setFailedMediaId(mediaId)} />}
+  </div>;
 }
 
 type CinemaViewState = CinemaState | 'POLLC';
@@ -451,6 +465,7 @@ export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }:
       : state.cinema.poll.state === 'OPEN' ? state.cinema.poll.display === 'COMPACT' ? 'POLLC' : 'POLL'
         : lighting === 'PLAYING' ? 'PLAYING' : lighting === 'RESULT' ? 'RESULT' : 'IDLE';
   const houseLights = resolveHouseLights(state.cinema.fx, viewState === 'POLLC' ? 'POLL' : viewState);
+  const backgroundMediaId = state.cinema.background?.mediaId ?? null;
   const floorSweepWaiting = viewState === 'IDLE' && state.cinema.poll.state === 'IDLE'
     && ['EMPTY', 'READY', 'ERROR'].includes(state.cinema.media.state);
   const spillRef = useRef<HTMLDivElement>(null);
@@ -470,7 +485,8 @@ export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }:
     data-sparkle={state.cinema.fx.sparkleEnabled && houseLights.lightsOn ? 'on' : 'off'}
     style={stageFxStyle}
   >
-    <div className="cinema-theater-background" data-layer="0" data-testid="cinema-background" style={{ backgroundImage: `url(${CINEMA_A01_ASSET})` }} />
+    <CinemaTheaterBackground imageUrl={CINEMA_A01_ASSET} mediaId={backgroundMediaId}
+      mediaState={state.cinema.media.state} pollState={state.cinema.poll.state} />
     <i className="cinema-floor-edge-mask" data-layer="4" data-testid="cinema-floor-edge-mask" aria-hidden="true" />
     <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} viewState={viewState} clockOffsetMs={clockOffsetMs} spillRef={spillRef} mcVisible={state.cinema.mc.visible} mcVoiceActive={mcVoiceActive} /></div>
     <i className="cinema-under-screen" data-layer="4" data-testid="cinema-under-screen" aria-hidden="true" />
