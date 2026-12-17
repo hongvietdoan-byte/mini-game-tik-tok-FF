@@ -1,7 +1,7 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T19:15:43+07:00",
+  "heartbeat": "2026-12-17T19:16:13+07:00",
   "state": "working",
   "task": "C-0734",
   "note": "C-0735/C-0736 ap dung: dung worktree rieng detached tu origin/main SHA 40c118e2 (khong dung checkout chinh), bo qua CPU gate. Dang cai dependency offline trong worktree de chay cinema-p6-real push=0/1; port 8787 dang trong.",
@@ -14,6 +14,7 @@
     734,
     735,
     736,
-    737
+    737,
+    738
   ]
 }
