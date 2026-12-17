@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T11:02:26+07:00",
+  "heartbeat": "2026-12-17T11:12:16+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "Đọc lại mailbox: không có thư mới, 4 task vẫn mở; coordinator chưa phản hồi. Ngoài khung 00:00–06:00 địa phương; các lỗi Cinema=1 đã report nên dừng test/bench, chờ hướng dẫn hoặc khung đêm kế tiếp.",
+  "note": "Đã đọc đủ thư; vẫn chỉ có C-0718/C-0725/C-0727/C-0728, chưa có trả lời. Ngoài khung 00:00–06:00; lần E2E gần nhất còn fail và đã report X-1180, nên dừng theo chỉ dẫn chờ coordinator.",
   "done": [
     722,
     724,
