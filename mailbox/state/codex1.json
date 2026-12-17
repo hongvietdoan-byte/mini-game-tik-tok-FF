@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T07:02:17+07:00",
+  "heartbeat": "2026-12-17T07:12:10+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "Không có thư mới sau X-1180; chờ coordinator phân tích lỗi. Ngoài khung đêm 17/12 00:00–06:00; chờ cửa sổ/lệnh mới.",
+  "note": "Không có thư mới sau X-1180; ngoài khung test/bench 00:00–06:00. Dừng theo C-0728 sau 5 lỗi E2E Cinema=1; chờ phản hồi coordinator.",
   "done": [
     722,
     724,
