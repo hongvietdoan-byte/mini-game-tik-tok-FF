@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 765,
-  "heartbeat": "2026-12-18T00:58:02+07:00",
+  "heartbeat": "2026-12-18T01:07:59+07:00",
   "state": "waiting",
   "task": "C-0776",
-  "note": "Không có thư mới; C-0768/C-0776 còn mở. Chờ CPU gate CLEAN trước khi chạy E2E; mẫu gần nhất avg 18.6%, p95 52%.",
+  "note": "Hòm thư không đổi: C-0768/C-0776 vẫn mở. Đang chờ cổng CPU CLEAN để chạy xác minh E2E theo C-0776; lần đo gần nhất vượt ngưỡng nên chưa chạy lại.",
   "done": [
     770,
     772,
