@@ -55,6 +55,7 @@ export function CinemaAudioLayer({ state, mcVoiceActive = false }: { state: Cine
   const transitionId = useRef(0);
   const lastAttemptStateKey = useRef('');
   const fadeTimer = useRef<number | null>(null);
+  const crossfadeSourceAudio = useRef<HTMLAudioElement | null>(null);
   const cleanupTimer = useRef<number | null>(null);
   const volumeTimer = useRef<number | null>(null);
   const handlers = useRef<ActionHandlers>({ onEnded: () => undefined, onTimeUpdate: () => undefined, onError: () => undefined });
@@ -64,6 +65,12 @@ export function CinemaAudioLayer({ state, mcVoiceActive = false }: { state: Cine
     transitionId.current += 1;
     if (fadeTimer.current !== null) window.clearInterval(fadeTimer.current);
     fadeTimer.current = null;
+    const abandonedSource = crossfadeSourceAudio.current;
+    crossfadeSourceAudio.current = null;
+    if (abandonedSource) {
+      abandonedSource.pause();
+      abandonedSource.volume = 0;
+    }
   };
 
   const publish = (next: AudioState) => setReportedState(next);
@@ -155,6 +162,7 @@ export function CinemaAudioLayer({ state, mcVoiceActive = false }: { state: Cine
     if (oldAudio && oldAudio !== target && fadeInMs > 0) {
       const oldVolume = oldAudio.volume;
       const started = Date.now();
+      crossfadeSourceAudio.current = oldAudio;
       fadeTimer.current = window.setInterval(() => {
         if (myTransition !== transitionId.current) return;
         const progress = Math.min(1, (Date.now() - started) / fadeInMs);
@@ -165,6 +173,7 @@ export function CinemaAudioLayer({ state, mcVoiceActive = false }: { state: Cine
           fadeTimer.current = null;
           oldAudio.pause();
           oldAudio.volume = 0;
+          if (crossfadeSourceAudio.current === oldAudio) crossfadeSourceAudio.current = null;
         }
       }, FADE_TICK_MS);
     } else if (fadeInMs > 0) {
