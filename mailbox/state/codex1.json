@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T07:32:11+07:00",
+  "heartbeat": "2026-12-17T07:42:15+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "Không có thư mới sau X-1180. Dừng theo C-0728 vì full E2E Cinema=1 còn 5 fail; chờ coordinator, ngoài khung đêm đã định.",
+  "note": "Không có thư mới sau X-1180; chờ coordinator. Không chạy E2E/bench vì đã qua khung 17/12 00:00–06:00 và C-0728 yêu cầu dừng khi còn lỗi.",
   "done": [
     722,
     724,
