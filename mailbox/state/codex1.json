@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 765,
-  "heartbeat": "2026-12-18T01:07:59+07:00",
+  "heartbeat": "2026-12-18T01:18:43+07:00",
   "state": "waiting",
   "task": "C-0776",
-  "note": "Hòm thư không đổi: C-0768/C-0776 vẫn mở. Đang chờ cổng CPU CLEAN để chạy xác minh E2E theo C-0776; lần đo gần nhất vượt ngưỡng nên chưa chạy lại.",
+  "note": "C-0768/C-0776 còn mở, chưa có thư mới. Preflight mới: CPU 10 mẫu avg 11.4%, p95 25% (cổng CLEAN yêu cầu p95 <25 nên vẫn chờ); cổng 8787/18787/5174/15176 trống, OBS/FreeFire/Blender không chạy. Chưa chạy E2E.",
   "done": [
     770,
     772,
