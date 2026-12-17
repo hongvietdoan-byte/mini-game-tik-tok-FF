@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T13:32:14+07:00",
+  "heartbeat": "2026-12-17T13:42:14+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "Không có thư mới/đáp án; bốn task còn mở. Đã báo kết quả E2E có fail; cửa sổ kiểm thử 17/12 00–06 đã qua, chờ coordinator trước khi chạy tiếp.",
+  "note": "Không có thư mới nem? 4 task còn mở, coordinator chưa phản hồi. Lỗi E2E đã được báo; ngoài khung chạy đêm 17/12, giữ blocked và chờ chỉ đạo.",
   "done": [
     722,
     724,
