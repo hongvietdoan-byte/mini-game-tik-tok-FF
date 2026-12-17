@@ -1328,8 +1328,14 @@ export type CinemaPollOpenRequest = z.infer<typeof CinemaPollOpenRequestSchema>;
 export const CinemaPollDisplayRequestSchema = z.object({ display: CinemaPollDisplaySchema }).strict();
 export type CinemaPollDisplayRequest = z.infer<typeof CinemaPollDisplayRequestSchema>;
 
+export const CinemaBackgroundSchema = z.object({
+  mediaId: z.string().trim().min(1).max(128).nullable(),
+}).strict();
+export type CinemaBackground = z.infer<typeof CinemaBackgroundSchema>;
+
 export const CinemaSnapshotSchema = z.object({
   revision: z.number().int().nonnegative(),
+  background: CinemaBackgroundSchema.default({ mediaId: null }),
   media: z.object({
     state: CinemaMediaStateSchema,
     mediaId: z.string().nullable(),
@@ -1375,6 +1381,13 @@ export const CinemaMediaCommandSchema = z.discriminatedUnion('type', [
   z.object({ commandId: z.string().trim().min(1).max(128), expectedRevision: z.number().int().nonnegative(), type: z.literal('NEXT') }).strict(),
 ]);
 export type CinemaMediaCommand = z.infer<typeof CinemaMediaCommandSchema>;
+
+export const CinemaBackgroundCommandSchema = z.object({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+  mediaId: z.string().trim().min(1).max(128).nullable(),
+}).strict();
+export type CinemaBackgroundCommand = z.infer<typeof CinemaBackgroundCommandSchema>;
 
 export const CinemaAudienceSettingsSchema = z.object({
   commandId: z.string().trim().min(1).max(128),
