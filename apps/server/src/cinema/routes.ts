@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema, CinemaMediaLinkRequestSchema, CinemaMockLikesSchema, CinemaPollDisplayRequestSchema, CinemaPollOpenRequestSchema, CinemaSeatPaceCommandSchema, MAX_CINEMA_MEDIA_BYTES, McVisibilityRequestSchema } from '@quiz/contracts';
+import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaBackgroundCommandSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema, CinemaMediaLinkRequestSchema, CinemaMockLikesSchema, CinemaPollDisplayRequestSchema, CinemaPollOpenRequestSchema, CinemaSeatPaceCommandSchema, MAX_CINEMA_MEDIA_BYTES, McVisibilityRequestSchema } from '@quiz/contracts';
 import type { CinemaSnapshot } from '@quiz/contracts';
 import type { CinemaRuntime } from './cinema-runtime';
 import type { CinemaMockLikeLoad } from './mock-like-load';
@@ -215,6 +215,15 @@ export async function registerCinemaRoutes(options: {
     if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: parsed.error.issues.map((item) => item.message).join('; ') });
     const ack = await runtime.changeMedia(parsed.data);
     if (ack.ok) broadcast();
+    return reply.code(ack.ok ? 200 : 409).send(ack);
+  });
+
+  app.post('/api/cinema/background', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    const parsed = CinemaBackgroundCommandSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: parsed.error.issues.map((item) => item.message).join('; ') });
+    const ack = runtime.setBackground(parsed.data);
+    if (ack.ok && !ack.duplicate) broadcast();
     return reply.code(ack.ok ? 200 : 409).send(ack);
   });
 
