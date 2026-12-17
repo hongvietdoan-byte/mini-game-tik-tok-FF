@@ -218,14 +218,25 @@ async function launchRealDashboard(page: Page) {
 
 async function postMockComments(request: APIRequestContext, sessionId: string, texts: string[], iteration: number) {
   for (const [index, text] of texts.entries()) {
-    const response = await request.post(`${serverUrl}/api/sessions/${sessionId}/comments`, { headers: auth, data: {
+    const route = `/api/sessions/${sessionId}/comments`;
+    const response = await request.post(`${serverUrl}${route}`, { headers: auth, data: {
       userId: `c0620-${iteration}-viewer-${index}`,
       displayName: `C0620 viewer ${index + 1}`,
       text,
       eventId: `c0620-${iteration}-vote-${index}`,
     } });
-    expect(response.ok(), await response.text()).toBe(true);
+    const body = await response.text();
+    console.info(`[C-0620] POST ${route} #${index + 1} status=${response.status()} body=${body}`);
+    expect(response.ok(), body).toBe(true);
   }
+}
+
+async function logCinemaPollSample(request: APIRequestContext, iteration: number, offsetMs: number) {
+  const response = await request.get(`${serverUrl}/api/cinema/state`);
+  const bodyText = await response.text();
+  expect(response.ok(), bodyText).toBe(true);
+  const body = JSON.parse(bodyText) as { appMode: string; cinema: { poll: unknown } };
+  console.info(`[C-0620] push=${process.env.QUIZ_CINEMA_WS_PUSH === '1' ? 1 : 0}, lượt ${iteration}, +${offsetMs}ms GET /api/cinema/state status=${response.status()} poll=${JSON.stringify(body.cinema.poll)}`);
 }
 
 test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice without stale votes', async ({ page, context, request }) => {
@@ -354,21 +365,38 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
     ]), { timeout: 5_000 }).toEqual(['0', '0', '0', '0']);
 
     const tallyStartedAt = Date.now();
+    const pushStateCountBeforeVotes = cinemaPollPushStates.length;
     await postMockComments(request, sessionId, ['1', '2', '3', 'xylophone'], iteration);
-    await expect.poll(async () => await Promise.all([
-      pollPanel.getByTestId('cinema-poll-bar-row').nth(0).locator('.cinema-p3-num').textContent(),
-      pollPanel.getByTestId('cinema-poll-bar-row').nth(1).locator('.cinema-p3-num').textContent(),
-      pollPanel.getByTestId('cinema-poll-bar-row').nth(2).locator('.cinema-p3-num').textContent(),
-      pollPanel.getByTestId('cinema-poll-bar-row').nth(3).locator('.cinema-p3-num').textContent(),
-    ]), { timeout: 3_000, intervals: [50, 100, 150, 200] }).toEqual(['1', '1', '1', '1']);
-    await expect.poll(async () => await Promise.all([
-      overlayTally.getByTestId('cinema-poll-tally-row').nth(0).getAttribute('data-count'),
-      overlayTally.getByTestId('cinema-poll-tally-row').nth(1).getAttribute('data-count'),
-      overlayTally.getByTestId('cinema-poll-tally-row').nth(2).getAttribute('data-count'),
-      overlay.getByTestId('cinema-poll-tally-other').getAttribute('data-count'),
-    ]), { timeout: 3_000, intervals: [50, 100, 150, 200] }).toEqual(['1', '1', '1', '1']);
-    const tallyLatencyMs = Date.now() - tallyStartedAt;
+    const commentsPostedAt = Date.now();
+    const stateSamplesPromise = (async () => {
+      for (const offsetMs of [1_000, 10_000]) {
+        const remaining = commentsPostedAt + offsetMs - Date.now();
+        if (remaining > 0) await new Promise((resolveDelay) => setTimeout(resolveDelay, remaining));
+        await logCinemaPollSample(request, iteration, offsetMs);
+      }
+    })();
+    const uiTallyPromise = (async () => {
+      await expect.poll(async () => await Promise.all([
+        pollPanel.getByTestId('cinema-poll-bar-row').nth(0).locator('.cinema-p3-num').textContent(),
+        pollPanel.getByTestId('cinema-poll-bar-row').nth(1).locator('.cinema-p3-num').textContent(),
+        pollPanel.getByTestId('cinema-poll-bar-row').nth(2).locator('.cinema-p3-num').textContent(),
+        pollPanel.getByTestId('cinema-poll-bar-row').nth(3).locator('.cinema-p3-num').textContent(),
+      ]), { timeout: 3_000, intervals: [50, 100, 150, 200] }).toEqual(['1', '1', '1', '1']);
+      await expect.poll(async () => await Promise.all([
+        overlayTally.getByTestId('cinema-poll-tally-row').nth(0).getAttribute('data-count'),
+        overlayTally.getByTestId('cinema-poll-tally-row').nth(1).getAttribute('data-count'),
+        overlayTally.getByTestId('cinema-poll-tally-row').nth(2).getAttribute('data-count'),
+        overlay.getByTestId('cinema-poll-tally-other').getAttribute('data-count'),
+      ]), { timeout: 3_000, intervals: [50, 100, 150, 200] }).toEqual(['1', '1', '1', '1']);
+      return Date.now();
+    })();
+    const [uiTallyResult, stateSamplesResult] = await Promise.allSettled([uiTallyPromise, stateSamplesPromise]);
+    if (stateSamplesResult.status === 'rejected') throw stateSamplesResult.reason;
+    if (uiTallyResult.status === 'rejected') throw uiTallyResult.reason;
+    const tallyLatencyMs = uiTallyResult.value - tallyStartedAt;
     const pushEnabled = process.env.QUIZ_CINEMA_WS_PUSH === '1';
+    const pushStatesDuringVotes = cinemaPollPushStates.slice(pushStateCountBeforeVotes);
+    console.info(`[C-0620] push=${pushEnabled ? 1 : 0}, lượt ${iteration}: dashboard WS states=${JSON.stringify(pushStatesDuringVotes)}`);
     const maxTallyLatencyMs = pushEnabled ? 1_500 : 2_500;
     console.info(`[C-0620] push=${pushEnabled ? 1 : 0}, lượt ${iteration}: dashboard + overlay cập nhật 3 phiếu và Khác trong ${tallyLatencyMs} ms`);
     expect(tallyLatencyMs).toBeLessThanOrEqual(maxTallyLatencyMs);
@@ -420,7 +448,8 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
       );
     }, { timeout: 10_000 }).toBe(true);
     const pollResultQuestion = overlay.getByTestId('cinema-result-question');
-    await expect.poll(() => cinemaPollPushStates.at(-1)).toBe('IDLE');
+    if (process.env.QUIZ_CINEMA_WS_PUSH === '1')
+      await expect.poll(() => cinemaPollPushStates.at(-1)).toBe('IDLE');
     await expect.poll(async () => {
       const stageState = await cinemaStage.getAttribute('data-state');
       const mediaState = await cinemaStage.getAttribute('data-media-state');
