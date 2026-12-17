@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T18:26:49+07:00",
+  "heartbeat": "2026-12-17T18:29:34+07:00",
   "state": "blocked",
   "task": "C-0734",
-  "note": "C-0734 da ACK; main 017d7d3, port 8787 trong, khong co OBS/FreeFire/Blender; CPU avg 40.1%, p95 89.8%, vuot gate trace C-0732. Chua chay cinema-p6-real; da gui preflight X-1188, cho gate dat.",
+  "note": "C-0734: CPU gate truot (avg 40.1%, p95 89.8%); them nua mb read pull bi chan vi untracked CHAY_GAME_CINEMA.cmd. Main HEAD 7fb477c ahead 1 origin/main, untracked duoc giu nguyen; chua chay test. Da gui X-1189, khong reset/force.",
   "done": [
     722,
     724,
