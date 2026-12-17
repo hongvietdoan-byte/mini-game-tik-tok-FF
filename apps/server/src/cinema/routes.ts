@@ -2,13 +2,13 @@ import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema, CinemaMediaLinkRequestSchema, CinemaMockLikesSchema, CinemaPollDisplayRequestSchema, CinemaPollOpenRequestSchema, CinemaSeatPaceCommandSchema, McVisibilityRequestSchema } from '@quiz/contracts';
+import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema, CinemaMediaLinkRequestSchema, CinemaMockLikesSchema, CinemaPollDisplayRequestSchema, CinemaPollOpenRequestSchema, CinemaSeatPaceCommandSchema, MAX_CINEMA_MEDIA_BYTES, McVisibilityRequestSchema } from '@quiz/contracts';
 import type { CinemaSnapshot } from '@quiz/contracts';
 import type { CinemaRuntime } from './cinema-runtime';
 import type { CinemaMockLikeLoad } from './mock-like-load';
 
 type CinemaMockLikesController = Pick<CinemaMockLikeLoad, 'snapshot' | 'start' | 'stop'>;
-import { CinemaMediaError, CinemaMediaLibrary, MAX_CINEMA_MEDIA_BYTES, parseByteRange } from './media-library';
+import { CinemaMediaError, CinemaMediaLibrary, parseByteRange } from './media-library';
 import type { CinemaMediaLinkJobs } from './media-link-jobs';
 import type { CinemaWsChange } from './cinema-ws-publisher';
 
@@ -168,7 +168,11 @@ export async function registerCinemaRoutes(options: {
       const decodedName = decodeURIComponent(fileName);
       const labelHeader = request.headers['x-media-label'];
       const label = typeof labelHeader === 'string' ? decodeURIComponent(labelHeader) : undefined;
-      const media = await library.addFromStream(decodedName, request.body as unknown as Readable, label, 'FILE', controller.signal);
+      const rawLength = request.headers['content-length'];
+      const expectedBytes = rawLength === undefined ? undefined : Number(rawLength);
+      if (expectedBytes !== undefined && (!Number.isSafeInteger(expectedBytes) || expectedBytes < 0))
+        throw new CinemaMediaError('Kích thước video không hợp lệ.', 422, 'CINEMA_MEDIA_SIZE_INVALID');
+      const media = await library.addFromStream(decodedName, request.body as unknown as Readable, label, 'FILE', controller.signal, expectedBytes);
       await runtime.prepareImportedMedia(media.id, media.durationMs);
       broadcast();
       return reply.code(201).send({ ok: true, media });

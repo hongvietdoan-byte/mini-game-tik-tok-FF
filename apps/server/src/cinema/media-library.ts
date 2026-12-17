@@ -1,17 +1,25 @@
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, rename, rm, stat, statfs } from 'node:fs/promises';
 import { basename, extname, join, resolve, sep } from 'node:path';
 import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import type { Store } from '@quiz/persistence';
+import { MAX_CINEMA_MEDIA_BYTES } from '@quiz/contracts';
 import type { CinemaMediaRecord } from '@quiz/contracts';
 
 const execFileAsync = promisify(execFile);
-export const MAX_CINEMA_MEDIA_BYTES = 2 * 1024 * 1024 * 1024;
+export { MAX_CINEMA_MEDIA_BYTES } from '@quiz/contracts';
 const MIME_BY_EXTENSION: Record<string, 'video/mp4' | 'video/webm'> = { '.mp4': 'video/mp4', '.webm': 'video/webm' };
+
+export type AvailableSpaceProbe = (directory: string) => Promise<number>;
+
+async function availableSpace(directory: string): Promise<number> {
+  const filesystem = await statfs(directory);
+  return Number(filesystem.bavail) * Number(filesystem.bsize);
+}
 
 export class CinemaMediaError extends Error {
   constructor(message: string, readonly statusCode = 400, readonly code = 'CINEMA_MEDIA_INVALID') {
@@ -85,6 +93,7 @@ export class CinemaMediaLibrary {
     directory: string,
     private readonly now: () => number = Date.now,
     private readonly probe: MediaProbe = ffprobe,
+    private readonly probeAvailableSpace: AvailableSpaceProbe = availableSpace,
   ) {
     this.directory = resolve(directory);
   }
@@ -112,6 +121,22 @@ export class CinemaMediaLibrary {
     return this.pathFor(record.fileName);
   }
 
+  async ensureFreeSpace(requiredBytes: number): Promise<number> {
+    if (!Number.isSafeInteger(requiredBytes) || requiredBytes < 0)
+      throw new CinemaMediaError('Kích thước video không hợp lệ.', 422, 'CINEMA_MEDIA_SIZE_INVALID');
+    await mkdir(this.directory, { recursive: true });
+    let freeBytes: number;
+    try { freeBytes = await this.probeAvailableSpace(this.directory); }
+    catch {
+      throw new CinemaMediaError('Không kiểm tra được dung lượng trống của ổ chứa video.', 503, 'CINEMA_MEDIA_DISK_SPACE_UNAVAILABLE');
+    }
+    if (!Number.isSafeInteger(freeBytes) || freeBytes < 0)
+      throw new CinemaMediaError('Không kiểm tra được dung lượng trống của ổ chứa video.', 503, 'CINEMA_MEDIA_DISK_SPACE_UNAVAILABLE');
+    if (freeBytes < requiredBytes)
+      throw new CinemaMediaError('Ổ chứa video không đủ dung lượng trống để nhập tệp.', 507, 'CINEMA_MEDIA_INSUFFICIENT_SPACE');
+    return freeBytes;
+  }
+
   async delete(mediaId: string): Promise<void> {
     const row = this.store.raw.prepare('SELECT id, file_rel_path FROM cinema_media WHERE id = ?').get(mediaId) as Pick<MediaRow, 'id' | 'file_rel_path'> | undefined;
     if (!row) throw new CinemaMediaError('Không tìm thấy video trong thư viện.', 404, 'CINEMA_MEDIA_NOT_FOUND');
@@ -121,10 +146,16 @@ export class CinemaMediaLibrary {
       throw new CinemaMediaError('Không tìm thấy video trong thư viện.', 404, 'CINEMA_MEDIA_NOT_FOUND');
   }
 
-  async addFromStream(fileNameInput: string, source: Readable, labelInput?: string, mediaSource: 'FILE' | 'LINK' = 'FILE', signal?: AbortSignal): Promise<CinemaMediaRecord> {
+  async addFromStream(fileNameInput: string, source: Readable, labelInput?: string, mediaSource: 'FILE' | 'LINK' = 'FILE', signal?: AbortSignal, expectedBytes?: number): Promise<CinemaMediaRecord> {
     const { fileName, extension } = safeFileName(fileNameInput);
+    if (expectedBytes !== undefined && (!Number.isSafeInteger(expectedBytes) || expectedBytes < 0))
+      throw new CinemaMediaError('Kích thước video không hợp lệ.', 422, 'CINEMA_MEDIA_SIZE_INVALID');
+    if (expectedBytes !== undefined && expectedBytes > MAX_CINEMA_MEDIA_BYTES)
+      throw new CinemaMediaError('Video vượt quá giới hạn 10 GB.', 413, 'CINEMA_MEDIA_TOO_LARGE');
     const label = (labelInput?.trim() || fileName).slice(0, 255);
     await mkdir(this.directory, { recursive: true });
+    const freeBytes = await this.ensureFreeSpace(expectedBytes ?? 1);
+    const writableLimit = Math.min(MAX_CINEMA_MEDIA_BYTES, freeBytes);
     const id = randomUUID();
     const storedName = `${id}${extension}`;
     const destination = this.pathFor(storedName);
@@ -133,7 +164,8 @@ export class CinemaMediaLibrary {
     const count = new Transform({
       transform(chunk: Buffer, _encoding, callback) {
         sizeBytes += chunk.byteLength;
-        if (sizeBytes > MAX_CINEMA_MEDIA_BYTES) callback(new CinemaMediaError('Video vượt quá giới hạn 2 GB.', 413, 'CINEMA_MEDIA_TOO_LARGE'));
+        if (sizeBytes > MAX_CINEMA_MEDIA_BYTES) callback(new CinemaMediaError('Video vượt quá giới hạn 10 GB.', 413, 'CINEMA_MEDIA_TOO_LARGE'));
+        else if (sizeBytes > writableLimit) callback(new CinemaMediaError('Ổ chứa video không đủ dung lượng trống để nhập tệp.', 507, 'CINEMA_MEDIA_INSUFFICIENT_SPACE'));
         else callback(null, chunk);
       },
     });
