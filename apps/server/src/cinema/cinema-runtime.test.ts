@@ -401,6 +401,11 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       expect(cinema.snapshot()).toMatchObject({ media: { state: 'ENDED' }, lighting: 'RESULT' });
       now = 20_000;
       expect(cinema.snapshot()).toMatchObject({ media: { state: 'ENDED' }, lighting: 'WAITING' });
+      const replay = await cinema.changeMedia({
+        commandId: 'replay-ended', expectedRevision: cinema.revision, type: 'PLAY', startsAtServerMs: now,
+      });
+      expect(replay).toMatchObject({ ok: true });
+      expect(cinema.snapshot()).toMatchObject({ media: { state: 'PLAYING', positionMs: 0, startsAtServerMs: now } });
     } finally {
       store.close();
       await rm(directory, { recursive: true, force: true });

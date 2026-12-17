@@ -480,7 +480,11 @@ describe('cinema media state machine', () => {
     const paused = transitionMedia(playing, { type: 'PAUSE', positionMs: mediaPositionAt(playing, 2_500) });
     expect(paused).toMatchObject({ status: 'PAUSED', paused: true, positionMs: 1_500 });
     expect(transitionMedia(paused, { type: 'PLAY', startsAtServerMs: 2_500 }).status).toBe('PLAYING');
-    expect(transitionMedia(playing, { type: 'ENDED' })).toMatchObject({ status: 'ENDED', positionMs: 10_000 });
+    const ended = transitionMedia(playing, { type: 'ENDED' });
+    expect(ended).toMatchObject({ status: 'ENDED', positionMs: 10_000 });
+    const replay = transitionMedia(ended, { type: 'PLAY', startsAtServerMs: 12_000 });
+    expect(replay).toMatchObject({ status: 'PLAYING', positionMs: 0, startsAtServerMs: 12_000 });
+    expect(mediaPositionAt(replay, 12_500)).toBe(500);
   });
 
   it.each(['EMPTY', 'LOADING', 'READY', 'PLAYING', 'PAUSED', 'ENDED', 'ERROR'] as const)(
