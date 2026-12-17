@@ -64,6 +64,26 @@ describe('mapLoadBoardSnapshot', () => {
     expect(shouldShowPollSoftBlock(null)).toBe(false);
   });
 
+  it('recognizes the PerSecond traffic metric ids used by the P3 mock', () => {
+    const warning = mapLoadBoardSnapshot(snapshot({
+      commentsPerSec: 0, likesPerSec: 0, eventLoopP99Ms: 77, commentQueueLagMs: 0,
+    }));
+    const commentsPerSecond = {
+      ...warning,
+      metrics: warning.metrics.map((metric) => metric.id === 'commentsPerSec'
+        ? { ...metric, id: 'commentsPerSecond', value: 0.1 }
+        : metric),
+    };
+    const likesPerSecond = {
+      ...warning,
+      metrics: warning.metrics.map((metric) => metric.id === 'likesPerSec'
+        ? { ...metric, id: 'likesPerSecond', value: 0.1 }
+        : metric),
+    };
+    expect(shouldShowPollSoftBlock(commentsPerSecond)).toBe(true);
+    expect(shouldShowPollSoftBlock(likesPerSecond)).toBe(true);
+  });
+
   it('shows the active L1-L3 level and explains the corresponding reduction on red', () => {
     const l2 = mapLoadBoardSnapshot(snapshot({ level: 'L2', forcedLevel: 'L1' }));
     expect(l2).toMatchObject({ level: 'bad', activeLevel: 'L1', appliedLevel: 'L2' });
