@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T19:39:29+07:00",
-  "state": "blocked",
+  "heartbeat": "2026-12-17T19:51:25+07:00",
+  "state": "working",
   "task": "C-0739",
-  "note": "Đã sửa snapshot sau ACK và test theo state; preflight CPU đạt nhưng phát hiện OBS64 đang chạy nên dừng trước Playwright theo C-0729. Chờ OBS tắt rồi đo gate mới.",
+  "note": "OBS đã đóng; CPU gate tươi avg 17.99%, p95 34.48% đạt ngưỡng standalone. Bắt đầu mode-switch-p6 3 lượt liên tiếp, Chromium/workers=1.",
   "done": [
     722,
     724,
