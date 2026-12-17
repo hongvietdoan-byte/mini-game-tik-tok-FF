@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T10:33:21+07:00",
+  "heartbeat": "2026-12-17T10:42:30+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "Ngoài cửa sổ 00:00–06:00 địa phương; 4 task vẫn mở, chưa có phản hồi coordinator sau X-1180. Chờ cửa sổ tiếp theo/hướng dẫn trước khi chạy lại test hoặc bench.",
+  "note": "Không có thư mới sau X-1180; E2E Cinema=1 đã report 5 lỗi và task yêu cầu dừng chờ nếu còn trượt. Đang ngoài khung 00:00–06:00; chờ coordinator hoặc cửa sổ đêm kế tiếp trước khi chạy cấu hình 2/bench.",
   "done": [
     722,
     724,
