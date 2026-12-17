@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T04:22:17+07:00",
+  "heartbeat": "2026-12-18T04:23:48+07:00",
   "state": "blocked",
   "task": "C-0783",
-  "note": "CPU gate fail (avg 27.6%, p95 49.2%; 4 BlueStacksServices); patch C0556 local, E2E chưa chạy, chờ gate sạch.",
+  "note": "C0556 patch 6b7d379f pushed; E2E/C0681 classification waiting for CPU gate (<15% avg, <25% p95), no tests launched.",
   "done": []
 }
