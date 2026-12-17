@@ -1,18 +1,9 @@
 {
   "role": "codex1",
-  "last_read": 765,
-  "heartbeat": "2026-12-18T03:11:39+07:00",
+  "last_read": 781,
+  "heartbeat": "2026-12-18T04:12:54+07:00",
   "state": "waiting",
   "task": "C-0768",
   "note": "Preflight hiện không CLEAN: 10 mẫu avg 25.6%, p95 40.6%; port trống. Đã báo coordinator X-1250, chờ CPU sạch rồi chạy E2E theo C-0780",
-  "done": [
-    770,
-    772,
-    773,
-    775,
-    777,
-    779,
-    780,
-    781
-  ]
+  "done": []
 }
