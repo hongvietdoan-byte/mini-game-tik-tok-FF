@@ -1,7 +1,7 @@
 {
   "role": "codex1",
   "last_read": 765,
-  "heartbeat": "2026-12-18T01:57:26+07:00",
+  "heartbeat": "2026-12-18T02:08:51+07:00",
   "state": "waiting",
   "task": "C-0776",
   "note": "Đã report X-1248; fix ModeSwitch và WS publisher đã merge/push integration 26e46ee8, typecheck pass, unit 4/4. Còn C-0768/C-0776; gate CPU avg17.0 p9534.3 chưa CLEAN, chờ Codex2 SHA và gate trước E2E.",
@@ -11,6 +11,7 @@
     773,
     775,
     777,
-    779
+    779,
+    780
   ]
 }
