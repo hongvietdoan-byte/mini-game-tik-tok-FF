@@ -204,6 +204,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
 
   const selected = media.find((item) => item.id === state?.cinema.media.mediaId) ?? null;
   const mediaState = state?.cinema.media;
+  const backgroundMediaId = state?.cinema.background?.mediaId ?? null;
   const canControl = Boolean((token || isP3Mock) && state?.appMode === 'CINEMA' && !busy);
   const p3Fixture = cinemaApi.getP3Fixture();
   const loadView = useLoadBoard(snapshot, p3Fixture?.load ?? null);
@@ -308,6 +309,41 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       notify('Đã cập nhật cài đặt Cinema.');
       await refresh();
     } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được đèn và hiệu ứng Cinema.', 'error'); }
+    finally { setBusy(false); }
+  }
+
+  async function setBackground(mediaId: string | null) {
+    if (!state || (!token && !isP3Mock)) return;
+    const authToken = token ?? '';
+    setBusy(true);
+    setMessage('');
+    const send = async (revision: number, retried: boolean): Promise<void> => {
+      try {
+        const ack = await cinemaApi.setBackground(authToken, mediaId, revision);
+        if (!ack.ok) {
+          if (ack.code === 'STALE_REVISION' && !retried) {
+            const fresh = await cinemaApi.getState();
+            setState(fresh);
+            await send(fresh.revision, true);
+            return;
+          }
+          throw new Error(ack.message ?? 'Không cập nhật được video nền Cinema.');
+        }
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'STALE_REVISION' && !retried) {
+          const fresh = await cinemaApi.getState();
+          setState(fresh);
+          await send(fresh.revision, true);
+          return;
+        }
+        throw error;
+      }
+    };
+    try {
+      await send(state.revision, false);
+      notify(mediaId ? 'Đã đặt video nền Cinema.' : 'Đã bỏ video nền Cinema.');
+      await refresh();
+    } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được video nền Cinema.', 'error'); }
     finally { setBusy(false); }
   }
 
@@ -432,7 +468,9 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
           </section>
 
           <section className="cinema-tab-panel" role="tabpanel" tabIndex={0} id="cinema-panel-video" aria-labelledby="cinema-tab-video" data-testid="cinema-video-panel" hidden={activeTab !== 'video'}>
-            <CinemaLibraryPanel token={token} media={media} remoteJobs={mediaJobs} selectedMediaId={selected?.id ?? null} canControl={canControl} isLive={Boolean(liveMediaOrPoll)}
+            <CinemaLibraryPanel token={token} media={media} remoteJobs={mediaJobs} selectedMediaId={selected?.id ?? null}
+              playingMediaId={mediaState?.state === 'PLAYING' ? mediaState.mediaId : null} backgroundMediaId={backgroundMediaId}
+              canControl={canControl} isLive={Boolean(liveMediaOrPoll)} onSetBackground={(mediaId) => void setBackground(mediaId)}
               onSelect={(command) => void runCommand(command)} onRefresh={refresh} onToast={notify} onRequestConfirm={requestConfirm} onActiveJobCount={setActiveJobCount} />
             <section className="cinema-card cinema-schedule-card" data-testid="cinema-schedule-card">
               <div className="cinema-card-title"><div><span className="eyebrow">ĐIỀU KHIỂN VIDEO</span><h2>Hẹn giờ phát</h2></div>

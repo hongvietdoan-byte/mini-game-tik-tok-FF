@@ -60,9 +60,10 @@ export function transitionMedia(state: MediaState, event: MediaEvent): MediaStat
       if (state.status !== 'LOADING' || !Number.isFinite(event.durationMs) || event.durationMs <= 0) return state;
       return changed(state, { status: 'READY', durationMs: Math.floor(event.durationMs), positionMs: 0, error: null });
     case 'PLAY':
-      if (!['READY', 'PAUSED', 'PLAYING'].includes(state.status) || state.durationMs === null) return state;
+      if (!['READY', 'PAUSED', 'PLAYING', 'ENDED'].includes(state.status) || state.durationMs === null) return state;
       return changed(state, {
         status: 'PLAYING', paused: false,
+        positionMs: state.status === 'ENDED' ? 0 : state.positionMs,
         startsAtServerMs: Number.isFinite(event.startsAtServerMs) ? Math.floor(event.startsAtServerMs) : null,
         error: null,
       });
@@ -148,7 +149,7 @@ export const CINEMA_ROW_GEOMETRY = [
 ] as const;
 export const CINEMA_COMMENT_REGION = { left: 29, top: 1407, right: 657, bottom: 1806 } as const;
 
-export { GLINT_ANCHORS, GLINT_DELAY_MS, LIGHT_TRANSITION_MS, nextGlint, nextSweep, resolveHouseLights, SWEEP_DELAY_MS } from './fx';
+export { FLOOR_SWEEP_DELAY_MS, GLINT_ANCHORS, GLINT_DELAY_MS, LIGHT_TRANSITION_MS, nextFloorSweepDelay, nextGlint, nextSweep, resolveHouseLights, SWEEP_DELAY_MS } from './fx';
 export type { SweepTarget } from './fx';
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { CinemaFxSettingsSchema, CinemaSeatPaceSchema, DEFAULT_CINEMA_FX } from '@quiz/contracts';
-import type { AppMode, ChangeAppMode, CinemaAudioCommandRequest, CinemaAudioPlayback, CinemaAudioSequencedCommand, CinemaAudioStatus, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaLighting, CinemaLikeLeader, CinemaLikeReset, CinemaMediaCommand, CinemaPoll, CinemaPollDisplay, CinemaPollOpenRequest, CinemaPollTally, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot, LoadLevel, McDirectorState, McMode } from '@quiz/contracts';
+import { CinemaBackgroundSchema, CinemaFxSettingsSchema, CinemaSeatPaceSchema, DEFAULT_CINEMA_FX } from '@quiz/contracts';
+import type { AppMode, ChangeAppMode, CinemaAudioCommandRequest, CinemaAudioPlayback, CinemaAudioSequencedCommand, CinemaAudioStatus, CinemaBackground, CinemaBackgroundCommand, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaLighting, CinemaLikeLeader, CinemaLikeReset, CinemaMediaCommand, CinemaPoll, CinemaPollDisplay, CinemaPollOpenRequest, CinemaPollTally, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot, LoadLevel, McDirectorState, McMode } from '@quiz/contracts';
 import { applyCinemaLikeEvent, CINEMA_CROWD_VARIANTS, CINEMA_LIKE_RULES, CINEMA_LAYOUT, CINEMA_SLOT_PRIORITY, DEFAULT_CINEMA_SEAT_PACE, cinemaLikeScore, emptyCinemaLikeSeatState, emptyMediaState, isMediaEpochCurrent, mediaPositionAt, transitionMedia, updateCinemaLikeSeats, type CinemaLikePlayer, type CinemaLikeSeat, type CinemaLikeSeatState, type MediaState, type ScoredCinemaLikePlayer } from '@quiz/cinema-core';
 import { CommentCounter, type CounterQuestion } from '@quiz/quiz-core';
 import type { LiveLike } from '@quiz/live-adapters';
@@ -88,6 +88,7 @@ export class CinemaRuntime {
   private currentEpoch: number;
   private currentRevision = 0;
   private media: MediaState = emptyMediaState();
+  private background: CinemaBackground = { mediaId: null };
   private fx: CinemaFxSettings;
   private seatPace: CinemaSeatPaceSettings = DEFAULT_CINEMA_SEAT_PACE;
   private audienceVariant: CinemaCrowdVariant = 'A';
@@ -138,6 +139,11 @@ export class CinemaRuntime {
   ) {
     this.currentMode = enabled ? appMode(store.getJsonSetting('app_mode')) : 'QUIZ';
     this.currentEpoch = storedEpoch(store.getJsonSetting('mode_epoch'));
+    const storedBackground = CinemaBackgroundSchema.safeParse(store.getJsonSetting('cinema_background'));
+    this.background = storedBackground.success && (storedBackground.data.mediaId === null || this.library.get(storedBackground.data.mediaId) !== null)
+      ? storedBackground.data : { mediaId: null };
+    if (!storedBackground.success || storedBackground.data.mediaId !== this.background.mediaId)
+      store.setJsonSetting('cinema_background', this.background, now());
     const storedFx = CinemaFxSettingsSchema.safeParse(store.getJsonSetting('cinema_fx'));
     this.fx = storedFx.success ? storedFx.data : DEFAULT_CINEMA_FX;
     this.audioCommandSeq = storedAudioCommandSeq(store.getJsonSetting('cinema_audio_command_seq'));
@@ -343,6 +349,42 @@ export class CinemaRuntime {
     return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
   }
 
+  async prepareImportedMedia(mediaId: string, durationMs: number | null): Promise<boolean> {
+    if (this.currentMode !== 'CINEMA' || (this.media.mediaId !== null && this.media.mediaId !== mediaId)) return false;
+    const validDuration = durationMs !== null && Number.isFinite(durationMs) && durationMs > 0;
+    if (this.media.mediaId === mediaId && (!validDuration || this.media.durationMs === Math.floor(durationMs!))
+      && ['LOADING', 'READY', 'PLAYING', 'PAUSED', 'ENDED'].includes(this.media.status)) return validDuration;
+    let next = this.media;
+    next = transitionMedia(next, { type: 'LOAD', mediaId });
+    if (validDuration) next = transitionMedia(next, { type: 'READY', durationMs });
+    if (next !== this.media) {
+      this.media = next;
+      this.resultLightingUntilMs = 0;
+      this.currentRevision += 1;
+    }
+    return validDuration;
+  }
+
+  async deleteMedia(mediaId: string): Promise<void> {
+    await this.reconcileMediaFile();
+    if (this.media.mediaId === mediaId && this.media.status === 'PLAYING')
+      throw new CinemaMediaError('Không thể xoá video đang phát.', 409, 'CINEMA_MEDIA_IN_USE');
+    await this.library.delete(mediaId);
+    let changed = false;
+    if (this.media.mediaId === mediaId) {
+      this.media = transitionMedia(this.media, { type: 'CLEAR' });
+      this.resultLightingUntilMs = 0;
+      this.resetLikeSession(false);
+      changed = true;
+    }
+    if (this.background.mediaId === mediaId) {
+      this.background = { mediaId: null };
+      this.store.setJsonSetting('cinema_background', this.background, this.now());
+      changed = true;
+    }
+    if (changed) this.currentRevision += 1;
+  }
+
   async reconcileMediaFile(): Promise<void> {
     if (!this.media.mediaId || ['EMPTY', 'ERROR'].includes(this.media.status)) return;
     try {
@@ -369,6 +411,19 @@ export class CinemaRuntime {
     if (!(command.variant in CINEMA_CROWD_VARIANTS))
       return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'INVALID_CROWD_VARIANT', message: 'Chọn phương án A, B hoặc C.' });
     this.audienceVariant = command.variant;
+    this.currentRevision += 1;
+    return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
+  }
+
+  setBackground(command: CinemaBackgroundCommand): CinemaAck {
+    const duplicate = this.acknowledgements.get(command.commandId);
+    if (duplicate) return { ...duplicate, duplicate: true };
+    if (command.expectedRevision !== this.currentRevision)
+      return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'STALE_REVISION', message: 'Video nền đã thay đổi. Hãy tải lại trước khi lưu.' });
+    if (command.mediaId !== null && !this.library.get(command.mediaId))
+      return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'CINEMA_MEDIA_NOT_FOUND', message: 'Không tìm thấy video nền trong thư viện.' });
+    this.background = { mediaId: command.mediaId };
+    this.store.setJsonSetting('cinema_background', this.background, this.now());
     this.currentRevision += 1;
     return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
   }
@@ -519,6 +574,7 @@ export class CinemaRuntime {
       : this.media.status === 'ENDED' && now < this.resultLightingUntilMs ? 'RESULT' : 'WAITING';
     return {
       revision: this.currentRevision,
+      background: this.background,
       media: {
         state: this.media.status,
         mediaId: this.media.mediaId,

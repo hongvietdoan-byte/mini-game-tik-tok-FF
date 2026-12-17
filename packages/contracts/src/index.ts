@@ -1328,8 +1328,14 @@ export type CinemaPollOpenRequest = z.infer<typeof CinemaPollOpenRequestSchema>;
 export const CinemaPollDisplayRequestSchema = z.object({ display: CinemaPollDisplaySchema }).strict();
 export type CinemaPollDisplayRequest = z.infer<typeof CinemaPollDisplayRequestSchema>;
 
+export const CinemaBackgroundSchema = z.object({
+  mediaId: z.string().trim().min(1).max(128).nullable(),
+}).strict();
+export type CinemaBackground = z.infer<typeof CinemaBackgroundSchema>;
+
 export const CinemaSnapshotSchema = z.object({
   revision: z.number().int().nonnegative(),
+  background: CinemaBackgroundSchema.default({ mediaId: null }),
   media: z.object({
     state: CinemaMediaStateSchema,
     mediaId: z.string().nullable(),
@@ -1375,6 +1381,13 @@ export const CinemaMediaCommandSchema = z.discriminatedUnion('type', [
   z.object({ commandId: z.string().trim().min(1).max(128), expectedRevision: z.number().int().nonnegative(), type: z.literal('NEXT') }).strict(),
 ]);
 export type CinemaMediaCommand = z.infer<typeof CinemaMediaCommandSchema>;
+
+export const CinemaBackgroundCommandSchema = z.object({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+  mediaId: z.string().trim().min(1).max(128).nullable(),
+}).strict();
+export type CinemaBackgroundCommand = z.infer<typeof CinemaBackgroundCommandSchema>;
 
 export const CinemaAudienceSettingsSchema = z.object({
   commandId: z.string().trim().min(1).max(128),
@@ -1428,6 +1441,24 @@ export const CinemaMediaRecordSchema = z.object({
   source: z.enum(['FILE', 'LINK']).optional(),
 }).strict();
 export type CinemaMediaRecord = z.infer<typeof CinemaMediaRecordSchema>;
+
+/** Shared limit for local and linked Cinema media imports (10 GiB). */
+export const MAX_CINEMA_MEDIA_BYTES = 10 * 1024 ** 3;
+
+/** Successful DELETE /api/cinema/media/:id response. */
+export const CinemaMediaDeleteResponseSchema = z.object({
+  ok: z.literal(true),
+  mediaId: z.string().trim().min(1).max(128),
+}).strict();
+export type CinemaMediaDeleteResponse = z.infer<typeof CinemaMediaDeleteResponseSchema>;
+
+/** Error response used by Cinema media deletion and other media operations. */
+export const CinemaMediaErrorResponseSchema = z.object({
+  ok: z.literal(false),
+  code: z.string().trim().min(1).max(128),
+  message: z.string().trim().min(1).max(500),
+}).strict();
+export type CinemaMediaErrorResponse = z.infer<typeof CinemaMediaErrorResponseSchema>;
 
 export const CinemaMediaJobSchema = z.object({
   id: z.string().min(1).max(128),

@@ -43,3 +43,40 @@ describe('Cinema API: top likes', () => {
     });
   });
 });
+
+describe('Cinema API: media library', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('deletes the encoded media id with the admin token', async () => {
+    const result = { ok: true, mediaId: 'media/a' };
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(result), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(cinemaApi.deleteMedia('admin-secret', 'media/a')).resolves.toEqual(result);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/cinema/media/media%2Fa');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('DELETE');
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer admin-secret');
+  });
+
+  it('POSTs the background media id with the expected revision and admin token', async () => {
+    const ack = { ok: true, commandId: 'background-1', duplicate: false, appMode: 'CINEMA', modeEpoch: 3, revision: 42 };
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(ack), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(cinemaApi.setBackground('admin-secret', 'media/a', 41)).resolves.toEqual(ack);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/cinema/background');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({
+      commandId: expect.any(String), expectedRevision: 41, mediaId: 'media/a',
+    });
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer admin-secret');
+  });
+});

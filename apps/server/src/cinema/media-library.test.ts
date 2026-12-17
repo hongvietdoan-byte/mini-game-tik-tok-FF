@@ -5,6 +5,7 @@ import { PassThrough, Readable } from 'node:stream';
 import { readdir } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Store } from '@quiz/persistence';
+import { MAX_CINEMA_MEDIA_BYTES } from '@quiz/contracts';
 import { CinemaMediaError, CinemaMediaLibrary, parseByteRange } from './media-library';
 
 const directories: string[] = [];
@@ -13,6 +14,28 @@ afterEach(async () => {
 });
 
 describe('Cinema media library', () => {
+  it('uses the shared 10 GB ceiling and checks free space before consuming an upload', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-media-space-'));
+    directories.push(directory);
+    const store = new Store(':memory:');
+    let consumed = false;
+    const source = Readable.from((async function* () {
+      consumed = true;
+      yield Buffer.from('video');
+    })());
+    const library = new CinemaMediaLibrary(store, directory, Date.now,
+      async () => ({ durationMs: 1_000, videoCodec: 'h264', audioCodec: null }), async () => 4);
+    try {
+      expect(MAX_CINEMA_MEDIA_BYTES).toBe(10 * 1024 ** 3);
+      await expect(library.addFromStream('clip.mp4', source, undefined, 'FILE', undefined, 5))
+        .rejects.toMatchObject({ statusCode: 507, code: 'CINEMA_MEDIA_INSUFFICIENT_SPACE' });
+      expect(consumed).toBe(false);
+      await expect(library.addFromStream('unknown-size.mp4', Readable.from([Buffer.from('12345')]))).rejects
+        .toMatchObject({ statusCode: 507, code: 'CINEMA_MEDIA_INSUFFICIENT_SPACE' });
+      expect(await readdir(directory)).toEqual([]);
+    } finally { store.close(); }
+  });
+
   it('stores only supported video types inside its media directory and probes codecs', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-media-'));
     directories.push(directory);
@@ -56,5 +79,21 @@ describe('Cinema media library', () => {
       expect(await readdir(directory)).toEqual([]);
       expect(store.raw.prepare('SELECT COUNT(*) AS count FROM cinema_media').get()).toEqual({ count: 0 });
     } finally { source.destroy(); store.close(); }
+  });
+
+  it('deletes the stored video and its database row, and returns a stable not-found error', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-media-delete-'));
+    directories.push(directory);
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory, Date.now,
+      async () => ({ durationMs: 1_000, videoCodec: 'h264', audioCodec: null }));
+    try {
+      const media = await library.addFromStream('remove.mp4', Readable.from([Buffer.from('video')]));
+      await library.delete(media.id);
+      expect(await readdir(directory)).toEqual([]);
+      expect(store.raw.prepare('SELECT id FROM cinema_media WHERE id = ?').get(media.id)).toBeUndefined();
+      expect(() => library.pathForMedia(media.id)).toThrowError(CinemaMediaError);
+      await expect(library.delete(media.id)).rejects.toMatchObject({ statusCode: 404, code: 'CINEMA_MEDIA_NOT_FOUND' });
+    } finally { store.close(); }
   });
 });

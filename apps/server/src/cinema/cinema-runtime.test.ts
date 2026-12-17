@@ -297,6 +297,41 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     }
   });
 
+  it('persists Cinema background selection, rejects stale or missing media, and clears it when media is deleted', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-background-runtime-'));
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory, () => 1000,
+      async () => ({ durationMs: 8_500, videoCodec: 'h264', audioCodec: 'aac' }));
+    const media = await library.addFromStream('background.mp4', Readable.from([Buffer.from('fake-video')]));
+    store.setJsonSetting('cinema_background', { mediaId: 'missing-media' }, 1000);
+    const cinema = new CinemaRuntime(store, library, () => 1000, () => null);
+    try {
+      expect(cinema.snapshot().background).toEqual({ mediaId: null });
+      expect(store.getJsonSetting('cinema_background')).toEqual({ mediaId: null });
+      expect(cinema.setBackground({ commandId: 'background-missing', expectedRevision: 0, mediaId: 'missing-media' }))
+        .toMatchObject({ ok: false, code: 'CINEMA_MEDIA_NOT_FOUND', revision: 0 });
+      const command = { commandId: 'background-select', expectedRevision: 0, mediaId: media.id };
+      expect(cinema.setBackground(command)).toMatchObject({ ok: true, duplicate: false, revision: 1 });
+      expect(cinema.snapshot().background).toEqual({ mediaId: media.id });
+      expect(store.getJsonSetting('cinema_background')).toEqual({ mediaId: media.id });
+      expect(cinema.setBackground(command)).toMatchObject({ ok: true, duplicate: true, revision: 1 });
+      expect(cinema.setBackground({ commandId: 'background-stale', expectedRevision: 0, mediaId: null }))
+        .toMatchObject({ ok: false, code: 'STALE_REVISION', revision: 1 });
+
+      const reloaded = new CinemaRuntime(store, library, () => 1000, () => null);
+      expect(reloaded.snapshot().background).toEqual({ mediaId: media.id });
+      await cinema.deleteMedia(media.id);
+      expect(cinema.snapshot().background).toEqual({ mediaId: null });
+      expect(store.getJsonSetting('cinema_background')).toEqual({ mediaId: null });
+      expect(cinema.revision).toBe(2);
+      reloaded.dispose();
+    } finally {
+      cinema.dispose();
+      store.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it('uses defaults when persisted Cinema FX settings fail schema validation', () => {
     const store = new Store(':memory:');
     const library = new CinemaMediaLibrary(store, 'unused');
@@ -401,6 +436,11 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       expect(cinema.snapshot()).toMatchObject({ media: { state: 'ENDED' }, lighting: 'RESULT' });
       now = 20_000;
       expect(cinema.snapshot()).toMatchObject({ media: { state: 'ENDED' }, lighting: 'WAITING' });
+      const replay = await cinema.changeMedia({
+        commandId: 'replay-ended', expectedRevision: cinema.revision, type: 'PLAY', startsAtServerMs: now,
+      });
+      expect(replay).toMatchObject({ ok: true });
+      expect(cinema.snapshot()).toMatchObject({ media: { state: 'PLAYING', positionMs: 0, startsAtServerMs: now } });
     } finally {
       store.close();
       await rm(directory, { recursive: true, force: true });

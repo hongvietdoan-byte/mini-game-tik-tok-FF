@@ -60,3 +60,12 @@ export function mapLoadBoardSnapshot(snapshot: LoadBoardSnapshot): LoadBoardView
     advice: adviceFor(level, snapshot.level),
   };
 }
+
+/** Only interrupt opening a poll for a hard limit or a warning with measurable interaction traffic. */
+export function shouldShowPollSoftBlock(view: LoadBoardView | null): boolean {
+  if (!view || view.level === 'ok') return false;
+  if (view.level === 'bad') return true;
+  return view.metrics.some((metric) =>
+    (metric.id === 'commentsPerSec' || metric.id === 'likesPerSec')
+    && metric.value !== null && metric.value > 0);
+}

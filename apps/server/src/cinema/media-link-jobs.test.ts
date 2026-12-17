@@ -116,7 +116,7 @@ describe('Cinema media link jobs', () => {
     try {
       const large = h.jobs.create(h.url('/large.mp4'));
       await waitFor(() => h.jobs.list().find((job) => job.id === large.id)?.state === 'FAILED');
-      expect(h.jobs.list().find((job) => job.id === large.id)?.error).toBe('Video vượt quá giới hạn 2 GB.');
+      expect(h.jobs.list().find((job) => job.id === large.id)?.error).toBe('Video vượt quá giới hạn 10 GB.');
       const redirected = h.jobs.create(h.url('/redirect.mp4'));
       await waitFor(() => !h.jobs.list().some((job) => job.id === redirected.id));
       const tooMany = h.jobs.create(h.url('/loop0.mp4'));

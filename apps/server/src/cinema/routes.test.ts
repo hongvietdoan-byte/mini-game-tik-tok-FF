@@ -67,6 +67,120 @@ describe('Cinema routes', () => {
     } finally { await app.close(); runtime.dispose(); store.close(); }
   });
 
+  it('returns an imported Cinema selection READY before the response', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-media-import-'));
+    directories.push(directory);
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory, () => 1000,
+      async () => ({ durationMs: 8_500, videoCodec: 'h264', audioCodec: 'aac' }));
+    const runtime = new CinemaRuntime(store, library, () => 1000, () => null);
+    runtime.changeMode({ commandId: 'import-cinema-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+    const app = Fastify();
+    const broadcast = vi.fn();
+    await registerCinemaRoutes({ app, runtime, library, sameOrigin: () => true, now: () => 1000, guard: () => true, broadcast, mockLikes: noMockLikes() });
+    try {
+      const imported = await app.inject({
+        method: 'POST', url: '/api/cinema/media/import',
+        headers: { 'content-type': 'application/x-cinema-video', 'x-file-name': encodeURIComponent('trailer.mp4') },
+        payload: Buffer.from('fake-video'),
+      });
+      expect(imported.statusCode).toBe(201);
+      const mediaId = imported.json().media.id as string;
+      expect((await app.inject('/api/cinema/state')).json().cinema.media)
+        .toMatchObject({ state: 'READY', mediaId, durationMs: 8_500 });
+      expect(broadcast).toHaveBeenCalledTimes(1);
+    } finally { await app.close(); runtime.dispose(); store.close(); }
+  });
+
+  it('guards admin media deletion and returns the contracted 409/404 errors', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-media-delete-route-'));
+    directories.push(directory);
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory, () => 1000,
+      async () => ({ durationMs: 8_500, videoCodec: 'h264', audioCodec: 'aac' }));
+    const media = await library.addFromStream('trailer.mp4', Readable.from([Buffer.from('fake-video')]));
+    const runtime = new CinemaRuntime(store, library, () => 1000, () => null);
+    runtime.changeMode({ commandId: 'delete-cinema-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+    await runtime.changeMedia({ commandId: 'delete-select', expectedRevision: runtime.revision, type: 'SELECT', mediaId: media.id });
+    const app = Fastify();
+    const broadcast = vi.fn();
+    await registerCinemaRoutes({
+      app, runtime, library, sameOrigin: () => true, now: () => 1000, broadcast, mockLikes: noMockLikes(),
+      guard: (request, reply, mutating) => {
+        if (!mutating || request.headers.authorization === 'Bearer test-token') return true;
+        reply.code(401).send({ ok: false, code: 'UNAUTHORIZED', message: 'Cần quyền quản trị.' });
+        return false;
+      },
+    });
+    const adminHeaders = { authorization: 'Bearer test-token' };
+    try {
+      const unauthorized = await app.inject({ method: 'DELETE', url: `/api/cinema/media/${media.id}` });
+      expect(unauthorized.statusCode).toBe(401);
+      const play = await runtime.changeMedia({ commandId: 'delete-play', expectedRevision: runtime.revision, type: 'PLAY', startsAtServerMs: 1000 });
+      expect(play.ok).toBe(true);
+      const inUse = await app.inject({ method: 'DELETE', url: `/api/cinema/media/${media.id}`, headers: adminHeaders });
+      expect(inUse.statusCode).toBe(409);
+      expect(inUse.json()).toMatchObject({ ok: false, code: 'CINEMA_MEDIA_IN_USE', message: expect.any(String) });
+
+      await runtime.changeMedia({ commandId: 'delete-pause', expectedRevision: runtime.revision, type: 'PAUSE', positionMs: 2_000 });
+      const deleted = await app.inject({ method: 'DELETE', url: `/api/cinema/media/${media.id}`, headers: adminHeaders });
+      expect(deleted.statusCode).toBe(200);
+      expect(deleted.json()).toEqual({ ok: true, mediaId: media.id });
+      expect((await app.inject('/api/cinema/state')).json().cinema.media)
+        .toMatchObject({ state: 'EMPTY', mediaId: null, durationMs: null });
+      const missing = await app.inject({ method: 'DELETE', url: `/api/cinema/media/${media.id}`, headers: adminHeaders });
+      expect(missing.statusCode).toBe(404);
+      expect(missing.json()).toMatchObject({ ok: false, code: 'CINEMA_MEDIA_NOT_FOUND', message: expect.any(String) });
+      expect(broadcast).toHaveBeenCalledTimes(1);
+    } finally { await app.close(); runtime.dispose(); store.close(); }
+  });
+
+  it('guards background changes, validates revisions/library membership, persists, and clears background on delete', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-background-routes-'));
+    directories.push(directory);
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory, () => 1000,
+      async () => ({ durationMs: 8_500, videoCodec: 'h264', audioCodec: 'aac' }));
+    const media = await library.addFromStream('background.mp4', Readable.from([Buffer.from('fake-video')]));
+    const runtime = new CinemaRuntime(store, library, () => 1000, () => null);
+    const app = Fastify();
+    const broadcast = vi.fn();
+    await registerCinemaRoutes({
+      app, runtime, library, sameOrigin: () => true, now: () => 1000, broadcast, mockLikes: noMockLikes(),
+      guard: (request, reply, mutating) => {
+        if (!mutating || request.headers.authorization === 'Bearer test-token') return true;
+        reply.code(401).send({ ok: false, code: 'UNAUTHORIZED', message: 'Cần quyền quản trị.' });
+        return false;
+      },
+    });
+    const headers = { authorization: 'Bearer test-token' };
+    try {
+      expect((await app.inject({ method: 'POST', url: '/api/cinema/background', payload: { commandId: 'bg-unauthorized', expectedRevision: 0, mediaId: media.id } })).statusCode).toBe(401);
+      expect((await app.inject({ method: 'POST', url: '/api/cinema/background', headers, payload: { commandId: 'bg-invalid', expectedRevision: 0, mediaId: null, extra: true } })).statusCode).toBe(422);
+
+      const missingMedia = await app.inject({ method: 'POST', url: '/api/cinema/background', headers, payload: { commandId: 'bg-missing', expectedRevision: 0, mediaId: 'missing-media' } });
+      expect(missingMedia.statusCode).toBe(409);
+      expect(missingMedia.json()).toMatchObject({ ok: false, code: 'CINEMA_MEDIA_NOT_FOUND' });
+      const selected = await app.inject({ method: 'POST', url: '/api/cinema/background', headers, payload: { commandId: 'bg-select', expectedRevision: 0, mediaId: media.id } });
+      expect(selected.statusCode).toBe(200);
+      expect(selected.json()).toMatchObject({ ok: true, duplicate: false, revision: 1 });
+      expect((await app.inject('/api/cinema/state')).json().cinema.background).toEqual({ mediaId: media.id });
+      expect(store.getJsonSetting('cinema_background')).toEqual({ mediaId: media.id });
+      const duplicate = await app.inject({ method: 'POST', url: '/api/cinema/background', headers, payload: { commandId: 'bg-select', expectedRevision: 0, mediaId: media.id } });
+      expect(duplicate.json()).toMatchObject({ ok: true, duplicate: true, revision: 1 });
+
+      const stale = await app.inject({ method: 'POST', url: '/api/cinema/background', headers, payload: { commandId: 'bg-stale', expectedRevision: 0, mediaId: null } });
+      expect(stale.statusCode).toBe(409);
+      expect(stale.json()).toMatchObject({ ok: false, code: 'STALE_REVISION', revision: 1 });
+      const deleted = await app.inject({ method: 'DELETE', url: `/api/cinema/media/${media.id}`, headers });
+      expect(deleted.statusCode).toBe(200);
+      expect(deleted.json()).toEqual({ ok: true, mediaId: media.id });
+      expect((await app.inject('/api/cinema/state')).json().cinema.background).toEqual({ mediaId: null });
+      expect(store.getJsonSetting('cinema_background')).toEqual({ mediaId: null });
+      expect(broadcast).toHaveBeenCalledTimes(2);
+    } finally { await app.close(); runtime.dispose(); store.close(); }
+  });
+
   it('guards and drives Cinema poll lifecycle, visibility, auto-close, and clear through admin routes', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-poll-routes-'));
     directories.push(directory);
