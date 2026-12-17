@@ -8,8 +8,9 @@ import { join } from 'node:path';
 import { request as httpsRequest } from 'node:https';
 import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { MAX_CINEMA_MEDIA_BYTES } from '@quiz/contracts';
 import type { CinemaMediaJob } from '@quiz/contracts';
-import { CinemaMediaError, CinemaMediaLibrary, MAX_CINEMA_MEDIA_BYTES } from './media-library';
+import { CinemaMediaError, CinemaMediaLibrary } from './media-library';
 
 const MAX_REDIRECTS = 5;
 const MAX_ACTIVE_DOWNLOADS = 2;
@@ -130,7 +131,8 @@ function urlFileName(url: URL): string {
 
 function safeJobError(error: unknown): string {
   if (error instanceof CinemaMediaError) {
-    if (error.code === 'CINEMA_MEDIA_TOO_LARGE') return 'Video vượt quá giới hạn 2 GB.';
+    if (error.code === 'CINEMA_MEDIA_TOO_LARGE') return 'Video vượt quá giới hạn 10 GB.';
+    if (error.code === 'CINEMA_MEDIA_INSUFFICIENT_SPACE' || error.code === 'CINEMA_MEDIA_DISK_SPACE_UNAVAILABLE') return error.message;
     if (error.code === 'CINEMA_MEDIA_PROBE_FAILED') return 'Không kiểm tra được video bằng ffprobe.';
     if (error.code === 'CINEMA_MEDIA_LINK_INVALID_FORMAT') return WRONG_LINK;
     if (error.code === 'CINEMA_MEDIA_LINK_TIMEOUT') return error.message;
@@ -279,7 +281,7 @@ export class CinemaMediaLinkJobs {
       this.onChange();
       const fileStream = createReadStream(control.tempPath);
       control.fileStream = fileStream;
-      await this.library.addFromStream(job.fileName, fileStream, job.label, 'LINK', control.controller.signal);
+      await this.library.addFromStream(job.fileName, fileStream, job.label, 'LINK', control.controller.signal, job.receivedBytes);
       if (!control.cancelled && this.jobs.get(job.id) === job) {
         this.jobs.delete(job.id);
         this.controls.delete(job.id);
@@ -335,6 +337,7 @@ export class CinemaMediaLinkJobs {
     control.response = response;
     const rawLength = response.headers['content-length'];
     let totalBytes: number | null = null;
+    let freeBytes: number;
     if (rawLength !== undefined) {
       if (!/^\d+$/u.test(rawLength)) {
         response.destroy();
@@ -347,10 +350,15 @@ export class CinemaMediaLinkJobs {
       }
       if (totalBytes > MAX_CINEMA_MEDIA_BYTES) {
         response.destroy();
-        throw new CinemaMediaError('Video vượt quá giới hạn 2 GB.', 413, 'CINEMA_MEDIA_TOO_LARGE');
+        throw new CinemaMediaError('Video vượt quá giới hạn 10 GB.', 413, 'CINEMA_MEDIA_TOO_LARGE');
       }
       job.totalBytes = totalBytes;
       this.onChange();
+    }
+    try { freeBytes = await this.library.ensureFreeSpace(totalBytes ?? 1); }
+    catch (error) {
+      response.destroy();
+      throw error;
     }
     const contentType = (response.headers['content-type'] ?? '').split(';', 1)[0]!.trim().toLowerCase();
     if (!['video/mp4', 'video/webm', 'application/octet-stream'].includes(contentType)) {
@@ -367,7 +375,8 @@ export class CinemaMediaLinkJobs {
       transform: (chunk: Buffer, _encoding, callback) => {
         job.receivedBytes += chunk.byteLength;
         this.onChange();
-        if (job.receivedBytes > MAX_CINEMA_MEDIA_BYTES) callback(new CinemaMediaError('Video vượt quá giới hạn 2 GB.', 413, 'CINEMA_MEDIA_TOO_LARGE'));
+        if (job.receivedBytes > MAX_CINEMA_MEDIA_BYTES) callback(new CinemaMediaError('Video vượt quá giới hạn 10 GB.', 413, 'CINEMA_MEDIA_TOO_LARGE'));
+        else if (job.receivedBytes > freeBytes) callback(new CinemaMediaError('Ổ chứa video không đủ dung lượng trống để nhập tệp.', 507, 'CINEMA_MEDIA_INSUFFICIENT_SPACE'));
         else callback(null, chunk);
       },
     });

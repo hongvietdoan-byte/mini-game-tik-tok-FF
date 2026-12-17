@@ -60,9 +60,10 @@ export function transitionMedia(state: MediaState, event: MediaEvent): MediaStat
       if (state.status !== 'LOADING' || !Number.isFinite(event.durationMs) || event.durationMs <= 0) return state;
       return changed(state, { status: 'READY', durationMs: Math.floor(event.durationMs), positionMs: 0, error: null });
     case 'PLAY':
-      if (!['READY', 'PAUSED', 'PLAYING'].includes(state.status) || state.durationMs === null) return state;
+      if (!['READY', 'PAUSED', 'PLAYING', 'ENDED'].includes(state.status) || state.durationMs === null) return state;
       return changed(state, {
         status: 'PLAYING', paused: false,
+        positionMs: state.status === 'ENDED' ? 0 : state.positionMs,
         startsAtServerMs: Number.isFinite(event.startsAtServerMs) ? Math.floor(event.startsAtServerMs) : null,
         error: null,
       });

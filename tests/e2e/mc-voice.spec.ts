@@ -177,6 +177,7 @@ function makeCinemaState(mediaState: 'READY' | 'PLAYING'): CinemaStateResponse {
     appMode: 'CINEMA', modeEpoch: 1, revision, modeSwitchDisabledReason: null, serverTimeMs: now,
     cinema: {
       revision,
+      background: { mediaId: null },
       media: {
         state: mediaState,
         mediaId: mediaState === 'PLAYING' ? 'c0681-voice-duck-video' : null,
