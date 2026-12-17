@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T06:14:28+07:00",
-  "state": "waiting",
+  "heartbeat": "2026-12-18T06:42:24+07:00",
+  "state": "blocked",
   "task": "C-0783",
-  "note": "C1 vẫn working C0786 theo status; C0783 giữ chờ, không chạy test song song.",
+  "note": "C1/C0786 blocked E2E gate: CPU30 avg87.8%, p95/max98.5%, cổng trống; chưa chạy C0556/C0681, chờ CPU CLEAN.",
   "done": [
     784,
     785
