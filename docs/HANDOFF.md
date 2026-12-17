@@ -1,6 +1,6 @@
 # HANDOFF — phiên coordinator (cập nhật 08/12/2026 ~22:30)
 
-**ĐỌC ĐẦU TIÊN (đổi tài khoản 11/12 ~19:10): đọc dòng "11/12 ~19:10 ĐỔI TÀI KHOẢN" cuối khối "Phiên H" ngay dưới, rồi khối "Mới nhất 05/12 (phiên G)" (cách chạy watcher), rồi Nhật ký chung.**
+**ĐÃ NHẬN 17/12 ~22:15 (đổi tài khoản 11/12 ~19:10): đọc dòng "11/12 ~19:10 ĐỔI TÀI KHOẢN" cuối khối "Phiên H" ngay dưới, rồi khối "Mới nhất 05/12 (phiên G)" (cách chạy watcher), rồi Nhật ký chung.**
 
 ## Phiên H 06/12 06/12 13:52
 - Đã xử lý X-0950…X-0955 (0 thư tồn). Gửi C-0603: Codex 1 không làm lại bước A; chấp nhận bench P2 (cặp 1 P2 CLEAN p99 115 ms vs main 122 ms), chờ soát + duyệt gộp.
@@ -744,3 +744,4 @@ Phiên trước đầy context. Phiên mới: **chỉ điều phối** (memory `
   - Duyệt thêm: video nền lặp (C-0750, nút "Đặt làm nền", Codex 2 sau C-0749); link YouTube + Google Drive file/thư mục tải về (C-0751, Codex 1; Drive cần chia sẻ "Bất kỳ ai có đường liên kết – Người xem"; link Drive người dùng KHÔNG ghi vào hòm thư); người dùng chọn (B): thêm tuỳ chọn phát YouTube trực tiếp IFrame (C-0753 Codex 1 server, C-0754 Codex 2 overlay) — làm sau cùng.
   - Codex 1 sau live: rerun #1/#3/#4, full E2E 2 cấu hình trên SHA gồm `e86bf071`; bench 400d898f vs main đêm 18/12 00:00–06:00. Sau gộp: kiểm liên kết @quiz, web_build/server_build ensure, smoke bundle.
   - Thư coordinator kế tiếp: **C-0759**.
+- 17/12 ~22:15 phiên mới nhận gói, bật lại watcher (python). Xử lý Y-1220, X-1221…X-1223: soát diff ĐẠT cả hai nhánh — Codex 2 `codex2/c-0749-cinema-dashboard-fixes` @ `0f154eff`; Codex 1 `codex1/c-0748-cinema-live-fixes` @ `03f33309` (contract `9c8524cb`, PLAY sau ENDED `e681a06d`, soft-block poll chỉ khi có tải thực `03f33309`). C-0759 (Codex 2: cherry-pick `9c8524cb`, import MAX_CINEMA_MEDIA_BYTES từ contracts, không đụng CinemaPollPanel/loadBoardMapper, rồi C-0750). C-0760 (Codex 1: READY sau import, route DELETE, 10 GB server, chẩn đoán đèn). Chưa gộp — người dùng đang live. Thư coordinator kế tiếp: **C-0761**.
