@@ -16,7 +16,7 @@ let dashboardUrl = '';
 
 type CinemaState = {
   appMode: 'QUIZ' | 'CINEMA'; modeEpoch: number; revision: number; modeSwitchDisabledReason: string | null;
-  cinema: { poll: { state: string }; mc: { visible: boolean } };
+  cinema: { media: { state: string }; poll: { state: string }; mc: { visible: boolean } };
 };
 
 async function readCinemaState(request: APIRequestContext) {
@@ -71,6 +71,22 @@ async function issueMediaCommand(request: APIRequestContext, command: { type: 'S
     ...command, commandId: `c0620-mode-${Date.now()}-${command.type.toLowerCase()}`, expectedRevision: state.revision,
   } });
   expect(response.status(), await response.text()).toBe(200);
+}
+
+async function switchMode(page: Page, request: APIRequestContext, targetMode: 'QUIZ' | 'CINEMA') {
+  const before = await readCinemaState(request);
+  const needsConfirmation = before.cinema.media.state === 'PLAYING' || before.cinema.poll.state === 'OPEN';
+  const modeSwitch = page.getByRole('switch', { name: 'Đổi giữa Quiz và Cinema' });
+  const confirmDialog = page.getByRole('dialog', { name: 'Xác nhận thao tác' });
+  await modeSwitch.click();
+  if (needsConfirmation) {
+    await expect(confirmDialog).toBeVisible();
+    await confirmDialog.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
+  } else {
+    await expect(confirmDialog).toBeHidden();
+  }
+  await expect(modeSwitch).toHaveAttribute('aria-checked', targetMode === 'CINEMA' ? 'true' : 'false');
+  await expect.poll(async () => (await readCinemaState(request)).appMode).toBe(targetMode);
 }
 
 async function stopCurrentSession(request: APIRequestContext) {
@@ -165,10 +181,8 @@ test('C-0620 Quiz and Cinema switching preserves the live session and locks duri
   await expect(modeSwitch).toBeVisible();
   await expect(modeSwitch).toHaveAttribute('aria-checked', 'false');
 
-  await modeSwitch.click();
-  await expect(modeSwitch).toHaveAttribute('aria-checked', 'true');
+  await switchMode(page, request, 'CINEMA');
   await expect(page.getByTestId('cinema-dashboard')).toBeVisible();
-  await expect.poll(async () => (await readCinemaState(request)).appMode).toBe('CINEMA');
   await issueMediaCommand(request, { type: 'SELECT', mediaId: uploaded.id });
   await issueMediaCommand(request, { type: 'PLAY' });
 
@@ -185,27 +199,18 @@ test('C-0620 Quiz and Cinema switching preserves the live session and locks duri
   } });
   expect(openPoll.status(), await openPoll.text()).toBe(200);
 
-  await modeSwitch.click();
-  const confirmDialog = page.getByRole('dialog', { name: 'Xác nhận thao tác' });
-  await expect(confirmDialog).toBeVisible();
-  await confirmDialog.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
-  await expect(modeSwitch).toHaveAttribute('aria-checked', 'false');
-  await expect.poll(async () => (await readCinemaState(request)).appMode).toBe('QUIZ');
+  await switchMode(page, request, 'QUIZ');
   const connected = await request.get(`${serverUrl}/api/sessions/${sessionId}/state`, { headers: auth });
   expect(connected.ok(), await connected.text()).toBe(true);
   expect((await connected.json() as { live: { status: string } }).live.status).toBe('CONNECTED');
 
-  await modeSwitch.click();
-  await expect(confirmDialog).toBeVisible();
-  await confirmDialog.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
-  await expect(modeSwitch).toHaveAttribute('aria-checked', 'true');
-  await expect.poll(async () => (await readCinemaState(request)).appMode).toBe('CINEMA');
+  await switchMode(page, request, 'CINEMA');
   const cleanState = await readCinemaState(request);
+  expect(cleanState.cinema.media.state).toBe('PAUSED');
   expect(cleanState.cinema.poll.state).toBe('IDLE');
   expect(cleanState.cinema.mc.visible).toBe(false);
 
-  await modeSwitch.click();
-  await expect(modeSwitch).toHaveAttribute('aria-checked', 'false');
+  await switchMode(page, request, 'QUIZ');
   await page.getByRole('button', { name: 'Mở sảnh', exact: true }).click();
   const startRound = page.getByRole('button', { name: 'Bắt đầu vòng', exact: true });
   await expect(startRound).toBeVisible();

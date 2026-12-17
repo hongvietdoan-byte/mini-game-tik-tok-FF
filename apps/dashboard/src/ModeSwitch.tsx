@@ -36,7 +36,11 @@ export function ModeSwitch({ token, enabled = true, onChanged }: { token: string
         if (!poll.ok || !mc.ok) throw new Error(poll.message ?? mc.message ?? 'Không thể đặt lại trạng thái Cinema.');
       }
       const ack = await cinemaApi.changeMode(token, nextMode, state.modeEpoch);
-      setState((previous) => previous ? { ...previous, appMode: ack.appMode, modeEpoch: ack.modeEpoch, revision: ack.revision } : previous);
+      try {
+        setState(await cinemaApi.getState());
+      } catch {
+        setState((previous) => previous ? { ...previous, appMode: ack.appMode, modeEpoch: ack.modeEpoch, revision: ack.revision } : previous);
+      }
       setMessage('Đã đổi chế độ.');
       onChanged?.(ack.appMode);
     } catch (error) {
@@ -55,7 +59,7 @@ export function ModeSwitch({ token, enabled = true, onChanged }: { token: string
     <button
       className={`cinema-mode-switch ${state?.appMode === 'CINEMA' ? 'is-cinema' : ''}`}
       type="button" role="switch" aria-checked={state?.appMode === 'CINEMA'} aria-label="Đổi giữa Quiz và Cinema"
-      title={state?.modeSwitchDisabledReason ?? disabledReason}
+      title={state ? state.modeSwitchDisabledReason ?? 'Đổi giữa Quiz và Cinema' : disabledReason}
       disabled={!state || !token || Boolean(state.modeSwitchDisabledReason) || busy}
       onClick={toggle}
     >
