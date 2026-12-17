@@ -1162,10 +1162,12 @@ test('C-0676 keeps live poll result counts inside their rows', async ({ page }) 
   ];
 
   for (const scenario of scenarios) {
+    activeCinemaMc = { visible: false, text: null };
     activeCinemaPoll = resultPollFixture(scenario.labels, scenario.votes);
     setCurrentMode('RESULT');
     await page.goto('/?mock=lobby&cinema=1&phase=RESULT');
     await expect(page.getByTestId('cinema-screen-result')).toBeVisible();
+    await page.evaluate(async () => { await document.fonts.ready; });
     const rows = page.getByTestId('cinema-result-card');
     await expect(rows).toHaveCount(scenario.labels.length);
     await expect(rows.first().getByTestId('cinema-result-vote-count')).toHaveText(scenario.expected);

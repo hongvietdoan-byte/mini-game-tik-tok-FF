@@ -34,7 +34,8 @@ export default defineConfig({
   reporter: 'list',
   use: {
     baseURL: overlayUrl,
-    channel: process.env.CI ? undefined : 'msedge',
+    // Không dùng 'msedge': Edge headless vẫn đăng ký từng tab vào Alt+Tab của Windows và Explorer giữ lại sau khi đóng.
+    channel: process.env.CI ? undefined : 'chromium',
     headless: true,
     viewport: { width: 1080, height: 1920 },
     deviceScaleFactor: 1,

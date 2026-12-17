@@ -157,7 +157,7 @@ export async function createThemeMapPng(manifest: ThemeManifest, options: { them
     }
     if (!ready) throw new Error('Hết thời gian chờ overlay để chụp sơ đồ.');
 
-    browser = await chromium.launch({ channel: 'msedge', headless: true });
+    browser = await chromium.launch({ channel: 'chromium', headless: true });
     const page = await browser.newPage({ viewport: { width: 1080, height: 1920 }, deviceScaleFactor: 1 });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.route('**/api/theme', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(resolvedTheme(manifest)) }));
@@ -870,7 +870,7 @@ export async function createThemeReviewArtifacts(
       await delay(250);
     }
     if (!ready) throw new Error('Hết thời gian chờ overlay để chụp sơ đồ.');
-    browser = await chromium.launch({ channel: 'msedge', headless: true });
+    browser = await chromium.launch({ channel: 'chromium', headless: true });
     const page = await browser.newPage({ viewport: { width: 1080, height: 1920 }, deviceScaleFactor: 1, serviceWorkers: 'block' });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.route('**/themes/**', async (route) => {

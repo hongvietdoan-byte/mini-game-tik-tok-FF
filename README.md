@@ -5,7 +5,8 @@ Engine quiz chạy theo bình luận A/B/C/D trong TikTok LIVE, có overlay 9:16
 
 ## Yêu cầu
 - Windows, Node ≥ 22.5 (đã thử 24.18). Không cần pnpm toàn cục — dùng `corepack pnpm`.
-- Microsoft Edge (Playwright dùng `channel: 'msedge'`).
+- Microsoft Edge (để `CHAY_GAME.cmd` mở cửa sổ game).
+- Chromium của Playwright cho E2E: `corepack pnpm exec playwright install chromium`. Không chạy test bằng `channel: 'msedge'` vì để lại ô ma trong Alt+Tab.
 
 ## Cài đặt & chạy
 ```powershell

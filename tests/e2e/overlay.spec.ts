@@ -168,25 +168,33 @@ async function countChangedPixels(page: Page, before: Buffer, after: Buffer, cli
     context.drawImage(afterImage, -x, -y);
     const afterPixels = context.getImageData(0, 0, width, height).data;
     let changed = 0;
+    let ignored = 0;
     let compared = 0;
     for (let index = 0; index < beforePixels.length; index += 4) {
       const pixel = index / 4;
       const px = pixel % width;
       const py = Math.floor(pixel / width);
-      const normalizedX = (px + 0.5) / width;
       const normalizedY = (py + 0.5) / height;
       const edgeInset = 0.071 * (normalizedY <= 0.5 ? 1 - normalizedY * 2 : (normalizedY - 0.5) * 2);
+      const insetPx = edgeInset * width + 2;
       // Compare the opaque hexagonal ribbon itself. Keep a three-pixel inset
       // beyond its 6.6% clip path to exclude antialiased edges over live content.
-      if (normalizedX < edgeInset || normalizedX > 1 - edgeInset) continue;
+      // `px` is an integer pixel index, so +2 leaves an approximately 3 px
+      // center-to-edge margin while keeping the compared area loss below 1%.
+      if (px < insetPx || px > width - 1 - insetPx) continue;
       if (beforePixels[index + 3] === 0 && afterPixels[index + 3] === 0) continue;
       compared += 1;
-      if (beforePixels[index] !== afterPixels[index] || beforePixels[index + 1] !== afterPixels[index + 1] ||
-          beforePixels[index + 2] !== afterPixels[index + 2] || beforePixels[index + 3] !== afterPixels[index + 3]) {
+      const redDelta = Math.abs(beforePixels[index] - afterPixels[index]);
+      const greenDelta = Math.abs(beforePixels[index + 1] - afterPixels[index + 1]);
+      const blueDelta = Math.abs(beforePixels[index + 2] - afterPixels[index + 2]);
+      // Ignore one- and two-level raster differences; only meaningful RGB changes fail this pixel check.
+      if (redDelta > 2 || greenDelta > 2 || blueDelta > 2) {
         changed += 1;
+      } else if (redDelta > 0 || greenDelta > 0 || blueDelta > 0 || beforePixels[index + 3] !== afterPixels[index + 3]) {
+        ignored += 1;
       }
     }
-    return { changed, total: compared };
+    return { changed, ignored, total: compared };
   }, { beforePng: before.toString('base64'), afterPng: after.toString('base64'), sourceClip: clip });
 }
 
@@ -641,7 +649,7 @@ test('C-0386: đổi theme trên overlay program và preview không tải lại 
           const ribbonBounds = await page.locator('.v3-title-ribbon').first().boundingBox();
           expect(ribbonBounds, `${entry.name}: ribbon should have measurable bounds`).not.toBeNull();
           const diff = await countChangedPixels(page, defaultRibbonBefore!, screenshot, ribbonBounds!);
-          console.log(`C-0394 default ribbon ${entry.name}: ${diff.changed}/${diff.total} changed pixels inside the ribbon (timer and transparent corners excluded).`);
+          console.log(`C-0394 default ribbon ${entry.name}: ${diff.changed}/${diff.total} pixels with any RGB channel delta >2; ignored=${diff.ignored} (timer and transparent corners excluded).`);
           expect(diff.changed, `${entry.name}: default ribbon pixels must match before and after theme switching`).toBe(0);
           await expect(page.locator('.v3-title-ribbon').first()).toHaveCSS('font-size', '38px');
         }

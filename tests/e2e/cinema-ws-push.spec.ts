@@ -29,20 +29,31 @@ async function setCinemaMode(request: APIRequestContext, appMode: 'QUIZ' | 'CINE
   expect(response.status(), await response.text()).toBe(200);
 }
 
+async function stopCurrentSession(request: APIRequestContext) {
+  const current = await request.get(`${serverUrl}/api/sessions/current`);
+  const sessionId = (await current.json() as { sessionId: string | null }).sessionId;
+  if (!sessionId) return;
+  const response = await request.get(`${serverUrl}/api/sessions/${sessionId}/state`, { headers: auth });
+  if (!response.ok()) return;
+  const snapshot = await response.json() as { public: { stateVersion: number }; sessionStatus: string };
+  if (snapshot.sessionStatus === 'OPEN') await request.post(`${serverUrl}/api/sessions/${sessionId}/commands`, { headers: auth, data: {
+    commandId: `p4-ws-cleanup-${Date.now()}`, expectedStateVersion: snapshot.public.stateVersion,
+    operatorId: 'e2e', requestedAtMs: Date.now(), command: { type: 'STOP', reason: 'Dọn phiên P4 WebSocket.' },
+  } });
+  await expect.poll(async () => {
+    const active = await request.get(`${serverUrl}/api/sessions/current`);
+    return (await active.json() as { sessionId: string | null }).sessionId;
+  }, { timeout: 5_000 }).toBeNull();
+}
+
+test.beforeEach(async ({ request }) => {
+  await stopCurrentSession(request);
+  await setCinemaMode(request, 'QUIZ');
+});
+
 test.afterEach(async ({ request }) => {
   try {
-    const current = await request.get(`${serverUrl}/api/sessions/current`);
-    const sessionId = (await current.json() as { sessionId: string | null }).sessionId;
-    if (sessionId) {
-      const response = await request.get(`${serverUrl}/api/sessions/${sessionId}/state`, { headers: auth });
-      if (response.ok()) {
-        const snapshot = await response.json() as { public: { stateVersion: number }; sessionStatus: string };
-        if (snapshot.sessionStatus === 'OPEN') await request.post(`${serverUrl}/api/sessions/${sessionId}/commands`, { headers: auth, data: {
-          commandId: `p4-ws-cleanup-${Date.now()}`, expectedStateVersion: snapshot.public.stateVersion,
-          operatorId: 'e2e', requestedAtMs: Date.now(), command: { type: 'STOP', reason: 'Dọn phiên P4 WebSocket.' },
-        } });
-      }
-    }
+    await stopCurrentSession(request);
     await setCinemaMode(request, 'QUIZ');
   } catch {
     // Giữ nguyên lỗi assertion gốc nếu server đã dừng sau E2E thất bại.

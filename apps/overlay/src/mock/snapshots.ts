@@ -110,6 +110,8 @@ const fastestThroneMocks = Object.fromEntries(
 const questionTop3Mocks: Record<string, { scene: Scene; state: GameState }> = {
   'top3-throne-empty-short-reveal': { scene: 'REVEAL', state: 'REVEAL' },
   'top3-throne-held-short-reveal': { scene: 'REVEAL', state: 'REVEAL' },
+  'top3-throne-held-18-long-leaderboard': { scene: 'REVEAL', state: 'LEADERBOARD' },
+  'top3-throne-held-time-12-5-leaderboard': { scene: 'REVEAL', state: 'LEADERBOARD' },
   'top3-throne-held-times-short-leaderboard': { scene: 'REVEAL', state: 'LEADERBOARD' },
   'top3-throne-held-times-long-leaderboard': { scene: 'REVEAL', state: 'LEADERBOARD' },
   'top3-throne-empty-long-reveal': { scene: 'REVEAL', state: 'REVEAL' },
@@ -126,20 +128,24 @@ function questionTop3ForMock(name: string): QuestionTop3View | null {
   if (name.endsWith('-cancelled')) return null;
   const timesLongSample = name.includes('-times-long-');
   const timesShortSample = name.includes('-times-short-');
+  const time12_5Sample = name.includes('-time-12-5-');
   const rowsByCase: Record<string, { names: string[]; tied: boolean; overflow: number }> = {
     short: { names: ['StormKing', 'FFVN.Kelly', 'BVD.Champion'], tied: false, overflow: 0 },
+    long18: { names: ['WinterlandsPlayer1', 'WinterlandsPlayer1', 'WinterlandsPlayer1'], tied: false, overflow: 0 },
     long: { names: ['Đỗ_Nguyễn⚡TốcĐộ_2026🔥ABC', 'Đỗ_Nguyễn⚡TốcĐộ_2026🔥ABC', 'Đỗ_Nguyễn⚡TốcĐộ_2026🔥ABC'], tied: false, overflow: 0 },
     tie: { names: ['StormKing', 'FFVN.Kelly', 'BVD.Champion'], tied: true, overflow: 3 },
     zero: { names: [], tied: false, overflow: 0 },
     one: { names: ['Ấ'], tied: false, overflow: 0 },
     two: { names: ['Ấ', 'ĐỗNguyễn⚡Tốc'], tied: false, overflow: 0 },
   };
-  const selected = Object.entries(rowsByCase).find(([key]) => name.includes('-' + key + '-'))?.[1] ?? rowsByCase.short!;
+  const selected = name.includes('-18-long-')
+    ? rowsByCase.long18!
+    : Object.entries(rowsByCase).find(([key]) => name.includes('-' + key + '-'))?.[1] ?? rowsByCase.short!;
   const entries: RankedEntry[] = selected.names.map((safeDisplayName, index) => ({
     playerId: 'top3-player-' + (index + 1),
     safeDisplayName,
     rank: selected.tied ? 1 : index + 1,
-    metricValue: selected.tied ? 1_240 : timesLongSample ? 19_900 : timesShortSample ? [10_300, 15_000, 19_900][index] ?? 19_900 : [1_240, 2_180, 3_450][index] ?? 1_240,
+    metricValue: selected.tied ? 1_240 : time12_5Sample ? 12_500 : timesLongSample ? 19_900 : timesShortSample ? [10_300, 15_000, 19_900][index] ?? 19_900 : [1_240, 2_180, 3_450][index] ?? 1_240,
     metricUnit: 'ms',
     tied: selected.tied,
   }));
@@ -161,6 +167,7 @@ const sceneMap: Record<string, { scene: Scene; state: GameState }> = {
   'lobby-30': { scene: 'LOBBY', state: 'LOBBY' },
   'lobby-queue': { scene: 'LOBBY', state: 'LOBBY' },
   'lobby-30-countdown': { scene: 'LOBBY', state: 'LOBBY' },
+  'lobby-30-countdown-5': { scene: 'LOBBY', state: 'LOBBY' },
   'lobby-30-countdown-3': { scene: 'LOBBY', state: 'LOBBY' },
   prepare: { scene: 'QUESTION', state: 'PREPARE' },
   reading: { scene: 'QUESTION', state: 'READING' },
@@ -430,6 +437,7 @@ export function makeMockSnapshot(name: string, mcStateOverride?: McState): Snaps
     },
     lobbyCountdown: name === 'lobby-30-countdown'
       ? { durationMs: 10_000, remainingMs: 10_000 }
+      : name === 'lobby-30-countdown-5' ? { durationMs: 10_000, remainingMs: 5_000 }
       : name === 'lobby-30-countdown-3' ? { durationMs: 10_000, remainingMs: 3_000 } : null,
     round: { roundNumber: 1, questionIndex, questionCount: 15 },
     question: question ? {
