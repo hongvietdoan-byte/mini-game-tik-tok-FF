@@ -144,6 +144,17 @@ export async function registerCinemaRoutes(options: {
     return reply.code(202).send({ ok: true, job });
   });
 
+  app.delete<{ Params: { mediaId: string } }>('/api/cinema/media/:mediaId', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    try {
+      await runtime.deleteMedia(request.params.mediaId);
+      broadcast();
+      return reply.code(200).send({ ok: true, mediaId: request.params.mediaId });
+    } catch (error) {
+      return cinemaError(reply, error);
+    }
+  });
+
   app.post<{ Headers: { 'x-file-name'?: string; 'x-media-label'?: string }; Body: Readable }>('/api/cinema/media/import', {
     bodyLimit: MAX_CINEMA_MEDIA_BYTES,
   }, async (request, reply) => {

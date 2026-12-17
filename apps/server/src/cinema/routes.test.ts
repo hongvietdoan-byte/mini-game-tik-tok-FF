@@ -92,6 +92,49 @@ describe('Cinema routes', () => {
     } finally { await app.close(); runtime.dispose(); store.close(); }
   });
 
+  it('guards admin media deletion and returns the contracted 409/404 errors', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-media-delete-route-'));
+    directories.push(directory);
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory, () => 1000,
+      async () => ({ durationMs: 8_500, videoCodec: 'h264', audioCodec: 'aac' }));
+    const media = await library.addFromStream('trailer.mp4', Readable.from([Buffer.from('fake-video')]));
+    const runtime = new CinemaRuntime(store, library, () => 1000, () => null);
+    runtime.changeMode({ commandId: 'delete-cinema-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+    await runtime.changeMedia({ commandId: 'delete-select', expectedRevision: runtime.revision, type: 'SELECT', mediaId: media.id });
+    const app = Fastify();
+    const broadcast = vi.fn();
+    await registerCinemaRoutes({
+      app, runtime, library, sameOrigin: () => true, now: () => 1000, broadcast, mockLikes: noMockLikes(),
+      guard: (request, reply, mutating) => {
+        if (!mutating || request.headers.authorization === 'Bearer test-token') return true;
+        reply.code(401).send({ ok: false, code: 'UNAUTHORIZED', message: 'Cần quyền quản trị.' });
+        return false;
+      },
+    });
+    const adminHeaders = { authorization: 'Bearer test-token' };
+    try {
+      const unauthorized = await app.inject({ method: 'DELETE', url: `/api/cinema/media/${media.id}` });
+      expect(unauthorized.statusCode).toBe(401);
+      const play = await runtime.changeMedia({ commandId: 'delete-play', expectedRevision: runtime.revision, type: 'PLAY', startsAtServerMs: 1000 });
+      expect(play.ok).toBe(true);
+      const inUse = await app.inject({ method: 'DELETE', url: `/api/cinema/media/${media.id}`, headers: adminHeaders });
+      expect(inUse.statusCode).toBe(409);
+      expect(inUse.json()).toMatchObject({ ok: false, code: 'CINEMA_MEDIA_IN_USE', message: expect.any(String) });
+
+      await runtime.changeMedia({ commandId: 'delete-pause', expectedRevision: runtime.revision, type: 'PAUSE', positionMs: 2_000 });
+      const deleted = await app.inject({ method: 'DELETE', url: `/api/cinema/media/${media.id}`, headers: adminHeaders });
+      expect(deleted.statusCode).toBe(200);
+      expect(deleted.json()).toEqual({ ok: true, mediaId: media.id });
+      expect((await app.inject('/api/cinema/state')).json().cinema.media)
+        .toMatchObject({ state: 'EMPTY', mediaId: null, durationMs: null });
+      const missing = await app.inject({ method: 'DELETE', url: `/api/cinema/media/${media.id}`, headers: adminHeaders });
+      expect(missing.statusCode).toBe(404);
+      expect(missing.json()).toMatchObject({ ok: false, code: 'CINEMA_MEDIA_NOT_FOUND', message: expect.any(String) });
+      expect(broadcast).toHaveBeenCalledTimes(1);
+    } finally { await app.close(); runtime.dispose(); store.close(); }
+  });
+
   it('guards and drives Cinema poll lifecycle, visibility, auto-close, and clear through admin routes', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-poll-routes-'));
     directories.push(directory);

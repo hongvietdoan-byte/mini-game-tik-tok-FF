@@ -57,4 +57,20 @@ describe('Cinema media library', () => {
       expect(store.raw.prepare('SELECT COUNT(*) AS count FROM cinema_media').get()).toEqual({ count: 0 });
     } finally { source.destroy(); store.close(); }
   });
+
+  it('deletes the stored video and its database row, and returns a stable not-found error', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-media-delete-'));
+    directories.push(directory);
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory, Date.now,
+      async () => ({ durationMs: 1_000, videoCodec: 'h264', audioCodec: null }));
+    try {
+      const media = await library.addFromStream('remove.mp4', Readable.from([Buffer.from('video')]));
+      await library.delete(media.id);
+      expect(await readdir(directory)).toEqual([]);
+      expect(store.raw.prepare('SELECT id FROM cinema_media WHERE id = ?').get(media.id)).toBeUndefined();
+      expect(() => library.pathForMedia(media.id)).toThrowError(CinemaMediaError);
+      await expect(library.delete(media.id)).rejects.toMatchObject({ statusCode: 404, code: 'CINEMA_MEDIA_NOT_FOUND' });
+    } finally { store.close(); }
+  });
 });

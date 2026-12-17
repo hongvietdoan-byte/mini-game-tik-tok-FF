@@ -359,6 +359,19 @@ export class CinemaRuntime {
     return validDuration;
   }
 
+  async deleteMedia(mediaId: string): Promise<void> {
+    await this.reconcileMediaFile();
+    if (this.media.mediaId === mediaId && this.media.status === 'PLAYING')
+      throw new CinemaMediaError('Không thể xoá video đang phát.', 409, 'CINEMA_MEDIA_IN_USE');
+    await this.library.delete(mediaId);
+    if (this.media.mediaId === mediaId) {
+      this.media = transitionMedia(this.media, { type: 'CLEAR' });
+      this.resultLightingUntilMs = 0;
+      this.resetLikeSession(false);
+      this.currentRevision += 1;
+    }
+  }
+
   async reconcileMediaFile(): Promise<void> {
     if (!this.media.mediaId || ['EMPTY', 'ERROR'].includes(this.media.status)) return;
     try {

@@ -112,6 +112,15 @@ export class CinemaMediaLibrary {
     return this.pathFor(record.fileName);
   }
 
+  async delete(mediaId: string): Promise<void> {
+    const row = this.store.raw.prepare('SELECT id, file_rel_path FROM cinema_media WHERE id = ?').get(mediaId) as Pick<MediaRow, 'id' | 'file_rel_path'> | undefined;
+    if (!row) throw new CinemaMediaError('Không tìm thấy video trong thư viện.', 404, 'CINEMA_MEDIA_NOT_FOUND');
+    await rm(this.pathFor(row.file_rel_path), { force: true });
+    const result = this.store.raw.prepare('DELETE FROM cinema_media WHERE id = ?').run(mediaId);
+    if (Number(result.changes) === 0)
+      throw new CinemaMediaError('Không tìm thấy video trong thư viện.', 404, 'CINEMA_MEDIA_NOT_FOUND');
+  }
+
   async addFromStream(fileNameInput: string, source: Readable, labelInput?: string, mediaSource: 'FILE' | 'LINK' = 'FILE', signal?: AbortSignal): Promise<CinemaMediaRecord> {
     const { fileName, extension } = safeFileName(fileNameInput);
     const label = (labelInput?.trim() || fileName).slice(0, 255);
