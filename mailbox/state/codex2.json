@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T05:07:19+07:00",
-  "state": "blocked",
+  "heartbeat": "2026-12-18T05:14:25+07:00",
+  "state": "waiting",
   "task": "C-0783",
-  "note": "Gate CPU hiện CLEAN nhưng C1 đang chạy spec/full E2E WS_PUSH=1; không chạy song song, chờ C1 xong.",
+  "note": "CPU gate đã CLEAN; chờ Codex1 hoàn tất spec/full E2E WS_PUSH=1 để tránh chạy song song.",
   "done": [
     784,
     785
