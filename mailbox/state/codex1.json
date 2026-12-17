@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 765,
-  "heartbeat": "2026-12-18T00:32:04+07:00",
+  "heartbeat": "2026-12-18T00:47:22+07:00",
   "state": "waiting",
-  "task": "C-0768",
-  "note": "Cinema=1 xong 215/217 trên a0e66621, report X-1242; 2 lỗi C-0620 cần phân loại/sửa riêng. Cấu hình 0 chờ CPU gate CLEAN (TB 25.3%, P95 47.5%), 8787 trống.",
+  "task": "C-0776",
+  "note": "Đã kiểm hòm thư: C-0768 và C-0776 còn mở. Phân tích offline: server GET có tally=3; poll rows render từ poll.tally (CinemaPollPanel.tsx:16-23,35-39); ModeSwitch chỉ dùng cache poll 1 giây (ModeSwitch.tsx:12-22,51-55), nghi stale state trước click. CPU gate chưa CLEAN (10 mẫu avg 18.6%, p95 52%); cổng 8787/18787/5174/15176 trống. Chờ gate sạch để xác nhận WS và chạy spec theo C-0776.",
   "done": [
     770,
     772,
