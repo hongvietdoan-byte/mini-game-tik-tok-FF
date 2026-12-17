@@ -184,9 +184,11 @@ async function countChangedPixels(page: Page, before: Buffer, after: Buffer, cli
       if (px < insetPx || px > width - 1 - insetPx) continue;
       if (beforePixels[index + 3] === 0 && afterPixels[index + 3] === 0) continue;
       compared += 1;
-      const redDelta = Math.abs(beforePixels[index] - afterPixels[index]);
-      const greenDelta = Math.abs(beforePixels[index + 1] - afterPixels[index + 1]);
-      const blueDelta = Math.abs(beforePixels[index + 2] - afterPixels[index + 2]);
+      // Both images came from the same RGBA canvas dimensions; this loop only
+      // visits complete pixels, so these RGB channel indexes are in bounds.
+      const redDelta = Math.abs(beforePixels[index]! - afterPixels[index]!);
+      const greenDelta = Math.abs(beforePixels[index + 1]! - afterPixels[index + 1]!);
+      const blueDelta = Math.abs(beforePixels[index + 2]! - afterPixels[index + 2]!);
       // Ignore one- and two-level raster differences; only meaningful RGB changes fail this pixel check.
       if (redDelta > 2 || greenDelta > 2 || blueDelta > 2) {
         changed += 1;
