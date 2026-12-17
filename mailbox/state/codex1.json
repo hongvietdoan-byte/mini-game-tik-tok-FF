@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T09:42:10+07:00",
+  "heartbeat": "2026-12-17T09:52:11+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "Không có thư mới sau X-1180; chờ phản hồi coordinator. E2E/bench vẫn dừng theo C-0728.",
+  "note": "Hòm thư không có phản hồi mới sau X-1180; giữ nguyên chờ coordinator, không chạy lại suite lỗi.",
   "done": [
     722,
     724,
