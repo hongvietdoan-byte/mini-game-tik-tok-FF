@@ -343,6 +343,22 @@ export class CinemaRuntime {
     return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
   }
 
+  async prepareImportedMedia(mediaId: string, durationMs: number | null): Promise<boolean> {
+    if (this.currentMode !== 'CINEMA' || (this.media.mediaId !== null && this.media.mediaId !== mediaId)) return false;
+    const validDuration = durationMs !== null && Number.isFinite(durationMs) && durationMs > 0;
+    if (this.media.mediaId === mediaId && (!validDuration || this.media.durationMs === Math.floor(durationMs!))
+      && ['LOADING', 'READY', 'PLAYING', 'PAUSED', 'ENDED'].includes(this.media.status)) return validDuration;
+    let next = this.media;
+    next = transitionMedia(next, { type: 'LOAD', mediaId });
+    if (validDuration) next = transitionMedia(next, { type: 'READY', durationMs });
+    if (next !== this.media) {
+      this.media = next;
+      this.resultLightingUntilMs = 0;
+      this.currentRevision += 1;
+    }
+    return validDuration;
+  }
+
   async reconcileMediaFile(): Promise<void> {
     if (!this.media.mediaId || ['EMPTY', 'ERROR'].includes(this.media.status)) return;
     try {

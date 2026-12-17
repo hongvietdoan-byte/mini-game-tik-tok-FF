@@ -158,7 +158,8 @@ export async function registerCinemaRoutes(options: {
       const labelHeader = request.headers['x-media-label'];
       const label = typeof labelHeader === 'string' ? decodeURIComponent(labelHeader) : undefined;
       const media = await library.addFromStream(decodedName, request.body as unknown as Readable, label, 'FILE', controller.signal);
-      broadcast('admin');
+      await runtime.prepareImportedMedia(media.id, media.durationMs);
+      broadcast();
       return reply.code(201).send({ ok: true, media });
     } catch (error) {
       return cinemaError(reply, error);

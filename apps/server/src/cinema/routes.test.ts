@@ -67,6 +67,31 @@ describe('Cinema routes', () => {
     } finally { await app.close(); runtime.dispose(); store.close(); }
   });
 
+  it('returns an imported Cinema selection READY before the response', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-media-import-'));
+    directories.push(directory);
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory, () => 1000,
+      async () => ({ durationMs: 8_500, videoCodec: 'h264', audioCodec: 'aac' }));
+    const runtime = new CinemaRuntime(store, library, () => 1000, () => null);
+    runtime.changeMode({ commandId: 'import-cinema-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+    const app = Fastify();
+    const broadcast = vi.fn();
+    await registerCinemaRoutes({ app, runtime, library, sameOrigin: () => true, now: () => 1000, guard: () => true, broadcast, mockLikes: noMockLikes() });
+    try {
+      const imported = await app.inject({
+        method: 'POST', url: '/api/cinema/media/import',
+        headers: { 'content-type': 'application/x-cinema-video', 'x-file-name': encodeURIComponent('trailer.mp4') },
+        payload: Buffer.from('fake-video'),
+      });
+      expect(imported.statusCode).toBe(201);
+      const mediaId = imported.json().media.id as string;
+      expect((await app.inject('/api/cinema/state')).json().cinema.media)
+        .toMatchObject({ state: 'READY', mediaId, durationMs: 8_500 });
+      expect(broadcast).toHaveBeenCalledTimes(1);
+    } finally { await app.close(); runtime.dispose(); store.close(); }
+  });
+
   it('guards and drives Cinema poll lifecycle, visibility, auto-close, and clear through admin routes', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-poll-routes-'));
     directories.push(directory);
