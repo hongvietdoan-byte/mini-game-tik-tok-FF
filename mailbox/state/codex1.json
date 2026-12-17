@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T18:24:48+07:00",
+  "heartbeat": "2026-12-17T18:26:49+07:00",
   "state": "blocked",
-  "task": "C-0729",
-  "note": "Da doc 6 thu, ACK C-0729/C-0731 da gui. CPU gate chua CLEAN: avg 40.1%, p95 89.8%, max 95.3%; khong chay E2E/bench, cho may roi va do lai.",
+  "task": "C-0734",
+  "note": "C-0734 da ACK; main 017d7d3, port 8787 trong, khong co OBS/FreeFire/Blender; CPU avg 40.1%, p95 89.8%, vuot gate trace C-0732. Chua chay cinema-p6-real; da gui preflight X-1188, cho gate dat.",
   "done": [
     722,
     724,
