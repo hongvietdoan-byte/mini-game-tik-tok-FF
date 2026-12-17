@@ -1,11 +1,12 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T04:57:06+07:00",
+  "heartbeat": "2026-12-18T04:59:58+07:00",
   "state": "blocked",
   "task": "C-0783",
   "note": "CPU gate mới nhất 19.2% avg, 40.2% p95; 4 BlueStacksServices, giữ E2E tạm dừng.",
   "done": [
-    784
+    784,
+    785
   ]
 }
