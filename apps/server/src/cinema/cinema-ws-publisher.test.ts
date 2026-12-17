@@ -25,6 +25,29 @@ describe('CinemaWsPublisher', () => {
     publisher.dispose();
   });
 
+  it('keeps state changes published while a previous state send is pending', async () => {
+    const scheduler = new ManualScheduler(0);
+    let finishFirstSend!: () => void;
+    const sendState = vi.fn()
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { finishFirstSend = resolve; }))
+      .mockImplementation(() => undefined);
+    const publisher = new CinemaWsPublisher({ scheduler, enabled: true, sendState, sendAdmin: vi.fn() });
+
+    publisher.publish('state');
+    scheduler.advance(50);
+    await settle();
+    expect(sendState).toHaveBeenCalledTimes(1);
+
+    publisher.publish('state');
+    finishFirstSend();
+    await settle();
+    scheduler.advance(50);
+    await settle();
+
+    expect(sendState).toHaveBeenCalledTimes(2);
+    publisher.dispose();
+  });
+
   it('limits like-driven public pushes to 4/s and admin-like pushes to 1/s', async () => {
     const scheduler = new ManualScheduler(0);
     const publicTimes: number[] = [];
