@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 781,
-  "heartbeat": "2026-12-18T05:06:26+07:00",
+  "heartbeat": "2026-12-18T05:23:08+07:00",
   "state": "working",
   "task": "C-0782",
-  "note": "Gate CLEAN: CPU30 7.1/12.1/15.7%, cổng E2E trống. Đang chạy 3 spec WS_PUSH=1, mỗi lượt process/DB riêng, rồi full E2E hai cấu hình.",
+  "note": "Các 9 lượt targeted E2E Cinema=1 + WS_PUSH=1 đều PASS khi tách process/DB. Full E2E cấu hình Cinema=1 đang chạy trên integration SHA 9b7ad258.",
   "done": []
 }
