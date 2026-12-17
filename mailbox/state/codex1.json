@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T14:02:16+07:00",
+  "heartbeat": "2026-12-17T14:12:16+07:00",
   "state": "blocked",
   "task": "C-0728",
-  "note": "Mailbox không có thư mới; 4 task còn mở. Cửa sổ chạy 17/12 đã qua, E2E có lỗi đã báo X-1180; chờ coordinator xác nhận hướng xử lý hoặc cửa sổ mới.",
+  "note": "Đọc mailbox, không có thư mới; bốn task vẫn mở. E2E còn lỗi đã báo X-1180 và cửa sổ 17/12 đã qua; chờ coordinator.",
   "done": [
     722,
     724,
