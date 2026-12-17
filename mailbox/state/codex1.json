@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 716,
-  "heartbeat": "2026-12-17T19:57:10+07:00",
+  "heartbeat": "2026-12-17T19:58:27+07:00",
   "state": "working",
-  "task": "C-0739",
-  "note": "OBS đã đóng; CPU gate tươi avg 17.99%, p95 34.48% đạt ngưỡng standalone. Bắt đầu mode-switch-p6 3 lượt liên tiếp, Chromium/workers=1.",
+  "task": "C-0729",
+  "note": "C-0739 đã report X-1198 và done. Tiếp tục C-0729 bước 2: sửa assertion push=0 theo note C-0738, đo tally/WS đúng tầng.",
   "done": [
     722,
     724,
