@@ -3,6 +3,7 @@ import { cinemaApi } from './cinemaApi';
 import type { RefObject } from 'react';
 import type { CinemaPoll, CinemaPollDisplay } from '@quiz/contracts';
 import type { LoadBoardView } from './load/loadTypes';
+import { shouldShowPollSoftBlock } from './load/loadBoardMapper';
 import { LoadMetricCards } from './load/LoadBoard';
 import { buildPollOpenInput, formatPollTime, pollLeadOptionIndexes, pollRemainingMs, validatePollDraft } from './p3Ui';
 
@@ -112,7 +113,7 @@ export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canContro
     const validation = validatePollDraft(draft);
     setErrors(validation);
     if (validation.title || validation.form || validation.options.some(Boolean)) return;
-    if (!force && loadView && loadView.level !== 'ok') { setSoftBlock(true); return; }
+    if (!force && shouldShowPollSoftBlock(loadView)) { setSoftBlock(true); return; }
     setActionError('');
     try {
       const ack = await cinemaApi.openPoll(token, buildPollOpenInput(draft));
@@ -230,6 +231,6 @@ export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canContro
         </div>
       </>}
     </section>
-    {softBlock && loadView && loadView.level !== 'ok' && <SoftBlockDialog view={loadView} onCancel={closeSoftBlock} onContinue={() => void openPoll(true)} cancelRef={cancelRef} dialogRef={dialogRef} />}
+    {softBlock && shouldShowPollSoftBlock(loadView) && loadView && <SoftBlockDialog view={loadView} onCancel={closeSoftBlock} onContinue={() => void openPoll(true)} cancelRef={cancelRef} dialogRef={dialogRef} />}
   </>;
 }
