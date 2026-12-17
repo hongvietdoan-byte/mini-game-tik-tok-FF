@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { CinemaMediaJob, CinemaMediaRecord } from '@quiz/contracts';
+import { MAX_CINEMA_MEDIA_BYTES, type CinemaMediaJob, type CinemaMediaRecord } from '@quiz/contracts';
 import { cinemaApi, type CinemaMediaCommandInput } from './cinemaApi';
 import { formatBytes, validateDirectVideoUrl } from './p3Ui';
 
@@ -17,8 +17,6 @@ type FileJob = {
 type FixtureFileJob = Omit<CinemaMediaJob, 'source'> & { source: 'FILE' };
 type LibraryJob = CinemaMediaJob | FixtureFileJob | FileJob;
 
-// Provisional local copy until Codex1 lands the shared contracts export (C-0755).
-const MAX_CINEMA_MEDIA_BYTES = 10 * 1024 ** 3;
 function mediaDuration(durationMs: number | null) {
   if (durationMs === null) return 'Chưa rõ thời lượng';
   const seconds = Math.floor(durationMs / 1_000);

@@ -1,4 +1,4 @@
-import { DEFAULT_CINEMA_FX, type AppMode, type CinemaAudioCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaMediaJob, type CinemaMediaRecord, type CinemaPollOpenRequest, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot, type McDirectorState } from '@quiz/contracts';
+import { DEFAULT_CINEMA_FX, type AppMode, type CinemaAudioCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaMediaDeleteResponse, type CinemaMediaJob, type CinemaMediaRecord, type CinemaPollOpenRequest, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot, type McDirectorState } from '@quiz/contracts';
 import { ApiError } from './api/client';
 import { p3CinemaFixture, type P3CinemaFixture, type P3CinemaJobView } from './mock/p3Fixtures';
 
@@ -118,7 +118,7 @@ export const cinemaApi = {
       p3Revision += 1;
       return Promise.resolve({ ok: true as const, mediaId });
     }
-    return request<{ ok: true; mediaId: string }>(`/api/cinema/media/${encodeURIComponent(mediaId)}`, token, { method: 'DELETE' });
+    return request<CinemaMediaDeleteResponse>(`/api/cinema/media/${encodeURIComponent(mediaId)}`, token, { method: 'DELETE' });
   },
   addLink(token: string, url: string) {
     if (p3Mock && p3Fixture) {
