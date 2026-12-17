@@ -36,15 +36,16 @@ export async function registerCinemaRoutes(options: {
     await runtime.reconcileMediaFile();
     const queryVariant = CinemaCrowdVariantSchema.safeParse(request.query.crowd);
     const snapshot = runtime.snapshot(queryVariant.success ? queryVariant.data : undefined);
+    const serverTimeMs = Math.floor(now());
     return {
       appMode: runtime.mode,
       modeEpoch: runtime.modeEpoch,
       revision: runtime.revision,
       modeSwitchDisabledReason: runtime.modeLockReason(runtime.mode === 'QUIZ' ? 'CINEMA' : 'QUIZ'),
-      cinema: decorateSnapshot ? decorateSnapshot(snapshot, now()) : snapshot,
+      cinema: decorateSnapshot ? decorateSnapshot(snapshot, serverTimeMs) : snapshot,
       seatPace: runtime.getSeatPace(),
       mockLikes: mockLikes.snapshot(),
-      serverTimeMs: now(),
+      serverTimeMs,
     };
   });
 

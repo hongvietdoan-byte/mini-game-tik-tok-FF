@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { CINEMA_WAITING_MUSIC_TRACKS } from '@quiz/contracts';
 import type { AdminSnapshot, CinemaAudioCommand, CinemaCrowdVariant, CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceSettings, CinemaWaitingMusicTrackId, McDirectorState } from '@quiz/contracts';
-import { ApiError } from './api/client';
+import { ApiError, shouldMarkCinemaPushSeen } from './api/client';
 import type { CinemaWsUpdate, DashboardClient, SocketStatus } from './api/client';
 import { cinemaApi, type CinemaLikeLeader, type CinemaMediaCommandInput, type CinemaStateResponse } from './cinemaApi';
 import './cinema.css';
@@ -173,9 +173,9 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       }
       return;
     }
-    cinemaPushSeenRef.current = true;
     if (update.kind === 'state') {
-      if (update.payload.revision < cinemaStateRevisionRef.current) return;
+      if (!shouldMarkCinemaPushSeen({ kind: update.kind, revision: update.payload.revision }, cinemaStateRevisionRef.current)) return;
+      cinemaPushSeenRef.current = true;
       cinemaStateRevisionRef.current = update.payload.revision;
       cinemaStatePushAtRef.current = update.receivedAtMs;
       setState({ ...update.payload.state, revision: update.payload.revision, serverTimeMs: update.payload.serverTimeMs } as CinemaStateResponse);

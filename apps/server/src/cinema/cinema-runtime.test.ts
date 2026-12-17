@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import { Store } from '@quiz/persistence';
-import { DEFAULT_CINEMA_FX } from '@quiz/contracts';
+import { CinemaSnapshotSchema, DEFAULT_CINEMA_FX } from '@quiz/contracts';
 import { CINEMA_LAYOUT, DEFAULT_CINEMA_SEAT_PACE, type CinemaLikePlayer, type CinemaLikeSeat } from '@quiz/cinema-core';
 import { ManualScheduler, MockAdapter } from '@quiz/live-adapters';
 import { CinemaRuntime, updateCinemaTopTiers } from './cinema-runtime';
@@ -415,14 +415,18 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-runtime-missing-'));
     const store = new Store(':memory:');
     const library = new CinemaMediaLibrary(store, directory, () => 1000, async () => ({ durationMs: 10_000, videoCodec: 'h264', audioCodec: 'aac' }));
-    let now = 1_000;
+    let now = 1_000.4567;
     const cinema = new CinemaRuntime(store, library, () => now, () => null);
     try {
       const media = await library.addFromStream('missing.mp4', Readable.from([Buffer.from('fake-video')]), 'Video giả lập');
       const endedMedia = await library.addFromStream('ended.mp4', Readable.from([Buffer.from('fake-video')]), 'Video kết thúc');
       cinema.changeMode({ commandId: 'to-cinema', expectedRevision: cinema.modeEpoch, appMode: 'CINEMA' });
       await cinema.changeMedia({ commandId: 'select', expectedRevision: cinema.revision, type: 'SELECT', mediaId: media.id });
-      await cinema.changeMedia({ commandId: 'play', expectedRevision: cinema.revision, type: 'PLAY', startsAtServerMs: 1_000 });
+      await cinema.changeMedia({ commandId: 'play', expectedRevision: cinema.revision, type: 'PLAY' });
+      cinema.reportAudioPlayback({ state: 'STOPPED', trackId: null, positionMs: 0, durationMs: null }, now);
+      expect(cinema.snapshot()).toMatchObject({ media: { state: 'PLAYING', startsAtServerMs: Math.floor(now) },
+        audio: { playback: { state: 'STOPPED', updatedAtMs: Math.floor(now) } } });
+      expect(CinemaSnapshotSchema.safeParse(cinema.snapshot()).success).toBe(true);
       await rm(library.pathForMedia(media.id), { force: true });
       now = 12_000;
       await cinema.reconcileMediaFile();
