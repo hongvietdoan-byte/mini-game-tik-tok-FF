@@ -711,7 +711,7 @@ test('uses CSS fallbacks when Cinema chair and character assets are missing', as
   await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
   await expect(page.getByTestId('cinema-seat-fallback')).toHaveCount(50);
   await expect(page.getByTestId('cinema-head-fallback')).toHaveCount(2);
-  await expect(page.getByTestId('cinema-silk-image')).toHaveAttribute('src', '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-a01.png');
+  await expect(page.getByTestId('cinema-silk-image')).toHaveCount(0);
   await expect(page.locator('.cinema-seat img, .cinema-occupant img')).toHaveCount(0);
 });
 
