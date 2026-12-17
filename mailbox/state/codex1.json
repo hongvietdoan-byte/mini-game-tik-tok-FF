@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 781,
-  "heartbeat": "2026-12-18T05:36:02+07:00",
-  "state": "waiting",
-  "task": "C-0782",
-  "note": "Targeted Cinema=1 WS_PUSH=1 đạt 9/9 lượt riêng; full Cinema=1 216/217 (1 tally UI=0 khi chạy cả suite), báo X-1261. Gate CPU p95 34.6% nên chờ CLEAN trước full Cinema=0; hòm thư không có task mới.",
+  "heartbeat": "2026-12-18T05:37:18+07:00",
+  "state": "working",
+  "task": "C-0786",
+  "note": "ACK X-1262 đã gửi; xác định test order và chuẩn bị trace tạm không commit trước khi tái hiện theo gate CPU.",
   "done": []
 }
