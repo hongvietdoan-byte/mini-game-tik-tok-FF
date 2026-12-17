@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 765,
-  "heartbeat": "2026-12-18T02:08:51+07:00",
+  "heartbeat": "2026-12-18T02:09:07+07:00",
   "state": "waiting",
-  "task": "C-0776",
-  "note": "Đã report X-1248; fix ModeSwitch và WS publisher đã merge/push integration 26e46ee8, typecheck pass, unit 4/4. Còn C-0768/C-0776; gate CPU avg17.0 p9534.3 chưa CLEAN, chờ Codex2 SHA và gate trước E2E.",
+  "task": "C-0768",
+  "note": "Đã áp dụng C-0780: thứ tự CLEAN = 2 spec C0620 trên 26e46ee8 và origin/main, rồi E2E Cinema=1/0; ưu tiên E2E trước bench. Gate gần nhất bẩn (CPU avg17.0%, p9534.3%); cổng trống lần đo gần nhất nhưng chưa xác nhận liên tục ≥30 phút. Chờ gate và cửa sổ an toàn.",
   "done": [
     770,
     772,
