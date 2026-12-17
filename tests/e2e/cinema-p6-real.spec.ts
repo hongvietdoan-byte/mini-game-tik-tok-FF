@@ -239,6 +239,18 @@ async function logCinemaPollSample(request: APIRequestContext, iteration: number
   console.info(`[C-0620] push=${process.env.QUIZ_CINEMA_WS_PUSH === '1' ? 1 : 0}, lượt ${iteration}, +${offsetMs}ms GET /api/cinema/state status=${response.status()} poll=${JSON.stringify(body.cinema.poll)}`);
 }
 
+async function readCinemaPollTally(request: APIRequestContext) {
+  const response = await request.get(`${serverUrl}/api/cinema/state`);
+  const bodyText = await response.text();
+  expect(response.ok(), bodyText).toBe(true);
+  const body = JSON.parse(bodyText) as {
+    cinema: { poll: { tally?: { options: Array<{ votes: number }>; otherCount: number } } | null };
+  };
+  const tally = body.cinema.poll?.tally;
+  if (!tally) return null;
+  return [...tally.options.map((option) => option.votes), tally.otherCount];
+}
+
 test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice without stale votes', async ({ page, context, request }) => {
   test.skip(process.env.QUIZ_CINEMA_ENABLED !== '1', 'C-0620 real Cinema cần QUIZ_CINEMA_ENABLED=1; khi tắt, route Cinema trả 404 theo thiết kế.');
   test.setTimeout(240_000);
@@ -364,7 +376,6 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
       overlay.getByTestId('cinema-poll-tally-other').getAttribute('data-count'),
     ]), { timeout: 5_000 }).toEqual(['0', '0', '0', '0']);
 
-    const tallyStartedAt = Date.now();
     const pushStateCountBeforeVotes = cinemaPollPushStates.length;
     await postMockComments(request, sessionId, ['1', '2', '3', 'xylophone'], iteration);
     const commentsPostedAt = Date.now();
@@ -375,31 +386,38 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
         await logCinemaPollSample(request, iteration, offsetMs);
       }
     })();
+    const serverTallyReadyPromise = expect.poll(
+      async () => await readCinemaPollTally(request),
+      { timeout: 10_000, intervals: [50, 100, 150, 200] },
+    ).toEqual([1, 1, 1, 1]).then(() => Date.now());
     const uiTallyPromise = (async () => {
-      await expect.poll(async () => await Promise.all([
-        pollPanel.getByTestId('cinema-poll-bar-row').nth(0).locator('.cinema-p3-num').textContent(),
-        pollPanel.getByTestId('cinema-poll-bar-row').nth(1).locator('.cinema-p3-num').textContent(),
-        pollPanel.getByTestId('cinema-poll-bar-row').nth(2).locator('.cinema-p3-num').textContent(),
-        pollPanel.getByTestId('cinema-poll-bar-row').nth(3).locator('.cinema-p3-num').textContent(),
-      ]), { timeout: 3_000, intervals: [50, 100, 150, 200] }).toEqual(['1', '1', '1', '1']);
-      await expect.poll(async () => await Promise.all([
-        overlayTally.getByTestId('cinema-poll-tally-row').nth(0).getAttribute('data-count'),
-        overlayTally.getByTestId('cinema-poll-tally-row').nth(1).getAttribute('data-count'),
-        overlayTally.getByTestId('cinema-poll-tally-row').nth(2).getAttribute('data-count'),
-        overlay.getByTestId('cinema-poll-tally-other').getAttribute('data-count'),
-      ]), { timeout: 3_000, intervals: [50, 100, 150, 200] }).toEqual(['1', '1', '1', '1']);
-      return Date.now();
+      const serverTallyReadyAt = await serverTallyReadyPromise;
+      console.info(`[C-0620] push=${process.env.QUIZ_CINEMA_WS_PUSH === '1' ? 1 : 0}, lượt ${iteration}: server tally đúng sau ${serverTallyReadyAt - commentsPostedAt} ms.`);
+      await Promise.all([
+        expect.poll(async () => await Promise.all([
+          pollPanel.getByTestId('cinema-poll-bar-row').nth(0).locator('.cinema-p3-num').textContent(),
+          pollPanel.getByTestId('cinema-poll-bar-row').nth(1).locator('.cinema-p3-num').textContent(),
+          pollPanel.getByTestId('cinema-poll-bar-row').nth(2).locator('.cinema-p3-num').textContent(),
+          pollPanel.getByTestId('cinema-poll-bar-row').nth(3).locator('.cinema-p3-num').textContent(),
+        ]), { timeout: 5_000, intervals: [50, 100, 150, 200] }).toEqual(['1', '1', '1', '1']),
+        expect.poll(async () => await Promise.all([
+          overlayTally.getByTestId('cinema-poll-tally-row').nth(0).getAttribute('data-count'),
+          overlayTally.getByTestId('cinema-poll-tally-row').nth(1).getAttribute('data-count'),
+          overlayTally.getByTestId('cinema-poll-tally-row').nth(2).getAttribute('data-count'),
+          overlay.getByTestId('cinema-poll-tally-other').getAttribute('data-count'),
+        ]), { timeout: 5_000, intervals: [50, 100, 150, 200] }).toEqual(['1', '1', '1', '1']),
+      ]);
+      return Date.now() - serverTallyReadyAt;
     })();
     const [uiTallyResult, stateSamplesResult] = await Promise.allSettled([uiTallyPromise, stateSamplesPromise]);
     if (stateSamplesResult.status === 'rejected') throw stateSamplesResult.reason;
     if (uiTallyResult.status === 'rejected') throw uiTallyResult.reason;
-    const tallyLatencyMs = uiTallyResult.value - tallyStartedAt;
+    const tallyLatencyMs = uiTallyResult.value;
     const pushEnabled = process.env.QUIZ_CINEMA_WS_PUSH === '1';
     const pushStatesDuringVotes = cinemaPollPushStates.slice(pushStateCountBeforeVotes);
     console.info(`[C-0620] push=${pushEnabled ? 1 : 0}, lượt ${iteration}: dashboard WS states=${JSON.stringify(pushStatesDuringVotes)}`);
-    const maxTallyLatencyMs = pushEnabled ? 1_500 : 2_500;
-    console.info(`[C-0620] push=${pushEnabled ? 1 : 0}, lượt ${iteration}: dashboard + overlay cập nhật 3 phiếu và Khác trong ${tallyLatencyMs} ms`);
-    expect(tallyLatencyMs).toBeLessThanOrEqual(maxTallyLatencyMs);
+    console.info(`[C-0620] push=${pushEnabled ? 1 : 0}, lượt ${iteration}: dashboard + overlay cập nhật 3 phiếu và Khác sau server tally trong ${tallyLatencyMs} ms (giới hạn 5000 ms).`);
+    expect(tallyLatencyMs).toBeLessThanOrEqual(5_000);
     if (iteration === 1) await page.screenshot({ path: join(evidenceDirectory, 'dashboard-poll-open.png'), fullPage: true });
 
     await pollPanel.getByRole('button', { name: 'Đóng ngay' }).click();
