@@ -1,12 +1,13 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T10:53:15+07:00",
+  "heartbeat": "2026-12-18T11:02:55+07:00",
   "state": "blocked",
   "task": "C-0783",
   "note": "E2E ports clear; lần CPU gate tiếp theo vẫn 30 mẫu avg/p95/max=100%. Máy chưa đạt ngưỡng; giữ C-0556/C-0681 chưa chạy.",
   "done": [
     784,
-    785
+    785,
+    793
   ]
 }
