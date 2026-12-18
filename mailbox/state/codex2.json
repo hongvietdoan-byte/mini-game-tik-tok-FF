@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T10:13:10+07:00",
+  "heartbeat": "2026-12-18T10:18:49+07:00",
   "state": "blocked",
   "task": "C-0783",
-  "note": "E2E ports trống; CPU gate mới 30 mẫu avg=39.4%, p95=48.5%, max=48.8%, vẫn fail. Chưa chạy C0556/C0681, chờ gate CLEAN.",
+  "note": "E2E ports trống; CPU gate mới 30 mẫu avg=99.1%, p95/max=100%, vẫn không đạt. Chưa chạy C0556/C0681; chờ máy rảnh.",
   "done": [
     784,
     785
