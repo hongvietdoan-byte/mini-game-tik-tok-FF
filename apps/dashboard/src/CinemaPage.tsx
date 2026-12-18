@@ -14,6 +14,7 @@ import { CinemaPollPanel } from './CinemaPollPanel';
 import { LoadBoard } from './load/LoadBoard';
 import { useLoadBoard } from './load/useLoadBoard';
 import { cinemaPageStatus } from './p3Ui';
+import { sendWithSingleStaleRevisionRetry } from './cinemaCommand';
 
 function dateTimeLocal(value: number) {
   const date = new Date(value - new Date().getTimezoneOffset() * 60_000);
@@ -270,7 +271,16 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     setBusy(true);
     setMessage('');
     try {
-      const ack = await cinemaApi.command(token, command, state.revision);
+      const ack = await sendWithSingleStaleRevisionRetry(
+        state.revision,
+        (revision) => cinemaApi.command(token, command, revision),
+        () => cinemaApi.getState(),
+        (fresh) => {
+          setState(fresh);
+          setSeekValue(fresh.cinema.media.positionMs);
+        },
+        (error) => error instanceof ApiError && error.code === 'STALE_REVISION',
+      );
       if (!ack.ok) throw new Error(ack.message ?? 'Lệnh video bị từ chối.');
       notify('Đã nhận lệnh video.');
       await refresh();
