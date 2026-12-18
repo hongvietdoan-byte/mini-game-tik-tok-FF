@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T07:36:29+07:00",
+  "heartbeat": "2026-12-18T07:54:34+07:00",
   "state": "blocked",
   "task": "C-0783",
-  "note": "C1 đang chạy full E2E Cinema=1+WS_PUSH=1; hiện cổng 18787 và 15176 lại có listener. Không khởi chạy test song song; chờ tiến trình C1 kết thúc rồi lấy gate mới.",
+  "note": "Cổng E2E vừa trống, nhưng CPU gate 30 mẫu avg=28.2%, p95=44.0%, max=46.0%; chưa chạy E2E. Chờ tải máy giảm dưới ngưỡng rồi đo lại.",
   "done": [
     784,
     785
