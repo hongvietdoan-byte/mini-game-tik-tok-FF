@@ -1,7 +1,7 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T12:31:03+07:00",
+  "heartbeat": "2026-12-18T12:53:58+07:00",
   "state": "blocked",
   "task": "C-0783",
   "note": "C-0795: C2 chỉ chạy sau C1 C-0790-HEAVY-DONE. Gate vừa đo CLEAN (30 mẫu avg=7.4%, p95=16.7%, ports clear), nhưng C1 status vẫn blocked C-0790; đang chờ mốc.",
@@ -9,6 +9,7 @@
     784,
     785,
     793,
-    795
+    795,
+    797
   ]
 }
