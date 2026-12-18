@@ -923,9 +923,9 @@ test('C-0800 captures automatic/manual house-light states for visual review', as
   };
 
   await capture('auto-on', 'WAITING', { ...DEFAULT_CINEMA_FX, lightsMode: 'AUTO', sparkleEnabled: false }, 'on', 0);
-  await capture('manual-on', 'PLAYING', { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: false }, 'on', 0);
-  await capture('manual-off-dim-10', 'PLAYING', { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, dimPercent: 10, sparkleEnabled: false }, 'off', 0.1);
-  await capture('manual-off-dim-60', 'PLAYING', { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, dimPercent: 60, sparkleEnabled: false }, 'off', 0.6);
+  await capture('manual-on', 'WAITING', { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: false }, 'on', 0);
+  await capture('manual-off-dim-10', 'WAITING', { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, dimPercent: 10, sparkleEnabled: false }, 'off', 0.1);
+  await capture('manual-off-dim-60', 'WAITING', { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, dimPercent: 60, sparkleEnabled: false }, 'off', 0.6);
 
   const panels = captures.map(({ label, data }) => `<figure><figcaption>${label}</figcaption><img alt="${label}" src="data:image/png;base64,${data}"></figure>`).join('');
   await page.setViewportSize({ width: 1_080, height: 1_920 });
@@ -941,6 +941,10 @@ test('C-0800 captures automatic/manual house-light states for visual review', as
 test('C-0800 runs the floor sweep with house lights on while sparkle remains disabled', async ({ page }) => {
   test.setTimeout(12_000);
   activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: false };
+  activeCinemaMc = { visible: false, text: null };
+  activeCinemaTheme = 'default';
+  activeCinemaPoll = { state: 'IDLE' };
+  setCurrentMode('WAITING');
   await intercept(page, false);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/?mock=lobby&cinema=1&phase=IDLE&fxFast=1');
