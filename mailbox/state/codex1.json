@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 805,
-  "heartbeat": "2026-12-18T21:16:07+07:00",
+  "heartbeat": "2026-12-18T21:26:06+07:00",
   "state": "waiting",
   "task": "C-0805",
-  "note": "Integration merge a1404028 da push, typecheck pass, full-Vitest 2 timeout flakes deu isolated 3/3 pass; X-1294 da gui. Gate 31 mau avg 16.68%, p95 24.70%, max 32.23%, cong E2E trong; avg van >15%, chua CLEAN.",
+  "note": "Merge a1404028 pushed; typecheck pass; Vitest full 2 timeout flakes pass 3/3 isolated; X-1294 reported. Gate 31 samples avg 15.58%, p95 30.14%, max 41.02%, ports clear; thresholds fail, wait.",
   "done": []
 }
