@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 797,
-  "heartbeat": "2026-12-18T15:12:55+07:00",
+  "heartbeat": "2026-12-18T15:13:09+07:00",
   "state": "blocked",
-  "task": "C-0783",
-  "note": "C-0556 sau khi tăng đèn đo 35.7 cả 3 lượt; đã giới hạn đèn đáy (commit 4605ba83). Mẫu gate kế tiếp avg 17.1%, p95 34.2%, max 67.4%; cổng trống. Chờ gate CLEAN rồi đo lại C-0556 và chạy C-0681/C-0800 E2E, ảnh.",
+  "task": "C-0800",
+  "note": "C-0783 đã report và done. C-0800 code/unit/typecheck đã push 6c224455; chờ gate CPU CLEAN để chạy contact sheet/E2E. Mẫu gần nhất avg 24.8%, p95 39.3%, cổng trống.",
   "done": []
 }
