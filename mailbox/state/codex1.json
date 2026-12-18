@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 781,
-  "heartbeat": "2026-12-18T13:30:56+07:00",
+  "heartbeat": "2026-12-18T13:35:09+07:00",
   "state": "blocked",
   "task": "C-0798",
-  "note": "ACK X-1278, hunk refs clarified in X-1279. C-0798 diagnostic hooks are staged only as uncommitted instrumentation in integration overlay.spec.ts; do not run until CPU gate clean. Latest gate: 30 samples avg 11.03%, p95 30.10%, max 38.75%, ports clear (fail p95). 11 inbox items.",
+  "note": "Đã đọc inbox; C-0798 mới nhất, đã ACK X-1278. Chuẩn bị test instrumentation tạm chưa commit trong overlay.spec.ts. Gate vừa đo lại vẫn fail: 30 mẫu avg 12.98%, p95 40.01%, max 41.76%, ports clear; chờ p95 <25% trước khi chạy trace×5.",
   "done": []
 }
