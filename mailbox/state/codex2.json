@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 797,
-  "heartbeat": "2026-12-18T16:32:24+07:00",
+  "heartbeat": "2026-12-18T16:38:49+07:00",
   "state": "blocked",
   "task": "C-0803",
-  "note": "CPU gate spiked to avg 99.5%, p95/max 100%, E2E ports clear. C-0681 3/3 passes; remaining C-0800 E2E/screenshots waiting for clean gate. C-0804 acknowledged.",
+  "note": "CPU gate continues to fail: isolated sample avg 99.8%, p95/max 100%, E2E ports clear. C-0681 stable-baseline test passed 3/3; awaiting gate for C-0800 E2E/screenshots.",
   "done": []
 }
