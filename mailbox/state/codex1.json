@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 781,
-  "heartbeat": "2026-12-18T13:56:42+07:00",
+  "heartbeat": "2026-12-18T14:04:46+07:00",
   "state": "blocked",
-  "task": "C-0798",
-  "note": "C-0798 trace baseline 5/5 and A-only revert 5/5; X-1280 sent. B hunk disabled only in detached temporary worktree, not run because last gate failed (avg10.11%, p95 30.58%, ports clear). Integration worktree restored clean.",
+  "task": "C-0790",
+  "note": "C-0799 applied: stop A/B (5/5 baseline, A, B; report X-1281), temp worktree cleaned. Full E2E da0033a7 waits for CLEAN gate: 30-sample avg10.75%, p95 31.99%, max36.92%, ports clear. Then 60m watchdog; mark C-0790-HEAVY-DONE only after result.",
   "done": []
 }
