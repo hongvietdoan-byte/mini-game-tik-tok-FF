@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T08:54:26+07:00",
+  "heartbeat": "2026-12-18T09:31:30+07:00",
   "state": "blocked",
   "task": "C-0783",
-  "note": "C1 đã khởi động full Cinema=0 sau khi dọn runner treo; cổng 18787/15176 đang mở. Không chạy C0556/C0681 song song; chờ lượt C1 kết thúc.",
+  "note": "C1 báo full Cinema=0 đã 217 test PASS nhưng runner/WebServer còn sống; cổng 18787/15176 đang mở. Chờ teardown C1 hoàn tất rồi mới chạy.",
   "done": [
     784,
     785
