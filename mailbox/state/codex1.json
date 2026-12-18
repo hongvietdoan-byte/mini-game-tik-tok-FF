@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 781,
-  "heartbeat": "2026-12-18T10:03:55+07:00",
+  "heartbeat": "2026-12-18T10:15:39+07:00",
   "state": "blocked",
   "task": "C-0790",
-  "note": "Hòm thư kiểm tra không đổi: 7 thư, không có chỉ đạo mới. Chờ CPU gate CLEAN (<15% avg, <25% p95) rồi chạy nhóm 10 spec cuối với timeout 15 phút và A/B origin/main theo C-0790/C-0791; sample gần nhất vẫn trượt 72.2%/100%.",
+  "note": "Tiếp tục chia đôi suite theo C-0790; CPU gate chưa CLEAN (30 mẫu: avg 70.60%, p95 100%, max 100%), chưa chạy E2E; hòm thư vẫn còn 7 thư chưa xử lý, không có thư mới.",
   "done": []
 }
