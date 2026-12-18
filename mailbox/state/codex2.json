@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T08:00:14+07:00",
+  "heartbeat": "2026-12-18T08:30:55+07:00",
   "state": "blocked",
   "task": "C-0783",
-  "note": "CPU gate đã sạch (30 mẫu avg=6.7%, p95=15.6%, max=16.2%) và cổng đang trống, nhưng tiến trình Playwright C1 vẫn chạy tại worktree c-0767-integration (PID 61332). Không chạy đồng thời; tiếp tục chờ C1 kết thúc.",
+  "note": "C1 Playwright PID 61332 và server PID 10376/55884 vẫn chạy; cổng 18787/15176 đang mở. Không chạy song song; chờ tiến trình kết thúc.",
   "done": [
     784,
     785
