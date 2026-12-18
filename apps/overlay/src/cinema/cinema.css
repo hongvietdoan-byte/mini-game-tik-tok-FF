@@ -243,7 +243,7 @@
 .cinema-lighting i:nth-child(1) { inset: 0 0 auto; height: 352px; background: linear-gradient(to bottom, rgba(255, 190, 112, .34), rgba(255, 158, 75, .2) 42%, rgba(255, 145, 62, .035)); }
 .cinema-lighting i:nth-child(2) { left: 0; top: 352px; width: 28px; height: 576px; background: linear-gradient(to right, rgba(255, 184, 100, .3), rgba(255, 150, 60, .04)); }
 .cinema-lighting i:nth-child(3) { right: 0; top: 352px; width: 28px; height: 576px; background: linear-gradient(to left, rgba(255, 184, 100, .3), rgba(255, 150, 60, .04)); }
-.cinema-lighting i:nth-child(4) { inset: 928px 0 0; background: linear-gradient(to bottom, rgba(255, 154, 68, .08), rgba(255, 154, 68, .2)); }
+.cinema-lighting i:nth-child(4) { inset: 928px 0 208px; background: linear-gradient(to bottom, rgba(255, 154, 68, .04), rgba(255, 154, 68, .1)); }
 .cinema-stage[data-lights="on"] .cinema-lighting { opacity: 1; }
 .cinema-stage[data-state="RESULT"][data-lights="on"] .cinema-lighting i { filter: brightness(1.12); }
 
