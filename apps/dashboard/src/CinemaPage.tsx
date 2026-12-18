@@ -65,10 +65,15 @@ function MutedPreview({ state, media }: { state: CinemaStateResponse | null; med
     return () => element.removeEventListener('loadedmetadata', sync);
   }, [media?.id, state?.serverTimeMs, state?.cinema.media.mediaId, state?.cinema.media.positionMs, state?.cinema.media.startsAtServerMs, state?.cinema.media.state]);
 
+  const previewSource = media?.kind === 'DRIVE'
+    ? `/cinema/stream/${encodeURIComponent(media.id)}`
+    : media ? `/cinema/media/${encodeURIComponent(media.id)}` : '';
   return <div className="cinema-preview" data-testid="cinema-preview">
-    {media ? <video ref={video} key={media.id} src={`/cinema/media/${encodeURIComponent(media.id)}`} muted playsInline controls aria-label="Preview video tắt tiếng" />
+    {media?.kind === 'YOUTUBE' ? <iframe key={media.id} src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(media.remoteId)}?playsinline=1`}
+      title={`Preview YouTube: ${media.label}`} allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture" allowFullScreen />
+      : media ? <video ref={video} key={media.id} src={previewSource} muted playsInline controls aria-label="Preview video tắt tiếng" />
       : <div className="cinema-preview-empty"><span>FFA AWARDS</span><b>MÀN CHIẾU</b><small>Chọn hoặc nhập một video để xem preview tắt tiếng.</small></div>}
-    <span className="cinema-muted-badge">PREVIEW · TẮT TIẾNG</span>
+    <span className="cinema-muted-badge">{media?.kind === 'YOUTUBE' ? 'PREVIEW · YOUTUBE' : media?.kind === 'DRIVE' ? 'PREVIEW · DRIVE · TẮT TIẾNG' : 'PREVIEW · TẮT TIẾNG'}</span>
   </div>;
 }
 
@@ -596,6 +601,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
             <section className="cinema-card" data-testid="cinema-system-downloads">
               <div className="cinema-card-title"><div><span className="eyebrow">TẢI LINK</span><h2>Lượt tải đang chạy · {activeLinkJobs.length}</h2></div></div>
               {liveMediaOrPoll && activeLinkJobs.length > 0 && <p className="cinema-system-warning" role="alert">Đang live trong khi tải link. File lớn có thể làm stream giật.</p>}
+              {liveMediaOrPoll && selected && selected.kind !== 'LOCAL' && <p className="cinema-system-warning" role="alert" data-testid="cinema-remote-network-warning">Video {selected.kind === 'YOUTUBE' ? 'YouTube' : 'Google Drive'} đang phát trực tiếp và phụ thuộc mạng.</p>}
               {activeLinkJobs.length ? <ul className="cinema-system-job-list">{activeLinkJobs.map((job) => <li key={job.id}><b>{job.fileName}</b><span>{job.state === 'PROBING' ? 'Đang kiểm tra codec' : job.state === 'QUEUED' ? 'Đang chờ' : 'Đang tải'}</span></li>)}</ul>
                 : <p className="cinema-empty">Không có lượt tải link nào đang chạy.</p>}
               <p className="cinema-hint">Tải link lớn trong lúc live có thể tranh băng thông, CPU và ổ đĩa với luồng phát.</p>

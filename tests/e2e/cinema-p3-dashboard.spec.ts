@@ -133,16 +133,16 @@ test('link không chặn upload, chọn video và chat; huỷ upload gọi XMLHt
   releaseUpload?.();
 });
 
-test('YouTube page bị từ chối trước API; chặn mềm đóng bằng Escape và giữ allowChange', async ({ page }) => {
-  const linkRequests: string[] = [];
-  page.on('request', (request) => { if (request.url().includes('/api/cinema/media/link')) linkRequests.push(request.url()); });
+test('YouTube được nhận dạng là nguồn mạng, không gửi vào hàng tải file; chặn mềm đóng bằng Escape', async ({ page }) => {
+  const downloadRequests: string[] = [];
+  page.on('request', (request) => { if (request.url().includes('/api/cinema/media/link')) downloadRequests.push(request.url()); });
   await openScene(page, 1);
   await page.getByRole('tab', { name: 'Video' }).click();
   const library = page.getByTestId('cinema-library');
-  await library.locator('#cinema-video-url').fill('https://youtu.be/unsupported');
+  await library.locator('#cinema-video-url').fill('https://youtu.be/e2e-video-id');
   await library.getByRole('button', { name: 'Thêm link' }).click();
-  await expect(library.getByRole('alert')).toContainText('chưa hỗ trợ');
-  expect(linkRequests).toEqual([]);
+  await expect(library.getByTestId('cinema-media-row').filter({ hasText: 'YouTube' })).toContainText('e2e-video-id');
+  expect(downloadRequests).toEqual([]);
 
   await openScene(page, 4);
   const dialog = page.getByRole('dialog', { name: 'Phòng đang đông' });
