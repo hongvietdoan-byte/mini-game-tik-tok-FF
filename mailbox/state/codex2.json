@@ -1,7 +1,7 @@
 {
   "role": "codex2",
-  "last_read": 803,
-  "heartbeat": "2026-12-18T19:04:13+07:00",
+  "last_read": 804,
+  "heartbeat": "2026-12-18T19:27:37+07:00",
   "state": "blocked",
   "task": "C-0804",
   "note": "C-0804 UI/unit/targeted TS/web build done; latest CPU sample avg 66.8%, P95 79.3% (E2E needs <15%/<25%); ports clear; no processes stopped.",
