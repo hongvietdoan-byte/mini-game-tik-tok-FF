@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 809,
-  "heartbeat": "2026-12-19T05:41:02+07:00",
-  "state": "blocked",
-  "task": "C-0804",
-  "note": "C-0804 UI/unit/targeted TS/web build done; latest CPU sample avg 66.8%, P95 79.3% (E2E needs <15%/<25%); ports clear; no processes stopped.",
+  "heartbeat": "2026-12-19T05:41:10+07:00",
+  "state": "waiting",
+  "task": "C-0792",
+  "note": "Giữ nhánh codex2/c-0793-remote-ui @ a474bebb; chờ coordinator báo Codex1 hoàn tất server C-0792, cổng C-0806 vẫn áp dụng.",
   "done": []
 }
