@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T10:07:52+07:00",
+  "heartbeat": "2026-12-18T10:13:10+07:00",
   "state": "blocked",
   "task": "C-0783",
-  "note": "E2E ports clear, CPU gate 30 mẫu avg=98.8%, p95/max=100%; process delta 10s cho thấy Blender PID 45868 là tải chính. Chưa chạy E2E.",
+  "note": "E2E ports trống; CPU gate mới 30 mẫu avg=39.4%, p95=48.5%, max=48.8%, vẫn fail. Chưa chạy C0556/C0681, chờ gate CLEAN.",
   "done": [
     784,
     785
