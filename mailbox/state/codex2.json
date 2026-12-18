@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 803,
-  "heartbeat": "2026-12-18T18:27:37+07:00",
+  "heartbeat": "2026-12-18T18:29:26+07:00",
   "state": "blocked",
   "task": "C-0804",
-  "note": "Code, build, unit và targeted typecheck đạt; E2E chờ CPU gate (mẫu mới avg 25.5%, p95 34.1%), không dừng tiến trình khác",
+  "note": "E2E vẫn chờ gate CPU: mẫu 31 giây avg 27.7%, p95 42.4%; ports 8787/18787/5174/15176 trống. Code/build/unit/targeted typecheck đạt",
   "done": []
 }
