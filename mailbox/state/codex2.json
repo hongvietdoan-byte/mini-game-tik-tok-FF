@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T14:36:24+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-18T14:41:50+07:00",
+  "state": "blocked",
   "task": "C-0783",
-  "note": "Codex1 báo C-0790-HEAVY-DONE; đo lại CPU/cổng trước E2E cho C-0783 và C-0800. C-0800: code 4 mục đã push 5aabd771, còn E2E/ảnh sau gate.",
+  "note": "C-0556 sau khi tăng đèn đo 35.7 cả 3 lượt; đã giới hạn đèn đáy (commit 4605ba83). Mẫu gate kế tiếp avg 17.1%, p95 34.2%, max 67.4%; cổng trống. Chờ gate CLEAN rồi đo lại C-0556 và chạy C-0681/C-0800 E2E, ảnh.",
   "done": [
     784,
     785,
