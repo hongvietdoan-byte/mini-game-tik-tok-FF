@@ -938,6 +938,18 @@ test('C-0800 captures automatic/manual house-light states for visual review', as
   await page.screenshot({ path: join(outputDirectory, 'cinema-light-states-contact-sheet.png'), fullPage: true });
 });
 
+test('C-0800 runs the floor sweep with house lights on while sparkle remains disabled', async ({ page }) => {
+  test.setTimeout(12_000);
+  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: false };
+  await intercept(page, false);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/?mock=lobby&cinema=1&phase=IDLE&fxFast=1');
+  await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'on');
+  await expect(page.getByTestId('cinema-glint')).toHaveCount(0);
+  await expect(page.getByTestId('cinema-sweep')).toHaveCount(0);
+  await expect(page.getByTestId('cinema-floor-sweep')).toBeVisible({ timeout: 5_000 });
+});
+
 async function recordCinemaFxClip(browser: Browser, options: { filename: string; phase: 'PLAYING' | 'IDLE'; fx: typeof DEFAULT_CINEMA_FX; query?: string }) {
   const outputDirectory = process.env.CINEMA_FX_OUTPUT_DIR?.trim() || 'E:\\Temp\\C-cinema-fx\\nop';
   mkdirSync(outputDirectory, { recursive: true });
