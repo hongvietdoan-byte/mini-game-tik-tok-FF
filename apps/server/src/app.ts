@@ -301,6 +301,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
       () => scheduler.now(),
       {
         onChange: () => cinemaWsPublisher.publish('admin'),
+        onImported: (media) => cinema.prepareImportedMedia(media.id, media.durationMs),
         ...(allowPrivateCinemaMediaLinks ? { allowPrivateAddressesInTests: true } : {}),
       },
     )

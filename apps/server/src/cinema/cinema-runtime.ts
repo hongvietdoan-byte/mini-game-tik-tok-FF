@@ -345,7 +345,8 @@ export class CinemaRuntime {
       const title = next.mediaId ? this.library.get(next.mediaId)?.label : null;
       this.speakCinema('cinema.video.changed', 'cinema-video-changed', title ? `Đã chọn video ${title}.` : 'Video Cinema đã được đổi.');
     }
-    this.currentRevision += 1;
+    if ((command.type === 'PLAY' || command.type === 'SELECT') && this.poll.state === 'RESULT') this.clearPoll();
+    else this.currentRevision += 1;
     return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
   }
 

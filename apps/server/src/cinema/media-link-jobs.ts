@@ -9,7 +9,7 @@ import { request as httpsRequest } from 'node:https';
 import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { MAX_CINEMA_MEDIA_BYTES } from '@quiz/contracts';
-import type { CinemaMediaJob } from '@quiz/contracts';
+import type { CinemaMediaJob, CinemaMediaRecord } from '@quiz/contracts';
 import { CinemaMediaError, CinemaMediaLibrary } from './media-library';
 
 const MAX_REDIRECTS = 5;
@@ -49,6 +49,7 @@ export type CinemaMediaLinkJobsOptions = {
   allowPrivateAddressesInTests?: boolean;
   idleTimeoutMs?: number;
   onChange?: () => void;
+  onImported?: (media: CinemaMediaRecord) => unknown;
 };
 
 function ipv4Number(address: string): number | null {
@@ -176,12 +177,14 @@ export class CinemaMediaLinkJobs {
   private readonly allowPrivateAddressesInTests: boolean;
   private readonly idleTimeoutMs: number;
   private readonly onChange: () => void;
+  private readonly onImported: (media: CinemaMediaRecord) => unknown;
 
   constructor(private readonly library: CinemaMediaLibrary, private readonly now: () => number = Date.now, options: CinemaMediaLinkJobsOptions = {}) {
     this.resolver = options.resolver ?? resolveAddresses;
     this.allowPrivateAddressesInTests = options.allowPrivateAddressesInTests ?? false;
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
     this.onChange = options.onChange ?? (() => undefined);
+    this.onImported = options.onImported ?? (() => undefined);
   }
 
   create(urlValue: string, labelValue?: string): CinemaMediaJob {
@@ -281,7 +284,8 @@ export class CinemaMediaLinkJobs {
       this.onChange();
       const fileStream = createReadStream(control.tempPath);
       control.fileStream = fileStream;
-      await this.library.addFromStream(job.fileName, fileStream, job.label, 'LINK', control.controller.signal, job.receivedBytes);
+      const media = await this.library.addFromStream(job.fileName, fileStream, job.label, 'LINK', control.controller.signal, job.receivedBytes);
+      if (!control.cancelled && this.jobs.get(job.id) === job) await this.onImported(media);
       if (!control.cancelled && this.jobs.get(job.id) === job) {
         this.jobs.delete(job.id);
         this.controls.delete(job.id);
