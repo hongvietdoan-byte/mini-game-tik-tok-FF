@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 805,
-  "heartbeat": "2026-12-18T19:26:08+07:00",
+  "heartbeat": "2026-12-18T19:36:12+07:00",
   "state": "waiting",
   "task": "C-0805",
-  "note": "Merge a1404028 pushed; typecheck pass; 2 flaky full-vitest timeouts pass 3/3 on isolated retries; X-1294 reported. CPU gate sample 31s avg 30.63%, p95 75.25%, max 83.16%; ports 8787/18787/5174/15176 clear. Wait for CLEAN, no E2E.",
+  "note": "Integration merge a1404028 da push, typecheck pass, X-1294 bao cao; 2 Vitest timeout pass 3/3 when rerun isolated. Gate moi 31s avg 55.87%, p95 92.61%, max 94.59%, cac cong trong; tiep tuc doi CLEAN, chua chay E2E.",
   "done": []
 }
