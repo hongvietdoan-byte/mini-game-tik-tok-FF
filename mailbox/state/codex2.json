@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 797,
-  "heartbeat": "2026-12-18T15:30:49+07:00",
+  "heartbeat": "2026-12-18T15:32:59+07:00",
   "state": "blocked",
   "task": "C-0803",
-  "note": "C-0681 baseline now polls two samples 300ms apart (delta <=0.01 and >=90% configured); typecheck passed, commit/push 5d66729a. C-0804 acknowledged. Gate still above CPU limits; awaiting clean sample before E2E/screenshots.",
+  "note": "Sửa baseline C-0681 đã push 5d66729a, typecheck đạt; C-0804 đã ack. Mẫu gate mới CPU avg 31.4%, p95 56.2%, max 57.1%, ports clear; tiếp tục chờ ngưỡng sạch trước E2E/screenshot.",
   "done": []
 }
