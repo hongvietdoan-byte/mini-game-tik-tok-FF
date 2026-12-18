@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 808,
-  "heartbeat": "2026-12-19T05:55:09+07:00",
+  "heartbeat": "2026-12-19T05:55:32+07:00",
   "state": "working",
   "task": "C-0792",
-  "note": "Đã nhận C-0808; tiếp tục server remote-media trên worktree C-0792, nhập origin/main mới nhất rồi xử lý typecheck Y-1295.",
+  "note": "C-0808 đã áp dụng và đánh dấu xử lý; tiếp tục C-0792 trên worktree đã nhập origin/main, chưa xong typecheck/server remote-media.",
   "done": []
 }
