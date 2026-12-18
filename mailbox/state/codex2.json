@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 797,
-  "heartbeat": "2026-12-18T16:12:32+07:00",
+  "heartbeat": "2026-12-18T16:16:20+07:00",
   "state": "blocked",
   "task": "C-0803",
-  "note": "C-0681 Cinema=1 --repeat-each=3 passed 3/3 (baseline 1.0, duck 0.3). Post-test gate now avg 29.7%, p95 43.3%, max 76.7%; ports clear. Waiting to run the C-0800 overlay/dashboard specs and screenshot batch.",
+  "note": "Post C-0681 gate spiked to avg 89.3%, p95/max 100%, E2E ports clear. C-0681 3/3 passes; remaining C-0800 E2E/screenshots blocked pending clean CPU gate.",
   "done": []
 }
