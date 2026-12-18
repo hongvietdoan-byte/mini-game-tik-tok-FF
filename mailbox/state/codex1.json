@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 781,
-  "heartbeat": "2026-12-18T12:56:18+07:00",
+  "heartbeat": "2026-12-18T13:22:42+07:00",
   "state": "blocked",
   "task": "C-0790",
-  "note": "Theo C-0796: bước kế overlay.spec.ts:2744 ×3, rồi full 60m watchdog nếu 3/3 pass; test nhóm 10 spec đã report X-1276 (111 pass, 2 fail, không treo). Gate gần nhất fail: avg 15.91%, p95 30.01%, ports trống; chờ gate CLEAN. C-0792 ACK X-1275, xếp sau C-0790 + gộp integration. Hòm thư 10 thư chưa xử lý.",
+  "note": "C-0796 mục 1 xong: integration 1/3 fail, origin/main ceb66d7c 3/3 pass; report X-1277. Full E2E chưa chạy, gate mới fail (avg 18.32%, p95 45.35%, max 59.98%, cổng trống); chờ mẫu CLEAN.",
   "done": []
 }
