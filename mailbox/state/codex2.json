@@ -1,7 +1,7 @@
 {
   "role": "codex2",
-  "last_read": 797,
-  "heartbeat": "2026-12-18T17:22:22+07:00",
+  "last_read": 803,
+  "heartbeat": "2026-12-18T17:46:48+07:00",
   "state": "blocked",
   "task": "C-0803",
   "note": "Latest gate sample avg 26.3%, p95 45.2%, max 49.0%, E2E ports clear. Still waiting; no screenshots or remaining Cinema specs run until avg <15% and p95 <25%. C-0681 3/3 passed.",
