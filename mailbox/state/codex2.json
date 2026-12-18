@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T12:53:58+07:00",
+  "heartbeat": "2026-12-18T12:54:10+07:00",
   "state": "blocked",
   "task": "C-0783",
-  "note": "C-0795: C2 chỉ chạy sau C1 C-0790-HEAVY-DONE. Gate vừa đo CLEAN (30 mẫu avg=7.4%, p95=16.7%, ports clear), nhưng C1 status vẫn blocked C-0790; đang chờ mốc.",
+  "note": "C-0797 đã ghi nhận: C0681 trượt cả Cinema=1 integration; sau C0790-HEAVY-DONE chạy cả Cinema=0/1 trên main và e86bf071, kiểm kỳ vọng duck 0.3 tuyệt đối vs tương đối. Gate/ưu tiên C1 vẫn chặn.",
   "done": [
     784,
     785,
