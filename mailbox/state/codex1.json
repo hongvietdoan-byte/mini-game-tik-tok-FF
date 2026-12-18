@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 781,
-  "heartbeat": "2026-12-18T08:49:17+07:00",
+  "heartbeat": "2026-12-18T08:50:30+07:00",
   "state": "working",
   "task": "C-0782",
-  "note": "Cinema=1 ghi 217 test PASS nhưng runner treo >1h; đã ngắt và dọn sạch. ACK X-1269 đã gửi; xác minh integration da0033a sạch, chuẩn bị full Cinema=0.",
+  "note": "C-0789 đã được áp dụng; C1 runner treo sau 217 pass và đã dọn. Integration da0033a sạch, cổng test trống; bắt đầu full Cinema=0, watchdog kiểm 8787 mỗi 5 phút.",
   "done": []
 }
