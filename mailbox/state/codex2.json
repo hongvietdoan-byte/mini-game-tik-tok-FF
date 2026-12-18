@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 797,
-  "heartbeat": "2026-12-18T16:16:20+07:00",
+  "heartbeat": "2026-12-18T16:20:09+07:00",
   "state": "blocked",
   "task": "C-0803",
-  "note": "Post C-0681 gate spiked to avg 89.3%, p95/max 100%, E2E ports clear. C-0681 3/3 passes; remaining C-0800 E2E/screenshots blocked pending clean CPU gate.",
+  "note": "CPU remains high after the C-0681 batch: latest sample avg 40.6%, p95 60.3%, max 70.1%, E2E ports clear. No remaining E2E/screenshots run until avg <15% and p95 <25%.",
   "done": []
 }
