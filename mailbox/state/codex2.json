@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 797,
-  "heartbeat": "2026-12-18T16:20:09+07:00",
+  "heartbeat": "2026-12-18T16:26:36+07:00",
   "state": "blocked",
   "task": "C-0803",
-  "note": "CPU remains high after the C-0681 batch: latest sample avg 40.6%, p95 60.3%, max 70.1%, E2E ports clear. No remaining E2E/screenshots run until avg <15% and p95 <25%.",
+  "note": "C-0681 3/3 passed; remaining C-0800 E2E/screenshot batch blocked by persistent CPU load. Latest gate avg 52.1%, p95 73.6%, max 74.3%, ports clear. Waiting for clean resource sample.",
   "done": []
 }
