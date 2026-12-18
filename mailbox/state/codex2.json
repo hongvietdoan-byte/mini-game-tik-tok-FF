@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 797,
-  "heartbeat": "2026-12-18T17:10:01+07:00",
+  "heartbeat": "2026-12-18T17:22:22+07:00",
   "state": "blocked",
   "task": "C-0803",
-  "note": "Gate remains dirty; latest sample avg/p95/max 100%, E2E ports clear. No E2E/screenshot run. C-0681 3/3 passed; C-0800 remaining and C-0804 waiting on its completion.",
+  "note": "Latest gate sample avg 26.3%, p95 45.2%, max 49.0%, E2E ports clear. Still waiting; no screenshots or remaining Cinema specs run until avg <15% and p95 <25%. C-0681 3/3 passed.",
   "done": []
 }
