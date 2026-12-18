@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 781,
-  "heartbeat": "2026-12-18T13:24:28+07:00",
+  "heartbeat": "2026-12-18T13:27:31+07:00",
   "state": "blocked",
-  "task": "C-0790",
-  "note": "Inbox read: no new mail (10 unread). C-0796 item 1 comparison sent as X-1277: integration 1/3 fail vs origin/main ceb66d7c 3/3 pass. Full E2E awaits clean CPU gate; latest 30 samples avg 18.32%, p95 45.35%, ports clear.",
+  "task": "C-0798",
+  "note": "ACK C-0798 đã gửi X-1278; không chạy test vì CPU gate vừa fail (avg 18.32%, p95 45.35%). Prep A/B: AudioFxLayer hunk thực tế ở 8bfd5c3c, theme data-theme-k20-loaded ở 7f0837d0; đã báo X-1279. Chờ gate CLEAN để trace×5.",
   "done": []
 }
