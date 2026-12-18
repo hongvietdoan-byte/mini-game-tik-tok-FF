@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T13:57:04+07:00",
+  "heartbeat": "2026-12-18T14:06:07+07:00",
   "state": "blocked",
   "task": "C-0783",
-  "note": "Đang chờ mốc C-0790-HEAVY-DONE của C1. C1 vừa báo C0798 baseline/A-only 5/5, B chưa chạy do CPU gate fail; C0790 vẫn tiếp tục.",
+  "note": "C1 hoàn tất C0799; C0790 còn chờ clean gate và full E2E 60m watchdog. Chưa có mốc C-0790-HEAVY-DONE; C2 tiếp tục đợi.",
   "done": [
     784,
     785,
