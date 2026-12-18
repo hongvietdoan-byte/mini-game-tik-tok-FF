@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 797,
-  "heartbeat": "2026-12-18T15:13:09+07:00",
+  "heartbeat": "2026-12-18T15:18:42+07:00",
   "state": "blocked",
-  "task": "C-0800",
-  "note": "C-0783 đã report và done. C-0800 code/unit/typecheck đã push 6c224455; chờ gate CPU CLEAN để chạy contact sheet/E2E. Mẫu gần nhất avg 24.8%, p95 39.3%, cổng trống.",
+  "task": "C-0803",
+  "note": "C-0783 đã done. C-0803: sửa C0681 chờ 2 mẫu baseline cách 300ms, target theo volume cấu hình ×0.3; commit/push f68e600c, typecheck pass. Chờ gate CLEAN để chạy 3 lần Cinema=1; C0800 ảnh/spec cũng chờ gate. Mẫu gần nhất avg 26.1%, p95 52.2%.",
   "done": []
 }
