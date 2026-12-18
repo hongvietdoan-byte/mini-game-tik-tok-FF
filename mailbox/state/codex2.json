@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 803,
-  "heartbeat": "2026-12-18T18:21:09+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-18T18:27:37+07:00",
+  "state": "blocked",
   "task": "C-0804",
-  "note": "Tiếp tục UI YouTube/Drive; unit và targeted typecheck pass, E2E chờ gate CPU sạch",
+  "note": "Code, build, unit và targeted typecheck đạt; E2E chờ CPU gate (mẫu mới avg 25.5%, p95 34.1%), không dừng tiến trình khác",
   "done": []
 }
