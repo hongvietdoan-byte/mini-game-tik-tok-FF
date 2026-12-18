@@ -52,10 +52,25 @@ describe('mapLoadBoardSnapshot', () => {
     expect(idleWarning.level).toBe('warn');
     expect(shouldShowPollSoftBlock(idleWarning)).toBe(false);
 
-    const commentTraffic = mapLoadBoardSnapshot(snapshot({
-      commentsPerSec: 0.1, likesPerSec: 0, eventLoopP99Ms: 77, commentQueueLagMs: 0,
+    const commentsBelowThreshold = mapLoadBoardSnapshot(snapshot({
+      commentsPerSec: 19, likesPerSec: 0, eventLoopP99Ms: 77, commentQueueLagMs: 0,
     }));
-    expect(shouldShowPollSoftBlock(commentTraffic)).toBe(true);
+    expect(shouldShowPollSoftBlock(commentsBelowThreshold)).toBe(false);
+
+    const commentsAtThreshold = mapLoadBoardSnapshot(snapshot({
+      commentsPerSec: 20, likesPerSec: 0, eventLoopP99Ms: 77, commentQueueLagMs: 0,
+    }));
+    expect(shouldShowPollSoftBlock(commentsAtThreshold)).toBe(true);
+
+    const likesBelowThreshold = mapLoadBoardSnapshot(snapshot({
+      commentsPerSec: 0, likesPerSec: 199, eventLoopP99Ms: 77, commentQueueLagMs: 0,
+    }));
+    expect(shouldShowPollSoftBlock(likesBelowThreshold)).toBe(false);
+
+    const likesAtThreshold = mapLoadBoardSnapshot(snapshot({
+      commentsPerSec: 0, likesPerSec: 200, eventLoopP99Ms: 77, commentQueueLagMs: 0,
+    }));
+    expect(shouldShowPollSoftBlock(likesAtThreshold)).toBe(true);
 
     const hardLimit = mapLoadBoardSnapshot(snapshot({
       commentsPerSec: 0, likesPerSec: 0, level: 'L2', commentQueueLagMs: 0,
