@@ -257,10 +257,16 @@ test('C-0681 program Cinema phát giọng MC một lần, không phát ở previ
   await expect(page.getByTestId('cinema-mc-layer')).toHaveAttribute('data-visible', 'false');
   const music = page.locator('audio[src*="cinema-waiting-1.ogg"]');
   const musicVolume = () => music.evaluate((element) => (element as HTMLAudioElement).volume);
+  const configuredMusicVolume = state.cinema.fx.waitingMusicVolumePercent / 100;
   await expect(page.getByTestId('cinema-audio-runtime')).toHaveAttribute('data-audio-state', 'PLAYING');
-  await expect.poll(musicVolume, { timeout: 5_000 }).toBeGreaterThan(0.55);
-  await page.waitForTimeout(350);
-  const baselineMusicVolume = await musicVolume();
+  let baselineMusicVolume = 0;
+  await expect.poll(async () => {
+    const firstSample = await musicVolume();
+    await page.waitForTimeout(300);
+    baselineMusicVolume = await musicVolume();
+    return Math.abs(baselineMusicVolume - firstSample) <= 0.01
+      && baselineMusicVolume >= configuredMusicVolume * 0.9;
+  }, { timeout: 5_000 }).toBe(true);
 
   const firstCue = cue('f20b774a-24a2-44ee-a7a1-b21b874f2f00', 900, Date.now(), 'OPERATOR_CHAT');
   sendProgram(2, 2, firstCue);
@@ -269,8 +275,9 @@ test('C-0681 program Cinema phát giọng MC một lần, không phát ở previ
   await page.waitForTimeout(150);
   console.log(`C-0681 music baseline=${baselineMusicVolume} during voice=${await musicVolume()}`);
   expect(await probe(page)).toMatchObject({ bgmStarts: 0, sfxStarts: 0 });
-  await expect.poll(async () => Math.abs(await musicVolume() - baselineMusicVolume * 0.3) < 0.03, { timeout: 2_000 }).toBe(true);
-  await expect.poll(async () => await musicVolume() > baselineMusicVolume * 0.9, { timeout: 2_500 }).toBe(true);
+  const expectedDuckVolume = configuredMusicVolume * 0.3;
+  await expect.poll(async () => Math.abs(await musicVolume() - expectedDuckVolume) <= 0.03, { timeout: 2_000 }).toBe(true);
+  await expect.poll(async () => await musicVolume() >= configuredMusicVolume * 0.9, { timeout: 2_500 }).toBe(true);
 
   state.revision += 1;
   state.cinema.media = {

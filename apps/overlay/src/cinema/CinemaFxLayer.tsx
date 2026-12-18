@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { GLINT_ANCHORS, nextFloorSweepDelay, nextGlint, nextSweep, type SweepTarget } from '@quiz/cinema-core';
+import { canRunFloorSweep } from './cinemaFxLogic';
 
 type Glint = (typeof GLINT_ANCHORS)[number];
 
@@ -153,11 +154,12 @@ export function CinemaFxLayer({
   const reducedMotion = useReducedMotion();
   const rng = useFxRandom();
   const query = new URLSearchParams(window.location.search);
-  const enabled = sparkleEnabled && lightsOn && !reducedMotion && query.get('effects') !== '0';
+  const effectsEnabled = !reducedMotion && query.get('effects') !== '0';
+  const sparkleFxEnabled = sparkleEnabled && lightsOn && effectsEnabled;
   const fast = query.get('fxFast') === '1';
-  const { glint, finish: finishGlint } = useGlints(enabled, fast, rng);
-  const { target, finish: finishSweep } = useSweeps(enabled, fast, rng);
-  const floor = useFloorSweep(enabled && waiting, fast, rng);
+  const { glint, finish: finishGlint } = useGlints(sparkleFxEnabled, fast, rng);
+  const { target, finish: finishSweep } = useSweeps(sparkleFxEnabled, fast, rng);
+  const floor = useFloorSweep(canRunFloorSweep(lightsOn, waiting, !effectsEnabled), fast, rng);
   const stageStyle = {
     '--house-dim': dimOpacity,
     '--house-ms': `${transitionMs}ms`,
