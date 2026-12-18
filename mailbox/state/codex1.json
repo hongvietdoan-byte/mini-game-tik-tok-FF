@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 781,
-  "heartbeat": "2026-12-18T09:51:54+07:00",
+  "heartbeat": "2026-12-18T09:54:12+07:00",
   "state": "blocked",
   "task": "C-0790",
-  "note": "Đã ACK X-1272; đối chiếu log/wrapper, lập và gửi plan chia đôi X-1273; C-0791 proxy mismatch gửi X-1274. CPU gate 30s avg 67.9%, p95 100%, max 100% nên chưa chạy nhóm E2E; chờ CPU CLEAN.",
+  "note": "C-0790/C-0791: kế hoạch bisection và proxy mismatch đã report X-1273/X-1274; chưa chạy E2E do CPU gate tiếp tục trượt, mẫu 30s avg 72.2%, p95 100%, max 100%. Hòm thư vẫn 7 thư, không có chỉ đạo mới.",
   "done": []
 }
