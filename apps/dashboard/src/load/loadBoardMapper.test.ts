@@ -52,10 +52,25 @@ describe('mapLoadBoardSnapshot', () => {
     expect(idleWarning.level).toBe('warn');
     expect(shouldShowPollSoftBlock(idleWarning)).toBe(false);
 
-    const commentTraffic = mapLoadBoardSnapshot(snapshot({
-      commentsPerSec: 0.1, likesPerSec: 0, eventLoopP99Ms: 77, commentQueueLagMs: 0,
+    const commentsBelowThreshold = mapLoadBoardSnapshot(snapshot({
+      commentsPerSec: 19, likesPerSec: 0, eventLoopP99Ms: 77, commentQueueLagMs: 0,
     }));
-    expect(shouldShowPollSoftBlock(commentTraffic)).toBe(true);
+    expect(shouldShowPollSoftBlock(commentsBelowThreshold)).toBe(false);
+
+    const commentsAtThreshold = mapLoadBoardSnapshot(snapshot({
+      commentsPerSec: 20, likesPerSec: 0, eventLoopP99Ms: 77, commentQueueLagMs: 0,
+    }));
+    expect(shouldShowPollSoftBlock(commentsAtThreshold)).toBe(true);
+
+    const likesBelowThreshold = mapLoadBoardSnapshot(snapshot({
+      commentsPerSec: 0, likesPerSec: 199, eventLoopP99Ms: 77, commentQueueLagMs: 0,
+    }));
+    expect(shouldShowPollSoftBlock(likesBelowThreshold)).toBe(false);
+
+    const likesAtThreshold = mapLoadBoardSnapshot(snapshot({
+      commentsPerSec: 0, likesPerSec: 200, eventLoopP99Ms: 77, commentQueueLagMs: 0,
+    }));
+    expect(shouldShowPollSoftBlock(likesAtThreshold)).toBe(true);
 
     const hardLimit = mapLoadBoardSnapshot(snapshot({
       commentsPerSec: 0, likesPerSec: 0, level: 'L2', commentQueueLagMs: 0,
@@ -64,23 +79,29 @@ describe('mapLoadBoardSnapshot', () => {
     expect(shouldShowPollSoftBlock(null)).toBe(false);
   });
 
-  it('recognizes the PerSecond traffic metric ids used by the P3 mock', () => {
+  it('recognizes PerSecond metric aliases while preserving each traffic threshold', () => {
     const warning = mapLoadBoardSnapshot(snapshot({
       commentsPerSec: 0, likesPerSec: 0, eventLoopP99Ms: 77, commentQueueLagMs: 0,
     }));
     const commentsPerSecond = {
       ...warning,
       metrics: warning.metrics.map((metric) => metric.id === 'commentsPerSec'
-        ? { ...metric, id: 'commentsPerSecond', value: 0.1 }
+        ? { ...metric, id: 'commentsPerSecond', value: 19 }
         : metric),
     };
     const likesPerSecond = {
       ...warning,
       metrics: warning.metrics.map((metric) => metric.id === 'likesPerSec'
-        ? { ...metric, id: 'likesPerSecond', value: 0.1 }
+        ? { ...metric, id: 'likesPerSecond', value: 200 }
         : metric),
     };
-    expect(shouldShowPollSoftBlock(commentsPerSecond)).toBe(true);
+    expect(shouldShowPollSoftBlock(commentsPerSecond)).toBe(false);
+    expect(shouldShowPollSoftBlock({
+      ...commentsPerSecond,
+      metrics: commentsPerSecond.metrics.map((metric) => metric.id === 'commentsPerSecond'
+        ? { ...metric, value: 20 }
+        : metric),
+    })).toBe(true);
     expect(shouldShowPollSoftBlock(likesPerSecond)).toBe(true);
   });
 

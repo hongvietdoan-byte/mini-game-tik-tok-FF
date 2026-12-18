@@ -8,6 +8,8 @@ const EARLY_WARNING_RATIO = 0.7;
 const TRAFFIC_METRIC_IDS = new Set<string>([
   'commentsPerSec', 'likesPerSec', 'commentsPerSecond', 'likesPerSecond',
 ]);
+const POLL_SOFT_BLOCK_COMMENTS_PER_SEC = 20;
+const POLL_SOFT_BLOCK_LIKES_PER_SEC = 200;
 
 type MetricField = 'viewers' | 'commentsPerSec' | 'likesPerSec' | 'eventLoopP99Ms' | 'commentQueueLagMs' | 'rssMb';
 
@@ -68,7 +70,10 @@ export function mapLoadBoardSnapshot(snapshot: LoadBoardSnapshot): LoadBoardView
 export function shouldShowPollSoftBlock(view: LoadBoardView | null): boolean {
   if (!view || view.level === 'ok') return false;
   if (view.level === 'bad') return true;
-  return view.metrics.some((metric) =>
-    TRAFFIC_METRIC_IDS.has(metric.id)
-    && metric.value !== null && metric.value > 0);
+  const commentsPerSec = view.metrics.find((metric) =>
+    metric.id === 'commentsPerSec' || metric.id === 'commentsPerSecond')?.value;
+  const likesPerSec = view.metrics.find((metric) =>
+    metric.id === 'likesPerSec' || metric.id === 'likesPerSecond')?.value;
+  return (commentsPerSec !== null && commentsPerSec !== undefined && commentsPerSec >= POLL_SOFT_BLOCK_COMMENTS_PER_SEC)
+    || (likesPerSec !== null && likesPerSec !== undefined && likesPerSec >= POLL_SOFT_BLOCK_LIKES_PER_SEC);
 }
