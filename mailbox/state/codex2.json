@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T07:21:23+07:00",
+  "heartbeat": "2026-12-18T07:30:23+07:00",
   "state": "blocked",
   "task": "C-0783",
-  "note": "C1 đã bắt đầu subset E2E C0787 tại SHA da0033a7; chưa chạy C0556/C0681 để tránh song song.",
+  "note": "C1 đang giữ cổng 18787 và 15176 (node listeners); chưa bắt đầu E2E C0556/C0681 để tránh chạy đồng thời. Chờ cổng trống rồi kiểm gate.",
   "done": [
     784,
     785
