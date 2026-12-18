@@ -134,6 +134,13 @@ export class OverlayAudioEngine {
     void this.transitionBgm(track, generation);
   }
 
+  stopBgm() {
+    if (this.requestedBgmTrack === null) return;
+    this.requestedBgmTrack = null;
+    const generation = ++this.bgmGeneration;
+    void this.transitionBgm(null, generation);
+  }
+
   /** Plays the event jingle followed by one optional, round-rotated victory track. */
   syncVictoryMusic(snapshot: Pick<PublicSnapshot, 'sessionId' | 'state' | 'scene' | 'round'>, playJingle = false) {
     const isVictory = snapshot.state === 'VICTORY' || snapshot.scene === 'VICTORY';
@@ -153,6 +160,13 @@ export class OverlayAudioEngine {
     this.requestedVictoryKey = key;
     const generation = ++this.victoryGeneration;
     void this.startVictoryMusic(roundNumber, playJingle, generation);
+  }
+
+  stopVictoryMusic() {
+    if (this.requestedVictoryKey === null && !this.activeVictoryMusic) return;
+    this.requestedVictoryKey = null;
+    this.victoryGeneration += 1;
+    this.fadeOutVictoryMusic();
   }
 
   private async startVictoryMusic(roundNumber: number, playJingle: boolean, generation: number) {

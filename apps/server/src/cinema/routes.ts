@@ -2,13 +2,13 @@ import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema, CinemaMediaLinkRequestSchema, CinemaMockLikesSchema, CinemaPollDisplayRequestSchema, CinemaPollOpenRequestSchema, CinemaSeatPaceCommandSchema, McVisibilityRequestSchema } from '@quiz/contracts';
+import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaBackgroundCommandSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema, CinemaMediaLinkRequestSchema, CinemaMockLikesSchema, CinemaPollDisplayRequestSchema, CinemaPollOpenRequestSchema, CinemaSeatPaceCommandSchema, MAX_CINEMA_MEDIA_BYTES, McVisibilityRequestSchema } from '@quiz/contracts';
 import type { CinemaSnapshot } from '@quiz/contracts';
 import type { CinemaRuntime } from './cinema-runtime';
 import type { CinemaMockLikeLoad } from './mock-like-load';
 
 type CinemaMockLikesController = Pick<CinemaMockLikeLoad, 'snapshot' | 'start' | 'stop'>;
-import { CinemaMediaError, CinemaMediaLibrary, MAX_CINEMA_MEDIA_BYTES, parseByteRange } from './media-library';
+import { CinemaMediaError, CinemaMediaLibrary, parseByteRange } from './media-library';
 import type { CinemaMediaLinkJobs } from './media-link-jobs';
 import type { CinemaWsChange } from './cinema-ws-publisher';
 
@@ -36,15 +36,16 @@ export async function registerCinemaRoutes(options: {
     await runtime.reconcileMediaFile();
     const queryVariant = CinemaCrowdVariantSchema.safeParse(request.query.crowd);
     const snapshot = runtime.snapshot(queryVariant.success ? queryVariant.data : undefined);
+    const serverTimeMs = Math.floor(now());
     return {
       appMode: runtime.mode,
       modeEpoch: runtime.modeEpoch,
       revision: runtime.revision,
       modeSwitchDisabledReason: runtime.modeLockReason(runtime.mode === 'QUIZ' ? 'CINEMA' : 'QUIZ'),
-      cinema: decorateSnapshot ? decorateSnapshot(snapshot, now()) : snapshot,
+      cinema: decorateSnapshot ? decorateSnapshot(snapshot, serverTimeMs) : snapshot,
       seatPace: runtime.getSeatPace(),
       mockLikes: mockLikes.snapshot(),
-      serverTimeMs: now(),
+      serverTimeMs,
     };
   });
 
@@ -144,6 +145,17 @@ export async function registerCinemaRoutes(options: {
     return reply.code(202).send({ ok: true, job });
   });
 
+  app.delete<{ Params: { mediaId: string } }>('/api/cinema/media/:mediaId', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    try {
+      await runtime.deleteMedia(request.params.mediaId);
+      broadcast();
+      return reply.code(200).send({ ok: true, mediaId: request.params.mediaId });
+    } catch (error) {
+      return cinemaError(reply, error);
+    }
+  });
+
   app.post<{ Headers: { 'x-file-name'?: string; 'x-media-label'?: string }; Body: Readable }>('/api/cinema/media/import', {
     bodyLimit: MAX_CINEMA_MEDIA_BYTES,
   }, async (request, reply) => {
@@ -157,8 +169,13 @@ export async function registerCinemaRoutes(options: {
       const decodedName = decodeURIComponent(fileName);
       const labelHeader = request.headers['x-media-label'];
       const label = typeof labelHeader === 'string' ? decodeURIComponent(labelHeader) : undefined;
-      const media = await library.addFromStream(decodedName, request.body as unknown as Readable, label, 'FILE', controller.signal);
-      broadcast('admin');
+      const rawLength = request.headers['content-length'];
+      const expectedBytes = rawLength === undefined ? undefined : Number(rawLength);
+      if (expectedBytes !== undefined && (!Number.isSafeInteger(expectedBytes) || expectedBytes < 0))
+        throw new CinemaMediaError('Kích thước video không hợp lệ.', 422, 'CINEMA_MEDIA_SIZE_INVALID');
+      const media = await library.addFromStream(decodedName, request.body as unknown as Readable, label, 'FILE', controller.signal, expectedBytes);
+      await runtime.prepareImportedMedia(media.id, media.durationMs);
+      broadcast();
       return reply.code(201).send({ ok: true, media });
     } catch (error) {
       return cinemaError(reply, error);
@@ -199,6 +216,15 @@ export async function registerCinemaRoutes(options: {
     if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: parsed.error.issues.map((item) => item.message).join('; ') });
     const ack = await runtime.changeMedia(parsed.data);
     if (ack.ok) broadcast();
+    return reply.code(ack.ok ? 200 : 409).send(ack);
+  });
+
+  app.post('/api/cinema/background', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    const parsed = CinemaBackgroundCommandSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: parsed.error.issues.map((item) => item.message).join('; ') });
+    const ack = runtime.setBackground(parsed.data);
+    if (ack.ok && !ack.duplicate) broadcast();
     return reply.code(ack.ok ? 200 : 409).send(ack);
   });
 

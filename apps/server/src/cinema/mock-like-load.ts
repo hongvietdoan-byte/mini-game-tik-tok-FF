@@ -46,7 +46,13 @@ export class CinemaMockLikeLoad {
   }) {}
 
   snapshot(): CinemaMockLikesState {
-    return { ...this.state };
+    const contractMilliseconds = (value: number | null) => value === null ? null : Math.max(0, Math.floor(value));
+    return {
+      ...this.state,
+      startedAtMs: contractMilliseconds(this.state.startedAtMs),
+      endsAtMs: contractMilliseconds(this.state.endsAtMs),
+      stoppedAtMs: contractMilliseconds(this.state.stoppedAtMs),
+    };
   }
 
   start(input: CinemaMockLikes): CinemaMockLikesStartResult {

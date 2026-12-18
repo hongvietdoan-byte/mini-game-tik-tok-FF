@@ -5,6 +5,11 @@ import type { LoadBoardView, LoadMetricView } from './loadTypes';
 const L1_EVENT_LOOP_P99_MS = 50;
 const L1_COMMENT_QUEUE_LAG_MS = 2_000;
 const EARLY_WARNING_RATIO = 0.7;
+const TRAFFIC_METRIC_IDS = new Set<string>([
+  'commentsPerSec', 'likesPerSec', 'commentsPerSecond', 'likesPerSecond',
+]);
+const POLL_SOFT_BLOCK_COMMENTS_PER_SEC = 20;
+const POLL_SOFT_BLOCK_LIKES_PER_SEC = 200;
 
 type MetricField = 'viewers' | 'commentsPerSec' | 'likesPerSec' | 'eventLoopP99Ms' | 'commentQueueLagMs' | 'rssMb';
 
@@ -59,4 +64,16 @@ export function mapLoadBoardSnapshot(snapshot: LoadBoardSnapshot): LoadBoardView
     metrics,
     advice: adviceFor(level, snapshot.level),
   };
+}
+
+/** Only interrupt opening a poll for a hard limit or a warning with measurable interaction traffic. */
+export function shouldShowPollSoftBlock(view: LoadBoardView | null): boolean {
+  if (!view || view.level === 'ok') return false;
+  if (view.level === 'bad') return true;
+  const commentsPerSec = view.metrics.find((metric) =>
+    metric.id === 'commentsPerSec' || metric.id === 'commentsPerSecond')?.value;
+  const likesPerSec = view.metrics.find((metric) =>
+    metric.id === 'likesPerSec' || metric.id === 'likesPerSecond')?.value;
+  return (commentsPerSec !== null && commentsPerSec !== undefined && commentsPerSec >= POLL_SOFT_BLOCK_COMMENTS_PER_SEC)
+    || (likesPerSec !== null && likesPerSec !== undefined && likesPerSec >= POLL_SOFT_BLOCK_LIKES_PER_SEC);
 }

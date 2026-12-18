@@ -200,6 +200,7 @@ export function ThemeProvider({ themeVersion, mock = false, children }: { themeV
     document.head.append(skinStyle);
 
     let active = true;
+    document.querySelector('.viewport')?.removeAttribute('data-theme-k20-loaded');
     const loadSkinImages = async () => {
       const loaded = await Promise.all(skinTargets.map(async ({ target, selector, images, nineSlice }) => {
         let image: string | null = null;
@@ -242,7 +243,13 @@ export function ThemeProvider({ themeVersion, mock = false, children }: { themeV
         const hidePseudo = target.hidePseudo ? `${scopedSelector}::before,${scopedSelector}::after{display:none!important}` : '';
         return `${enableEffect}${skinRule}${contentLayout}${iconChildren}${hidePseudo}`;
       }));
-      if (active) skinStyle.textContent = loaded.filter((rule): rule is string => rule !== null).join('\n');
+      if (active) {
+        const viewport = document.querySelector('.viewport');
+        const k20Index = skinTargets.findIndex(({ target }) => target.id === 'K20');
+        if (k20Index >= 0 && loaded[k20Index] !== null) viewport?.setAttribute('data-theme-k20-loaded', 'true');
+        else viewport?.removeAttribute('data-theme-k20-loaded');
+        skinStyle.textContent = loaded.filter((rule): rule is string => rule !== null).join('\n');
+      }
     };
     void loadSkinImages();
     const faces: FontFace[] = [];
@@ -264,6 +271,7 @@ export function ThemeProvider({ themeVersion, mock = false, children }: { themeV
     void loadFonts();
     return () => {
       active = false;
+      document.querySelector('.viewport')?.removeAttribute('data-theme-k20-loaded');
       skinStyle.remove();
       for (const variable of appliedKeys) root.style.removeProperty(variable);
       for (const face of faces) document.fonts.delete(face);

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { CINEMA_WAITING_MUSIC_TRACKS } from '@quiz/contracts';
 import type { AdminSnapshot, CinemaAudioCommand, CinemaCrowdVariant, CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceSettings, CinemaWaitingMusicTrackId, McDirectorState } from '@quiz/contracts';
-import { ApiError } from './api/client';
+import { ApiError, shouldMarkCinemaPushSeen } from './api/client';
 import type { CinemaWsUpdate, DashboardClient, SocketStatus } from './api/client';
 import { cinemaApi, type CinemaLikeLeader, type CinemaMediaCommandInput, type CinemaStateResponse } from './cinemaApi';
 import './cinema.css';
@@ -14,6 +14,7 @@ import { CinemaPollPanel } from './CinemaPollPanel';
 import { LoadBoard } from './load/LoadBoard';
 import { useLoadBoard } from './load/useLoadBoard';
 import { cinemaPageStatus } from './p3Ui';
+import { sendWithSingleStaleRevisionRetry } from './cinemaCommand';
 
 function dateTimeLocal(value: number) {
   const date = new Date(value - new Date().getTimezoneOffset() * 60_000);
@@ -173,9 +174,9 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       }
       return;
     }
-    cinemaPushSeenRef.current = true;
     if (update.kind === 'state') {
-      if (update.payload.revision < cinemaStateRevisionRef.current) return;
+      if (!shouldMarkCinemaPushSeen({ kind: update.kind, revision: update.payload.revision }, cinemaStateRevisionRef.current)) return;
+      cinemaPushSeenRef.current = true;
       cinemaStateRevisionRef.current = update.payload.revision;
       cinemaStatePushAtRef.current = update.receivedAtMs;
       setState({ ...update.payload.state, revision: update.payload.revision, serverTimeMs: update.payload.serverTimeMs } as CinemaStateResponse);
@@ -204,6 +205,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
 
   const selected = media.find((item) => item.id === state?.cinema.media.mediaId) ?? null;
   const mediaState = state?.cinema.media;
+  const backgroundMediaId = state?.cinema.background?.mediaId ?? null;
   const canControl = Boolean((token || isP3Mock) && state?.appMode === 'CINEMA' && !busy);
   const p3Fixture = cinemaApi.getP3Fixture();
   const loadView = useLoadBoard(snapshot, p3Fixture?.load ?? null);
@@ -269,7 +271,16 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     setBusy(true);
     setMessage('');
     try {
-      const ack = await cinemaApi.command(token, command, state.revision);
+      const ack = await sendWithSingleStaleRevisionRetry(
+        state.revision,
+        (revision) => cinemaApi.command(token, command, revision),
+        () => cinemaApi.getState(),
+        (fresh) => {
+          setState(fresh);
+          setSeekValue(fresh.cinema.media.positionMs);
+        },
+        (error) => error instanceof ApiError && error.code === 'STALE_REVISION',
+      );
       if (!ack.ok) throw new Error(ack.message ?? 'Lệnh video bị từ chối.');
       notify('Đã nhận lệnh video.');
       await refresh();
@@ -308,6 +319,41 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       notify('Đã cập nhật cài đặt Cinema.');
       await refresh();
     } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được đèn và hiệu ứng Cinema.', 'error'); }
+    finally { setBusy(false); }
+  }
+
+  async function setBackground(mediaId: string | null) {
+    if (!state || (!token && !isP3Mock)) return;
+    const authToken = token ?? '';
+    setBusy(true);
+    setMessage('');
+    const send = async (revision: number, retried: boolean): Promise<void> => {
+      try {
+        const ack = await cinemaApi.setBackground(authToken, mediaId, revision);
+        if (!ack.ok) {
+          if (ack.code === 'STALE_REVISION' && !retried) {
+            const fresh = await cinemaApi.getState();
+            setState(fresh);
+            await send(fresh.revision, true);
+            return;
+          }
+          throw new Error(ack.message ?? 'Không cập nhật được video nền Cinema.');
+        }
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'STALE_REVISION' && !retried) {
+          const fresh = await cinemaApi.getState();
+          setState(fresh);
+          await send(fresh.revision, true);
+          return;
+        }
+        throw error;
+      }
+    };
+    try {
+      await send(state.revision, false);
+      notify(mediaId ? 'Đã đặt video nền Cinema.' : 'Đã bỏ video nền Cinema.');
+      await refresh();
+    } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được video nền Cinema.', 'error'); }
     finally { setBusy(false); }
   }
 
@@ -432,7 +478,9 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
           </section>
 
           <section className="cinema-tab-panel" role="tabpanel" tabIndex={0} id="cinema-panel-video" aria-labelledby="cinema-tab-video" data-testid="cinema-video-panel" hidden={activeTab !== 'video'}>
-            <CinemaLibraryPanel token={token} media={media} remoteJobs={mediaJobs} selectedMediaId={selected?.id ?? null} canControl={canControl} isLive={Boolean(liveMediaOrPoll)}
+            <CinemaLibraryPanel token={token} media={media} remoteJobs={mediaJobs} selectedMediaId={selected?.id ?? null}
+              playingMediaId={mediaState?.state === 'PLAYING' ? mediaState.mediaId : null} backgroundMediaId={backgroundMediaId}
+              canControl={canControl} isLive={Boolean(liveMediaOrPoll)} onSetBackground={(mediaId) => void setBackground(mediaId)}
               onSelect={(command) => void runCommand(command)} onRefresh={refresh} onToast={notify} onRequestConfirm={requestConfirm} onActiveJobCount={setActiveJobCount} />
             <section className="cinema-card cinema-schedule-card" data-testid="cinema-schedule-card">
               <div className="cinema-card-title"><div><span className="eyebrow">ĐIỀU KHIỂN VIDEO</span><h2>Hẹn giờ phát</h2></div>

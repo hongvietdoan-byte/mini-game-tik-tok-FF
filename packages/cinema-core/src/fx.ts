@@ -33,6 +33,7 @@ export const GLINT_ANCHORS = [
 ] as const;
 export const GLINT_DELAY_MS = [8_000, 15_000] as const;
 export const SWEEP_DELAY_MS = [45_000, 60_000] as const;
+export const FLOOR_SWEEP_DELAY_MS = [12_000, 20_000] as const;
 
 function between(rng: () => number, minimum: number, maximum: number) {
   const value = rng();
@@ -53,4 +54,8 @@ export function nextSweep(rng: () => number, last: SweepTarget | null) {
     ? (between(rng, 0, 1) === 0 ? 'frame' : 'logo')
     : last === 'frame' ? 'logo' : 'frame';
   return { target, delayMs: between(rng, SWEEP_DELAY_MS[0], SWEEP_DELAY_MS[1]) };
+}
+
+export function nextFloorSweepDelay(rng: () => number) {
+  return between(rng, FLOOR_SWEEP_DELAY_MS[0], FLOOR_SWEEP_DELAY_MS[1]);
 }

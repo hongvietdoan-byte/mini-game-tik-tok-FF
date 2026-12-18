@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
-import { GLINT_ANCHORS, nextGlint, nextSweep, type SweepTarget } from '@quiz/cinema-core';
+import { GLINT_ANCHORS, nextFloorSweepDelay, nextGlint, nextSweep, type SweepTarget } from '@quiz/cinema-core';
+import { canRunFloorSweep } from './cinemaFxLogic';
 
 type Glint = (typeof GLINT_ANCHORS)[number];
 
@@ -102,11 +103,43 @@ function useSweeps(enabled: boolean, fast: boolean, rng: () => number) {
   return { target, finish };
 }
 
+function useFloorSweep(enabled: boolean, fast: boolean, rng: () => number) {
+  const [visible, setVisible] = useState(false);
+  const timeout = useRef<number | null>(null);
+  const scheduleNext = useRef<() => void>(() => undefined);
+
+  useEffect(() => {
+    let active = true;
+    const schedule = () => {
+      const delayMs = nextFloorSweepDelay(rng);
+      timeout.current = window.setTimeout(() => {
+        if (active) setVisible(true);
+      }, fast ? Math.max(1, Math.round(delayMs / 10)) : delayMs);
+    };
+    scheduleNext.current = schedule;
+    if (enabled) schedule();
+    else setVisible(false);
+    return () => {
+      active = false;
+      if (timeout.current !== null) window.clearTimeout(timeout.current);
+      timeout.current = null;
+      setVisible(false);
+    };
+  }, [enabled, fast, rng]);
+
+  const finish = useCallback(() => {
+    setVisible(false);
+    if (enabled) scheduleNext.current();
+  }, [enabled]);
+  return { visible, finish };
+}
+
 export function CinemaFxLayer({
   dimOpacity,
   transitionMs,
   lightsOn,
   sparkleEnabled,
+  waiting,
   videoSpillEnabled,
   spillRef,
 }: {
@@ -114,16 +147,19 @@ export function CinemaFxLayer({
   transitionMs: number;
   lightsOn: boolean;
   sparkleEnabled: boolean;
+  waiting: boolean;
   videoSpillEnabled: boolean;
   spillRef: RefObject<HTMLDivElement>;
 }) {
   const reducedMotion = useReducedMotion();
   const rng = useFxRandom();
   const query = new URLSearchParams(window.location.search);
-  const enabled = sparkleEnabled && lightsOn && !reducedMotion && query.get('effects') !== '0';
+  const effectsEnabled = !reducedMotion && query.get('effects') !== '0';
+  const sparkleFxEnabled = sparkleEnabled && lightsOn && effectsEnabled;
   const fast = query.get('fxFast') === '1';
-  const { glint, finish: finishGlint } = useGlints(enabled, fast, rng);
-  const { target, finish: finishSweep } = useSweeps(enabled, fast, rng);
+  const { glint, finish: finishGlint } = useGlints(sparkleFxEnabled, fast, rng);
+  const { target, finish: finishSweep } = useSweeps(sparkleFxEnabled, fast, rng);
+  const floor = useFloorSweep(canRunFloorSweep(lightsOn, waiting, !effectsEnabled), fast, rng);
   const stageStyle = {
     '--house-dim': dimOpacity,
     '--house-ms': `${transitionMs}ms`,
@@ -141,6 +177,7 @@ export function CinemaFxLayer({
       {target && <div className={`cinema-sweep cinema-sweep-${target}`} data-testid="cinema-sweep" data-target={target} onAnimationEnd={finishSweep}>
         <i className="cinema-sweep-bar" />
       </div>}
+      {floor.visible && <div className="cinema-floor-sweep" data-testid="cinema-floor-sweep" onAnimationEnd={floor.finish}><i /></div>}
     </div>
   </>;
 }

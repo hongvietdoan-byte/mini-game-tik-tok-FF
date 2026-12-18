@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LoadBoardSnapshotSchema } from '@quiz/contracts';
-import { mapLoadBoardSnapshot } from './loadBoardMapper';
+import { mapLoadBoardSnapshot, shouldShowPollSoftBlock } from './loadBoardMapper';
 
 function snapshot(overrides: Record<string, unknown> = {}) {
   return LoadBoardSnapshotSchema.parse({
@@ -43,6 +43,66 @@ describe('mapLoadBoardSnapshot', () => {
     expect(viewers?.value).toBeNull();
     expect(viewers?.points).toEqual([12]);
     expect(mapLoadBoardSnapshot(snapshot({ eventLoopP99Ms: 34.9, commentQueueLagMs: 1_399.9 })).level).toBe('ok');
+  });
+
+  it('only opens the poll soft-block for bad load or a warning with comment/like traffic', () => {
+    const idleWarning = mapLoadBoardSnapshot(snapshot({
+      commentsPerSec: 0, likesPerSec: 0, eventLoopP99Ms: 77, commentQueueLagMs: 0,
+    }));
+    expect(idleWarning.level).toBe('warn');
+    expect(shouldShowPollSoftBlock(idleWarning)).toBe(false);
+
+    const commentsBelowThreshold = mapLoadBoardSnapshot(snapshot({
+      commentsPerSec: 19, likesPerSec: 0, eventLoopP99Ms: 77, commentQueueLagMs: 0,
+    }));
+    expect(shouldShowPollSoftBlock(commentsBelowThreshold)).toBe(false);
+
+    const commentsAtThreshold = mapLoadBoardSnapshot(snapshot({
+      commentsPerSec: 20, likesPerSec: 0, eventLoopP99Ms: 77, commentQueueLagMs: 0,
+    }));
+    expect(shouldShowPollSoftBlock(commentsAtThreshold)).toBe(true);
+
+    const likesBelowThreshold = mapLoadBoardSnapshot(snapshot({
+      commentsPerSec: 0, likesPerSec: 199, eventLoopP99Ms: 77, commentQueueLagMs: 0,
+    }));
+    expect(shouldShowPollSoftBlock(likesBelowThreshold)).toBe(false);
+
+    const likesAtThreshold = mapLoadBoardSnapshot(snapshot({
+      commentsPerSec: 0, likesPerSec: 200, eventLoopP99Ms: 77, commentQueueLagMs: 0,
+    }));
+    expect(shouldShowPollSoftBlock(likesAtThreshold)).toBe(true);
+
+    const hardLimit = mapLoadBoardSnapshot(snapshot({
+      commentsPerSec: 0, likesPerSec: 0, level: 'L2', commentQueueLagMs: 0,
+    }));
+    expect(shouldShowPollSoftBlock(hardLimit)).toBe(true);
+    expect(shouldShowPollSoftBlock(null)).toBe(false);
+  });
+
+  it('recognizes PerSecond metric aliases while preserving each traffic threshold', () => {
+    const warning = mapLoadBoardSnapshot(snapshot({
+      commentsPerSec: 0, likesPerSec: 0, eventLoopP99Ms: 77, commentQueueLagMs: 0,
+    }));
+    const commentsPerSecond = {
+      ...warning,
+      metrics: warning.metrics.map((metric) => metric.id === 'commentsPerSec'
+        ? { ...metric, id: 'commentsPerSecond', value: 19 }
+        : metric),
+    };
+    const likesPerSecond = {
+      ...warning,
+      metrics: warning.metrics.map((metric) => metric.id === 'likesPerSec'
+        ? { ...metric, id: 'likesPerSecond', value: 200 }
+        : metric),
+    };
+    expect(shouldShowPollSoftBlock(commentsPerSecond)).toBe(false);
+    expect(shouldShowPollSoftBlock({
+      ...commentsPerSecond,
+      metrics: commentsPerSecond.metrics.map((metric) => metric.id === 'commentsPerSecond'
+        ? { ...metric, value: 20 }
+        : metric),
+    })).toBe(true);
+    expect(shouldShowPollSoftBlock(likesPerSecond)).toBe(true);
   });
 
   it('shows the active L1-L3 level and explains the corresponding reduction on red', () => {

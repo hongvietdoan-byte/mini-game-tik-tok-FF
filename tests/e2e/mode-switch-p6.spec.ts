@@ -16,7 +16,7 @@ let dashboardUrl = '';
 
 type CinemaState = {
   appMode: 'QUIZ' | 'CINEMA'; modeEpoch: number; revision: number; modeSwitchDisabledReason: string | null;
-  cinema: { poll: { state: string }; mc: { visible: boolean } };
+  cinema: { media: { state: string }; poll: { state: string }; mc: { visible: boolean } };
 };
 
 async function readCinemaState(request: APIRequestContext) {
@@ -26,12 +26,15 @@ async function readCinemaState(request: APIRequestContext) {
 }
 
 async function createMockSession(request: APIRequestContext) {
+  const config = { mode: 'MOCK' as const, packId: 'demo', questionsPerRound: 10, allowDemoQuestions: true, seed: 621 };
   const response = await request.post(`${serverUrl}/api/sessions`, { headers: auth, data: {
     name: 'C-0620 P6 mode switch E2E',
-    config: { mode: 'MOCK', packId: 'demo', questionsPerRound: 10, allowDemoQuestions: true, seed: 621 },
+    config,
   } });
   expect(response.status(), await response.text()).toBe(201);
   const { sessionId } = await response.json() as { sessionId: string };
+  const connect = await request.post(`${serverUrl}/api/live/connect`, { headers: auth, data: { config } });
+  expect(connect.status(), await connect.text()).toBe(200);
   await expect.poll(async () => {
     const state = await request.get(`${serverUrl}/api/sessions/${sessionId}/state`, { headers: auth });
     if (!state.ok()) return 'MISSING';
@@ -70,6 +73,59 @@ async function issueMediaCommand(request: APIRequestContext, command: { type: 'S
   expect(response.status(), await response.text()).toBe(200);
 }
 
+async function switchMode(page: Page, request: APIRequestContext, targetMode: 'QUIZ' | 'CINEMA') {
+  const before = await readCinemaState(request);
+  const needsConfirmation = before.cinema.media.state === 'PLAYING' || before.cinema.poll.state === 'OPEN';
+  const modeSwitch = page.getByRole('switch', { name: 'Đổi giữa Quiz và Cinema' });
+  const confirmDialog = page.getByRole('dialog', { name: 'Xác nhận thao tác' });
+  await modeSwitch.click();
+  if (needsConfirmation) {
+    await expect(confirmDialog).toBeVisible();
+    await confirmDialog.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
+  } else {
+    await expect(confirmDialog).toBeHidden();
+  }
+  await expect(modeSwitch).toHaveAttribute('aria-checked', targetMode === 'CINEMA' ? 'true' : 'false');
+  await expect.poll(async () => (await readCinemaState(request)).appMode).toBe(targetMode);
+}
+
+async function stopCurrentSession(request: APIRequestContext) {
+  const current = await request.get(`${serverUrl}/api/sessions/current`);
+  const { sessionId } = await current.json() as { sessionId: string | null };
+  if (!sessionId) return;
+  const state = await request.get(`${serverUrl}/api/sessions/${sessionId}/state`, { headers: auth });
+  if (!state.ok()) return;
+  const snapshot = await state.json() as { public: { stateVersion: number }; sessionStatus: string };
+  if (snapshot.sessionStatus !== 'OPEN') return;
+  await request.post(`${serverUrl}/api/sessions/${sessionId}/commands`, { headers: auth, data: {
+    commandId: `c0718-cleanup-${Date.now()}`, expectedStateVersion: snapshot.public.stateVersion,
+    operatorId: 'e2e', requestedAtMs: Date.now(), command: { type: 'STOP', reason: 'Dọn phiên C-0620.' },
+  } });
+  await expect.poll(async () => {
+    const response = await request.get(`${serverUrl}/api/sessions/current`);
+    return (await response.json() as { sessionId: string | null }).sessionId;
+  }, { timeout: 5_000 }).toBeNull();
+}
+
+async function ensureQuizMode(request: APIRequestContext) {
+  const state = await readCinemaState(request);
+  if (state.appMode === 'QUIZ') return;
+  const response = await request.patch(`${serverUrl}/api/cinema/mode`, { headers: auth, data: {
+    commandId: `c0620-mode-${Date.now()}-quiz`, expectedRevision: state.modeEpoch, appMode: 'QUIZ',
+  } });
+  expect(response.status(), await response.text()).toBe(200);
+  await expect.poll(async () => (await readCinemaState(request)).appMode, { timeout: 5_000 }).toBe('QUIZ');
+}
+
+test.beforeEach(async ({ request }) => {
+  await stopCurrentSession(request);
+  await ensureQuizMode(request);
+});
+test.afterEach(async ({ request }) => {
+  try { await stopCurrentSession(request); }
+  catch { /* Keep cleanup failures from hiding the test's primary assertion. */ }
+});
+
 test.beforeAll(async () => {
   mkdirSync(getE2eTempDirectory(), { recursive: true });
   execFileSync('ffmpeg', [
@@ -103,6 +159,7 @@ test.afterAll(async () => {
 });
 
 test('C-0620 Quiz and Cinema switching preserves the live session and locks during an active Quiz round', async ({ page, context, request }) => {
+  test.skip(process.env.QUIZ_CINEMA_ENABLED !== '1', 'C-0620 mode-switch cần QUIZ_CINEMA_ENABLED=1; khi tắt, route Cinema trả 404 theo thiết kế.');
   test.setTimeout(240_000);
   const consoleErrors: string[] = [];
   page.on('pageerror', (error) => consoleErrors.push(error.message));
@@ -124,10 +181,8 @@ test('C-0620 Quiz and Cinema switching preserves the live session and locks duri
   await expect(modeSwitch).toBeVisible();
   await expect(modeSwitch).toHaveAttribute('aria-checked', 'false');
 
-  await modeSwitch.click();
-  await expect(modeSwitch).toHaveAttribute('aria-checked', 'true');
+  await switchMode(page, request, 'CINEMA');
   await expect(page.getByTestId('cinema-dashboard')).toBeVisible();
-  await expect.poll(async () => (await readCinemaState(request)).appMode).toBe('CINEMA');
   await issueMediaCommand(request, { type: 'SELECT', mediaId: uploaded.id });
   await issueMediaCommand(request, { type: 'PLAY' });
 
@@ -144,27 +199,18 @@ test('C-0620 Quiz and Cinema switching preserves the live session and locks duri
   } });
   expect(openPoll.status(), await openPoll.text()).toBe(200);
 
-  await modeSwitch.click();
-  const confirmDialog = page.getByRole('dialog', { name: 'Xác nhận thao tác' });
-  await expect(confirmDialog).toBeVisible();
-  await confirmDialog.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
-  await expect(modeSwitch).toHaveAttribute('aria-checked', 'false');
-  await expect.poll(async () => (await readCinemaState(request)).appMode).toBe('QUIZ');
+  await switchMode(page, request, 'QUIZ');
   const connected = await request.get(`${serverUrl}/api/sessions/${sessionId}/state`, { headers: auth });
   expect(connected.ok(), await connected.text()).toBe(true);
   expect((await connected.json() as { live: { status: string } }).live.status).toBe('CONNECTED');
 
-  await modeSwitch.click();
-  await expect(confirmDialog).toBeVisible();
-  await confirmDialog.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
-  await expect(modeSwitch).toHaveAttribute('aria-checked', 'true');
-  await expect.poll(async () => (await readCinemaState(request)).appMode).toBe('CINEMA');
+  await switchMode(page, request, 'CINEMA');
   const cleanState = await readCinemaState(request);
+  expect(cleanState.cinema.media.state).toBe('PAUSED');
   expect(cleanState.cinema.poll.state).toBe('IDLE');
   expect(cleanState.cinema.mc.visible).toBe(false);
 
-  await modeSwitch.click();
-  await expect(modeSwitch).toHaveAttribute('aria-checked', 'false');
+  await switchMode(page, request, 'QUIZ');
   await page.getByRole('button', { name: 'Mở sảnh', exact: true }).click();
   const startRound = page.getByRole('button', { name: 'Bắt đầu vòng', exact: true });
   await expect(startRound).toBeVisible();

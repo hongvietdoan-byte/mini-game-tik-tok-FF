@@ -117,7 +117,11 @@ export const AudioFxLayer = memo(function AudioFxLayer({ snapshot, remainingMs, 
       snapshot.round?.roundNumber ?? '',
     ].join(':');
     const decision = tracker.current.consume(snapshot, second * 1_000);
-    if (voiceOnly) return;
+    if (voiceOnly) {
+      audio?.stopBgm();
+      audio?.stopVictoryMusic();
+      return;
+    }
     audio?.syncBgm(snapshot);
     audio?.syncVictoryMusic(snapshot, decision.cues.includes('victory'));
     if (phase !== lastResumePhase.current) {

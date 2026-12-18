@@ -77,6 +77,7 @@
 @keyframes cinema-p3-progress { to { transform: translateX(180%); } }
 .cinema-p3-mrow { display: grid; grid-template-columns: 64px minmax(0,1fr) auto; gap: 4px 12px; align-items: center; padding: 12px; border: 1px solid #39362d; border-radius: 8px; background: #181914; }
 .cinema-p3-mrow > div { display: grid; gap: 4px; min-width: 0; }
+.cinema-p3-mrow .cinema-p3-row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .cinema-p3-mrow.is-selected { border-color: #9a7a35; background: #221e14; }
 .cinema-p3-source { padding: 3px 0; border: 1px solid #4a463b; border-radius: 6px; color: #c8c2b6; font-size: 12px; font-weight: 700; white-space: nowrap; text-align: center; }
 .cinema-p3-feedback { margin: 8px 0 0; color: #cfe8cb; font-size: 12px; }

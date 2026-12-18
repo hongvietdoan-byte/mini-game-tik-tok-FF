@@ -113,12 +113,12 @@ export class CinemaWsPublisher {
       const publicLikesDue = this.publicLikesAt !== null
         && now >= Math.max(this.publicLikesAt, this.lastPublicLikesAt + this.publicLikesMinIntervalMs);
       const publicStateDue = this.publicStateAt !== null && now >= this.publicStateAt;
+      if (publicStateDue) this.publicStateAt = null;
+      if (publicLikesDue) this.publicLikesAt = null;
       if (publicLikesDue || publicStateDue) {
         try { await this.options.sendState(publicLikesDue); }
         catch (error) { console.warn('[cinema-ws] public snapshot failed:', error); }
-        if (publicStateDue) this.publicStateAt = null;
         if (publicLikesDue) {
-          this.publicLikesAt = null;
           this.lastPublicLikesAt = now;
         }
       }
@@ -126,12 +126,12 @@ export class CinemaWsPublisher {
       const adminLikesDue = this.adminLikesAt !== null
         && now >= Math.max(this.adminLikesAt, this.lastAdminLikesAt + this.adminLikesMinIntervalMs);
       const adminDue = this.adminAt !== null && now >= this.adminAt;
+      if (adminDue) this.adminAt = null;
+      if (adminLikesDue) this.adminLikesAt = null;
       if (adminLikesDue || adminDue) {
         try { await this.options.sendAdmin(adminLikesDue); }
         catch (error) { console.warn('[cinema-ws] admin snapshot failed:', error); }
-        if (adminDue) this.adminAt = null;
         if (adminLikesDue) {
-          this.adminLikesAt = null;
           this.lastAdminLikesAt = now;
         }
       }

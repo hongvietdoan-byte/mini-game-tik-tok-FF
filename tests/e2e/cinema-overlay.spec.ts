@@ -541,7 +541,7 @@ test.afterAll(() => { rmSync(mediaPath, { force: true }); rmSync(longFxMediaPath
 test('keeps P1 local video behavior and renders the seated audience without geometry drift', async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1080, height: 1920 });
-  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true };
+  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: false };
   await intercept(page, true);
 
   audienceCount = 50;
@@ -612,14 +612,7 @@ test('keeps P1 local video behavior and renders the seated audience without geom
   }
   expect(plates.some((plate) => plate.x < videoBox!.x + videoBox!.width && plate.x + plate.width > videoBox!.x
     && plate.y < videoBox!.y + videoBox!.height && plate.y + plate.height > videoBox!.y)).toBe(false);
-  const silk = page.getByTestId('cinema-silk-image');
-  await expect(silk).toHaveAttribute('src', '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-a01.png');
-  const silkBox = await silk.boundingBox();
-  expect(silkBox).not.toBeNull();
-  expect(Math.abs(silkBox!.x)).toBeLessThanOrEqual(1);
-  expect(Math.abs(silkBox!.y - 1672)).toBeLessThanOrEqual(1);
-  expect(Math.abs(silkBox!.width - 1080)).toBeLessThanOrEqual(1);
-  expect(Math.abs(silkBox!.height - 248)).toBeLessThanOrEqual(1);
+  await expect(page.getByTestId('cinema-silk-image')).toHaveCount(0);
 
   for (const mode of ['WAITING', 'RESULT', 'ENDED'] as const) {
     await openMode(page, mode);
@@ -711,7 +704,7 @@ test('uses CSS fallbacks when Cinema chair and character assets are missing', as
   await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
   await expect(page.getByTestId('cinema-seat-fallback')).toHaveCount(50);
   await expect(page.getByTestId('cinema-head-fallback')).toHaveCount(2);
-  await expect(page.getByTestId('cinema-silk-image')).toHaveAttribute('src', '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-a01.png');
+  await expect(page.getByTestId('cinema-silk-image')).toHaveCount(0);
   await expect(page.locator('.cinema-seat img, .cinema-occupant img')).toHaveCount(0);
 });
 
@@ -902,6 +895,63 @@ test('C-0505 applies independent house lights and keeps FX away from all 50 name
   await page.waitForTimeout(6_500);
   await expect(page.getByTestId('cinema-glint')).toHaveCount(0);
   await expect(page.getByTestId('cinema-sweep')).toHaveCount(0);
+});
+
+test('C-0800 captures automatic/manual house-light states for visual review', async ({ page }) => {
+  test.setTimeout(45_000);
+  const outputDirectory = process.env.CINEMA_LIGHTS_REVIEW_DIR?.trim() || 'E:\\temp\\c-0800-lights';
+  mkdirSync(outputDirectory, { recursive: true });
+  await intercept(page, false);
+
+  const captures: Array<{ label: string; data: string }> = [];
+  const capture = async (
+    label: string,
+    mode: Mode,
+    fx: typeof DEFAULT_CINEMA_FX,
+    expectedLights: 'on' | 'off',
+    expectedDim: number,
+  ) => {
+    activeFx = fx;
+    await openMode(page, mode);
+    const stage = page.getByTestId('cinema-stage');
+    await expect(stage).toHaveAttribute('data-lights', expectedLights);
+    await expect.poll(() => page.getByTestId('cinema-house-dim').evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)), { timeout: 3_000 })
+      .toBeCloseTo(expectedDim, 2);
+    const screenshot = await stage.screenshot({ animations: 'disabled' });
+    writeFileSync(join(outputDirectory, `${label}.png`), screenshot);
+    captures.push({ label, data: screenshot.toString('base64') });
+  };
+
+  await capture('auto-on', 'WAITING', { ...DEFAULT_CINEMA_FX, lightsMode: 'AUTO', sparkleEnabled: false }, 'on', 0);
+  await capture('manual-on', 'WAITING', { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: false }, 'on', 0);
+  await capture('manual-off-dim-10', 'WAITING', { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, dimPercent: 10, sparkleEnabled: false }, 'off', 0.1);
+  await capture('manual-off-dim-60', 'WAITING', { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, dimPercent: 60, sparkleEnabled: false }, 'off', 0.6);
+
+  const panels = captures.map(({ label, data }) => `<figure><figcaption>${label}</figcaption><img alt="${label}" src="data:image/png;base64,${data}"></figure>`).join('');
+  await page.setViewportSize({ width: 1_080, height: 1_920 });
+  await page.setContent(`<!doctype html><html><head><style>
+    *{box-sizing:border-box}html,body{margin:0;background:#16120d;color:#fff;font:20px/1.2 Segoe UI,sans-serif}
+    main{display:grid;grid-template-columns:repeat(2,540px);grid-template-rows:repeat(2,960px)}
+    figure{position:relative;width:540px;height:960px;margin:0;overflow:hidden;background:#08080c}
+    img{display:block;width:100%;height:100%;object-fit:contain}figcaption{position:absolute;z-index:1;top:8px;left:8px;padding:6px 10px;border-radius:5px;background:#17120dcc;color:#fff}
+  </style></head><body><main>${panels}</main></body></html>`);
+  await page.screenshot({ path: join(outputDirectory, 'cinema-light-states-contact-sheet.png'), fullPage: true });
+});
+
+test('C-0800 runs the floor sweep with house lights on while sparkle remains disabled', async ({ page }) => {
+  test.setTimeout(12_000);
+  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: false };
+  activeCinemaMc = { visible: false, text: null };
+  activeCinemaTheme = 'default';
+  activeCinemaPoll = { state: 'IDLE' };
+  setCurrentMode('WAITING');
+  await intercept(page, false);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/?mock=lobby&cinema=1&phase=IDLE&fxFast=1');
+  await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'on');
+  await expect(page.getByTestId('cinema-glint')).toHaveCount(0);
+  await expect(page.getByTestId('cinema-sweep')).toHaveCount(0);
+  await expect(page.getByTestId('cinema-floor-sweep')).toBeVisible({ timeout: 5_000 });
 });
 
 async function recordCinemaFxClip(browser: Browser, options: { filename: string; phase: 'PLAYING' | 'IDLE'; fx: typeof DEFAULT_CINEMA_FX; query?: string }) {
@@ -1150,6 +1200,7 @@ test('renders Cinema MC at position A, moves cards, pages speech, and keeps text
 
 test('C-0676 keeps live poll result counts inside their rows', async ({ page }) => {
   test.setTimeout(90_000);
+  activeCinemaMc = { visible: false, text: null };
   await page.setViewportSize({ width: 1080, height: 1920 });
   await intercept(page);
   const outputDirectory = process.env.C0676_OUTPUT_DIR?.trim() || 'E:\\temp\\c-0620';
@@ -1162,10 +1213,12 @@ test('C-0676 keeps live poll result counts inside their rows', async ({ page }) 
   ];
 
   for (const scenario of scenarios) {
+    activeCinemaMc = { visible: false, text: null };
     activeCinemaPoll = resultPollFixture(scenario.labels, scenario.votes);
     setCurrentMode('RESULT');
     await page.goto('/?mock=lobby&cinema=1&phase=RESULT');
     await expect(page.getByTestId('cinema-screen-result')).toBeVisible();
+    await page.evaluate(async () => { await document.fonts.ready; });
     const rows = page.getByTestId('cinema-result-card');
     await expect(rows).toHaveCount(scenario.labels.length);
     await expect(rows.first().getByTestId('cinema-result-vote-count')).toHaveText(scenario.expected);

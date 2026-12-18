@@ -573,7 +573,7 @@ async function captureAll(questions: Question[], assetDirectory: string): Promis
   const overlay = await startOverlay(overlayPort, serverPort);
   let browser: Browser | null = null;
   try {
-    try { browser = await chromium.launch({ channel: 'msedge', headless: true }); }
+    try { browser = await chromium.launch({ channel: 'chromium', headless: true }); }
     catch { browser = await chromium.launch({ headless: true }); }
     const page = await browser.newPage({ viewport: { width: 1080, height: 1920 }, deviceScaleFactor: 3 });
     await page.route('**/assets/**', async (route) => {

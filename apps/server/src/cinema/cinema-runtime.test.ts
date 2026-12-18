@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import { Store } from '@quiz/persistence';
-import { DEFAULT_CINEMA_FX } from '@quiz/contracts';
+import { CinemaSnapshotSchema, DEFAULT_CINEMA_FX } from '@quiz/contracts';
 import { CINEMA_LAYOUT, DEFAULT_CINEMA_SEAT_PACE, type CinemaLikePlayer, type CinemaLikeSeat } from '@quiz/cinema-core';
 import { ManualScheduler, MockAdapter } from '@quiz/live-adapters';
 import { CinemaRuntime, updateCinemaTopTiers } from './cinema-runtime';
@@ -297,6 +297,41 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     }
   });
 
+  it('persists Cinema background selection, rejects stale or missing media, and clears it when media is deleted', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-background-runtime-'));
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory, () => 1000,
+      async () => ({ durationMs: 8_500, videoCodec: 'h264', audioCodec: 'aac' }));
+    const media = await library.addFromStream('background.mp4', Readable.from([Buffer.from('fake-video')]));
+    store.setJsonSetting('cinema_background', { mediaId: 'missing-media' }, 1000);
+    const cinema = new CinemaRuntime(store, library, () => 1000, () => null);
+    try {
+      expect(cinema.snapshot().background).toEqual({ mediaId: null });
+      expect(store.getJsonSetting('cinema_background')).toEqual({ mediaId: null });
+      expect(cinema.setBackground({ commandId: 'background-missing', expectedRevision: 0, mediaId: 'missing-media' }))
+        .toMatchObject({ ok: false, code: 'CINEMA_MEDIA_NOT_FOUND', revision: 0 });
+      const command = { commandId: 'background-select', expectedRevision: 0, mediaId: media.id };
+      expect(cinema.setBackground(command)).toMatchObject({ ok: true, duplicate: false, revision: 1 });
+      expect(cinema.snapshot().background).toEqual({ mediaId: media.id });
+      expect(store.getJsonSetting('cinema_background')).toEqual({ mediaId: media.id });
+      expect(cinema.setBackground(command)).toMatchObject({ ok: true, duplicate: true, revision: 1 });
+      expect(cinema.setBackground({ commandId: 'background-stale', expectedRevision: 0, mediaId: null }))
+        .toMatchObject({ ok: false, code: 'STALE_REVISION', revision: 1 });
+
+      const reloaded = new CinemaRuntime(store, library, () => 1000, () => null);
+      expect(reloaded.snapshot().background).toEqual({ mediaId: media.id });
+      await cinema.deleteMedia(media.id);
+      expect(cinema.snapshot().background).toEqual({ mediaId: null });
+      expect(store.getJsonSetting('cinema_background')).toEqual({ mediaId: null });
+      expect(cinema.revision).toBe(2);
+      reloaded.dispose();
+    } finally {
+      cinema.dispose();
+      store.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it('uses defaults when persisted Cinema FX settings fail schema validation', () => {
     const store = new Store(':memory:');
     const library = new CinemaMediaLibrary(store, 'unused');
@@ -380,14 +415,18 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-runtime-missing-'));
     const store = new Store(':memory:');
     const library = new CinemaMediaLibrary(store, directory, () => 1000, async () => ({ durationMs: 10_000, videoCodec: 'h264', audioCodec: 'aac' }));
-    let now = 1_000;
+    let now = 1_000.4567;
     const cinema = new CinemaRuntime(store, library, () => now, () => null);
     try {
       const media = await library.addFromStream('missing.mp4', Readable.from([Buffer.from('fake-video')]), 'Video giả lập');
       const endedMedia = await library.addFromStream('ended.mp4', Readable.from([Buffer.from('fake-video')]), 'Video kết thúc');
       cinema.changeMode({ commandId: 'to-cinema', expectedRevision: cinema.modeEpoch, appMode: 'CINEMA' });
       await cinema.changeMedia({ commandId: 'select', expectedRevision: cinema.revision, type: 'SELECT', mediaId: media.id });
-      await cinema.changeMedia({ commandId: 'play', expectedRevision: cinema.revision, type: 'PLAY', startsAtServerMs: 1_000 });
+      await cinema.changeMedia({ commandId: 'play', expectedRevision: cinema.revision, type: 'PLAY' });
+      cinema.reportAudioPlayback({ state: 'STOPPED', trackId: null, positionMs: 0, durationMs: null }, now);
+      expect(cinema.snapshot()).toMatchObject({ media: { state: 'PLAYING', startsAtServerMs: Math.floor(now) },
+        audio: { playback: { state: 'STOPPED', updatedAtMs: Math.floor(now) } } });
+      expect(CinemaSnapshotSchema.safeParse(cinema.snapshot()).success).toBe(true);
       await rm(library.pathForMedia(media.id), { force: true });
       now = 12_000;
       await cinema.reconcileMediaFile();
@@ -401,7 +440,45 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       expect(cinema.snapshot()).toMatchObject({ media: { state: 'ENDED' }, lighting: 'RESULT' });
       now = 20_000;
       expect(cinema.snapshot()).toMatchObject({ media: { state: 'ENDED' }, lighting: 'WAITING' });
+      const replay = await cinema.changeMedia({
+        commandId: 'replay-ended', expectedRevision: cinema.revision, type: 'PLAY', startsAtServerMs: now,
+      });
+      expect(replay).toMatchObject({ ok: true });
+      expect(cinema.snapshot()).toMatchObject({ media: { state: 'PLAYING', positionMs: 0, startsAtServerMs: now } });
     } finally {
+      store.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('clears poll results when selecting or playing another Cinema video, but keeps an open poll on PLAY', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-runtime-poll-result-media-'));
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory, () => 1_000, async () => ({ durationMs: 10_000, videoCodec: 'h264', audioCodec: 'aac' }));
+    const cinema = new CinemaRuntime(store, library, () => 1_000, () => null);
+    try {
+      const first = await library.addFromStream('first.mp4', Readable.from([Buffer.from('fake-video')]), 'Video đầu');
+      const second = await library.addFromStream('second.mp4', Readable.from([Buffer.from('fake-video')]), 'Video tiếp');
+      cinema.changeMode({ commandId: 'result-media-mode', expectedRevision: cinema.modeEpoch, appMode: 'CINEMA' });
+      await cinema.changeMedia({ commandId: 'select-result-media', expectedRevision: cinema.revision, type: 'SELECT', mediaId: first.id });
+
+      const firstPoll = cinema.openPoll({ title: 'Câu hỏi 1', options: ['A', 'B'], durationSec: 60, allowChange: true, display: 'FULL' });
+      expect(firstPoll.ok).toBe(true);
+      cinema.closePoll();
+      await cinema.changeMedia({ commandId: 'play-after-result', expectedRevision: cinema.revision, type: 'PLAY' });
+      expect(cinema.snapshot()).toMatchObject({ poll: { state: 'IDLE' }, media: { mediaId: first.id, state: 'PLAYING' } });
+
+      await cinema.changeMedia({ commandId: 'pause-for-open-poll', expectedRevision: cinema.revision, type: 'PAUSE', positionMs: 0 });
+      const openPoll = cinema.openPoll({ title: 'Câu hỏi 2', options: ['A', 'B'], durationSec: 60, allowChange: true, display: 'FULL' });
+      expect(openPoll.ok).toBe(true);
+      await cinema.changeMedia({ commandId: 'play-during-open-poll', expectedRevision: cinema.revision, type: 'PLAY' });
+      expect(cinema.snapshot()).toMatchObject({ poll: { state: 'OPEN' }, media: { mediaId: first.id, state: 'PLAYING' } });
+
+      cinema.closePoll();
+      await cinema.changeMedia({ commandId: 'select-after-result', expectedRevision: cinema.revision, type: 'SELECT', mediaId: second.id });
+      expect(cinema.snapshot()).toMatchObject({ poll: { state: 'IDLE' }, media: { mediaId: second.id, state: 'READY' } });
+    } finally {
+      cinema.dispose();
       store.close();
       await rm(directory, { recursive: true, force: true });
     }

@@ -21,11 +21,10 @@ export function ModeSwitch({ token, enabled = true, onChanged }: { token: string
     return () => { active = false; window.clearInterval(timer); };
   }, [enabled]);
 
-  const target: AppMode = state?.appMode === 'CINEMA' ? 'QUIZ' : 'CINEMA';
   const disabledReason = state?.modeSwitchDisabledReason ?? (!token ? 'Kết nối mã quản trị để đổi chế độ.' : 'Đang tải trạng thái chế độ…');
-  async function changeMode(nextMode: AppMode) {
-    if (!state || !token || state.modeSwitchDisabledReason || busy) return;
-    setBusy(true);
+  async function changeMode(nextMode: AppMode, currentState = state, busyAlready = false) {
+    if (!currentState || !token || currentState.modeSwitchDisabledReason || (busy && !busyAlready)) return;
+    if (!busyAlready) setBusy(true);
     setMessage('');
     try {
       if (nextMode === 'CINEMA') {
@@ -35,27 +34,40 @@ export function ModeSwitch({ token, enabled = true, onChanged }: { token: string
         ]);
         if (!poll.ok || !mc.ok) throw new Error(poll.message ?? mc.message ?? 'Không thể đặt lại trạng thái Cinema.');
       }
-      const ack = await cinemaApi.changeMode(token, nextMode, state.modeEpoch);
-      setState((previous) => previous ? { ...previous, appMode: ack.appMode, modeEpoch: ack.modeEpoch, revision: ack.revision } : previous);
+      const ack = await cinemaApi.changeMode(token, nextMode, currentState.modeEpoch);
+      try {
+        setState(await cinemaApi.getState());
+      } catch {
+        setState((previous) => previous ? { ...previous, appMode: ack.appMode, modeEpoch: ack.modeEpoch, revision: ack.revision } : previous);
+      }
       setMessage('Đã đổi chế độ.');
       onChanged?.(ack.appMode);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Không thể đổi chế độ.');
-    } finally { setBusy(false); }
+    } finally { if (!busyAlready) setBusy(false); }
   }
 
-  function toggle() {
+  async function toggle() {
     if (!state || !token || state.modeSwitchDisabledReason || busy) return;
-    const liveContent = state.cinema.media.state === 'PLAYING' || state.cinema.poll.state === 'OPEN';
-    if (liveContent) { setConfirmTarget(target); return; }
-    void changeMode(target);
+    setBusy(true);
+    try {
+      const currentState = await cinemaApi.getState();
+      setState(currentState);
+      if (currentState.modeSwitchDisabledReason) return;
+      const nextMode: AppMode = currentState.appMode === 'CINEMA' ? 'QUIZ' : 'CINEMA';
+      const liveContent = currentState.cinema.media.state === 'PLAYING' || currentState.cinema.poll.state === 'OPEN';
+      if (liveContent) { setConfirmTarget(nextMode); return; }
+      await changeMode(nextMode, currentState, true);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Không thể tải trạng thái Cinema.');
+    } finally { setBusy(false); }
   }
 
   return <div className="cinema-mode-switch-wrap">
     <button
       className={`cinema-mode-switch ${state?.appMode === 'CINEMA' ? 'is-cinema' : ''}`}
       type="button" role="switch" aria-checked={state?.appMode === 'CINEMA'} aria-label="Đổi giữa Quiz và Cinema"
-      title={state?.modeSwitchDisabledReason ?? disabledReason}
+      title={state ? state.modeSwitchDisabledReason ?? 'Đổi giữa Quiz và Cinema' : disabledReason}
       disabled={!state || !token || Boolean(state.modeSwitchDisabledReason) || busy}
       onClick={toggle}
     >

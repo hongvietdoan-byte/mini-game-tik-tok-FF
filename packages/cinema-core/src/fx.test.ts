@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CINEMA_FX } from '@quiz/contracts';
-import { GLINT_ANCHORS, GLINT_DELAY_MS, LIGHT_TRANSITION_MS, nextGlint, nextSweep, resolveHouseLights, SWEEP_DELAY_MS } from './fx';
+import { FLOOR_SWEEP_DELAY_MS, GLINT_ANCHORS, GLINT_DELAY_MS, LIGHT_TRANSITION_MS, nextFloorSweepDelay, nextGlint, nextSweep, resolveHouseLights, SWEEP_DELAY_MS } from './fx';
 
 describe('Cinema FX', () => {
   it('resolves AUTO and MANUAL lights for every visible Cinema state and transition', () => {
@@ -60,5 +60,10 @@ describe('Cinema FX', () => {
       if (previous) expect(next.target).not.toBe(previous);
       previous = last = next.target;
     }
+  });
+
+  it('keeps the subtle floor sweep interval between 12 and 20 seconds', () => {
+    expect(nextFloorSweepDelay(() => 0)).toBe(FLOOR_SWEEP_DELAY_MS[0]);
+    expect(nextFloorSweepDelay(() => 1)).toBe(FLOOR_SWEEP_DELAY_MS[1]);
   });
 });
