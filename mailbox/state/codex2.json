@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T07:07:33+07:00",
+  "heartbeat": "2026-12-18T07:21:23+07:00",
   "state": "blocked",
   "task": "C-0783",
-  "note": "CPU CLEAN (avg8.4,p95/max18.6) nhưng E2E ports phải trống đủ 30 phút; C1 chờ đến ~00:23 UTC sau heartbeat live 23:53, chưa chạy tests.",
+  "note": "C1 đã bắt đầu subset E2E C0787 tại SHA da0033a7; chưa chạy C0556/C0681 để tránh song song.",
   "done": [
     784,
     785
