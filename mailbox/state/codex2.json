@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T12:54:10+07:00",
+  "heartbeat": "2026-12-18T13:57:04+07:00",
   "state": "blocked",
   "task": "C-0783",
-  "note": "C-0797 đã ghi nhận: C0681 trượt cả Cinema=1 integration; sau C0790-HEAVY-DONE chạy cả Cinema=0/1 trên main và e86bf071, kiểm kỳ vọng duck 0.3 tuyệt đối vs tương đối. Gate/ưu tiên C1 vẫn chặn.",
+  "note": "Đang chờ mốc C-0790-HEAVY-DONE của C1. C1 vừa báo C0798 baseline/A-only 5/5, B chưa chạy do CPU gate fail; C0790 vẫn tiếp tục.",
   "done": [
     784,
     785,
