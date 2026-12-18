@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T08:48:36+07:00",
+  "heartbeat": "2026-12-18T08:51:38+07:00",
   "state": "blocked",
   "task": "C-0783",
-  "note": "C1 Playwright đã thoát, cổng E2E trống; CPU gate 30 mẫu vẫn fail: avg=15.7%, p95=32.5%, max=37.9%. Chưa chạy C0556/C0681; chờ tải giảm rồi đo lại.",
+  "note": "C1 process đã thoát; CPU gate mới 30 mẫu fail: avg=34.2%, p95=56.0%, max=62.3%. Chưa chạy C0556/C0681; chờ máy ổn định.",
   "done": [
     784,
     785
