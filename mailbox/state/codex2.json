@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T11:33:01+07:00",
+  "heartbeat": "2026-12-18T11:38:43+07:00",
   "state": "blocked",
   "task": "C-0783",
-  "note": "E2E ports clear; CPU gate 30 mẫu avg=79.0%, p95/max=100%, fail rõ. Chưa chạy C0556/C0681; tiếp tục chờ.",
+  "note": "E2E ports clear; CPU gate mới avg=88.9%, p95/max=100% (30 mẫu). Chưa đủ điều kiện chạy C0556/C0681; tiếp tục chờ.",
   "done": [
     784,
     785,
