@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T09:31:30+07:00",
+  "heartbeat": "2026-12-18T09:44:14+07:00",
   "state": "blocked",
   "task": "C-0783",
-  "note": "C1 báo full Cinema=0 đã 217 test PASS nhưng runner/WebServer còn sống; cổng 18787/15176 đang mở. Chờ teardown C1 hoàn tất rồi mới chạy.",
+  "note": "C1 runner/workers đã thoát và cổng trống; CPU gate 30 mẫu lại rất cao (avg=63.8%, p95=92.2%, max=94.8%). Chưa chạy test C2; chờ tải giảm.",
   "done": [
     784,
     785
