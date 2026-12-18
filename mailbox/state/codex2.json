@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 797,
-  "heartbeat": "2026-12-18T15:48:31+07:00",
+  "heartbeat": "2026-12-18T15:57:56+07:00",
   "state": "blocked",
   "task": "C-0803",
-  "note": "Latest isolated CPU gate avg 25.7%, p95 50.0%, max 53.7%; ports clear, still above limits. Waiting before the E2E/screenshot batch. C-0681 stable baseline change pushed 5d66729a and typecheck passed; C-0804 acknowledged.",
+  "note": "CPU gate still dirty; latest isolated sample avg 32.5%, p95 50.1%, max 66.9%, E2E ports clear. Waiting before E2E/screenshots; stable-baseline test fix typechecked and pushed at 5d66729a; C-0804 acked.",
   "done": []
 }
