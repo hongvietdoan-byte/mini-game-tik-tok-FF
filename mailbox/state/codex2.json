@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T09:44:14+07:00",
+  "heartbeat": "2026-12-18T09:47:47+07:00",
   "state": "blocked",
   "task": "C-0783",
-  "note": "C1 runner/workers đã thoát và cổng trống; CPU gate 30 mẫu lại rất cao (avg=63.8%, p95=92.2%, max=94.8%). Chưa chạy test C2; chờ tải giảm.",
+  "note": "E2E cổng trống, nhưng CPU gate avg=58.4%, p95=99.6%; mẫu 10s cho thấy Blender PID 57412/6932 chiếm tải. Không can thiệp vào Blender; chờ máy rảnh.",
   "done": [
     784,
     785
