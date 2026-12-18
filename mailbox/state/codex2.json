@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 797,
-  "heartbeat": "2026-12-18T16:42:57+07:00",
+  "heartbeat": "2026-12-18T16:52:01+07:00",
   "state": "blocked",
   "task": "C-0803",
-  "note": "Gate still above limits; latest isolated sample avg 50.4%, p95 67.9%, max 70.2%, ports clear. C-0681 3/3 green; waiting for stable clean gate before the remaining C-0800 E2E/screenshot work.",
+  "note": "No fresh gate pass yet. Latest CPU sample avg 32.7%, p95 57.7%, max 61.0%, ports clear. C-0681 3/3 passed; C-0800 E2E/screenshots still waiting on CPU gate.",
   "done": []
 }
