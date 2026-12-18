@@ -451,6 +451,39 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     }
   });
 
+  it('clears poll results when selecting or playing another Cinema video, but keeps an open poll on PLAY', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-runtime-poll-result-media-'));
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory, () => 1_000, async () => ({ durationMs: 10_000, videoCodec: 'h264', audioCodec: 'aac' }));
+    const cinema = new CinemaRuntime(store, library, () => 1_000, () => null);
+    try {
+      const first = await library.addFromStream('first.mp4', Readable.from([Buffer.from('fake-video')]), 'Video đầu');
+      const second = await library.addFromStream('second.mp4', Readable.from([Buffer.from('fake-video')]), 'Video tiếp');
+      cinema.changeMode({ commandId: 'result-media-mode', expectedRevision: cinema.modeEpoch, appMode: 'CINEMA' });
+      await cinema.changeMedia({ commandId: 'select-result-media', expectedRevision: cinema.revision, type: 'SELECT', mediaId: first.id });
+
+      const firstPoll = cinema.openPoll({ title: 'Câu hỏi 1', options: ['A', 'B'], durationSec: 60, allowChange: true, display: 'FULL' });
+      expect(firstPoll.ok).toBe(true);
+      cinema.closePoll();
+      await cinema.changeMedia({ commandId: 'play-after-result', expectedRevision: cinema.revision, type: 'PLAY' });
+      expect(cinema.snapshot()).toMatchObject({ poll: { state: 'IDLE' }, media: { mediaId: first.id, state: 'PLAYING' } });
+
+      await cinema.changeMedia({ commandId: 'pause-for-open-poll', expectedRevision: cinema.revision, type: 'PAUSE', positionMs: 0 });
+      const openPoll = cinema.openPoll({ title: 'Câu hỏi 2', options: ['A', 'B'], durationSec: 60, allowChange: true, display: 'FULL' });
+      expect(openPoll.ok).toBe(true);
+      await cinema.changeMedia({ commandId: 'play-during-open-poll', expectedRevision: cinema.revision, type: 'PLAY' });
+      expect(cinema.snapshot()).toMatchObject({ poll: { state: 'OPEN' }, media: { mediaId: first.id, state: 'PLAYING' } });
+
+      cinema.closePoll();
+      await cinema.changeMedia({ commandId: 'select-after-result', expectedRevision: cinema.revision, type: 'SELECT', mediaId: second.id });
+      expect(cinema.snapshot()).toMatchObject({ poll: { state: 'IDLE' }, media: { mediaId: second.id, state: 'READY' } });
+    } finally {
+      cinema.dispose();
+      store.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it('skips unchanged like-state settings writes', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-like-state-skip-'));
     const store = new Store(join(directory, 'quiz.db'), { commentPersistenceMode: 'worker', warn: () => {} });

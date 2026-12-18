@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Store } from '@quiz/persistence';
+import { CinemaRuntime } from './cinema-runtime';
 import { CinemaMediaLibrary, MAX_CINEMA_MEDIA_BYTES } from './media-library';
-import { CinemaMediaLinkJobs } from './media-link-jobs';
+import { CinemaMediaLinkJobs, type CinemaMediaLinkJobsOptions } from './media-link-jobs';
 
 const directories: string[] = [];
 const servers: Server[] = [];
@@ -16,7 +17,10 @@ afterEach(async () => {
   await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
 });
 
-async function harness(handler: (path: string, response: ServerResponse, request: IncomingMessage) => void, options: { idleTimeoutMs?: number } = {}) {
+async function harness(handler: (path: string, response: ServerResponse, request: IncomingMessage) => void, options: {
+  idleTimeoutMs?: CinemaMediaLinkJobsOptions['idleTimeoutMs'];
+  onImported?: CinemaMediaLinkJobsOptions['onImported'];
+} = {}) {
   const server = createServer((request, response) => handler(request.url ?? '/', response, request));
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -28,6 +32,7 @@ async function harness(handler: (path: string, response: ServerResponse, request
   const library = new CinemaMediaLibrary(store, directory, Date.now, async () => ({ durationMs: 2_000, videoCodec: 'h264', audioCodec: 'aac' }));
   const jobs = new CinemaMediaLinkJobs(library, Date.now, {
     idleTimeoutMs: options.idleTimeoutMs,
+    onImported: options.onImported,
     resolver: async () => [{ address: '127.0.0.1', family: 4 }],
     allowPrivateAddressesInTests: true,
   });
@@ -48,6 +53,26 @@ async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 
 }
 
 describe('Cinema media link jobs', () => {
+  it('prepares a completed link import as the selected Cinema video when nothing is selected', async () => {
+    let runtime: CinemaRuntime | null = null;
+    const h = await harness((_path, response) => {
+      response.writeHead(200, { 'content-type': 'video/mp4' });
+      response.end(mp4);
+    }, { onImported: (media) => runtime?.prepareImportedMedia(media.id, media.durationMs) });
+    runtime = new CinemaRuntime(h.store, h.library, Date.now, () => null);
+    runtime.changeMode({ commandId: 'link-import-cinema-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+    try {
+      h.jobs.create(h.url('/auto-select.mp4'));
+      await waitFor(() => h.jobs.list().length === 0);
+      const [media] = await h.library.list();
+      expect(media).toBeDefined();
+      expect(runtime.snapshot().media).toMatchObject({ mediaId: media!.id, state: 'READY', durationMs: 2_000 });
+    } finally {
+      runtime.dispose();
+      h.close();
+    }
+  });
+
   it('downloads chunked responses, probes through the library, and records LINK source', async () => {
     let outgoingHeaders: Record<string, string | string[] | undefined> = {};
     const h = await harness((_path, response, request) => {

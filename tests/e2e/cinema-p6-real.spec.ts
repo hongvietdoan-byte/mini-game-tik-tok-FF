@@ -110,7 +110,10 @@ test.afterAll(async () => {
   for (const timer of streamTimers) clearInterval(timer);
   streamTimers.clear();
   await dashboardServer?.close();
-  if (mediaServer) await new Promise<void>((resolveClose) => mediaServer!.close(() => resolveClose()));
+  if (mediaServer) {
+    mediaServer.closeAllConnections();
+    await new Promise<void>((resolveClose) => mediaServer!.close(() => resolveClose()));
+  }
   rmSync(mediaPath, { force: true });
 });
 
