@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 803,
-  "heartbeat": "2026-12-18T18:51:43+07:00",
+  "heartbeat": "2026-12-18T18:55:56+07:00",
   "state": "blocked",
   "task": "C-0804",
-  "note": "UI/unit/targeted TS/web build xong; E2E chờ CPU: mẫu mới nhất avg 26.8%, P95 97.6% (cần <15%/<25%); ports 8787/18787/5174/15176 clear; không dừng tiến trình.",
+  "note": "C-0804 UI/unit/targeted TS/web build done; E2E awaiting safe CPU window: latest 31-sample avg 70.1%, P95 89.4%; ports clear; no user processes stopped.",
   "done": []
 }
