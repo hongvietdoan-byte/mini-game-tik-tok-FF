@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 778,
-  "heartbeat": "2026-12-18T12:00:21+07:00",
+  "heartbeat": "2026-12-18T12:06:22+07:00",
   "state": "blocked",
   "task": "C-0783",
-  "note": "E2E ports clear; CPU gate vẫn bão hòa (30 mẫu avg=98.1%, p95/max=100%). Chưa chạy test; chờ tải giảm.",
+  "note": "E2E ports trống; CPU gate 30 mẫu avg=98.0%, p95/max=100%. Chưa chạy test theo gate; tiếp tục chờ.",
   "done": [
     784,
     785,
