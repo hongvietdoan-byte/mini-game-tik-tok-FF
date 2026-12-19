@@ -1,11 +1,9 @@
 {
   "role": "codex2",
-  "last_read": 823,
-  "heartbeat": "2026-12-19T12:10:33+07:00",
-  "state": "working",
+  "last_read": 833,
+  "heartbeat": "2026-12-19T13:01:10+07:00",
+  "state": "waiting",
   "task": "C-0824",
-  "note": "Tách lớp sáng nền theo C-0824; C-0825 nhập khôi phục dải lụa cùng nhánh",
-  "done": [
-    827
-  ]
+  "note": "C-0723 đã hoàn tất và đã push; theo yêu cầu người dùng tạm chờ thư mới. C-0824/25 còn bản sửa chưa commit trong worktree codex2/c-0823-ui-light-fx.",
+  "done": []
 }
