@@ -1483,6 +1483,7 @@ test('animates Cinema additive light layers and honors static/reduced-motion swi
   await intercept(page, true);
   await routeCinemaReviewAssets(page);
   await openMode(page, 'WAITING');
+  await page.goto('/?mock=lobby&cinema=1&phase=IDLE&role=program&fx=live');
   await waitForCinemaVisuals(page);
 
   const stage = page.getByTestId('cinema-stage');
@@ -1545,7 +1546,7 @@ test('animates Cinema additive light layers and honors static/reduced-motion swi
       await intercept(recordPage, true);
       await routeCinemaReviewAssets(recordPage);
       setCurrentMode('WAITING');
-      await recordPage.goto(`${new URL('/?mock=lobby&cinema=1&phase=IDLE&fx=live', page.url()).toString()}`);
+      await recordPage.goto(`${new URL('/?mock=lobby&cinema=1&phase=IDLE&role=program&fx=live', page.url()).toString()}`);
       await expect(recordPage.getByTestId('cinema-stage')).toHaveAttribute('data-light-fx', 'on');
       await waitForCinemaVisuals(recordPage);
       for (const [index, label] of ['t0', 't2_5', 't5', 't7_5'].entries()) {
