@@ -1602,7 +1602,7 @@ test('C-0843 verifies served B1 silk and isolates overlay sources on program rol
 
   const silkUrl = '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-clean.png';
   const silkPath = join(getE2eAssetDirectory(), 'cinema-ffa', 'v2-seated50', 'fx', 'silk-bottom-clean.png');
-  const fixedSha256 = 'c16d8488935521fbb4af52c39476c8e0b6bb8445b4abc9d26b12acd1b890a8de';
+  const fixedSha256 = '73b294bdd78a7d6978c3590f560c9aa7a60549dd0abbb2ded0cedd165af7e69a';
   const sourceSha256 = createHash('sha256').update(readFileSync(silkPath)).digest('hex');
   const served = await page.evaluate(async (url) => {
     const response = await fetch(url, { cache: 'no-store' });
@@ -1633,9 +1633,11 @@ test('C-0843 verifies served B1 silk and isolates overlay sources on program rol
     const style = css ? await page.addStyleTag({ content: css }) : null;
     const rawPath = join(outputDir, `${name}.png`);
     const scaledPath = join(outputDir, `${name}-2x.png`);
+    const scaled4xPath = join(outputDir, `${name}-4x.png`);
     try {
       await page.screenshot({ path: rawPath, clip: { x: 0, y: 1600, width: 1080, height: 320 } });
-      execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', rawPath, '-vf', 'scale=2160:640:flags=neighbor', '-frames:v', '1', scaledPath], { stdio: 'pipe' });
+      execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', rawPath, '-vf', 'scale=2160:640:flags=lanczos', '-frames:v', '1', scaledPath], { stdio: 'pipe' });
+      execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', rawPath, '-vf', 'scale=4320:1280:flags=lanczos', '-frames:v', '1', scaled4xPath], { stdio: 'pipe' });
     } finally {
       if (style) await style.evaluate((node) => (node as HTMLStyleElement).remove());
       rmSync(rawPath, { force: true });
