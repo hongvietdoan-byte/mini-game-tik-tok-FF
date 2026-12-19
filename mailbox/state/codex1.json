@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 828,
-  "heartbeat": "2026-12-19T12:31:33+07:00",
+  "heartbeat": "2026-12-19T13:04:52+07:00",
   "state": "working",
   "task": "C-0830",
-  "note": "ACK X-1322; merge stage 1 đã push (SHA e3658d4); đang thêm A5 500ms polling và test độ trễ/request count",
+  "note": "Đã nhận C-0832; merge C-0826 vào nhánh tích hợp (49f6ed61), unit tests C-0826 đạt 23/23; đang xử lý teardown E2E rồi chạy kiểm tra nền/RESULT",
   "done": []
 }
