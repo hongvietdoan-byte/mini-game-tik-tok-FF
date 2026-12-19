@@ -1,4 +1,5 @@
 import Fastify from 'fastify';
+import type { IncomingMessage } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +9,7 @@ import { Store } from '@quiz/persistence';
 import { ManualScheduler } from '@quiz/live-adapters';
 import { CinemaRuntime } from './cinema-runtime';
 import { CinemaMediaLibrary } from './media-library';
+import { DriveMediaProxy } from './drive-media-proxy';
 import type { CinemaMediaJob } from '@quiz/contracts';
 import type { CinemaMediaLinkJobs } from './media-link-jobs';
 import type { CinemaMockLikesStartResult, CinemaMockLikesState } from './mock-like-load';
@@ -24,6 +26,66 @@ afterEach(async () => {
 });
 
 describe('Cinema routes', () => {
+  it('creates remote records behind admin auth and accepts same-origin READY/player-error reports', async () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused', () => 1000);
+    const runtime = new CinemaRuntime(store, library, () => 1000, () => null);
+    runtime.changeMode({ commandId: 'remote-route-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+    const app = Fastify();
+    const broadcast = vi.fn();
+    await registerCinemaRoutes({
+      app, runtime, library, sameOrigin: (request) => request.headers.origin === 'http://localhost', now: () => 1000,
+      guard: (request, reply, _mutating) => {
+        if (request.headers.authorization === 'Bearer test-token') return true;
+        reply.code(401).send({ ok: false, code: 'UNAUTHORIZED' });
+        return false;
+      }, broadcast, mockLikes: noMockLikes(),
+    });
+    const headers = { authorization: 'Bearer test-token' };
+    try {
+      expect((await app.inject({ method: 'POST', url: '/api/cinema/media/remote', payload: { url: 'https://youtu.be/abcdefghijk' } })).statusCode).toBe(401);
+      const created = await app.inject({ method: 'POST', url: '/api/cinema/media/remote', headers, payload: { url: 'https://youtu.be/abcdefghijk' } });
+      expect(created.statusCode).toBe(201);
+      expect(created.json().media).toMatchObject({ kind: 'YOUTUBE', remoteId: 'abcdefghijk', fileName: null, mimeType: null, sizeBytes: 0 });
+      const id = created.json().media.id as string;
+      expect((await app.inject({ method: 'POST', url: `/api/cinema/media/${id}/ready`, payload: { durationMs: 2_000 } })).statusCode).toBe(403);
+      await runtime.changeMedia({ commandId: 'remote-route-select', expectedRevision: runtime.revision, type: 'SELECT', mediaId: id });
+      const ready = await app.inject({ method: 'POST', url: `/api/cinema/media/${id}/ready`, headers: { origin: 'http://localhost' }, payload: { durationMs: 2_000 } });
+      expect(ready.statusCode).toBe(204);
+      expect((await app.inject('/api/cinema/state')).json().cinema.media).toMatchObject({ state: 'READY', kind: 'YOUTUBE', remoteId: 'abcdefghijk' });
+      const playerError = await app.inject({ method: 'POST', url: `/api/cinema/media/${id}/player-error`, headers: { origin: 'http://localhost' } });
+      expect(playerError.statusCode).toBe(200);
+      expect(playerError.json()).toMatchObject({ code: 'CINEMA_REMOTE_PLAYER_FAILED' });
+      expect((await app.inject('/api/cinema/state')).json().cinema.media).toMatchObject({ state: 'ERROR', error: expect.stringContaining('Trình phát') });
+      expect(runtime.setBackground({ commandId: 'remote-background', expectedRevision: runtime.revision, mediaId: id }))
+        .toMatchObject({ ok: false, code: 'CINEMA_REMOTE_SOURCE_UNSUPPORTED' });
+      expect(broadcast).toHaveBeenCalled();
+    } finally { await app.close(); runtime.dispose(); store.close(); }
+  });
+
+  it('serves the token-free Drive stream only through the remote stream route and forwards Range metadata', async () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const media = library.addRemote('DRIVE', 'file_id-012345');
+    const driveMedia = new DriveMediaProxy(library, { openRequest: async (_url, options) => {
+      expect(options.range).toBe('bytes=0-2');
+      const response = Readable.from([Buffer.from('xyz')]) as Readable & Partial<IncomingMessage>;
+      response.statusCode = 206;
+      response.headers = { 'content-type': 'video/mp4', 'content-length': '3', 'content-range': 'bytes 0-2/10' };
+      return response as IncomingMessage;
+    } });
+    const runtime = new CinemaRuntime(store, library, () => 1000, () => null);
+    const app = Fastify();
+    await registerCinemaRoutes({ app, runtime, library, driveMedia, sameOrigin: () => false, now: () => 1000, guard: () => true, broadcast: () => undefined, mockLikes: noMockLikes() });
+    try {
+      const response = await app.inject({ url: `/cinema/stream/${media.id}`, headers: { range: 'bytes=0-2' } });
+      expect(response.statusCode).toBe(206);
+      expect(response.headers['content-range']).toBe('bytes 0-2/10');
+      expect(response.body).toBe('xyz');
+      expect((await app.inject(`/cinema/media/${media.id}`)).json()).toMatchObject({ code: 'CINEMA_REMOTE_SOURCE_UNSUPPORTED' });
+    } finally { await app.close(); runtime.dispose(); store.close(); }
+  });
+
   it('guards link import jobs and exposes additive job, cancel, and retry routes', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-media-link-routes-'));
     directories.push(directory);

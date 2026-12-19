@@ -12,6 +12,32 @@ import { CinemaMediaLibrary } from './media-library';
 import { LiveSession } from '../live/live-session';
 
 describe('Cinema runtime mode epochs and media ACKs', () => {
+  it('keeps remote playback LOADING until the same-origin player reports READY, then ends from server time', async () => {
+    const store = new Store(':memory:');
+    let now = 1_000;
+    const library = new CinemaMediaLibrary(store, 'unused', () => now);
+    const media = library.addRemote('YOUTUBE', 'abcdefghijk');
+    const runtime = new CinemaRuntime(store, library, () => now, () => null);
+    try {
+      runtime.changeMode({ commandId: 'remote-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      const selected = await runtime.changeMedia({ commandId: 'remote-select', expectedRevision: runtime.revision, type: 'SELECT', mediaId: media.id });
+      expect(selected.ok).toBe(true);
+      expect(runtime.snapshot().media).toMatchObject({ state: 'LOADING', kind: 'YOUTUBE', remoteId: 'abcdefghijk' });
+      expect(await runtime.changeMedia({ commandId: 'remote-play-before-ready', expectedRevision: runtime.revision, type: 'PLAY' }))
+        .toMatchObject({ ok: false, code: 'CINEMA_MEDIA_NOT_READY' });
+      expect(await runtime.changeMedia({ commandId: 'remote-seek-before-ready', expectedRevision: runtime.revision, type: 'SEEK', positionMs: 1 }))
+        .toMatchObject({ ok: false, code: 'CINEMA_MEDIA_NOT_READY' });
+      expect(runtime.reportRemoteMediaReady(media.id, 1_000)).toBe(true);
+      expect(runtime.snapshot().media).toMatchObject({ state: 'READY', durationMs: 1_000, kind: 'YOUTUBE', remoteId: 'abcdefghijk' });
+      expect(runtime.reportRemoteMediaReady(media.id, 1_000)).toBe(false);
+      expect(await runtime.changeMedia({ commandId: 'remote-play', expectedRevision: runtime.revision, type: 'PLAY', startsAtServerMs: now }))
+        .toMatchObject({ ok: true });
+      now += 1_001;
+      await runtime.reconcileMediaFile();
+      expect(runtime.snapshot().media.state).toBe('ENDED');
+    } finally { runtime.dispose(); store.close(); }
+  });
+
   it('publishes the current poll tally when the refresh timer fires just before the counter snapshot gate', async () => {
     const store = new Store(':memory:');
     const scheduler = new ManualScheduler(10_000);

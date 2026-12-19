@@ -8,7 +8,7 @@ import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import type { Store } from '@quiz/persistence';
 import { MAX_CINEMA_MEDIA_BYTES } from '@quiz/contracts';
-import type { CinemaMediaRecord } from '@quiz/contracts';
+import type { CinemaMediaKind, CinemaMediaRecord } from '@quiz/contracts';
 
 const execFileAsync = promisify(execFile);
 export { MAX_CINEMA_MEDIA_BYTES } from '@quiz/contracts';
@@ -56,14 +56,29 @@ async function ffprobe(path: string, signal?: AbortSignal): Promise<ProbeResult>
 type MediaRow = {
   id: string; label: string; file_rel_path: string; duration_ms: number | null;
   video_codec: string | null; audio_codec: string | null; size_bytes: number; source?: string;
+  kind?: string; remote_ref?: string | null;
 };
 
 function toRecord(row: MediaRow): CinemaMediaRecord {
+  const kind = row.kind === 'YOUTUBE' || row.kind === 'DRIVE' ? row.kind : 'LOCAL';
+  if (kind !== 'LOCAL') {
+    const expectedPrefix = `${kind}:`;
+    const remoteId = row.remote_ref?.startsWith(expectedPrefix) ? row.remote_ref.slice(expectedPrefix.length) : '';
+    if (!remoteId) throw new CinemaMediaError('Thông tin video từ xa không hợp lệ.', 500, 'CINEMA_REMOTE_UPSTREAM_FAILED');
+    return {
+      id: row.id, label: row.label, kind, remoteId,
+      fileName: null, mimeType: null, sizeBytes: 0,
+      durationMs: row.duration_ms === null ? null : Number(row.duration_ms),
+      videoCodec: null, audioCodec: null, warning: null, source: 'LINK',
+    };
+  }
   const extension = extname(row.file_rel_path).toLowerCase();
   const hevc = /^(?:hevc|h265)$/iu.test(row.video_codec ?? '');
   return {
     id: row.id,
     label: row.label,
+    kind: 'LOCAL',
+    remoteId: null,
     fileName: row.file_rel_path,
     mimeType: MIME_BY_EXTENSION[extension] ?? 'video/mp4',
     sizeBytes: Number(row.size_bytes),
@@ -99,9 +114,13 @@ export class CinemaMediaLibrary {
   }
 
   async list(): Promise<CinemaMediaRecord[]> {
-    const rows = this.store.raw.prepare('SELECT id, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes, source FROM cinema_media ORDER BY created_at_ms, id').all() as MediaRow[];
+    const rows = this.store.raw.prepare('SELECT id, kind, remote_ref, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes, source FROM cinema_media ORDER BY created_at_ms, id').all() as MediaRow[];
     const records: CinemaMediaRecord[] = [];
     for (const row of rows) {
+      if (row.kind === 'YOUTUBE' || row.kind === 'DRIVE') {
+        records.push(toRecord(row));
+        continue;
+      }
       try { await stat(this.pathFor(row.file_rel_path)); records.push(toRecord(row)); }
       catch {
         this.store.raw.prepare('DELETE FROM cinema_media WHERE id = ?').run(row.id);
@@ -111,14 +130,45 @@ export class CinemaMediaLibrary {
   }
 
   get(mediaId: string): CinemaMediaRecord | null {
-    const row = this.store.raw.prepare('SELECT id, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes, source FROM cinema_media WHERE id = ?').get(mediaId) as MediaRow | undefined;
+    const row = this.store.raw.prepare('SELECT id, kind, remote_ref, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes, source FROM cinema_media WHERE id = ?').get(mediaId) as MediaRow | undefined;
     return row ? toRecord(row) : null;
   }
 
   pathForMedia(mediaId: string): string {
     const record = this.get(mediaId);
     if (!record) throw new CinemaMediaError('Không tìm thấy video.', 404, 'CINEMA_MEDIA_NOT_FOUND');
+    if (record.kind !== 'LOCAL' || record.fileName === null)
+      throw new CinemaMediaError('Video từ xa không có tệp cục bộ.', 400, 'CINEMA_REMOTE_SOURCE_UNSUPPORTED');
     return this.pathFor(record.fileName);
+  }
+
+  addRemote(kind: Exclude<CinemaMediaKind, 'LOCAL'>, remoteId: string, labelInput?: string): CinemaMediaRecord {
+    if (!remoteId || remoteId.length > 256 || /[^A-Za-z0-9_-]/u.test(remoteId))
+      throw new CinemaMediaError('Mã video từ xa không hợp lệ.', 422, 'CINEMA_REMOTE_URL_INVALID');
+    const requestedLabel = labelInput?.trim() ?? '';
+    if (/https?:\/\//iu.test(requestedLabel))
+      throw new CinemaMediaError('Tên video không được chứa liên kết.', 422, 'CINEMA_REMOTE_URL_INVALID');
+    const label = (requestedLabel || (kind === 'YOUTUBE' ? 'Video YouTube' : 'Video Drive')).slice(0, 255);
+    const remoteRef = `${kind}:${remoteId}`;
+    const fileRelPath = `remote:${kind}:${remoteId}`;
+    const id = randomUUID();
+    const now = Math.floor(this.now());
+    this.store.raw.prepare(
+      `INSERT OR IGNORE INTO cinema_media (id, kind, source, label, file_rel_path, remote_ref, duration_ms, codec_ok, video_codec, audio_codec, size_bytes, created_at_ms, updated_at_ms)
+       VALUES (?, ?, 'LINK', ?, ?, ?, NULL, 0, NULL, NULL, 0, ?, ?)`,
+    ).run(id, kind, label, fileRelPath, remoteRef, now, now);
+    const record = this.store.raw.prepare('SELECT id, kind, remote_ref, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes, source FROM cinema_media WHERE remote_ref = ?').get(remoteRef) as MediaRow | undefined;
+    if (!record) throw new CinemaMediaError('Không lưu được video từ xa.', 500, 'CINEMA_REMOTE_UPSTREAM_FAILED');
+    return toRecord(record);
+  }
+
+  setRemoteDuration(mediaId: string, durationMs: number): CinemaMediaRecord | null {
+    if (!Number.isSafeInteger(durationMs) || durationMs < 1_000 || durationMs > 43_200_000)
+      throw new CinemaMediaError('Thời lượng video từ xa không hợp lệ.', 422, 'VALIDATION_FAILED');
+    this.store.raw.prepare(
+      "UPDATE cinema_media SET duration_ms = ?, updated_at_ms = ? WHERE id = ? AND kind IN ('YOUTUBE', 'DRIVE')",
+    ).run(durationMs, Math.floor(this.now()), mediaId);
+    return this.get(mediaId);
   }
 
   async ensureFreeSpace(requiredBytes: number): Promise<number> {
@@ -138,9 +188,9 @@ export class CinemaMediaLibrary {
   }
 
   async delete(mediaId: string): Promise<void> {
-    const row = this.store.raw.prepare('SELECT id, file_rel_path FROM cinema_media WHERE id = ?').get(mediaId) as Pick<MediaRow, 'id' | 'file_rel_path'> | undefined;
+    const row = this.store.raw.prepare('SELECT id, kind, file_rel_path FROM cinema_media WHERE id = ?').get(mediaId) as Pick<MediaRow, 'id' | 'file_rel_path' | 'kind'> | undefined;
     if (!row) throw new CinemaMediaError('Không tìm thấy video trong thư viện.', 404, 'CINEMA_MEDIA_NOT_FOUND');
-    await rm(this.pathFor(row.file_rel_path), { force: true });
+    if (row.kind !== 'YOUTUBE' && row.kind !== 'DRIVE') await rm(this.pathFor(row.file_rel_path), { force: true });
     const result = this.store.raw.prepare('DELETE FROM cinema_media WHERE id = ?').run(mediaId);
     if (Number(result.changes) === 0)
       throw new CinemaMediaError('Không tìm thấy video trong thư viện.', 404, 'CINEMA_MEDIA_NOT_FOUND');

@@ -14,6 +14,34 @@ afterEach(async () => {
 });
 
 describe('Cinema media library', () => {
+  it('persists remote IDs without URLs, deduplicates providers, and never resolves remote media as a local path', async () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused', () => 12_000);
+    try {
+      const first = library.addRemote('DRIVE', 'file_id-012345', 'Drive clip');
+      const duplicate = library.addRemote('DRIVE', 'file_id-012345', 'A different label');
+      expect(first).toMatchObject({ kind: 'DRIVE', remoteId: 'file_id-012345', fileName: null, mimeType: null, sizeBytes: 0, durationMs: null, source: 'LINK' });
+      expect(duplicate.id).toBe(first.id);
+      expect(await library.list()).toEqual([first]);
+      expect(store.raw.prepare('SELECT kind, source, file_rel_path, remote_ref FROM cinema_media WHERE id = ?').get(first.id))
+        .toEqual({ kind: 'DRIVE', source: 'LINK', file_rel_path: 'remote:DRIVE:file_id-012345', remote_ref: 'DRIVE:file_id-012345' });
+      expect(() => library.pathForMedia(first.id)).toThrowError(expect.objectContaining({ code: 'CINEMA_REMOTE_SOURCE_UNSUPPORTED' }));
+      expect(library.setRemoteDuration(first.id, 12_000)).toMatchObject({ durationMs: 12_000, remoteId: 'file_id-012345' });
+      await library.delete(first.id);
+      expect(store.raw.prepare('SELECT COUNT(*) AS count FROM cinema_media').get()).toEqual({ count: 0 });
+    } finally { store.close(); }
+  });
+
+  it('rejects remote identifiers that could alter the composite remote reference', () => {
+    const store = new Store(':memory:');
+    try {
+      const library = new CinemaMediaLibrary(store, 'unused');
+      expect(() => library.addRemote('YOUTUBE', 'bad:id')).toThrowError(expect.objectContaining({ code: 'CINEMA_REMOTE_URL_INVALID' }));
+      expect(() => library.addRemote('YOUTUBE', 'abcdefghijk', 'https://youtube.com/watch?v=abcdefghijk'))
+        .toThrowError(expect.objectContaining({ code: 'CINEMA_REMOTE_URL_INVALID' }));
+    } finally { store.close(); }
+  });
+
   it('uses the shared 10 GB ceiling and checks free space before consuming an upload', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-media-space-'));
     directories.push(directory);
