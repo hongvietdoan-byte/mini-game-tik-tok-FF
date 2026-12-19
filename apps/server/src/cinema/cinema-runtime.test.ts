@@ -38,6 +38,114 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     } finally { runtime.dispose(); store.close(); }
   });
 
+  it('ends local playback from its scheduled server time and broadcasts RESULT without a state request', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-runtime-scheduled-end-'));
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(50_000);
+    const library = new CinemaMediaLibrary(store, directory, () => scheduler.now(),
+      async () => ({ durationMs: 2_000, videoCodec: 'h264', audioCodec: 'aac' }));
+    const media = await library.addFromStream('short.mp4', Readable.from([Buffer.from('video')]));
+    const changes: Array<'likes' | 'state'> = [];
+    const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null, undefined,
+      (change) => changes.push(change), (fn, delayMs) => scheduler.setTimeout(fn, delayMs),
+      (handle) => scheduler.clearTimeout(handle));
+    try {
+      runtime.changeMode({ commandId: 'scheduled-end-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      await runtime.changeMedia({ commandId: 'scheduled-end-select', expectedRevision: runtime.revision, type: 'SELECT', mediaId: media.id });
+      await runtime.changeMedia({ commandId: 'scheduled-end-play', expectedRevision: runtime.revision, type: 'PLAY', startsAtServerMs: scheduler.now() });
+      changes.length = 0;
+
+      scheduler.advance(2_049);
+      expect(runtime.snapshot().media.state).toBe('PLAYING');
+      scheduler.advance(1);
+      await vi.waitFor(() => expect(runtime.snapshot()).toMatchObject({ media: { state: 'ENDED' }, lighting: 'RESULT' }));
+
+      expect(changes).toEqual(['state']);
+      expect(runtime.snapshot().media.positionMs).toBe(2_000);
+    } finally {
+      runtime.dispose();
+      store.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('cancels and reschedules the media end timer for pause, seek, selection, next, clear, and disposal', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-runtime-end-timer-controls-'));
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(1_000);
+    const library = new CinemaMediaLibrary(store, directory, () => scheduler.now(),
+      async () => ({ durationMs: 10_000, videoCodec: 'h264', audioCodec: 'aac' }));
+    const first = await library.addFromStream('first.mp4', Readable.from([Buffer.from('first')]));
+    const second = await library.addFromStream('second.mp4', Readable.from([Buffer.from('second')]));
+    const delays = new Map<unknown, number>();
+    const cancelled = new Set<unknown>();
+    const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null, undefined, undefined,
+      (fn, delayMs) => {
+        const handle = scheduler.setTimeout(fn, delayMs);
+        delays.set(handle, delayMs);
+        return handle;
+      },
+      (handle) => { cancelled.add(handle); scheduler.clearTimeout(handle); });
+    const latestTimer = () => [...delays.entries()].filter(([handle]) => !cancelled.has(handle)).at(-1);
+    try {
+      runtime.changeMode({ commandId: 'end-timer-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      await runtime.changeMedia({ commandId: 'end-timer-select-first', expectedRevision: runtime.revision, type: 'SELECT', mediaId: first.id });
+      await runtime.changeMedia({ commandId: 'end-timer-play-first', expectedRevision: runtime.revision, type: 'PLAY' });
+      const firstPlayTimer = latestTimer();
+      expect(firstPlayTimer?.[1]).toBe(10_050);
+
+      await runtime.changeMedia({ commandId: 'end-timer-pause', expectedRevision: runtime.revision, type: 'PAUSE' });
+      expect(cancelled.has(firstPlayTimer?.[0])).toBe(true);
+      await runtime.changeMedia({ commandId: 'end-timer-resume', expectedRevision: runtime.revision, type: 'PLAY' });
+      const resumedTimer = latestTimer();
+      expect(resumedTimer?.[1]).toBe(10_050);
+
+      scheduler.advance(500);
+      await runtime.changeMedia({ commandId: 'end-timer-seek', expectedRevision: runtime.revision, type: 'SEEK', positionMs: 9_000 });
+      expect(cancelled.has(resumedTimer?.[0])).toBe(true);
+      expect(latestTimer()?.[1]).toBe(1_050);
+      const seekTimer = latestTimer();
+
+      await runtime.changeMedia({ commandId: 'end-timer-select-second', expectedRevision: runtime.revision, type: 'SELECT', mediaId: second.id });
+      expect(cancelled.has(seekTimer?.[0])).toBe(true);
+      await runtime.changeMedia({ commandId: 'end-timer-play-second', expectedRevision: runtime.revision, type: 'PLAY' });
+      const secondPlayTimer = latestTimer();
+      expect(secondPlayTimer?.[1]).toBe(10_050);
+      await runtime.changeMedia({ commandId: 'end-timer-next', expectedRevision: runtime.revision, type: 'NEXT' });
+      expect(cancelled.has(secondPlayTimer?.[0])).toBe(true);
+
+      await runtime.changeMedia({ commandId: 'end-timer-play-next', expectedRevision: runtime.revision, type: 'PLAY' });
+      const nextPlayTimer = latestTimer();
+      await runtime.changeMedia({ commandId: 'end-timer-pause-before-clear', expectedRevision: runtime.revision, type: 'PAUSE' });
+      expect(cancelled.has(nextPlayTimer?.[0])).toBe(true);
+      const selectedMediaId = runtime.snapshot().media.mediaId;
+      if (!selectedMediaId) throw new Error('Expected selected media before clearing it.');
+      await runtime.deleteMedia(selectedMediaId);
+      expect(runtime.snapshot().media.state).toBe('EMPTY');
+
+      const remaining = (await library.list())[0];
+      if (!remaining) throw new Error('Expected one remaining media item before disposal.');
+      await runtime.changeMedia({ commandId: 'end-timer-select-first-again', expectedRevision: runtime.revision, type: 'SELECT', mediaId: remaining.id });
+      await runtime.changeMedia({ commandId: 'end-timer-play-before-clear', expectedRevision: runtime.revision, type: 'PLAY' });
+      const clearTimer = latestTimer();
+      await library.delete(remaining.id);
+      await runtime.changeMedia({ commandId: 'end-timer-clear-via-next', expectedRevision: runtime.revision, type: 'NEXT' });
+      expect(cancelled.has(clearTimer?.[0])).toBe(true);
+      expect(runtime.snapshot().media.state).toBe('EMPTY');
+
+      const last = await library.addFromStream('last.mp4', Readable.from([Buffer.from('last')]));
+      await runtime.changeMedia({ commandId: 'end-timer-select-before-dispose', expectedRevision: runtime.revision, type: 'SELECT', mediaId: last.id });
+      await runtime.changeMedia({ commandId: 'end-timer-play-before-dispose', expectedRevision: runtime.revision, type: 'PLAY' });
+      const disposalTimer = latestTimer();
+      runtime.dispose();
+      expect(cancelled.has(disposalTimer?.[0])).toBe(true);
+    } finally {
+      runtime.dispose();
+      store.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it('publishes the current poll tally when the refresh timer fires just before the counter snapshot gate', async () => {
     const store = new Store(':memory:');
     const scheduler = new ManualScheduler(10_000);

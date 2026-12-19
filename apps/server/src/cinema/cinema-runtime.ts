@@ -88,6 +88,7 @@ export class CinemaRuntime {
   private currentEpoch: number;
   private currentRevision = 0;
   private media: MediaState = emptyMediaState();
+  private mediaEndHandle: unknown | null = null;
   private background: CinemaBackground = { mediaId: null };
   private fx: CinemaFxSettings;
   private seatPace: CinemaSeatPaceSettings = DEFAULT_CINEMA_SEAT_PACE;
@@ -290,6 +291,7 @@ export class CinemaRuntime {
     if (this.currentMode === 'QUIZ' && this.media.status === 'PLAYING') {
       const positionMs = mediaPositionAt(this.media, this.now());
       this.media = transitionMedia(this.media, { type: 'PAUSE', positionMs });
+      this.cancelMediaEndTimer();
       this.currentRevision += 1;
     }
     if (command.appMode === 'CINEMA') this.resetLikeSession(false);
@@ -344,6 +346,7 @@ export class CinemaRuntime {
     if (next === this.media) return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'CINEMA_MEDIA_TRANSITION_INVALID', message: 'Lệnh không phù hợp với trạng thái video hiện tại.' });
     const mediaChanged = next.mediaId !== this.media.mediaId;
     this.media = next;
+    this.scheduleMediaEndTimer();
     if (mediaChanged) {
       this.resetLikeSession(false);
       const title = next.mediaId ? this.library.get(next.mediaId)?.label : null;
@@ -410,23 +413,31 @@ export class CinemaRuntime {
     if (changed) this.currentRevision += 1;
   }
 
-  async reconcileMediaFile(): Promise<void> {
-    if (!this.media.mediaId || ['EMPTY', 'ERROR'].includes(this.media.status)) return;
+  async reconcileMediaFile(): Promise<boolean> {
+    const current = this.media;
+    if (!current.mediaId || ['EMPTY', 'ERROR'].includes(current.status)) return false;
     try {
-      const selected = this.library.get(this.media.mediaId);
+      const selected = this.library.get(current.mediaId);
       if (!selected) throw new CinemaMediaError('Không tìm thấy video đã chọn.', 404, 'CINEMA_MEDIA_NOT_FOUND');
-      if (selected.kind === 'LOCAL') await this.library.size(this.media.mediaId);
-      if (this.media.durationMs !== null && mediaPositionAt(this.media, this.now()) >= this.media.durationMs && this.media.status === 'PLAYING') {
-        this.media = transitionMedia(this.media, { type: 'ENDED' });
+      if (selected.kind === 'LOCAL') await this.library.size(current.mediaId);
+      if (this.media !== current) return false;
+      if (current.durationMs !== null && mediaPositionAt(current, this.now()) >= current.durationMs && current.status === 'PLAYING') {
+        this.media = transitionMedia(current, { type: 'ENDED' });
         this.resultLightingUntilMs = this.now() + 8_000;
         this.saveTop100Snapshot();
         this.currentRevision += 1;
+        this.cancelMediaEndTimer();
+        return true;
       }
+      return false;
     }
     catch (error) {
+      if (this.media !== current) return false;
       const message = error instanceof CinemaMediaError ? error.message : 'Không tìm thấy video đã chọn.';
-      this.media = transitionMedia(this.media, { type: 'ERROR', message });
+      this.media = transitionMedia(current, { type: 'ERROR', message });
       this.currentRevision += 1;
+      this.cancelMediaEndTimer();
+      return true;
     }
   }
 
@@ -570,6 +581,7 @@ export class CinemaRuntime {
   }
 
   dispose() {
+    this.cancelMediaEndTimer();
     this.stopLikeRefresh();
     this.clearPollTimers();
     this.clearLikeStateWriteTimeout();
@@ -577,6 +589,29 @@ export class CinemaRuntime {
     this.unsubscribeLiveLikes = null;
     this.unsubscribeLiveComments?.();
     this.unsubscribeLiveComments = null;
+  }
+
+  private cancelMediaEndTimer(): void {
+    if (this.mediaEndHandle === null) return;
+    this.cancelSchedule(this.mediaEndHandle);
+    this.mediaEndHandle = null;
+  }
+
+  private scheduleMediaEndTimer(): void {
+    this.cancelMediaEndTimer();
+    const media = this.media;
+    if (media.status !== 'PLAYING' || media.durationMs === null || media.startsAtServerMs === null) return;
+    const endsAt = media.startsAtServerMs + media.durationMs - media.positionMs + 50;
+    let handle: unknown;
+    handle = this.schedule(() => {
+      if (this.mediaEndHandle !== handle) return;
+      this.mediaEndHandle = null;
+      if (this.media !== media) return;
+      void this.reconcileMediaFile().then((changed) => {
+        if (changed) this.onLikeSnapshot('state');
+      });
+    }, Math.max(0, endsAt - this.now()));
+    this.mediaEndHandle = handle;
   }
 
   snapshot(variant: CinemaCrowdVariant = this.audienceVariant, refreshPoll = true): CinemaSnapshot {
