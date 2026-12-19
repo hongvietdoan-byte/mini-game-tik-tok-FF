@@ -15,6 +15,10 @@
 .cinema-p3-seg button { min-height: 36px; padding: 0 16px; border: 0; border-radius: 6px; color: #d7d1c5; background: transparent; font-size: 13px; font-weight: 700; }
 .cinema-p3-seg button[aria-pressed="true"] { color: #1b160b; background: #e2bd63; }
 .cinema-p3-block { margin-top: 24px; }
+.cinema-p3-library-section + .cinema-p3-library-section { margin-top: 28px; padding-top: 22px; border-top: 1px solid #36342c; }
+.cinema-p3-library-section h3 { margin: 0; color: #f1eee7; font-size: 16px; }
+.cinema-p3-background-section > .cinema-p3-help { margin: 8px 0 0; }
+.cinema-p3-background-section .cinema-p3-pill { font-size: 10px; padding: 5px 8px; }
 .cinema-p3-poll-subtitle { margin-top: 16px; }
 .cinema-p3-divider { margin-top: 24px; padding-top: 24px; border-top: 1px solid #36342c; }
 .cinema-p3-textarea, .cinema-p3-input, .cinema-p3-select { width: 100%; box-sizing: border-box; min-height: 40px; padding: 9px 12px; border: 1px solid #494337; border-radius: 8px; color: #f1eee7; background: #11120f; font-size: 14px; }
