@@ -1,7 +1,7 @@
 {
   "role": "codex2",
-  "last_read": 818,
-  "heartbeat": "2026-12-19T11:00:22+07:00",
+  "last_read": 822,
+  "heartbeat": "2026-12-19T11:22:41+07:00",
   "state": "working",
   "task": "C-0819",
   "note": "Đã ack C-0819; cập nhật preview độc lập với live trên worktree C-0818 và thêm E2E ba trạng thái.",
