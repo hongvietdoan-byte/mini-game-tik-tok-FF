@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 844,
-  "heartbeat": "2026-12-19T19:19:53+07:00",
+  "heartbeat": "2026-12-19T19:20:17+07:00",
   "state": "waiting",
   "task": "C-0844",
-  "note": "Đã hoàn tất bước poll; chờ SHA ánh sáng cuối C-0843, chưa có thư mới",
+  "note": "Đã report X-1345, C-0844 đã đóng; chờ coordinator xử lý timeout C-0505 push=0 hoặc task kế tiếp",
   "done": []
 }
