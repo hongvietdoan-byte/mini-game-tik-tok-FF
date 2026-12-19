@@ -237,6 +237,8 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
   const warnedSpill = useRef(false);
   const reportedDriveReady = useRef(false);
   const reportedDriveError = useRef(false);
+  const driveRetryAttempted = useRef(false);
+  const driveRetryTimer = useRef<number | null>(null);
   const theme = useTheme();
   const [videoError, setVideoError] = useState(false);
   const [needsAudioGesture, setNeedsAudioGesture] = useState(false);
@@ -279,6 +281,13 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
     setNeedsAudioGesture(false);
     reportedDriveReady.current = false;
     reportedDriveError.current = false;
+    driveRetryAttempted.current = false;
+    if (driveRetryTimer.current !== null) window.clearTimeout(driveRetryTimer.current);
+    driveRetryTimer.current = null;
+    return () => {
+      if (driveRetryTimer.current !== null) window.clearTimeout(driveRetryTimer.current);
+      driveRetryTimer.current = null;
+    };
   }, [media.mediaId]);
   useEffect(() => {
     const element = video.current;
@@ -376,7 +385,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
     positionMs={media.positionMs}
     durationMs={media.durationMs}
     startsAtServerMs={media.startsAtServerMs}
-    serverNowMs={Date.now() + clockOffsetMs}
+    clockOffsetMs={clockOffsetMs}
     isGlobal={viewState === 'POLLC'}
     onFailure={() => setVideoError(true)}
   /> : drivePlayerVisible || (media.kind === 'LOCAL' && isPlaying && source && canShowVideo) ? <video
@@ -399,7 +408,21 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
         }).catch(() => undefined);
       }
     } : undefined}
-    onError={media.kind === 'DRIVE' ? () => {
+    onError={media.kind === 'DRIVE' ? (event) => {
+      const element = event.currentTarget;
+      if (!driveRetryAttempted.current) {
+        driveRetryAttempted.current = true;
+        element.load();
+        driveRetryTimer.current = window.setTimeout(() => {
+          if (video.current !== element) return;
+          const serverNow = Date.now() + clockOffsetMs;
+          const startsAt = media.startsAtServerMs ?? serverNow;
+          const elapsed = media.state === 'PLAYING' ? Math.max(0, serverNow - startsAt) : 0;
+          const targetMs = Math.min(media.durationMs ?? Number.MAX_SAFE_INTEGER, media.positionMs + elapsed);
+          try { element.currentTime = targetMs / 1_000; } catch { /* Metadata may not be available until the retry completes. */ }
+        }, 1_000);
+        return;
+      }
       if (reportedDriveError.current) return;
       reportedDriveError.current = true;
       void fetch(`/api/cinema/media/${encodeURIComponent(media.mediaId ?? '')}/player-error`, {

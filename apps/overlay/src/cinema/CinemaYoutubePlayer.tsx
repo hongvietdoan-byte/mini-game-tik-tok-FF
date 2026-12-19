@@ -85,7 +85,7 @@ function reportError(mediaId: string) {
 }
 
 export function CinemaYoutubePlayer({
-  mediaId, remoteId, state, positionMs, durationMs, startsAtServerMs, serverNowMs, isGlobal = false, onFailure,
+  mediaId, remoteId, state, positionMs, durationMs, startsAtServerMs, clockOffsetMs, isGlobal = false, onFailure,
 }: {
   mediaId: string;
   remoteId: string;
@@ -93,7 +93,7 @@ export function CinemaYoutubePlayer({
   positionMs: number;
   durationMs: number | null;
   startsAtServerMs: number | null;
-  serverNowMs: number;
+  clockOffsetMs: number;
   isGlobal?: boolean;
   onFailure: () => void;
 }) {
@@ -105,8 +105,8 @@ export function CinemaYoutubePlayer({
   const failureCallback = useRef(onFailure);
   failureCallback.current = onFailure;
   const playbackCommand = useRef<boolean | null>(null);
-  const playbackState = useRef({ state, positionMs, durationMs, startsAtServerMs, serverNowMs });
-  playbackState.current = { state, positionMs, durationMs, startsAtServerMs, serverNowMs };
+  const playbackState = useRef({ state, positionMs, durationMs, startsAtServerMs, clockOffsetMs });
+  playbackState.current = { state, positionMs, durationMs, startsAtServerMs, clockOffsetMs };
 
   useEffect(() => {
     let active = true;
@@ -144,8 +144,9 @@ export function CinemaYoutubePlayer({
           if (Number.isFinite(seconds) && seconds > 0) reportedReady.current = reportReady(mediaId, seconds);
         }
         const current = playbackState.current;
-        const shouldPlay = current.state === 'PLAYING' && (current.startsAtServerMs ?? current.serverNowMs) <= current.serverNowMs;
-        const elapsed = shouldPlay ? Math.max(0, current.serverNowMs - (current.startsAtServerMs ?? current.serverNowMs)) : 0;
+        const serverNow = Date.now() + current.clockOffsetMs;
+        const shouldPlay = current.state === 'PLAYING' && (current.startsAtServerMs ?? serverNow) <= serverNow;
+        const elapsed = shouldPlay ? Math.max(0, serverNow - (current.startsAtServerMs ?? serverNow)) : 0;
         const targetMs = Math.min(current.durationMs ?? Number.MAX_SAFE_INTEGER, current.positionMs + elapsed);
         const currentSeconds = instance.getCurrentTime();
         if (Number.isFinite(currentSeconds) && Math.abs(currentSeconds * 1_000 - targetMs) > 750)
@@ -172,8 +173,9 @@ export function CinemaYoutubePlayer({
   useEffect(() => {
     const instance = player.current;
     if (!instance || !playerReady.current) return;
-    const shouldPlay = state === 'PLAYING' && (startsAtServerMs ?? serverNowMs) <= serverNowMs;
-    const elapsed = shouldPlay ? Math.max(0, serverNowMs - (startsAtServerMs ?? serverNowMs)) : 0;
+    const serverNow = Date.now() + clockOffsetMs;
+    const shouldPlay = state === 'PLAYING' && (startsAtServerMs ?? serverNow) <= serverNow;
+    const elapsed = shouldPlay ? Math.max(0, serverNow - (startsAtServerMs ?? serverNow)) : 0;
     const targetMs = Math.min(durationMs ?? Number.MAX_SAFE_INTEGER, positionMs + elapsed);
     const currentSeconds = instance.getCurrentTime();
     if (Number.isFinite(currentSeconds) && Math.abs(currentSeconds * 1_000 - targetMs) > 750)
@@ -183,7 +185,7 @@ export function CinemaYoutubePlayer({
       if (shouldPlay) instance.playVideo();
       else instance.pauseVideo();
     }
-  }, [durationMs, positionMs, serverNowMs, startsAtServerMs, state]);
+  }, [clockOffsetMs, durationMs, positionMs, startsAtServerMs, state]);
 
   return <div className={`cinema-screen-youtube ${isGlobal ? 'is-global' : ''}`} data-testid="cinema-youtube-player" data-media-id={mediaId}>
     <div ref={mount} data-video-id={remoteId} />

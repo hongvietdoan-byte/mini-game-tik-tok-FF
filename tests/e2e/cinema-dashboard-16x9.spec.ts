@@ -1,6 +1,7 @@
-import { mkdirSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { createServer, type ViteDevServer } from '../../apps/dashboard/node_modules/vite/dist/node/index.js';
 import { getE2eTempDirectory } from './assets';
 
@@ -8,14 +9,22 @@ type Rect = [number, number, number, number];
 const fixture = JSON.parse(readFileSync(resolve(process.cwd(), 'tests/e2e/fixtures/cinema-dash-16x9-layout.json'), 'utf8').replace(/^\uFEFF/u, '')) as {
   viewport: [number, number]; tolerancePx: number; rects: Record<string, Rect>;
 };
+const previewVideoPath = join(getE2eTempDirectory(), 'c-0819-preview.mp4');
 const screenshotDirectory = resolve(process.env.CINEMA_REMOTE_OUTPUT_DIR?.trim() || 'E:/temp/c-0688');
 const e2eServerUrl = `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_SERVER_PORT ?? 18792)}`;
 const tabs = ['MC', 'Video', 'Không khí', 'Khán giả', 'Hệ thống'] as const;
 const tabIds: Record<(typeof tabs)[number], string> = { MC: 'mc', Video: 'video', 'Không khí': 'atmosphere', 'Khán giả': 'audience', 'Hệ thống': 'system' };
 let dashboardUrl = '';
 let dashboardServer: ViteDevServer | undefined;
+let previewVideo = Buffer.alloc(0);
 
 test.beforeAll(async ({}, workerInfo) => {
+  mkdirSync(getE2eTempDirectory(), { recursive: true });
+  execFileSync('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=24:duration=5',
+    '-an', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', previewVideoPath,
+  ], { stdio: 'pipe' });
+  previewVideo = readFileSync(previewVideoPath);
   const dashboardRoot = resolve(process.cwd(), 'apps/dashboard');
   const dashboardPort = 30_000 + (process.pid % 10_000) + workerInfo.workerIndex;
   dashboardServer = await createServer({ root: dashboardRoot, configFile: resolve(dashboardRoot, 'vite.config.ts'), server: {
@@ -35,7 +44,10 @@ test.beforeAll(async ({}, workerInfo) => {
   mkdirSync(screenshotDirectory, { recursive: true });
 });
 
-test.afterAll(async () => { await dashboardServer?.close(); });
+test.afterAll(async () => {
+  await dashboardServer?.close();
+  rmSync(previewVideoPath, { force: true });
+});
 
 async function openScene(page: Page, scene: number, viewport: [number, number] = fixture.viewport) {
   await page.setViewportSize({ width: viewport[0], height: viewport[1] });
@@ -90,6 +102,21 @@ async function expectNoObscuredInteractiveCenters(page: Page) {
   expect(failures, failures.join('\n')).toEqual([]);
 }
 
+async function fulfillPreviewVideo(route: Route) {
+  const range = route.request().headers().range;
+  if (!range) return route.fulfill({ status: 200, contentType: 'video/mp4', headers: { 'Accept-Ranges': 'bytes' }, body: previewVideo });
+  const match = /^bytes=(\d+)-(\d*)$/u.exec(range);
+  if (!match) return route.fulfill({ status: 416, headers: { 'Content-Range': `bytes */${previewVideo.length}` } });
+  const start = Number(match[1]);
+  const end = match[2] ? Math.min(previewVideo.length - 1, Number(match[2])) : previewVideo.length - 1;
+  return route.fulfill({
+    status: 206,
+    contentType: 'video/mp4',
+    headers: { 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${previewVideo.length}` },
+    body: previewVideo.subarray(start, end + 1),
+  });
+}
+
 async function assertGoldenBoxes(page: Page) {
   for (const [name, selector] of Object.entries({
     topbar: '.topbar', colLive: '[data-testid="cinema-col-live"]', controlCard: '[data-testid="cinema-playback-card"]',
@@ -98,6 +125,111 @@ async function assertGoldenBoxes(page: Page) {
     tabPanel: '.cinema-tab-panel-wrap',
   })) await expectRect(page, selector, fixture.rects[name]!);
 }
+
+test('kiểm trước READY phát và tua cục bộ, không đổi vị trí phát server', async ({ page }) => {
+  await page.route('**/cinema/media/p3-file-awards', fulfillPreviewVideo);
+  const commands: string[] = [];
+  page.on('request', (request) => {
+    if (/\/api\/cinema\/commands(?:\?|$)/u.test(request.url()) && request.method() === 'POST') commands.push(request.url());
+  });
+  await openScene(page, 5);
+  await page.getByRole('tab', { name: 'Video' }).click();
+  const preview = page.getByTestId('cinema-preview');
+  const video = preview.locator('video');
+  await expect(video).toBeVisible();
+  await expect(video).toHaveAttribute('controls', '');
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState)).toBeGreaterThanOrEqual(1);
+  expect(await video.evaluate((element: HTMLVideoElement) => element.muted)).toBe(true);
+  await expect(page.getByRole('slider', { name: 'Vị trí video' })).toHaveValue('0');
+  await video.evaluate(async (element: HTMLVideoElement) => {
+    await element.play();
+    element.currentTime = 2.5;
+  });
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeGreaterThan(2);
+  await video.evaluate((element: HTMLVideoElement) => element.pause());
+  await page.waitForTimeout(1_250);
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeGreaterThan(2);
+  await expect(page.getByRole('slider', { name: 'Vị trí video' })).toHaveValue('0');
+  expect(commands).toEqual([]);
+  await page.screenshot({ path: join(screenshotDirectory, 'c-0819-ready-preview.png'), fullPage: true, animations: 'disabled' });
+});
+
+test('PLAYING và lịch phát không tạo video/iframe kiểm trước hoặc luồng Drive', async ({ page }) => {
+  const driveRequests: string[] = [];
+  await page.route('**/cinema/stream/**', async (route) => {
+    driveRequests.push(route.request().url());
+    await route.abort();
+  });
+  for (const scene of [2, 4]) {
+    await openScene(page, scene);
+    if (scene === 4) {
+      const softBlock = page.getByRole('dialog', { name: 'Phòng đang đông' });
+      if (await softBlock.count()) await softBlock.getByRole('button', { name: 'Để sau' }).click();
+    }
+    await page.getByRole('tab', { name: 'Video' }).click();
+    const preview = page.getByTestId('cinema-preview');
+    await expect(preview).toContainText('ĐANG CHIẾU TRÊN LIVE · xem trực tiếp trên live');
+    await expect(preview.locator('video, iframe')).toHaveCount(0);
+    expect(driveRequests).toEqual([]);
+    if (scene === 4) {
+      await expect(page.getByTestId('cinema-playback-card').getByRole('button', { name: 'Huỷ lịch' })).toBeVisible();
+      await page.screenshot({ path: join(screenshotDirectory, 'c-0819-live-scheduled.png'), fullPage: true, animations: 'disabled' });
+    }
+  }
+});
+
+test('Drive chỉ mở tối đa hai luồng qua READY, PLAYING và PAUSED', async ({ page }) => {
+  const driveRequests: string[] = [];
+  await page.route('**/cinema/stream/**', async (route) => {
+    driveRequests.push(route.request().url());
+    await fulfillPreviewVideo(route);
+  });
+  await openScene(page, 5);
+  await page.getByRole('tab', { name: 'Video' }).click();
+  const driveRow = page.getByTestId('cinema-media-row').filter({ hasText: 'drive_file_012345' });
+  await expect(driveRow).toBeVisible();
+  await driveRow.getByRole('button', { name: 'Chọn' }).click();
+  const preview = page.getByTestId('cinema-preview');
+  const video = preview.locator('video');
+  await expect(video).toBeVisible();
+  await expect(video).toHaveAttribute('controls', '');
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState)).toBeGreaterThanOrEqual(1);
+  const streamsBeforePlaying = driveRequests.length;
+  await page.getByRole('button', { name: 'Phát ngay' }).click();
+  await expect(preview.locator('video, iframe')).toHaveCount(0);
+  await expect(preview).toContainText('ĐANG CHIẾU TRÊN LIVE · xem trực tiếp trên live');
+  await page.waitForTimeout(250);
+  expect(driveRequests).toHaveLength(streamsBeforePlaying);
+  await page.getByRole('button', { name: 'Tạm dừng', exact: true }).click();
+  await expect(preview.locator('video')).toBeVisible();
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState)).toBeGreaterThanOrEqual(1);
+  await expect(preview.locator('.cinema-muted-badge')).toHaveText('KIỂM TRƯỚC · TẮT TIẾNG · không lên live');
+  await page.locator('.cinema-toast').waitFor({ state: 'hidden' });
+  await expect.poll(() => driveRequests.length).toBeLessThanOrEqual(2);
+  await page.screenshot({ path: join(screenshotDirectory, 'c-0819-drive-paused-preview.png'), fullPage: true, animations: 'disabled' });
+});
+
+test('YouTube chỉ hiện khi live chưa phát, tắt tiếng và nhãn nằm gọn trong khung 16:9', async ({ page }) => {
+  await page.route('https://www.youtube-nocookie.com/**', (route) => route.abort());
+  await openScene(page, 5);
+  await page.getByRole('tab', { name: 'Video' }).click();
+  const preview = page.getByTestId('cinema-preview');
+  const youtubeRow = page.getByTestId('cinema-media-row').filter({ hasText: 'abcdefghijk' });
+  await youtubeRow.getByRole('button', { name: 'Chọn' }).click();
+  const youtubePreview = preview.locator('iframe');
+  await expect(youtubePreview).toBeVisible();
+  await expect(youtubePreview).toHaveAttribute('src', /[?&]mute=1(?:&|$)/u);
+  const badge = preview.locator('.cinema-muted-badge');
+  await expect(badge).toHaveText('KIỂM TRƯỚC · TẮT TIẾNG · không lên live');
+  const [previewBox, badgeBox] = await Promise.all([preview.boundingBox(), badge.boundingBox()]);
+  expect(previewBox).not.toBeNull();
+  expect(badgeBox).not.toBeNull();
+  expect(badgeBox!.x).toBeGreaterThanOrEqual(previewBox!.x);
+  expect(badgeBox!.y).toBeGreaterThanOrEqual(previewBox!.y);
+  expect(badgeBox!.x + badgeBox!.width).toBeLessThanOrEqual(previewBox!.x + previewBox!.width);
+  expect(badgeBox!.y + badgeBox!.height).toBeLessThanOrEqual(previewBox!.y + previewBox!.height);
+  await page.locator('.cinema-toast').waitFor({ state: 'hidden' });
+});
 
 test('1920×1080: năm tab khớp bố cục vàng, không cuộn trang hoặc che tâm điều khiển', async ({ page }) => {
   test.setTimeout(120_000);
