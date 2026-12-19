@@ -77,6 +77,16 @@ export function useCinemaState(enabled: boolean, pushed: CinemaStatePushPayload 
 const CINEMA_LOGO_ASSET = '/assets/cinema-ffa/logo-ffa-tach-nen.png';
 const CINEMA_A01_ASSET = '/assets/cinema-ffa/v2-seated50/background/master-hall-fit-2160.png';
 const CINEMA_SILK_ASSET = '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-clean.png';
+const CINEMA_HALL_LIGHT_ASSETS = [
+  ['frame', '/assets/cinema-ffa/v2-seated50/background/light-frame.png'],
+  ['top-left', '/assets/cinema-ffa/v2-seated50/background/light-top-left.png'],
+  ['top-right', '/assets/cinema-ffa/v2-seated50/background/light-top-right.png'],
+  ['floor', '/assets/cinema-ffa/v2-seated50/background/light-floor.png'],
+] as const;
+const CINEMA_SILK_LIGHT_ASSETS = [
+  ['left', '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-light-left.png'],
+  ['right', '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-light-right.png'],
+] as const;
 
 function pollTimerText(closesAtMs: number, nowMs: number): string {
   const seconds = Math.max(0, Math.ceil((closesAtMs - nowMs) / 1_000));
@@ -102,6 +112,24 @@ function CinemaTheaterBackground({ imageUrl, mediaId, mediaState, pollState }: {
 function CinemaSilk() {
   return <div className="cinema-silk" data-layer="8" data-testid="cinema-silk" aria-hidden="true">
     <img src={CINEMA_SILK_ASSET} alt="" data-testid="cinema-silk-image" />
+  </div>;
+}
+
+function CinemaHallLightBoosts() {
+  return <div className="cinema-hall-light-boosts" data-layer="1" data-testid="cinema-hall-light-boosts" aria-hidden="true">
+    {CINEMA_HALL_LIGHT_ASSETS.map(([group, src]) => <img key={group} className={`cinema-light-boost cinema-light-boost--${group}`}
+      data-testid="cinema-light-boost" data-light-group={group} src={src} alt="" />)}
+    <i className="cinema-light-sweep cinema-light-sweep--frame" data-testid="cinema-light-sweep" data-light-group="frame"
+      style={{ '--light-sweep-mask': `url("${CINEMA_HALL_LIGHT_ASSETS[0][1]}")` } as CSSProperties} />
+  </div>;
+}
+
+function CinemaSilkLightBoosts() {
+  return <div className="cinema-silk-light-boosts" data-layer="4" data-testid="cinema-silk-light-boosts" aria-hidden="true">
+    {CINEMA_SILK_LIGHT_ASSETS.map(([side, src]) => <img key={side} className={`cinema-light-boost cinema-light-boost--silk-${side}`}
+      data-testid="cinema-light-boost" data-light-group={`silk-${side}`} src={src} alt="" />)}
+    <i className="cinema-light-sweep cinema-light-sweep--silk" data-testid="cinema-light-sweep" data-light-group="silk"
+      style={{ '--light-sweep-mask': `url("${CINEMA_SILK_ASSET}")` } as CSSProperties} />
   </div>;
 }
 
@@ -510,7 +538,9 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
 
 export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }: { state: CinemaStateResponse; clockOffsetMs?: number; mcVoiceActive?: boolean }) {
   const lighting = state.cinema.lighting;
-  const phase = new URLSearchParams(window.location.search).get('phase');
+  const search = new URLSearchParams(window.location.search);
+  const phase = search.get('phase');
+  const lightFxEnabled = search.get('fx') !== 'static' && search.get('fx') !== 'off' && search.get('effects') !== '0';
   const viewState: CinemaViewState = resolveCinemaViewState({
     phase,
     pollState: state.cinema.poll.state,
@@ -536,10 +566,12 @@ export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }:
     data-lights={houseLights.lightsOn ? 'on' : 'off'}
     data-spill={state.cinema.fx.videoSpillEnabled && state.cinema.media.kind === 'LOCAL' && !houseLights.lightsOn ? 'on' : 'off'}
     data-sparkle={state.cinema.fx.sparkleEnabled && houseLights.lightsOn ? 'on' : 'off'}
+    data-light-fx={lightFxEnabled ? 'on' : 'off'}
     style={stageFxStyle}
   >
     <CinemaTheaterBackground imageUrl={CINEMA_A01_ASSET} mediaId={backgroundMediaId}
       mediaState={state.cinema.media.state} pollState={state.cinema.poll.state} />
+    <CinemaHallLightBoosts />
     <i className="cinema-floor-edge-mask" data-layer="4" data-testid="cinema-floor-edge-mask" aria-hidden="true" />
     <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} viewState={viewState} phase={phase} clockOffsetMs={clockOffsetMs} spillRef={spillRef} mcVisible={state.cinema.mc.visible} mcVoiceActive={mcVoiceActive} /></div>
     <i className="cinema-under-screen" data-layer="4" data-testid="cinema-under-screen" aria-hidden="true" />
@@ -550,6 +582,7 @@ export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }:
     <div className="cinema-lighting" data-layer="7" data-testid="cinema-lighting" aria-hidden="true"><i /><i /><i /><i /></div>
     <CinemaFloorLine />
     <CinemaSilk />
+    <CinemaSilkLightBoosts />
     <CinemaFxLayer dimOpacity={houseLights.dimOpacity} transitionMs={houseLights.transitionMs} lightsOn={houseLights.lightsOn}
       sparkleEnabled={state.cinema.fx.sparkleEnabled} waiting={floorSweepWaiting} videoSpillEnabled={state.cinema.fx.videoSpillEnabled} spillRef={spillRef} />
     <CinemaNameplates snapshot={state.cinema} />

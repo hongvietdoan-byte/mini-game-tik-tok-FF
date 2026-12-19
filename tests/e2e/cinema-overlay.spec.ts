@@ -158,6 +158,23 @@ async function intercept(page: Page, tier3Sample = false, audienceThreshold: num
   });
 }
 
+async function routeCinemaReviewAssets(page: Page) {
+  const root = join(getE2eAssetDirectory(), 'cinema-ffa', 'v2-seated50');
+  const assets = [
+    ['**/assets/cinema-ffa/v2-seated50/background/master-hall-fit-2160.png', join(root, 'background', 'master-hall-fit-2160.png')],
+    ...['light-frame', 'light-top-left', 'light-top-right', 'light-floor'].map((name) => [
+      `**/assets/cinema-ffa/v2-seated50/background/${name}.png`, join(root, 'background', `${name}.png`),
+    ]),
+    ['**/assets/cinema-ffa/v2-seated50/fx/silk-bottom-clean.png', join(root, 'fx', 'silk-bottom-clean.png')],
+    ...['silk-bottom-light-left', 'silk-bottom-light-right'].map((name) => [
+      `**/assets/cinema-ffa/v2-seated50/fx/${name}.png`, join(root, 'fx', `${name}.png`),
+    ]),
+  ] as const;
+  for (const [url, path] of assets) {
+    if (existsSync(path)) await page.route(url, (route) => route.fulfill({ path }));
+  }
+}
+
 async function openMode(page: Page, mode: Mode) {
   activeCinemaMc = { visible: false, text: null };
   activeCinemaTheme = 'default';
@@ -543,14 +560,7 @@ test('keeps P1 local video behavior and renders the seated audience without geom
   await page.setViewportSize({ width: 1080, height: 1920 });
   activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: false };
   await intercept(page, true);
-  const cinemaAssetRoot = join(getE2eAssetDirectory(), 'cinema-ffa', 'v2-seated50');
-  const localReviewAssets = [
-    ['**/assets/cinema-ffa/v2-seated50/background/master-hall-fit-2160.png', join(cinemaAssetRoot, 'background', 'master-hall-fit-2160.png')],
-    ['**/assets/cinema-ffa/v2-seated50/fx/silk-bottom-clean.png', join(cinemaAssetRoot, 'fx', 'silk-bottom-clean.png')],
-  ] as const;
-  for (const [url, path] of localReviewAssets) {
-    if (existsSync(path)) await page.route(url, (route) => route.fulfill({ path }));
-  }
+  await routeCinemaReviewAssets(page);
 
   audienceCount = 50;
   await openMode(page, 'PLAYING');
@@ -1464,4 +1474,139 @@ test('C-0679 shows readable ordered poll tally rows and a single compact leader 
   }
 
   expect(failures, `C-0679 layout metrics: ${failures.join('; ')}`).toEqual([]);
+});
+
+test('animates Cinema additive light layers and honors static/reduced-motion switches', async ({ page, browser }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: false };
+  await intercept(page, true);
+  await routeCinemaReviewAssets(page);
+  await openMode(page, 'WAITING');
+  await waitForCinemaVisuals(page);
+
+  const stage = page.getByTestId('cinema-stage');
+  await expect(stage).toHaveAttribute('data-light-fx', 'on');
+  await expect(stage).toHaveAttribute('data-sparkle', 'off');
+  const boosts = page.getByTestId('cinema-light-boost');
+  await expect(boosts).toHaveCount(6);
+  const boostGroups = await boosts.evaluateAll((nodes) => nodes.map((node) => ({
+    group: node.getAttribute('data-light-group'),
+    animation: getComputedStyle(node).animationName,
+    duration: getComputedStyle(node).animationDuration,
+  })));
+  expect(boostGroups.map(({ group }) => group)).toEqual(['frame', 'top-left', 'top-right', 'floor', 'silk-left', 'silk-right']);
+  expect(boostGroups.every(({ animation }) => animation === 'cinema-light-breathe')).toBe(true);
+  expect(boostGroups.every(({ duration }) => Number.parseFloat(duration) >= 6 && Number.parseFloat(duration) <= 10)).toBe(true);
+  await expect(page.getByTestId('cinema-light-sweep')).toHaveCount(2);
+  expect(await page.getByTestId('cinema-light-sweep').first().evaluate((node) => getComputedStyle(node).animationName)).toBe('cinema-light-sweep-visible');
+  expect((await page.getByTestId('cinema-light-sweep').first().evaluate((node) => getComputedStyle(node).maskImage)).startsWith('url(')).toBe(true);
+
+  const outputDir = process.env.CINEMA_B2_OUTPUT_DIR?.trim();
+  if (outputDir) {
+    mkdirSync(outputDir, { recursive: true });
+    const recordContext = await browser.newContext({
+      viewport: { width: 1080, height: 1920 }, deviceScaleFactor: 1,
+      recordVideo: { dir: outputDir, size: { width: 1080, height: 1920 } },
+    });
+    let recordPage: Page | null = null;
+    let recordContextClosed = false;
+    try {
+      recordPage = await recordContext.newPage();
+      await intercept(recordPage, true);
+      await routeCinemaReviewAssets(recordPage);
+      setCurrentMode('WAITING');
+      await recordPage.goto(`${new URL('/?mock=lobby&cinema=1&phase=IDLE&fx=live', page.url()).toString()}`);
+      await expect(recordPage.getByTestId('cinema-stage')).toHaveAttribute('data-light-fx', 'on');
+      await waitForCinemaVisuals(recordPage);
+      for (const [index, label] of ['t0', 't2_5', 't5', 't7_5'].entries()) {
+        if (index > 0) await recordPage.waitForTimeout(2_500);
+        await recordPage.screenshot({ path: join(outputDir, `cinema-b2-${label}.png`) });
+      }
+      await recordPage.waitForTimeout(2_500);
+      const recording = recordPage.video();
+      await recordContext.close();
+      recordContextClosed = true;
+      if (!recording) throw new Error('Playwright không tạo được bản ghi video B2.');
+      const rawVideo = join(outputDir, 'cinema-b2-motion-raw.webm');
+      const finalVideo = join(outputDir, 'cinema-b2-motion-10s.webm');
+      await recording.saveAs(rawVideo);
+      execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', rawVideo, '-t', '10', '-c', 'copy', finalVideo], { stdio: 'pipe' });
+      rmSync(rawVideo, { force: true });
+    } finally {
+      if (!recordContextClosed) await recordContext.close().catch(() => undefined);
+    }
+  }
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const firstBoost = boosts.first();
+  await expect.poll(() => firstBoost.evaluate((node) => getComputedStyle(node).opacity)).toBe('0');
+  await expect.poll(() => firstBoost.evaluate((node) => getComputedStyle(node).animationName)).toBe('none');
+  const firstSweep = page.getByTestId('cinema-light-sweep').first();
+  await expect.poll(() => firstSweep.evaluate((node) => getComputedStyle(node).opacity)).toBe('0');
+  await expect.poll(() => firstSweep.evaluate((node) => getComputedStyle(node).animationName)).toBe('none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/?mock=lobby&cinema=1&phase=IDLE&fx=static');
+  await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-light-fx', 'off');
+  await expect.poll(() => firstBoost.evaluate((node) => getComputedStyle(node).opacity)).toBe('0');
+  await page.goto('/?mock=lobby&cinema=1&phase=IDLE&effects=0');
+  await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-light-fx', 'off');
+  await expect.poll(() => firstBoost.evaluate((node) => getComputedStyle(node).animationName)).toBe('none');
+  await expect.poll(() => firstSweep.evaluate((node) => getComputedStyle(node).animationName)).toBe('none');
+});
+
+test('measures Cinema B2 browser process CPU against static baseline', async ({ page, browser }) => {
+  const seconds = Number(process.env.CINEMA_B2_CPU_SECONDS ?? 0);
+  test.skip(!Number.isFinite(seconds) || seconds <= 0, 'Đặt CINEMA_B2_CPU_SECONDS để chạy phép đo CPU theo thời lượng chọn.');
+  test.setTimeout(seconds * 4_000 + 120_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: false };
+  await intercept(page, true);
+  await routeCinemaReviewAssets(page);
+  const session = await browser.newBrowserCDPSession();
+  const readProcessCpu = async () => {
+    const result = await session.send('SystemInfo.getProcessInfo') as {
+      processInfo: Array<{ id: number; type: string; cpuTime: number }>;
+    };
+    return new Map(result.processInfo.map(({ id, cpuTime }) => [id, cpuTime]));
+  };
+  const measured: Record<string, { browserCpuPct: number; seconds: number; processes: number }> = {};
+  try {
+    for (const phase of ['IDLE', 'PLAYING'] as const) {
+      for (const fx of ['static', 'live'] as const) {
+        setCurrentMode(phase === 'IDLE' ? 'WAITING' : 'PLAYING');
+        await page.goto(`/?mock=lobby&cinema=1&phase=${phase}&fx=${fx}`);
+        if (phase === 'PLAYING') {
+          const video = page.getByTestId('cinema-screen-video');
+          await expect(video).toBeVisible();
+          await waitVideoReady(video);
+          await video.evaluate(async (node: HTMLVideoElement) => { await node.play().catch(() => undefined); });
+          await expect.poll(() => video.evaluate((node: HTMLVideoElement) => !node.paused && node.currentTime > 0), { timeout: 5_000 }).toBe(true);
+        }
+        await waitForCinemaVisuals(page);
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          await Promise.all(Array.from(document.images, (image) => image.decode().catch(() => undefined)));
+        });
+        // Exclude navigation, image decode, and first-frame setup from the CPU sample.
+        await page.waitForTimeout(3_000);
+        const before = await readProcessCpu();
+        const startedAt = Date.now();
+        await page.waitForTimeout(seconds * 1_000);
+        const elapsedMs = Date.now() - startedAt;
+        const after = await readProcessCpu();
+        const cpuSeconds = [...after].reduce((sum, [id, cpuTime]) => sum + Math.max(0, cpuTime - (before.get(id) ?? cpuTime)), 0);
+        const browserCpuPct = cpuSeconds / (elapsedMs / 1_000) / cpus().length * 100;
+        measured[`${phase.toLowerCase()}-${fx}`] = { browserCpuPct, seconds: elapsedMs / 1_000, processes: after.size };
+      }
+    }
+  } finally {
+    await session.detach();
+  }
+  console.log(`C-0838 browser process-tree CPU: ${JSON.stringify(measured)}`);
+  for (const phase of ['idle', 'playing']) {
+    const increase = measured[`${phase}-live`]!.browserCpuPct - measured[`${phase}-static`]!.browserCpuPct;
+    console.log(`C-0838 ${phase} browser CPU increase=${increase.toFixed(3)} percentage points`);
+    expect(increase, `${phase} renderer CPU increase must be <= 3 percentage points`).toBeLessThanOrEqual(3);
+  }
 });
