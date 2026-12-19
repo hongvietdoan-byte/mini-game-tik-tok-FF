@@ -48,33 +48,19 @@ function scheduledTimeLabel(timestamp: number) {
 }
 
 function MutedPreview({ state, media }: { state: CinemaStateResponse | null; media: CinemaMediaRecord | null }) {
-  const video = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const element = video.current;
-    if (!element || !state || !media) return;
-    const playback = state.cinema.media;
-    if (playback.mediaId !== media.id) return;
-    const sync = () => {
-      const start = playback.startsAtServerMs ?? state.serverTimeMs;
-      const targetMs = playback.positionMs + (playback.state === 'PLAYING' ? Math.max(0, Date.now() - start) : 0);
-      if (Math.abs(element.currentTime * 1000 - targetMs) > 600) element.currentTime = targetMs / 1000;
-      if (playback.state === 'PLAYING') void element.play().catch(() => undefined);
-      else element.pause();
-    };
-    if (element.readyState >= 1) sync();
-    else element.addEventListener('loadedmetadata', sync, { once: true });
-    return () => element.removeEventListener('loadedmetadata', sync);
-  }, [media?.id, state?.serverTimeMs, state?.cinema.media.mediaId, state?.cinema.media.positionMs, state?.cinema.media.startsAtServerMs, state?.cinema.media.state]);
-
+  const playbackState = state?.cinema.media.state;
+  const isPlayingOnLive = playbackState === 'PLAYING';
+  const canPreview = Boolean(media && ['READY', 'PAUSED', 'ENDED'].includes(playbackState ?? ''));
   const previewSource = media?.kind === 'DRIVE'
     ? `/cinema/stream/${encodeURIComponent(media.id)}`
     : media ? `/cinema/media/${encodeURIComponent(media.id)}` : '';
   return <div className="cinema-preview" data-testid="cinema-preview">
-    {media?.kind === 'YOUTUBE' ? <iframe key={media.id} src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(media.remoteId)}?playsinline=1`}
+    {isPlayingOnLive ? <div className="cinema-preview-empty"><span>FFA AWARDS</span><b>MÀN CHIẾU</b><small>ĐANG CHIẾU TRÊN LIVE · xem trực tiếp trên live</small></div>
+      : !canPreview ? <div className="cinema-preview-empty"><span>FFA AWARDS</span><b>MÀN CHIẾU</b><small>{media ? 'Video chưa sẵn sàng để kiểm trước.' : 'Chọn hoặc nhập một video để xem kiểm trước.'}</small></div>
+        : media?.kind === 'YOUTUBE' ? <iframe key={media.id} src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(media.remoteId)}?playsinline=1&mute=1`}
       title={`Preview YouTube: ${media.label}`} allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture" allowFullScreen />
-      : media ? <video ref={video} key={media.id} src={previewSource} muted playsInline controls aria-label="Preview video tắt tiếng" />
-      : <div className="cinema-preview-empty"><span>FFA AWARDS</span><b>MÀN CHIẾU</b><small>Chọn hoặc nhập một video để xem preview tắt tiếng.</small></div>}
-    <span className="cinema-muted-badge">{media?.kind === 'YOUTUBE' ? 'PREVIEW · YOUTUBE' : media?.kind === 'DRIVE' ? 'PREVIEW · DRIVE · TẮT TIẾNG' : 'PREVIEW · TẮT TIẾNG'}</span>
+        : media ? <video key={media.id} src={previewSource} muted playsInline controls preload="metadata" aria-label="Video kiểm trước tắt tiếng" /> : null}
+    <span className="cinema-muted-badge">KIỂM TRƯỚC · TẮT TIẾNG · không lên live</span>
   </div>;
 }
 

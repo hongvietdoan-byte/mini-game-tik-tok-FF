@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { MAX_CINEMA_MEDIA_BYTES, type CinemaMediaJob, type CinemaMediaRecord } from '@quiz/contracts';
+import type { CinemaMediaJob, CinemaMediaRecord, CinemaMediaUsage } from '@quiz/contracts';
 import { cinemaApi, type CinemaMediaCommandInput } from './cinemaApi';
 import { formatBytes, remoteCinemaMediaKind, validateCinemaMediaUrl } from './p3Ui';
 
 type FileJob = {
   id: string;
   source: 'FILE';
+  usage: CinemaMediaUsage;
   fileName: string;
   file: File;
   state: 'QUEUED' | 'DOWNLOADING' | 'FAILED';
@@ -41,7 +42,8 @@ export function CinemaLibraryPanel({
   onRequestConfirm: (body: string, onContinue: () => void) => void;
   onActiveJobCount: (count: number) => void;
 }) {
-  const fileInput = useRef<HTMLInputElement>(null);
+  const playbackFileInput = useRef<HTMLInputElement>(null);
+  const backgroundFileInput = useRef<HTMLInputElement>(null);
   const fixture = cinemaApi.getP3Fixture();
   const queue = useRef<FileJob[]>([]);
   const aborters = useRef(new Map<string, AbortController>());
@@ -83,9 +85,9 @@ export function CinemaLibraryPanel({
         try {
           const added = await cinemaApi.importMedia(token, job.file, (receivedBytes, totalBytes) => {
             updateFileJob(job.id, { receivedBytes, totalBytes });
-          }, controller.signal);
+          }, controller.signal, job.usage);
           setFileJobs((current) => current.filter((item) => item.id !== job.id));
-          onToast(`Đã thêm “${added.label}” vào thư viện.`);
+          onToast(`Đã thêm “${added.label}” vào mục ${job.usage === 'BACKGROUND' ? 'video nền' : 'video phát'}.`);
           await onRefresh();
         } catch (cause) {
           if (cancelled.current.delete(job.id) || (cause instanceof DOMException && cause.name === 'AbortError')) {
@@ -98,13 +100,12 @@ export function CinemaLibraryPanel({
     } finally { uploading.current = false; }
   }, [onRefresh, onToast, token, updateFileJob]);
 
-  const addFiles = (files: FileList | File[]) => {
+  const addFiles = (files: FileList | File[], usage: CinemaMediaUsage) => {
     const accepted: FileJob[] = [];
     const invalid: FileJob[] = [];
     for (const file of Array.from(files)) {
-      const job: FileJob = { id: `file-${crypto.randomUUID()}`, source: 'FILE', fileName: file.name, file, state: 'QUEUED', receivedBytes: 0, totalBytes: file.size, error: '' };
+      const job: FileJob = { id: `file-${crypto.randomUUID()}`, source: 'FILE', usage, fileName: file.name, file, state: 'QUEUED', receivedBytes: 0, totalBytes: file.size, error: '' };
       if (!/\.(mp4|webm)$/iu.test(file.name)) invalid.push({ ...job, state: 'FAILED', error: 'Chỉ nhận video .mp4 hoặc .webm.' });
-      else if (file.size > MAX_CINEMA_MEDIA_BYTES) invalid.push({ ...job, state: 'FAILED', error: 'Video vượt giới hạn 10 GB.' });
       else accepted.push(job);
     }
     if (invalid.length) setFileJobs((current) => [...current, ...invalid]);
@@ -195,35 +196,20 @@ export function CinemaLibraryPanel({
   }
 
   const jobs: LibraryJob[] = [...remoteJobs, ...fileJobs];
+  const playbackJobs = jobs.filter((job) => !('file' in job) || job.usage === 'PLAYBACK');
+  const backgroundJobs = fileJobs.filter((job) => job.usage === 'BACKGROUND');
+  const playbackMedia = media.filter((item) => item.usage === 'PLAYBACK');
+  const backgroundMedia = media.filter((item) => item.usage === 'BACKGROUND');
   useEffect(() => {
     onActiveJobCount(jobs.filter((job) => job.state !== 'FAILED').length);
   }, [fileJobs, onActiveJobCount, remoteJobs]);
-  return <section className="cinema-card" data-p3="library" data-testid="cinema-library">
-    <div className="cinema-p3-head"><div><span className="eyebrow">THƯ VIỆN</span><h2>Video</h2></div><span className="cinema-p3-pill mute">{media.length} VIDEO</span></div>
-    <form className="cinema-p3-block" onSubmit={(event) => void addLink(event)}>
-      <label className="cinema-p3-label" htmlFor="cinema-video-url">Gắn link video</label>
-      <div className="cinema-p3-add-grid">
-        <input id="cinema-video-url" className={`cinema-p3-input ${linkError ? 'is-invalid' : ''}`} aria-invalid={Boolean(linkError)} aria-describedby={linkError ? 'cinema-link-error' : 'cinema-link-help'}
-          placeholder="https://…/video.mp4" value={url} onChange={(event) => { setUrl(event.target.value); setLinkError(''); }} />
-        <button className="cinema-p3-btn primary" type="submit" disabled={busyLink}>Thêm link</button>
-      </div>
-      {linkError ? <p id="cinema-link-error" className="cinema-p3-error" role="alert">{linkError}</p>
-        : <p id="cinema-link-help" className="cinema-p3-help">Link YouTube hoặc Google Drive phát trực tiếp và cần mạng ổn định khi live. Link .mp4 / .webm được tải về máy trước khi phát.</p>}
-    </form>
-    <div className="cinema-p3-or"><span>HOẶC</span></div>
-    <div className="cinema-p3-file-row">
-      <button type="button" className="cinema-p3-btn" onClick={() => fileInput.current?.click()}>Mở từ máy…</button>
-      <input ref={fileInput} className="sr-only" type="file" multiple accept="video/mp4,video/webm,.mp4,.webm" aria-label="Chọn video từ máy" onChange={(event) => {
-        if (event.currentTarget.files) addFiles(event.currentTarget.files);
-        event.currentTarget.value = '';
-      }} />
-      <p className="cinema-p3-help">MP4 / WebM, tối đa 10 GB. Chọn được nhiều file.</p>
-    </div>
-    {actionError && <p className="cinema-p3-error" role="alert">{actionError}</p>}
-    {jobs.length > 0 && <div className="cinema-p3-block">
-      <span className="cinema-p3-label">Đang thêm · {jobs.length}</span>
+
+  function renderJobs(items: LibraryJob[]) {
+    if (!items.length) return null;
+    return <div className="cinema-p3-block">
+      <span className="cinema-p3-label">Đang thêm · {items.length}</span>
       <ul className="cinema-p3-jobs">
-        {jobs.map((job) => {
+        {items.map((job) => {
           const failed = job.state === 'FAILED';
           const downloading = job.state === 'DOWNLOADING';
           const totalBytes = job.totalBytes;
@@ -231,7 +217,7 @@ export function CinemaLibraryPanel({
           const status = failed ? job.error ?? 'Không tải được video.' : job.state === 'QUEUED' ? 'Đang chờ' : job.source === 'LINK'
             ? job.state === 'PROBING' ? 'Đang kiểm tra codec…' : `Link · ${formatBytes(job.receivedBytes)}${totalBytes ? ` / ${formatBytes(totalBytes)} · ${percent}%` : ''}`
             : `Từ máy · ${formatBytes(job.receivedBytes)} / ${formatBytes(job.totalBytes ?? 0)} · ${percent}%`;
-          return <li className={`cinema-p3-job ${failed ? 'is-failed' : ''} ${downloading && !totalBytes ? 'is-indeterminate' : ''}`} key={job.id} data-testid="cinema-media-job" data-source={job.source} data-status={job.state}>
+          return <li className={`cinema-p3-job ${failed ? 'is-failed' : ''} ${downloading && !totalBytes ? 'is-indeterminate' : ''}`} key={job.id} data-testid="cinema-media-job" data-source={job.source} data-status={job.state} data-usage={'file' in job ? job.usage : 'PLAYBACK'}>
             <b title={job.fileName}>{job.fileName}</b>
             <div className="cinema-p3-row-actions">
               {failed ? <><button type="button" className="cinema-p3-btn ghost" onClick={() => void retryJob(job)}>Thử lại</button><button type="button" className="cinema-p3-btn ghost" aria-label={`Xoá ${job.fileName}`} onClick={() => void removeFailed(job)}>Xoá</button></>
@@ -242,18 +228,42 @@ export function CinemaLibraryPanel({
           </li>;
         })}
       </ul>
-    </div>}
-    <div className="cinema-p3-block">
-      <span className="cinema-p3-label">Trong thư viện</span>
-      <p className="cinema-p3-help">Chỉ video đã có trên máy mới đặt làm nền; khuyến nghị video nền ≤720p. Video YouTube/Drive phát trực tiếp nên phụ thuộc mạng khi live.</p>
-      {media.length > 0 ? <ul className="cinema-p3-media">
-        {media.map((item) => {
+    </div>;
+  }
+
+  return <section className="cinema-card" data-p3="library" data-testid="cinema-library">
+    <div className="cinema-p3-head"><div><span className="eyebrow">THƯ VIỆN</span><h2 className="cinema-p3-library-title">Video phát</h2></div><span className="cinema-p3-pill mute">{playbackMedia.length} VIDEO</span></div>
+    {actionError && <p className="cinema-p3-error" role="alert">{actionError}</p>}
+
+    <section className="cinema-p3-library-section" data-testid="cinema-playback-library">
+      <form className="cinema-p3-block" onSubmit={(event) => void addLink(event)}>
+        <label className="cinema-p3-label" htmlFor="cinema-video-url">Gắn link video</label>
+        <div className="cinema-p3-add-grid">
+          <input id="cinema-video-url" className={`cinema-p3-input ${linkError ? 'is-invalid' : ''}`} aria-invalid={Boolean(linkError)} aria-describedby={linkError ? 'cinema-link-error' : 'cinema-link-help'}
+            placeholder="https://…/video.mp4" value={url} onChange={(event) => { setUrl(event.target.value); setLinkError(''); }} />
+          <button className="cinema-p3-btn primary" type="submit" disabled={busyLink}>Thêm link</button>
+        </div>
+        {linkError ? <p id="cinema-link-error" className="cinema-p3-error" role="alert">{linkError}</p>
+          : <p id="cinema-link-help" className="cinema-p3-help">Link YouTube hoặc Google Drive phát trực tiếp và cần mạng ổn định khi live. Link .mp4 / .webm được tải về máy trước khi phát · tối đa 10 GB.</p>}
+      </form>
+      <div className="cinema-p3-or"><span>HOẶC</span></div>
+      <div className="cinema-p3-file-row">
+        <button type="button" className="cinema-p3-btn" onClick={() => playbackFileInput.current?.click()}>Mở từ máy…</button>
+        <input ref={playbackFileInput} id="cinema-playback-file-input" className="sr-only" type="file" multiple accept="video/mp4,video/webm,.mp4,.webm" aria-label="Chọn video phát từ máy" onChange={(event) => {
+          if (event.currentTarget.files) addFiles(event.currentTarget.files, 'PLAYBACK');
+          event.currentTarget.value = '';
+        }} />
+        <p className="cinema-p3-help">MP4 / WebM · tối đa theo dung lượng ổ trống. Chọn được nhiều file.</p>
+      </div>
+      {renderJobs(playbackJobs)}
+      {playbackMedia.length > 0 ? <ul className="cinema-p3-media">
+        {playbackMedia.map((item) => {
           const selected = item.id === selectedMediaId;
           const source = (item as CinemaMediaRecord & { source?: 'FILE' | 'LINK' }).source ?? (item.id.includes('link') ? 'LINK' : 'FILE');
           const local = item.kind === 'LOCAL';
           const kindLabel = item.kind === 'YOUTUBE' ? 'YouTube' : item.kind === 'DRIVE' ? 'Drive' : source === 'LINK' ? 'Link đã tải' : 'Từ máy';
           const formatLabel = item.kind === 'YOUTUBE' ? 'YouTube' : item.kind === 'DRIVE' ? 'Google Drive' : item.mimeType === 'video/mp4' ? 'MP4' : 'WebM';
-          return <li className={`cinema-p3-mrow ${selected ? 'is-selected' : ''}`} key={item.id} data-testid="cinema-media-row">
+          return <li className={`cinema-p3-mrow ${selected ? 'is-selected' : ''}`} key={item.id} data-testid="cinema-media-row" data-usage="PLAYBACK">
             <span className="cinema-p3-source">{kindLabel}</span>
             <div><b title={item.label}>{item.label}</b><small>{formatLabel} · {mediaDuration(item.durationMs)}{local ? ` · ${item.videoCodec ?? 'codec chưa rõ'}` : ''}</small>
               {!local && <small className="cinema-warning">Phát trực tiếp, cần mạng ổn định.</small>}
@@ -265,17 +275,44 @@ export function CinemaLibraryPanel({
                 disabled={!canControl || playingMediaId === item.id || deletingMediaId === item.id}
                 title={playingMediaId === item.id ? 'Không thể xoá video đang phát.' : !canControl ? 'Chỉ xoá được video khi có mã quản trị và Cinema đang hoạt động.' : undefined}
                 onClick={() => requestDelete(item)}>{deletingMediaId === item.id ? 'Đang xoá…' : 'Xoá'}</button>
-              <button type="button" className={`cinema-p3-btn ${backgroundMediaId === item.id ? '' : 'ghost'}`}
-                aria-label={backgroundMediaId === item.id ? `Bỏ video nền ${item.label}` : `Đặt ${item.label} làm video nền`}
-                disabled={!canControl || (!local && backgroundMediaId !== item.id)}
-                title={!canControl ? 'Chỉ đổi video nền khi có mã quản trị và Cinema đang hoạt động.' : !local && backgroundMediaId !== item.id ? 'Chỉ video local mới dùng làm nền.' : 'Video local phát lặp khi chờ. Khuyến nghị ≤720p.'}
-                onClick={() => onSetBackground(backgroundMediaId === item.id ? null : item.id)}>
-                {backgroundMediaId === item.id ? 'Bỏ nền' : 'Đặt làm nền'}
-              </button>
             </div>
           </li>;
         })}
-      </ul> : <p className="cinema-empty">Thư viện chưa có video.</p>}
-    </div>
+      </ul> : <p className="cinema-empty">Thư viện chưa có video phát.</p>}
+    </section>
+
+    <section className="cinema-p3-library-section cinema-p3-background-section" data-testid="cinema-background-library">
+      <h3 className="cinema-p3-library-title">Video nền</h3>
+      <div className="cinema-p3-file-row">
+        <button type="button" className="cinema-p3-btn" onClick={() => backgroundFileInput.current?.click()}>Thêm video nền từ máy…</button>
+        <input ref={backgroundFileInput} id="cinema-background-file-input" className="sr-only" type="file" multiple accept="video/mp4,video/webm,.mp4,.webm" aria-label="Chọn video nền từ máy" onChange={(event) => {
+          if (event.currentTarget.files) addFiles(event.currentTarget.files, 'BACKGROUND');
+          event.currentTarget.value = '';
+        }} />
+      </div>
+      <p className="cinema-p3-help">MP4 / WebM · tối đa theo dung lượng ổ trống.</p>
+      <p className="cinema-p3-help">Phát lặp, tắt tiếng khi chờ. Khuyến nghị ≤720p.</p>
+      {renderJobs(backgroundJobs)}
+      {backgroundMedia.length > 0 ? <ul className="cinema-p3-media">
+        {backgroundMedia.map((item) => {
+          const active = item.id === backgroundMediaId;
+          const formatLabel = item.mimeType === 'video/mp4' ? 'MP4' : 'WebM';
+          return <li className={`cinema-p3-mrow ${active ? 'is-selected' : ''}`} key={item.id} data-testid="cinema-background-row" data-usage="BACKGROUND">
+            <span className="cinema-p3-source">Từ máy</span>
+            <div><b title={item.label}>{item.label}</b><small>{formatLabel} · {mediaDuration(item.durationMs)} · {item.videoCodec ?? 'codec chưa rõ'}</small></div>
+            <div className="cinema-p3-row-actions">
+              {active && <span className="cinema-p3-pill ok" aria-label="Video nền đang dùng">ĐANG DÙNG</span>}
+              <button type="button" className={`cinema-p3-btn ${active ? '' : 'ghost'}`} aria-label={active ? `Bỏ video nền ${item.label}` : `Dùng ${item.label} làm video nền`}
+                disabled={!canControl} title={!canControl ? 'Chỉ đổi video nền khi có mã quản trị và Cinema đang hoạt động.' : 'Video nền phát lặp, tắt tiếng khi chờ.'}
+                onClick={() => onSetBackground(active ? null : item.id)}>{active ? 'Bỏ nền' : 'Dùng làm nền'}</button>
+              <button type="button" className="cinema-p3-btn ghost" aria-label={`Xoá video nền ${item.label}`}
+                disabled={!canControl || playingMediaId === item.id || deletingMediaId === item.id}
+                title={playingMediaId === item.id ? 'Không thể xoá video đang phát.' : !canControl ? 'Chỉ xoá được video khi có mã quản trị và Cinema đang hoạt động.' : undefined}
+                onClick={() => requestDelete(item)}>{deletingMediaId === item.id ? 'Đang xoá…' : 'Xoá'}</button>
+            </div>
+          </li>;
+        })}
+      </ul> : <p className="cinema-empty" data-testid="cinema-background-empty">Chưa có video nền · màn chiếu dùng ảnh sảnh</p>}
+    </section>
   </section>;
 }

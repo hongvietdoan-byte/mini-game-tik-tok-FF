@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
@@ -156,6 +157,23 @@ async function intercept(page: Page, tier3Sample = false, audienceThreshold: num
       'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${media.length}`,
     }, body: media.subarray(start, end + 1) });
   });
+}
+
+async function routeCinemaReviewAssets(page: Page) {
+  const root = join(getE2eAssetDirectory(), 'cinema-ffa', 'v2-seated50');
+  const assets = [
+    ['**/assets/cinema-ffa/v2-seated50/background/master-hall-fit-2160.png', join(root, 'background', 'master-hall-fit-2160.png')],
+    ...['light-frame', 'light-top-left', 'light-top-right', 'light-floor'].map((name) => [
+      `**/assets/cinema-ffa/v2-seated50/background/${name}.png`, join(root, 'background', `${name}.png`),
+    ]),
+    ['**/assets/cinema-ffa/v2-seated50/fx/silk-bottom-clean.png', join(root, 'fx', 'silk-bottom-clean.png')],
+    ...['silk-bottom-light-left', 'silk-bottom-light-right'].map((name) => [
+      `**/assets/cinema-ffa/v2-seated50/fx/${name}.png`, join(root, 'fx', `${name}.png`),
+    ]),
+  ] as const;
+  for (const [url, path] of assets) {
+    if (existsSync(path)) await page.route(url, (route) => route.fulfill({ path }));
+  }
 }
 
 async function openMode(page: Page, mode: Mode) {
@@ -392,6 +410,57 @@ test('keeps Cinema MC bust crop stable when the image frame changes', async ({ p
   await expectCinemaMcCropToSurviveFrameChange(page);
 });
 
+test('C-0830 polls Cinema at 500 ms and shows RESULT within 1000 ms without pushes', async ({ page }) => {
+  test.setTimeout(15_000);
+  const originalAudienceCount = audienceCount;
+  audienceCount = 0;
+  try {
+    await page.setViewportSize({ width: 640, height: 360 });
+    activeFx = DEFAULT_CINEMA_FX;
+    activeCinemaPoll = { state: 'IDLE' };
+    setCurrentMode('PLAYING');
+    let stateRequests = 0;
+    let endedAt = 0;
+    let firstPollStartedPlayback = false;
+    let stateMode: Mode = 'PLAYING';
+    await intercept(page);
+    await page.unroute('**/api/cinema/state*');
+    await page.route('**/api/cinema/state*', async (route) => {
+      const responseState = stateFor(stateMode);
+      await route.fulfill({ json: responseState });
+      stateRequests += 1;
+      if (stateRequests !== 1) return;
+      firstPollStartedPlayback = responseState.cinema.media.state === 'PLAYING';
+      endedAt = Date.now();
+      activeCinemaPoll = resultPollFixture(['Đỏ', 'Vàng'], [12, 8]);
+      stateMode = 'RESULT';
+      setCurrentMode('RESULT');
+    });
+
+    await page.goto('/?mock=lobby&cinema=1');
+    await expect.poll(() => firstPollStartedPlayback, { timeout: 5_000 }).toBe(true);
+    const readResultStage = () => page.evaluate(() => {
+      const stage = document.querySelector<HTMLElement>('[data-testid="cinema-stage"]');
+      return {
+        view: stage?.dataset.state,
+        lighting: stage?.dataset.lighting,
+        lights: stage?.dataset.lights,
+        resultBoard: Boolean(document.querySelector('[data-testid="cinema-screen-result"]')),
+      };
+    });
+    await expect.poll(readResultStage, { timeout: 1_000, intervals: [25, 50, 75, 100] }).toEqual({
+      view: 'RESULT', lighting: 'RESULT', lights: 'on', resultBoard: true,
+    });
+    expect(Date.now() - endedAt).toBeLessThanOrEqual(1_000);
+
+    await page.waitForTimeout(Math.max(0, 10_000 - (Date.now() - endedAt)));
+    expect(stateRequests, 'GET /api/cinema/state trong 10 giây').toBeLessThanOrEqual(22);
+  } finally {
+    audienceCount = originalAudienceCount;
+    activeCinemaPoll = { state: 'IDLE' };
+  }
+});
+
 test('defaults the idle audience threshold when like rules are missing', async ({ page }) => {
   await page.setViewportSize({ width: 1080, height: 1920 });
   await intercept(page, false, null);
@@ -543,6 +612,7 @@ test('keeps P1 local video behavior and renders the seated audience without geom
   await page.setViewportSize({ width: 1080, height: 1920 });
   activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: false };
   await intercept(page, true);
+  await routeCinemaReviewAssets(page);
 
   audienceCount = 50;
   await openMode(page, 'PLAYING');
@@ -612,7 +682,16 @@ test('keeps P1 local video behavior and renders the seated audience without geom
   }
   expect(plates.some((plate) => plate.x < videoBox!.x + videoBox!.width && plate.x + plate.width > videoBox!.x
     && plate.y < videoBox!.y + videoBox!.height && plate.y + plate.height > videoBox!.y)).toBe(false);
-  await expect(page.getByTestId('cinema-silk-image')).toHaveCount(0);
+  const silk = page.getByTestId('cinema-silk-image');
+  await expect(silk).toHaveCount(1);
+  await expect(silk).toHaveAttribute('src', /silk-bottom-clean\.png$/);
+  expect(await page.getByTestId('cinema-silk').evaluate((node) => getComputedStyle(node).zIndex)).toBe('7');
+  expect(await silk.boundingBox()).toMatchObject({ x: 0, y: 1672, width: 1080, height: 248 });
+  const silkOutputPath = process.env.CINEMA_SILK_OUTPUT_PATH?.trim();
+  if (silkOutputPath) {
+    mkdirSync(dirname(silkOutputPath), { recursive: true });
+    await page.screenshot({ path: silkOutputPath, animations: 'disabled' });
+  }
 
   for (const mode of ['WAITING', 'RESULT', 'ENDED'] as const) {
     await openMode(page, mode);
@@ -696,7 +775,7 @@ test('uses CSS fallbacks when Cinema chair and character assets are missing', as
   audienceCount = 2;
   await intercept(page);
   await page.route('**/assets/cinema-ffa/v2-seated50/**', (route) => route.fulfill({ status: 404, body: 'asset pending' }));
-  await page.route('**/assets/cinema-ffa/v2-seated50/fx/silk-bottom-a01.png', (route) => route.fulfill({ status: 404, body: 'silk asset pending' }));
+  await page.route('**/assets/cinema-ffa/v2-seated50/fx/silk-bottom-clean.png', (route) => route.fulfill({ status: 404, body: 'silk asset pending' }));
   await page.route('**/assets/cinema-ffa/front-row/**', (route) => route.fulfill({ status: 404, body: 'asset pending' }));
   await page.route('**/assets/chibi-clean-back/**', (route) => route.fulfill({ status: 404, body: 'asset pending' }));
   await page.route('**/cinema-static/seated50-dev-placeholder/**', (route) => route.fulfill({ status: 404, body: 'temporary crop not committed' }));
@@ -704,7 +783,8 @@ test('uses CSS fallbacks when Cinema chair and character assets are missing', as
   await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
   await expect(page.getByTestId('cinema-seat-fallback')).toHaveCount(50);
   await expect(page.getByTestId('cinema-head-fallback')).toHaveCount(2);
-  await expect(page.getByTestId('cinema-silk-image')).toHaveCount(0);
+  await expect(page.getByTestId('cinema-silk-image')).toHaveCount(1);
+  expect(await page.getByTestId('cinema-silk-image').evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(0);
   await expect(page.locator('.cinema-seat img, .cinema-occupant img')).toHaveCount(0);
 });
 
@@ -1446,4 +1526,248 @@ test('C-0679 shows readable ordered poll tally rows and a single compact leader 
   }
 
   expect(failures, `C-0679 layout metrics: ${failures.join('; ')}`).toEqual([]);
+});
+
+test('animates Cinema additive light layers and honors static/reduced-motion switches', async ({ page, browser }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: false };
+  await intercept(page, true);
+  await routeCinemaReviewAssets(page);
+  await openMode(page, 'WAITING');
+  await page.goto('/?mock=lobby&cinema=1&phase=IDLE&role=program&fx=live');
+  await waitForCinemaVisuals(page);
+
+  const stage = page.getByTestId('cinema-stage');
+  await expect(stage).toHaveAttribute('data-light-fx', 'on');
+  await expect(stage).toHaveAttribute('data-sparkle', 'off');
+  const silkImage = page.getByTestId('cinema-silk-image');
+  const silkDiagnostics = await silkImage.evaluate((element) => {
+    const image = element as HTMLImageElement;
+    image.style.pointerEvents = 'auto';
+    const parent = image.parentElement;
+    if (!parent) throw new Error('Thiếu wrapper lụa đáy.');
+    const seatBottoms = Array.from(document.querySelectorAll<HTMLElement>('.cinema-audience:not(.cinema-audience-reflection-source) .cinema-seat'), (seat) => seat.getBoundingClientRect().bottom);
+    const points = [{ x: 120, y: 1850 }, { x: 960, y: 1850 }];
+    return {
+      complete: image.complete,
+      naturalWidth: image.naturalWidth,
+      naturalHeight: image.naturalHeight,
+      opacity: getComputedStyle(image).opacity,
+      visibility: getComputedStyle(image).visibility,
+      wrapperZIndex: getComputedStyle(parent).zIndex,
+      rect: (() => { const { x, y, width, height } = image.getBoundingClientRect(); return { x, y, width, height }; })(),
+      maxSeatBottom: Math.max(0, ...seatBottoms),
+      hits: points.map(({ x, y }) => document.elementFromPoint(x, y) === image),
+    };
+  });
+  console.log(`C-0842 silk overlay diagnostics: ${JSON.stringify(silkDiagnostics)}`);
+  expect(silkDiagnostics.complete).toBe(true);
+  expect(silkDiagnostics.naturalWidth).toBeGreaterThan(0);
+  expect(silkDiagnostics.opacity).toBe('1');
+  expect(silkDiagnostics.visibility).toBe('visible');
+  expect(silkDiagnostics.wrapperZIndex).toBe('7');
+  expect(silkDiagnostics.rect).toMatchObject({ x: 0, y: 1672, width: 1080, height: 248 });
+  expect(silkDiagnostics.maxSeatBottom).toBeLessThanOrEqual(1740);
+  expect(silkDiagnostics.hits).toEqual([true, true]);
+  const boosts = page.getByTestId('cinema-light-boost');
+  await expect(boosts).toHaveCount(6);
+  const boostGroups = await boosts.evaluateAll((nodes) => nodes.map((node) => ({
+    group: node.getAttribute('data-light-group'),
+    animation: getComputedStyle(node).animationName,
+    duration: getComputedStyle(node).animationDuration,
+    opacity: getComputedStyle(node).opacity,
+  })));
+  expect(boostGroups.map(({ group }) => group)).toEqual(['frame', 'top-left', 'top-right', 'floor', 'silk-left', 'silk-right']);
+  const hallBoosts = boostGroups.filter(({ group }) => !group?.startsWith('silk-'));
+  expect(hallBoosts.every(({ animation }) => animation === 'cinema-light-breathe')).toBe(true);
+  expect(hallBoosts.every(({ duration }) => Number.parseFloat(duration) >= 6 && Number.parseFloat(duration) <= 10)).toBe(true);
+  expect(boostGroups.filter(({ group }) => group?.startsWith('silk-')).map(({ group, animation, opacity }) => ({ group, animation, opacity })))
+    .toEqual([{ group: 'silk-left', animation: 'none', opacity: '0' }, { group: 'silk-right', animation: 'none', opacity: '0' }]);
+  await expect(page.getByTestId('cinema-light-sweep')).toHaveCount(2);
+  expect(await page.getByTestId('cinema-light-sweep').first().evaluate((node) => getComputedStyle(node).animationName)).toBe('cinema-light-sweep-visible');
+  expect((await page.getByTestId('cinema-light-sweep').first().evaluate((node) => getComputedStyle(node).maskImage)).startsWith('url(')).toBe(true);
+
+  const outputDir = process.env.CINEMA_B2_OUTPUT_DIR?.trim();
+  if (outputDir) {
+    mkdirSync(outputDir, { recursive: true });
+    const recordContext = await browser.newContext({
+      viewport: { width: 1080, height: 1920 }, deviceScaleFactor: 1,
+      recordVideo: { dir: outputDir, size: { width: 1080, height: 1920 } },
+    });
+    let recordPage: Page | null = null;
+    let recordContextClosed = false;
+    try {
+      recordPage = await recordContext.newPage();
+      await intercept(recordPage, true);
+      await routeCinemaReviewAssets(recordPage);
+      setCurrentMode('WAITING');
+      await recordPage.goto(`${new URL('/?mock=lobby&cinema=1&phase=IDLE&role=program&fx=live', page.url()).toString()}`);
+      await expect(recordPage.getByTestId('cinema-stage')).toHaveAttribute('data-light-fx', 'on');
+      await waitForCinemaVisuals(recordPage);
+      for (const [index, label] of ['t0', 't2_5', 't5', 't7_5'].entries()) {
+        if (index > 0) await recordPage.waitForTimeout(2_500);
+        await recordPage.screenshot({ path: join(outputDir, `cinema-b2-${label}.png`) });
+      }
+      await recordPage.waitForTimeout(2_500);
+      const recording = recordPage.video();
+      await recordContext.close();
+      recordContextClosed = true;
+      if (!recording) throw new Error('Playwright không tạo được bản ghi video B2.');
+      const rawVideo = join(outputDir, 'cinema-b2-motion-raw.webm');
+      const finalVideo = join(outputDir, 'cinema-b2-motion-10s.webm');
+      await recording.saveAs(rawVideo);
+      execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', rawVideo, '-t', '10', '-c', 'copy', finalVideo], { stdio: 'pipe' });
+      rmSync(rawVideo, { force: true });
+    } finally {
+      if (!recordContextClosed) await recordContext.close().catch(() => undefined);
+    }
+  }
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const firstBoost = boosts.first();
+  await expect.poll(() => firstBoost.evaluate((node) => getComputedStyle(node).opacity)).toBe('0');
+  await expect.poll(() => firstBoost.evaluate((node) => getComputedStyle(node).animationName)).toBe('none');
+  const firstSweep = page.getByTestId('cinema-light-sweep').first();
+  await expect.poll(() => firstSweep.evaluate((node) => getComputedStyle(node).opacity)).toBe('0');
+  await expect.poll(() => firstSweep.evaluate((node) => getComputedStyle(node).animationName)).toBe('none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/?mock=lobby&cinema=1&phase=IDLE&fx=static');
+  await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-light-fx', 'off');
+  await expect.poll(() => firstBoost.evaluate((node) => getComputedStyle(node).opacity)).toBe('0');
+  await page.goto('/?mock=lobby&cinema=1&phase=IDLE&effects=0');
+  await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-light-fx', 'off');
+  await expect.poll(() => firstBoost.evaluate((node) => getComputedStyle(node).animationName)).toBe('none');
+  await expect.poll(() => firstSweep.evaluate((node) => getComputedStyle(node).animationName)).toBe('none');
+});
+
+test('C-0843 verifies served B1 silk and isolates overlay sources on program role', async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: false };
+  await intercept(page, true);
+  setCurrentMode('WAITING');
+  await page.goto('/?mock=lobby&cinema=1&phase=IDLE&role=program&fx=live');
+  await expect(page.getByTestId('cinema-stage')).toBeVisible();
+  await waitForCinemaVisuals(page);
+
+  const silkUrl = '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-clean.png';
+  const silkPath = join(getE2eAssetDirectory(), 'cinema-ffa', 'v2-seated50', 'fx', 'silk-bottom-clean.png');
+  const fixedSha256 = '73b294bdd78a7d6978c3590f560c9aa7a60549dd0abbb2ded0cedd165af7e69a';
+  const sourceSha256 = createHash('sha256').update(readFileSync(silkPath)).digest('hex');
+  const served = await page.evaluate(async (url) => {
+    const response = await fetch(url, { cache: 'no-store' });
+    const bytes = await response.arrayBuffer();
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    const sha256 = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    return { status: response.status, contentType: response.headers.get('content-type'), sha256, bytes: bytes.byteLength };
+  }, silkUrl);
+  const silkImage = await page.getByTestId('cinema-silk-image').evaluate((element) => {
+    const image = element as HTMLImageElement;
+    return { src: new URL(image.currentSrc).pathname, complete: image.complete, naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight };
+  });
+  console.log(`C-0843 served silk: ${JSON.stringify({ served, sourceSha256, fixedSha256, silkImage })}`);
+  expect(sourceSha256).toBe(fixedSha256);
+  expect(served.status).toBe(200);
+  expect(served.contentType).toContain('image/png');
+  expect(served.sha256).toBe(fixedSha256);
+  expect(silkImage).toMatchObject({ src: silkUrl, complete: true, naturalWidth: 1080, naturalHeight: 248 });
+  const silkBoosts = await page.getByTestId('cinema-light-boost').evaluateAll((elements) =>
+    elements.filter((element) => element.getAttribute('data-light-group')?.startsWith('silk-'))
+      .map((element) => ({ opacity: getComputedStyle(element).opacity, animationName: getComputedStyle(element).animationName })));
+  expect(silkBoosts).toEqual([{ opacity: '0', animationName: 'none' }, { opacity: '0', animationName: 'none' }]);
+
+  const outputDir = process.env.CINEMA_C0843_OUTPUT_DIR?.trim();
+  if (!outputDir) return;
+  mkdirSync(outputDir, { recursive: true });
+  const captureCrop = async (name: string, css = '') => {
+    const style = css ? await page.addStyleTag({ content: css }) : null;
+    const rawPath = join(outputDir, `${name}.png`);
+    const scaledPath = join(outputDir, `${name}-2x.png`);
+    const scaled4xPath = join(outputDir, `${name}-4x.png`);
+    try {
+      await page.screenshot({ path: rawPath, clip: { x: 0, y: 1600, width: 1080, height: 320 } });
+      execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', rawPath, '-vf', 'scale=2160:640:flags=lanczos', '-frames:v', '1', scaledPath], { stdio: 'pipe' });
+      execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', rawPath, '-vf', 'scale=4320:1280:flags=lanczos', '-frames:v', '1', scaled4xPath], { stdio: 'pipe' });
+    } finally {
+      if (style) await style.evaluate((node) => (node as HTMLStyleElement).remove());
+      rmSync(rawPath, { force: true });
+    }
+  };
+  await captureCrop('a-served-program');
+  await captureCrop('b-base-only', '.cinema-silk-light-boosts { display: none !important; }');
+  await captureCrop('b-boost-left-only', [
+    '.cinema-silk img { visibility: hidden !important; }',
+    '.cinema-silk-light-boosts .cinema-light-boost--silk-right { animation: none !important; opacity: 0 !important; }',
+    '.cinema-light-sweep--silk { animation: none !important; opacity: 0 !important; }',
+    '.cinema-silk-light-boosts .cinema-light-boost--silk-left { animation: none !important; opacity: .6 !important; }',
+  ].join('\n'));
+  await captureCrop('b-boost-right-only', [
+    '.cinema-silk img { visibility: hidden !important; }',
+    '.cinema-silk-light-boosts .cinema-light-boost--silk-left { animation: none !important; opacity: 0 !important; }',
+    '.cinema-light-sweep--silk { animation: none !important; opacity: 0 !important; }',
+    '.cinema-silk-light-boosts .cinema-light-boost--silk-right { animation: none !important; opacity: .6 !important; }',
+  ].join('\n'));
+  await captureCrop('b-sweep-only', [
+    '.cinema-silk img, .cinema-silk-light-boosts .cinema-light-boost--silk-left, .cinema-silk-light-boosts .cinema-light-boost--silk-right { animation: none !important; opacity: 0 !important; }',
+    '.cinema-light-sweep--silk { animation: none !important; opacity: .9 !important; }',
+    '.cinema-light-sweep--silk::before { animation: none !important; transform: translateX(420px) !important; }',
+  ].join('\n'));
+  await captureCrop('c-no-silk-layers', '.cinema-silk, .cinema-silk-light-boosts { display: none !important; }');
+});
+
+test('measures Cinema B2 browser process CPU against static baseline', async ({ page, browser }) => {
+  const seconds = Number(process.env.CINEMA_B2_CPU_SECONDS ?? 0);
+  test.skip(!Number.isFinite(seconds) || seconds <= 0, 'Đặt CINEMA_B2_CPU_SECONDS để chạy phép đo CPU theo thời lượng chọn.');
+  test.setTimeout(seconds * 4_000 + 120_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: false };
+  await intercept(page, true);
+  await routeCinemaReviewAssets(page);
+  const session = await browser.newBrowserCDPSession();
+  const readProcessCpu = async () => {
+    const result = await session.send('SystemInfo.getProcessInfo') as {
+      processInfo: Array<{ id: number; type: string; cpuTime: number }>;
+    };
+    return new Map(result.processInfo.map(({ id, cpuTime }) => [id, cpuTime]));
+  };
+  const measured: Record<string, { browserCpuPct: number; seconds: number; processes: number }> = {};
+  try {
+    for (const phase of ['IDLE', 'PLAYING'] as const) {
+      for (const fx of ['static', 'live'] as const) {
+        setCurrentMode(phase === 'IDLE' ? 'WAITING' : 'PLAYING');
+        await page.goto(`/?mock=lobby&cinema=1&phase=${phase}&fx=${fx}`);
+        if (phase === 'PLAYING') {
+          const video = page.getByTestId('cinema-screen-video');
+          await expect(video).toBeVisible();
+          await waitVideoReady(video);
+          await video.evaluate(async (node: HTMLVideoElement) => { await node.play().catch(() => undefined); });
+          await expect.poll(() => video.evaluate((node: HTMLVideoElement) => !node.paused && node.currentTime > 0), { timeout: 5_000 }).toBe(true);
+        }
+        await waitForCinemaVisuals(page);
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          await Promise.all(Array.from(document.images, (image) => image.decode().catch(() => undefined)));
+        });
+        // Exclude navigation, image decode, and first-frame setup from the CPU sample.
+        await page.waitForTimeout(3_000);
+        const before = await readProcessCpu();
+        const startedAt = Date.now();
+        await page.waitForTimeout(seconds * 1_000);
+        const elapsedMs = Date.now() - startedAt;
+        const after = await readProcessCpu();
+        const cpuSeconds = [...after].reduce((sum, [id, cpuTime]) => sum + Math.max(0, cpuTime - (before.get(id) ?? cpuTime)), 0);
+        const browserCpuPct = cpuSeconds / (elapsedMs / 1_000) / cpus().length * 100;
+        measured[`${phase.toLowerCase()}-${fx}`] = { browserCpuPct, seconds: elapsedMs / 1_000, processes: after.size };
+      }
+    }
+  } finally {
+    await session.detach();
+  }
+  console.log(`C-0838 browser process-tree CPU: ${JSON.stringify(measured)}`);
+  for (const phase of ['idle', 'playing']) {
+    const increase = measured[`${phase}-live`]!.browserCpuPct - measured[`${phase}-static`]!.browserCpuPct;
+    console.log(`C-0838 ${phase} browser CPU increase=${increase.toFixed(3)} percentage points`);
+    expect(increase, `${phase} renderer CPU increase must be <= 3 percentage points`).toBeLessThanOrEqual(3);
+  }
 });

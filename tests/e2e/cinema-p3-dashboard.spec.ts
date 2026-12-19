@@ -7,6 +7,7 @@ const fixture = JSON.parse(readFileSync(resolve(process.cwd(), 'tests/e2e/fixtur
   viewport: [number, number]; responsive: string;
 };
 const screenshotDirectory = 'E:/temp/c-0688/p3-responsive';
+const backgroundUiScreenshotDirectory = resolve(process.env.CINEMA_BACKGROUND_UI_OUTPUT_DIR?.trim() || 'E:/temp/c-0826-ui');
 let dashboardUrl = '';
 let dashboardServer: ViteDevServer | undefined;
 
@@ -19,9 +20,50 @@ test.beforeAll(async ({}, workerInfo) => {
   if (!address || typeof address === 'string') throw new Error('Không lấy được cổng dashboard P3 E2E.');
   dashboardUrl = `http://127.0.0.1:${address.port}`;
   mkdirSync(screenshotDirectory, { recursive: true });
+  mkdirSync(backgroundUiScreenshotDirectory, { recursive: true });
 });
 
 test.afterAll(async () => { await dashboardServer?.close(); });
+
+test('upload nền đi vào đúng khối, không lẫn video phát; có thể bật làm nền và chữ không tràn', async ({ page }) => {
+  const backgroundRecord = {
+    id: 'e2e-background-waiting', label: 'Phong cho e2e', kind: 'LOCAL', usage: 'BACKGROUND', remoteId: null,
+    fileName: 'phong-cho-e2e.mp4', mimeType: 'video/mp4', sizeBytes: 1_024, durationMs: 8_000,
+    videoCodec: 'H.264', audioCodec: null, warning: null, source: 'FILE',
+  };
+  let uploadUsage = '';
+  await page.route('**/api/cinema/media/import', async (route) => {
+    uploadUsage = route.request().headers()['x-media-usage'] ?? '';
+    await route.fulfill({ status: 201, json: { ok: true, media: backgroundRecord } });
+  });
+  await openScene(page, 1);
+  await page.getByRole('tab', { name: 'Video' }).click();
+  const library = page.getByTestId('cinema-library');
+  const playback = page.getByTestId('cinema-playback-library');
+  const background = page.getByTestId('cinema-background-library');
+  await expect(background.getByTestId('cinema-background-empty')).toBeVisible();
+  await expect(page.getByText('MP4 / WebM · tối đa theo dung lượng ổ trống.', { exact: false })).toHaveCount(2);
+  await page.screenshot({ path: join(backgroundUiScreenshotDirectory, 'video-tab-no-background.png'), fullPage: true, animations: 'disabled' });
+
+  await background.locator('#cinema-background-file-input').setInputFiles({ name: 'phong-cho-e2e.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(1_024) });
+  const row = background.getByTestId('cinema-background-row');
+  await expect(row).toContainText('Phong cho e2e');
+  expect(uploadUsage).toBe('BACKGROUND');
+  await expect(playback.getByTestId('cinema-media-row').filter({ hasText: 'phong-cho-e2e.mp4' })).toHaveCount(0);
+  await expect(library.getByText('3 VIDEO')).toBeVisible();
+  await row.getByRole('button', { name: 'Dùng Phong cho e2e làm video nền' }).click();
+  await expect(row).toContainText('ĐANG DÙNG');
+
+  const overflow = await background.evaluate((element) => Array.from(element.querySelectorAll<HTMLElement>('.cinema-p3-mrow, button, b, small, h3, p')).flatMap((item) => {
+    const rect = item.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return [];
+    return item.scrollWidth > item.clientWidth + 1 || item.scrollHeight > item.clientHeight + 1
+      ? [`${item.tagName}.${item.className}: ${item.scrollWidth}x${item.scrollHeight} > ${item.clientWidth}x${item.clientHeight}`]
+      : [];
+  }));
+  expect(overflow, overflow.join('\n')).toEqual([]);
+  await page.screenshot({ path: join(backgroundUiScreenshotDirectory, 'video-tab-with-background.png'), fullPage: true, animations: 'disabled' });
+});
 
 async function openScene(page: Page, scene: number, viewport: [number, number] = fixture.viewport) {
   await page.setViewportSize({ width: viewport[0], height: viewport[1] });
@@ -114,7 +156,7 @@ test('link không chặn upload, chọn video và chat; huỷ upload gọi XMLHt
   await library.locator('#cinema-video-url').fill('https://media.example/trailer.mp4');
   await library.getByRole('button', { name: 'Thêm link' }).click();
   await expect(library.locator('[data-source="LINK"]')).toBeVisible();
-  await library.locator('input[type="file"]').setInputFiles({ name: 'upload.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(1024) });
+  await library.locator('#cinema-playback-file-input').setInputFiles({ name: 'upload.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(1024) });
   await started;
   const fileJob = library.locator('[data-source="FILE"]');
   await expect(fileJob).toBeVisible();

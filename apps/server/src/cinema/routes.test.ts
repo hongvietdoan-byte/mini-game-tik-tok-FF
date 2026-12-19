@@ -46,7 +46,7 @@ describe('Cinema routes', () => {
       expect((await app.inject({ method: 'POST', url: '/api/cinema/media/remote', payload: { url: 'https://youtu.be/abcdefghijk' } })).statusCode).toBe(401);
       const created = await app.inject({ method: 'POST', url: '/api/cinema/media/remote', headers, payload: { url: 'https://youtu.be/abcdefghijk' } });
       expect(created.statusCode).toBe(201);
-      expect(created.json().media).toMatchObject({ kind: 'YOUTUBE', remoteId: 'abcdefghijk', fileName: null, mimeType: null, sizeBytes: 0 });
+      expect(created.json().media).toMatchObject({ kind: 'YOUTUBE', usage: 'PLAYBACK', remoteId: 'abcdefghijk', fileName: null, mimeType: null, sizeBytes: 0 });
       const id = created.json().media.id as string;
       expect((await app.inject({ method: 'POST', url: `/api/cinema/media/${id}/ready`, payload: { durationMs: 2_000 } })).statusCode).toBe(403);
       await runtime.changeMedia({ commandId: 'remote-route-select', expectedRevision: runtime.revision, type: 'SELECT', mediaId: id });
@@ -60,6 +60,47 @@ describe('Cinema routes', () => {
       expect(runtime.setBackground({ commandId: 'remote-background', expectedRevision: runtime.revision, mediaId: id }))
         .toMatchObject({ ok: false, code: 'CINEMA_REMOTE_SOURCE_UNSUPPORTED' });
       expect(broadcast).toHaveBeenCalled();
+    } finally { await app.close(); runtime.dispose(); store.close(); }
+  });
+
+  it('lists usage, rejects selecting a background as program, and skips it in NEXT', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-media-usage-routes-'));
+    directories.push(directory);
+    const store = new Store(':memory:');
+    let createdAt = 1;
+    const library = new CinemaMediaLibrary(store, directory, () => createdAt++,
+      async () => ({ durationMs: 8_500, videoCodec: 'h264', audioCodec: 'aac' }));
+    const first = await library.addFromStream('first.mp4', Readable.from([Buffer.from('fake-video')]));
+    const background = await library.addFromStream('background.mp4', Readable.from([Buffer.from('fake-video')]), undefined, 'FILE', undefined, undefined, 'BACKGROUND');
+    const second = await library.addFromStream('second.mp4', Readable.from([Buffer.from('fake-video')]));
+    const runtime = new CinemaRuntime(store, library, () => 1000, () => null);
+    runtime.changeMode({ commandId: 'usage-route-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+    const app = Fastify();
+    await registerCinemaRoutes({ app, runtime, library, sameOrigin: () => true, now: () => 1000, guard: () => true, broadcast: () => undefined, mockLikes: noMockLikes() });
+    try {
+      const list = await app.inject('/api/cinema/media');
+      expect(list.statusCode).toBe(200);
+      expect(list.json().media).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: first.id, usage: 'PLAYBACK' }),
+        expect.objectContaining({ id: background.id, usage: 'BACKGROUND' }),
+        expect.objectContaining({ id: second.id, usage: 'PLAYBACK' }),
+      ]));
+
+      const rejected = await app.inject({ method: 'POST', url: '/api/cinema/commands', payload: {
+        commandId: 'usage-select-background', expectedRevision: runtime.revision, type: 'SELECT', mediaId: background.id,
+      } });
+      expect(rejected.statusCode).toBe(409);
+      expect(rejected.json()).toMatchObject({ ok: false, code: 'CINEMA_MEDIA_BACKGROUND_ONLY', message: 'Video này thuộc mục video nền' });
+
+      const selected = await app.inject({ method: 'POST', url: '/api/cinema/commands', payload: {
+        commandId: 'usage-select-first', expectedRevision: runtime.revision, type: 'SELECT', mediaId: first.id,
+      } });
+      expect(selected.statusCode).toBe(200);
+      const next = await app.inject({ method: 'POST', url: '/api/cinema/commands', payload: {
+        commandId: 'usage-next', expectedRevision: runtime.revision, type: 'NEXT',
+      } });
+      expect(next.statusCode).toBe(200);
+      expect((await app.inject('/api/cinema/state')).json().cinema.media.mediaId).toBe(second.id);
     } finally { await app.close(); runtime.dispose(); store.close(); }
   });
 
@@ -119,13 +160,22 @@ describe('Cinema routes', () => {
       const accepted = await app.inject({ method: 'POST', url: '/api/cinema/media/link', headers, payload: { url: 'https://media.example/clip.mp4' } });
       expect(accepted.statusCode).toBe(202);
       expect(accepted.json()).toMatchObject({ ok: true, job: { id: 'job-1', source: 'LINK' } });
+      expect(mediaJobs.create).toHaveBeenCalledWith('https://media.example/clip.mp4', undefined, 'PLAYBACK');
+      const background = await app.inject({ method: 'POST', url: '/api/cinema/media/link', headers, payload: {
+        url: 'https://media.example/background.mp4', usage: 'BACKGROUND',
+      } });
+      expect(background.statusCode).toBe(202);
+      expect(mediaJobs.create).toHaveBeenCalledWith('https://media.example/background.mp4', undefined, 'BACKGROUND');
+      expect((await app.inject({ method: 'POST', url: '/api/cinema/media/link', headers, payload: {
+        url: 'https://media.example/background.mp4', usage: 'INVALID',
+      } })).statusCode).toBe(422);
       expect((await app.inject({ url: '/api/cinema/media', headers })).json()).toMatchObject({ media: [], jobs: [{ id: 'job-1' }] });
       expect((await app.inject({ method: 'POST', url: '/api/cinema/media/jobs/job-1/cancel', headers })).json()).toEqual({ ok: true });
       expect((await app.inject({ method: 'POST', url: '/api/cinema/media/jobs/missing/cancel', headers })).statusCode).toBe(404);
       const retried = await app.inject({ method: 'POST', url: '/api/cinema/media/jobs/job-1/retry', headers });
       expect(retried.statusCode).toBe(202);
       expect(retried.json()).toMatchObject({ ok: true, job: { id: 'job-1', state: 'QUEUED' } });
-      expect(mediaJobs.create).toHaveBeenCalledWith('https://media.example/clip.mp4', undefined);
+      expect(mediaJobs.create).toHaveBeenCalledWith('https://media.example/clip.mp4', undefined, 'PLAYBACK');
     } finally { await app.close(); runtime.dispose(); store.close(); }
   });
 
@@ -150,7 +200,27 @@ describe('Cinema routes', () => {
       const mediaId = imported.json().media.id as string;
       expect((await app.inject('/api/cinema/state')).json().cinema.media)
         .toMatchObject({ state: 'READY', mediaId, durationMs: 8_500 });
-      expect(broadcast).toHaveBeenCalledTimes(1);
+      const background = await app.inject({
+        method: 'POST', url: '/api/cinema/media/import',
+        headers: {
+          'content-type': 'application/x-cinema-video', 'x-file-name': encodeURIComponent('background.mp4'),
+          'x-media-usage': 'BACKGROUND',
+        },
+        payload: Buffer.from('fake-background'),
+      });
+      expect(background.statusCode).toBe(201);
+      expect(background.json().media).toMatchObject({ usage: 'BACKGROUND', kind: 'LOCAL' });
+      expect((await app.inject('/api/cinema/state')).json().cinema.media).toMatchObject({ state: 'READY', mediaId });
+      const invalidUsage = await app.inject({
+        method: 'POST', url: '/api/cinema/media/import',
+        headers: {
+          'content-type': 'application/x-cinema-video', 'x-file-name': encodeURIComponent('invalid.mp4'),
+          'x-media-usage': 'INVALID',
+        },
+        payload: Buffer.from('fake-invalid'),
+      });
+      expect(invalidUsage.statusCode).toBe(422);
+      expect(broadcast).toHaveBeenCalledTimes(2);
     } finally { await app.close(); runtime.dispose(); store.close(); }
   });
 
@@ -203,7 +273,7 @@ describe('Cinema routes', () => {
     const store = new Store(':memory:');
     const library = new CinemaMediaLibrary(store, directory, () => 1000,
       async () => ({ durationMs: 8_500, videoCodec: 'h264', audioCodec: 'aac' }));
-    const media = await library.addFromStream('background.mp4', Readable.from([Buffer.from('fake-video')]));
+    const media = await library.addFromStream('background.mp4', Readable.from([Buffer.from('fake-video')]), undefined, 'FILE', undefined, undefined, 'BACKGROUND');
     const runtime = new CinemaRuntime(store, library, () => 1000, () => null);
     const app = Fastify();
     const broadcast = vi.fn();

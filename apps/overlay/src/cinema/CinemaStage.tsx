@@ -61,7 +61,7 @@ export function useCinemaState(enabled: boolean, pushed: CinemaStatePushPayload 
     const startPolling = () => {
       if (!active || pollTimer) return;
       void refresh();
-      pollTimer = window.setInterval(() => void refresh(), 150);
+      pollTimer = window.setInterval(() => void refresh(), 500);
     };
     if (!pushed || forceHttpPoll || reconnected) startPolling();
     else if (!socketConnected) fallbackTimer = window.setTimeout(startPolling, 2_000);
@@ -76,6 +76,17 @@ export function useCinemaState(enabled: boolean, pushed: CinemaStatePushPayload 
 
 const CINEMA_LOGO_ASSET = '/assets/cinema-ffa/logo-ffa-tach-nen.png';
 const CINEMA_A01_ASSET = '/assets/cinema-ffa/v2-seated50/background/master-hall-fit-2160.png';
+const CINEMA_SILK_ASSET = '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-clean.png';
+const CINEMA_HALL_LIGHT_ASSETS = [
+  ['frame', '/assets/cinema-ffa/v2-seated50/background/light-frame.png'],
+  ['top-left', '/assets/cinema-ffa/v2-seated50/background/light-top-left.png'],
+  ['top-right', '/assets/cinema-ffa/v2-seated50/background/light-top-right.png'],
+  ['floor', '/assets/cinema-ffa/v2-seated50/background/light-floor.png'],
+] as const;
+const CINEMA_SILK_LIGHT_ASSETS = [
+  ['left', '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-light-left.png'],
+  ['right', '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-light-right.png'],
+] as const;
 
 function pollTimerText(closesAtMs: number, nowMs: number): string {
   const seconds = Math.max(0, Math.ceil((closesAtMs - nowMs) / 1_000));
@@ -95,6 +106,30 @@ function CinemaTheaterBackground({ imageUrl, mediaId, mediaState, pollState }: {
     {playBackground && mediaId && <video key={mediaId} className="cinema-theater-background-video" data-testid="cinema-background-video"
       src={`/cinema/media/${encodeURIComponent(mediaId)}`} autoPlay loop muted playsInline preload="metadata" aria-hidden="true"
       onError={() => setFailedMediaId(mediaId)} />}
+  </div>;
+}
+
+function CinemaSilk() {
+  return <div className="cinema-silk" data-layer="8" data-testid="cinema-silk" aria-hidden="true">
+    <img src={CINEMA_SILK_ASSET} alt="" data-testid="cinema-silk-image" />
+  </div>;
+}
+
+function CinemaHallLightBoosts() {
+  return <div className="cinema-hall-light-boosts" data-layer="1" data-testid="cinema-hall-light-boosts" aria-hidden="true">
+    {CINEMA_HALL_LIGHT_ASSETS.map(([group, src]) => <img key={group} className={`cinema-light-boost cinema-light-boost--${group}`}
+      data-testid="cinema-light-boost" data-light-group={group} src={src} alt="" />)}
+    <i className="cinema-light-sweep cinema-light-sweep--frame" data-testid="cinema-light-sweep" data-light-group="frame"
+      style={{ '--light-sweep-mask': `url("${CINEMA_HALL_LIGHT_ASSETS[0][1]}")` } as CSSProperties} />
+  </div>;
+}
+
+function CinemaSilkLightBoosts() {
+  return <div className="cinema-silk-light-boosts" data-layer="4" data-testid="cinema-silk-light-boosts" aria-hidden="true">
+    {CINEMA_SILK_LIGHT_ASSETS.map(([side, src]) => <img key={side} className={`cinema-light-boost cinema-light-boost--silk-${side}`}
+      data-testid="cinema-light-boost" data-light-group={`silk-${side}`} src={src} alt="" />)}
+    <i className="cinema-light-sweep cinema-light-sweep--silk" data-testid="cinema-light-sweep" data-light-group="silk"
+      style={{ '--light-sweep-mask': `url("${CINEMA_SILK_ASSET}")` } as CSSProperties} />
   </div>;
 }
 
@@ -237,6 +272,8 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
   const warnedSpill = useRef(false);
   const reportedDriveReady = useRef(false);
   const reportedDriveError = useRef(false);
+  const driveRetryAttempted = useRef(false);
+  const driveRetryTimer = useRef<number | null>(null);
   const theme = useTheme();
   const [videoError, setVideoError] = useState(false);
   const [needsAudioGesture, setNeedsAudioGesture] = useState(false);
@@ -279,6 +316,13 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
     setNeedsAudioGesture(false);
     reportedDriveReady.current = false;
     reportedDriveError.current = false;
+    driveRetryAttempted.current = false;
+    if (driveRetryTimer.current !== null) window.clearTimeout(driveRetryTimer.current);
+    driveRetryTimer.current = null;
+    return () => {
+      if (driveRetryTimer.current !== null) window.clearTimeout(driveRetryTimer.current);
+      driveRetryTimer.current = null;
+    };
   }, [media.mediaId]);
   useEffect(() => {
     const element = video.current;
@@ -376,7 +420,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
     positionMs={media.positionMs}
     durationMs={media.durationMs}
     startsAtServerMs={media.startsAtServerMs}
-    serverNowMs={Date.now() + clockOffsetMs}
+    clockOffsetMs={clockOffsetMs}
     isGlobal={viewState === 'POLLC'}
     onFailure={() => setVideoError(true)}
   /> : drivePlayerVisible || (media.kind === 'LOCAL' && isPlaying && source && canShowVideo) ? <video
@@ -399,7 +443,21 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
         }).catch(() => undefined);
       }
     } : undefined}
-    onError={media.kind === 'DRIVE' ? () => {
+    onError={media.kind === 'DRIVE' ? (event) => {
+      const element = event.currentTarget;
+      if (!driveRetryAttempted.current) {
+        driveRetryAttempted.current = true;
+        element.load();
+        driveRetryTimer.current = window.setTimeout(() => {
+          if (video.current !== element) return;
+          const serverNow = Date.now() + clockOffsetMs;
+          const startsAt = media.startsAtServerMs ?? serverNow;
+          const elapsed = media.state === 'PLAYING' ? Math.max(0, serverNow - startsAt) : 0;
+          const targetMs = Math.min(media.durationMs ?? Number.MAX_SAFE_INTEGER, media.positionMs + elapsed);
+          try { element.currentTime = targetMs / 1_000; } catch { /* Metadata may not be available until the retry completes. */ }
+        }, 1_000);
+        return;
+      }
       if (reportedDriveError.current) return;
       reportedDriveError.current = true;
       void fetch(`/api/cinema/media/${encodeURIComponent(media.mediaId ?? '')}/player-error`, {
@@ -503,7 +561,9 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
 
 export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }: { state: CinemaStateResponse; clockOffsetMs?: number; mcVoiceActive?: boolean }) {
   const lighting = state.cinema.lighting;
-  const phase = new URLSearchParams(window.location.search).get('phase');
+  const search = new URLSearchParams(window.location.search);
+  const phase = search.get('phase');
+  const lightFxEnabled = search.get('fx') !== 'static' && search.get('fx') !== 'off' && search.get('effects') !== '0';
   const viewState: CinemaViewState = resolveCinemaViewState({
     phase,
     pollState: state.cinema.poll.state,
@@ -529,10 +589,12 @@ export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }:
     data-lights={houseLights.lightsOn ? 'on' : 'off'}
     data-spill={state.cinema.fx.videoSpillEnabled && state.cinema.media.kind === 'LOCAL' && !houseLights.lightsOn ? 'on' : 'off'}
     data-sparkle={state.cinema.fx.sparkleEnabled && houseLights.lightsOn ? 'on' : 'off'}
+    data-light-fx={lightFxEnabled ? 'on' : 'off'}
     style={stageFxStyle}
   >
     <CinemaTheaterBackground imageUrl={CINEMA_A01_ASSET} mediaId={backgroundMediaId}
       mediaState={state.cinema.media.state} pollState={state.cinema.poll.state} />
+    <CinemaHallLightBoosts />
     <i className="cinema-floor-edge-mask" data-layer="4" data-testid="cinema-floor-edge-mask" aria-hidden="true" />
     <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} viewState={viewState} phase={phase} clockOffsetMs={clockOffsetMs} spillRef={spillRef} mcVisible={state.cinema.mc.visible} mcVoiceActive={mcVoiceActive} /></div>
     <i className="cinema-under-screen" data-layer="4" data-testid="cinema-under-screen" aria-hidden="true" />
@@ -542,6 +604,8 @@ export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }:
     <Audience snapshot={state.cinema} />
     <div className="cinema-lighting" data-layer="7" data-testid="cinema-lighting" aria-hidden="true"><i /><i /><i /><i /></div>
     <CinemaFloorLine />
+    <CinemaSilk />
+    <CinemaSilkLightBoosts />
     <CinemaFxLayer dimOpacity={houseLights.dimOpacity} transitionMs={houseLights.transitionMs} lightsOn={houseLights.lightsOn}
       sparkleEnabled={state.cinema.fx.sparkleEnabled} waiting={floorSweepWaiting} videoSpillEnabled={state.cinema.fx.videoSpillEnabled} spillRef={spillRef} />
     <CinemaNameplates snapshot={state.cinema} />

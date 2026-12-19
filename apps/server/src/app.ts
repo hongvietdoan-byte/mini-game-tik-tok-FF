@@ -636,6 +636,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   function pushCinemaSnapshots(change: CinemaWsChange = 'all') {
     pushAppState();
     cinemaWsPublisher.publish(change);
+    if (change === 'likes' || change === 'state') return;
     if (!rt) return;
     const publicSnapshot = withHudVersion(rt.publicSnapshot());
     const publicMessage = JSON.stringify(rt.wrap('STATE_SNAPSHOT', publicSnapshot));
