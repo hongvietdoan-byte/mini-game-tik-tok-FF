@@ -140,7 +140,10 @@ export class CinemaRuntime {
     this.currentMode = enabled ? appMode(store.getJsonSetting('app_mode')) : 'QUIZ';
     this.currentEpoch = storedEpoch(store.getJsonSetting('mode_epoch'));
     const storedBackground = CinemaBackgroundSchema.safeParse(store.getJsonSetting('cinema_background'));
-    this.background = storedBackground.success && (storedBackground.data.mediaId === null || this.library.get(storedBackground.data.mediaId) !== null)
+    const storedBackgroundMedia = storedBackground.success && storedBackground.data.mediaId
+      ? this.library.get(storedBackground.data.mediaId) : null;
+    this.background = storedBackground.success && (storedBackground.data.mediaId === null
+      || (storedBackgroundMedia?.kind === 'LOCAL' && storedBackgroundMedia.usage === 'BACKGROUND'))
       ? storedBackground.data : { mediaId: null };
     if (!storedBackground.success || storedBackground.data.mediaId !== this.background.mediaId)
       store.setJsonSetting('cinema_background', this.background, now());
@@ -309,6 +312,7 @@ export class CinemaRuntime {
     if (command.type === 'SELECT') {
       const record = this.library.get(command.mediaId);
       if (!record) return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'CINEMA_MEDIA_NOT_FOUND', message: 'Không tìm thấy video trong thư viện.' });
+      if (record.usage !== 'PLAYBACK') return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'CINEMA_MEDIA_BACKGROUND_ONLY', message: 'Video này thuộc mục video nền' });
       if (record.kind === 'LOCAL' && (record.durationMs === null || record.durationMs <= 0))
         return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'CINEMA_MEDIA_DURATION_UNKNOWN', message: 'Không xác định được thời lượng video.' });
       next = transitionMedia(next, { type: 'LOAD', mediaId: record.id });
@@ -316,11 +320,17 @@ export class CinemaRuntime {
         next = transitionMedia(next, { type: 'READY', durationMs: record.durationMs });
       this.resultLightingUntilMs = 0;
     } else if (command.type === 'NEXT') {
-      const records = await this.library.list();
+      const records = (await this.library.list()).filter((record) => record.usage === 'PLAYBACK');
       const index = records.findIndex((record) => record.id === this.media.mediaId);
-      const record = records[index + 1] ?? records[0];
+      let record: (typeof records)[number] | undefined;
+      for (let offset = 1; offset <= records.length; offset += 1) {
+        const candidate = records[((index < 0 ? -1 : index) + offset) % records.length]!;
+        if (candidate.kind === 'LOCAL' && (candidate.durationMs === null || candidate.durationMs <= 0)) continue;
+        record = candidate;
+        break;
+      }
       if (!record) next = transitionMedia(next, { type: 'CLEAR' });
-      else if (record.kind !== 'LOCAL' || (record.durationMs !== null && record.durationMs > 0)) {
+      else {
         next = transitionMedia(next, { type: 'LOAD', mediaId: record.id });
         if (record.durationMs !== null && record.durationMs > 0)
           next = transitionMedia(next, { type: 'READY', durationMs: record.durationMs });
@@ -330,6 +340,7 @@ export class CinemaRuntime {
       if (this.media.status === 'LOADING') return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'CINEMA_MEDIA_NOT_READY', message: 'Video đang khởi tạo. Hãy đợi trình phát sẵn sàng rồi thử lại.' });
       const record = this.library.get(this.media.mediaId);
       if (!record) next = transitionMedia(this.media, { type: 'ERROR', message: 'Không tìm thấy video đã chọn.' });
+      else if (record.usage !== 'PLAYBACK') return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'CINEMA_MEDIA_BACKGROUND_ONLY', message: 'Video này thuộc mục video nền' });
       else next = transitionMedia(next, { type: 'PLAY', startsAtServerMs: command.startsAtServerMs ?? Math.floor(this.now()) });
     } else if (command.type === 'PAUSE') {
       next = transitionMedia(next, { type: 'PAUSE', positionMs: command.positionMs ?? mediaPositionAt(this.media, this.now()) });
@@ -355,6 +366,8 @@ export class CinemaRuntime {
   }
 
   async prepareImportedMedia(mediaId: string, durationMs: number | null): Promise<boolean> {
+    const record = this.library.get(mediaId);
+    if (!record || record.usage !== 'PLAYBACK') return false;
     if (this.currentMode !== 'CINEMA' || (this.media.mediaId !== null && this.media.mediaId !== mediaId)) return false;
     const validDuration = durationMs !== null && Number.isFinite(durationMs) && durationMs > 0;
     if (this.media.mediaId === mediaId && (!validDuration || this.media.durationMs === Math.floor(durationMs!))
@@ -415,6 +428,7 @@ export class CinemaRuntime {
     try {
       const selected = this.library.get(this.media.mediaId);
       if (!selected) throw new CinemaMediaError('Không tìm thấy video đã chọn.', 404, 'CINEMA_MEDIA_NOT_FOUND');
+      if (selected.usage !== 'PLAYBACK') throw new CinemaMediaError('Video này thuộc mục video nền', 409, 'CINEMA_MEDIA_BACKGROUND_ONLY');
       if (selected.kind === 'LOCAL') await this.library.size(this.media.mediaId);
       if (this.media.durationMs !== null && mediaPositionAt(this.media, this.now()) >= this.media.durationMs && this.media.status === 'PLAYING') {
         this.media = transitionMedia(this.media, { type: 'ENDED' });
@@ -453,6 +467,8 @@ export class CinemaRuntime {
         return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'CINEMA_MEDIA_NOT_FOUND', message: 'Không tìm thấy video nền trong thư viện.' });
       if (record.kind !== 'LOCAL')
         return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'CINEMA_REMOTE_SOURCE_UNSUPPORTED', message: 'Video từ xa chưa thể dùng làm video nền.' });
+      if (record.usage !== 'BACKGROUND')
+        return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'CINEMA_MEDIA_NOT_BACKGROUND', message: 'Video này chưa thuộc mục video nền.' });
     }
     this.background = { mediaId: command.mediaId };
     this.store.setJsonSetting('cinema_background', this.background, this.now());

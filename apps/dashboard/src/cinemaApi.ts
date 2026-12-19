@@ -148,7 +148,7 @@ export const cinemaApi = {
       if (existing) return Promise.resolve({ ok: true as const, media: existing });
       const media: CinemaMediaRecord = {
         id: `p3-${kind.toLowerCase()}-${remoteId}`, label: `${kind === 'YOUTUBE' ? 'YouTube' : 'Google Drive'} · ${remoteId}`,
-        kind, remoteId, fileName: null, mimeType: null, sizeBytes: 0, durationMs: null,
+        kind, usage: 'PLAYBACK', remoteId, fileName: null, mimeType: null, sizeBytes: 0, durationMs: null,
         videoCodec: null, audioCodec: null, warning: null, source: 'LINK',
       };
       p3Fixture.media = [...p3Fixture.media, media];

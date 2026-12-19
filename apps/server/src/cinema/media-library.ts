@@ -8,7 +8,7 @@ import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import type { Store } from '@quiz/persistence';
 import { MAX_CINEMA_MEDIA_BYTES } from '@quiz/contracts';
-import type { CinemaMediaKind, CinemaMediaRecord } from '@quiz/contracts';
+import type { CinemaMediaKind, CinemaMediaRecord, CinemaMediaUsage } from '@quiz/contracts';
 
 const execFileAsync = promisify(execFile);
 export { MAX_CINEMA_MEDIA_BYTES } from '@quiz/contracts';
@@ -56,17 +56,18 @@ async function ffprobe(path: string, signal?: AbortSignal): Promise<ProbeResult>
 type MediaRow = {
   id: string; label: string; file_rel_path: string; duration_ms: number | null;
   video_codec: string | null; audio_codec: string | null; size_bytes: number; source?: string;
-  kind?: string; remote_ref?: string | null;
+  kind?: string; usage?: string; remote_ref?: string | null;
 };
 
 function toRecord(row: MediaRow): CinemaMediaRecord {
   const kind = row.kind === 'YOUTUBE' || row.kind === 'DRIVE' ? row.kind : 'LOCAL';
+  const usage = row.usage === 'BACKGROUND' ? 'BACKGROUND' : 'PLAYBACK';
   if (kind !== 'LOCAL') {
     const expectedPrefix = `${kind}:`;
     const remoteId = row.remote_ref?.startsWith(expectedPrefix) ? row.remote_ref.slice(expectedPrefix.length) : '';
     if (!remoteId) throw new CinemaMediaError('Thông tin video từ xa không hợp lệ.', 500, 'CINEMA_REMOTE_UPSTREAM_FAILED');
     return {
-      id: row.id, label: row.label, kind, remoteId,
+      id: row.id, label: row.label, kind, usage: 'PLAYBACK', remoteId,
       fileName: null, mimeType: null, sizeBytes: 0,
       durationMs: row.duration_ms === null ? null : Number(row.duration_ms),
       videoCodec: null, audioCodec: null, warning: null, source: 'LINK',
@@ -78,6 +79,7 @@ function toRecord(row: MediaRow): CinemaMediaRecord {
     id: row.id,
     label: row.label,
     kind: 'LOCAL',
+    usage,
     remoteId: null,
     fileName: row.file_rel_path,
     mimeType: MIME_BY_EXTENSION[extension] ?? 'video/mp4',
@@ -114,7 +116,7 @@ export class CinemaMediaLibrary {
   }
 
   async list(): Promise<CinemaMediaRecord[]> {
-    const rows = this.store.raw.prepare('SELECT id, kind, remote_ref, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes, source FROM cinema_media ORDER BY created_at_ms, id').all() as MediaRow[];
+    const rows = this.store.raw.prepare('SELECT id, kind, usage, remote_ref, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes, source FROM cinema_media ORDER BY created_at_ms, id').all() as MediaRow[];
     const records: CinemaMediaRecord[] = [];
     for (const row of rows) {
       if (row.kind === 'YOUTUBE' || row.kind === 'DRIVE') {
@@ -130,7 +132,7 @@ export class CinemaMediaLibrary {
   }
 
   get(mediaId: string): CinemaMediaRecord | null {
-    const row = this.store.raw.prepare('SELECT id, kind, remote_ref, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes, source FROM cinema_media WHERE id = ?').get(mediaId) as MediaRow | undefined;
+    const row = this.store.raw.prepare('SELECT id, kind, usage, remote_ref, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes, source FROM cinema_media WHERE id = ?').get(mediaId) as MediaRow | undefined;
     return row ? toRecord(row) : null;
   }
 
@@ -154,10 +156,10 @@ export class CinemaMediaLibrary {
     const id = randomUUID();
     const now = Math.floor(this.now());
     this.store.raw.prepare(
-      `INSERT OR IGNORE INTO cinema_media (id, kind, source, label, file_rel_path, remote_ref, duration_ms, codec_ok, video_codec, audio_codec, size_bytes, created_at_ms, updated_at_ms)
-       VALUES (?, ?, 'LINK', ?, ?, ?, NULL, 0, NULL, NULL, 0, ?, ?)`,
+      `INSERT OR IGNORE INTO cinema_media (id, kind, usage, source, label, file_rel_path, remote_ref, duration_ms, codec_ok, video_codec, audio_codec, size_bytes, created_at_ms, updated_at_ms)
+       VALUES (?, ?, 'PLAYBACK', 'LINK', ?, ?, ?, NULL, 0, NULL, NULL, 0, ?, ?)`,
     ).run(id, kind, label, fileRelPath, remoteRef, now, now);
-    const record = this.store.raw.prepare('SELECT id, kind, remote_ref, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes, source FROM cinema_media WHERE remote_ref = ?').get(remoteRef) as MediaRow | undefined;
+    const record = this.store.raw.prepare('SELECT id, kind, usage, remote_ref, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes, source FROM cinema_media WHERE remote_ref = ?').get(remoteRef) as MediaRow | undefined;
     if (!record) throw new CinemaMediaError('Không lưu được video từ xa.', 500, 'CINEMA_REMOTE_UPSTREAM_FAILED');
     return toRecord(record);
   }
@@ -196,7 +198,7 @@ export class CinemaMediaLibrary {
       throw new CinemaMediaError('Không tìm thấy video trong thư viện.', 404, 'CINEMA_MEDIA_NOT_FOUND');
   }
 
-  async addFromStream(fileNameInput: string, source: Readable, labelInput?: string, mediaSource: 'FILE' | 'LINK' = 'FILE', signal?: AbortSignal, expectedBytes?: number): Promise<CinemaMediaRecord> {
+  async addFromStream(fileNameInput: string, source: Readable, labelInput?: string, mediaSource: 'FILE' | 'LINK' = 'FILE', signal?: AbortSignal, expectedBytes?: number, usage: CinemaMediaUsage = 'PLAYBACK'): Promise<CinemaMediaRecord> {
     const { fileName, extension } = safeFileName(fileNameInput);
     if (expectedBytes !== undefined && (!Number.isSafeInteger(expectedBytes) || expectedBytes < 0))
       throw new CinemaMediaError('Kích thước video không hợp lệ.', 422, 'CINEMA_MEDIA_SIZE_INVALID');
@@ -227,9 +229,9 @@ export class CinemaMediaLibrary {
       await rename(temp, destination);
       const now = Math.floor(this.now());
       this.store.raw.prepare(
-        `INSERT INTO cinema_media (id, kind, source, label, file_rel_path, duration_ms, codec_ok, video_codec, audio_codec, size_bytes, created_at_ms, updated_at_ms)
-         VALUES (?, 'LOCAL', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(id, mediaSource, label, storedName, metadata.durationMs, /^(?:hevc|h265)$/iu.test(metadata.videoCodec ?? '') ? 0 : 1,
+        `INSERT INTO cinema_media (id, kind, usage, source, label, file_rel_path, duration_ms, codec_ok, video_codec, audio_codec, size_bytes, created_at_ms, updated_at_ms)
+         VALUES (?, 'LOCAL', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(id, usage, mediaSource, label, storedName, metadata.durationMs, /^(?:hevc|h265)$/iu.test(metadata.videoCodec ?? '') ? 0 : 1,
         metadata.videoCodec, metadata.audioCodec, sizeBytes, now, now);
       const record = this.get(id);
       if (!record) throw new CinemaMediaError('Không lưu được video vào thư viện.', 500, 'CINEMA_MEDIA_SAVE_FAILED');

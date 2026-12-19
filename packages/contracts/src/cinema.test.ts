@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChangeAppModeSchema, CinemaAdminPushPayloadSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaBackgroundCommandSchema, CinemaBackgroundSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaRemoteMediaErrorCodeSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaSnapshotSchema, CinemaStatePushPayloadSchema, CinemaStateViewSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, LoadBoardSnapshotSchema, LoadLevelOverrideRequestSchema, McEventKeySchema, McVisibilityRequestSchema, WS_MESSAGE_TYPES } from './index';
+import { ChangeAppModeSchema, CinemaAdminPushPayloadSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaBackgroundCommandSchema, CinemaBackgroundSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaLinkRequestSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaRemoteMediaErrorCodeSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaSnapshotSchema, CinemaStatePushPayloadSchema, CinemaStateViewSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, LoadBoardSnapshotSchema, LoadLevelOverrideRequestSchema, McEventKeySchema, McVisibilityRequestSchema, WS_MESSAGE_TYPES } from './index';
 
 const snapshot = {
   revision: 2,
@@ -111,7 +111,7 @@ describe('P3 Cinema poll and MC contracts', () => {
     expect(CinemaPollSchema.safeParse(open).success).toBe(true);
     expect(CinemaPollSchema.safeParse({ ...open, tally: { ...open.tally, unknown: true } }).success).toBe(false);
     const media = {
-      id: 'media-1', label: 'File', kind: 'LOCAL', remoteId: null, fileName: 'movie.mp4', mimeType: 'video/mp4', sizeBytes: 12,
+      id: 'media-1', label: 'File', kind: 'LOCAL', usage: 'PLAYBACK', remoteId: null, fileName: 'movie.mp4', mimeType: 'video/mp4', sizeBytes: 12,
       durationMs: 1000, videoCodec: 'h264', audioCodec: null, warning: null,
     } as const;
     expect(CinemaMediaRecordSchema.safeParse(media).success).toBe(true);
@@ -125,6 +125,10 @@ describe('P3 Cinema poll and MC contracts', () => {
       ...media, kind: 'YOUTUBE', remoteId: 'youtube-video-id', fileName: null, mimeType: null, sizeBytes: 0,
       durationMs: null, videoCodec: null, audioCodec: null, warning: null, source: 'LINK',
     }).success).toBe(true);
+    expect(CinemaMediaRecordSchema.safeParse({ ...media, usage: 'OTHER' }).success).toBe(false);
+    expect(CinemaMediaLinkRequestSchema.parse({ url: 'https://media.example/clip.mp4' }).usage).toBe('PLAYBACK');
+    expect(CinemaMediaLinkRequestSchema.parse({ url: 'https://media.example/clip.mp4', usage: 'BACKGROUND' }).usage).toBe('BACKGROUND');
+    expect(CinemaMediaLinkRequestSchema.safeParse({ url: 'https://media.example/clip.mp4', usage: 'OTHER' }).success).toBe(false);
     expect(CinemaMediaJobSchema.safeParse({
       id: 'job-1', source: 'LINK', label: 'movie.mp4', fileName: 'movie.mp4', state: 'QUEUED',
       receivedBytes: 0, totalBytes: null, error: null, createdAtMs: 1,
@@ -179,7 +183,7 @@ describe('P4 Cinema WebSocket contracts', () => {
     const payload = {
       revision: 8,
       media: [{
-        id: 'm1', label: 'Clip', kind: 'LOCAL', remoteId: null, fileName: 'clip.mp4', mimeType: 'video/mp4', sizeBytes: 10,
+        id: 'm1', label: 'Clip', kind: 'LOCAL', usage: 'PLAYBACK', remoteId: null, fileName: 'clip.mp4', mimeType: 'video/mp4', sizeBytes: 10,
         durationMs: 1000, videoCodec: 'h264', audioCodec: null, warning: null,
       }],
       jobs: [{

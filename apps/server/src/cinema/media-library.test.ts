@@ -20,7 +20,7 @@ describe('Cinema media library', () => {
     try {
       const first = library.addRemote('DRIVE', 'file_id-012345', 'Drive clip');
       const duplicate = library.addRemote('DRIVE', 'file_id-012345', 'A different label');
-      expect(first).toMatchObject({ kind: 'DRIVE', remoteId: 'file_id-012345', fileName: null, mimeType: null, sizeBytes: 0, durationMs: null, source: 'LINK' });
+      expect(first).toMatchObject({ kind: 'DRIVE', usage: 'PLAYBACK', remoteId: 'file_id-012345', fileName: null, mimeType: null, sizeBytes: 0, durationMs: null, source: 'LINK' });
       expect(duplicate.id).toBe(first.id);
       expect(await library.list()).toEqual([first]);
       expect(store.raw.prepare('SELECT kind, source, file_rel_path, remote_ref FROM cinema_media WHERE id = ?').get(first.id))
@@ -29,6 +29,28 @@ describe('Cinema media library', () => {
       expect(library.setRemoteDuration(first.id, 12_000)).toMatchObject({ durationMs: 12_000, remoteId: 'file_id-012345' });
       await library.delete(first.id);
       expect(store.raw.prepare('SELECT COUNT(*) AS count FROM cinema_media').get()).toEqual({ count: 0 });
+    } finally { store.close(); }
+  });
+
+  it('stores usage for local files while remote sources always remain playback', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-media-usage-'));
+    directories.push(directory);
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory, () => 1234, async () => ({
+      durationMs: 1_000, videoCodec: 'h264', audioCodec: null,
+    }));
+    try {
+      const playback = await library.addFromStream('playback.mp4', Readable.from([Buffer.from('playback')]));
+      const background = await library.addFromStream('background.mp4', Readable.from([Buffer.from('background')]), undefined, 'FILE', undefined, undefined, 'BACKGROUND');
+      const remote = library.addRemote('YOUTUBE', 'abcdefghijk');
+      expect(playback.usage).toBe('PLAYBACK');
+      expect(background.usage).toBe('BACKGROUND');
+      expect(remote.usage).toBe('PLAYBACK');
+      expect(await library.list()).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: playback.id, usage: 'PLAYBACK' }),
+        expect.objectContaining({ id: background.id, usage: 'BACKGROUND' }),
+        expect.objectContaining({ id: remote.id, usage: 'PLAYBACK' }),
+      ]));
     } finally { store.close(); }
   });
 

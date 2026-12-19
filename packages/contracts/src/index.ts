@@ -1190,6 +1190,8 @@ export const CinemaMediaStateSchema = z.enum(['EMPTY', 'LOADING', 'READY', 'PLAY
 export type CinemaMediaState = z.infer<typeof CinemaMediaStateSchema>;
 export const CinemaMediaKindSchema = z.enum(['LOCAL', 'YOUTUBE', 'DRIVE']);
 export type CinemaMediaKind = z.infer<typeof CinemaMediaKindSchema>;
+export const CinemaMediaUsageSchema = z.enum(['PLAYBACK', 'BACKGROUND']);
+export type CinemaMediaUsage = z.infer<typeof CinemaMediaUsageSchema>;
 export const CinemaLightingSchema = z.enum(['PLAYING', 'WAITING', 'RESULT']);
 export type CinemaLighting = z.infer<typeof CinemaLightingSchema>;
 export const CINEMA_WAITING_MUSIC_TRACKS = [
@@ -1434,6 +1436,7 @@ export type CinemaSeatPaceCommand = z.infer<typeof CinemaSeatPaceCommandSchema>;
 const CinemaMediaRecordBaseSchema = z.object({
   id: z.string().trim().min(1).max(128),
   label: z.string().trim().min(1).max(255),
+  usage: CinemaMediaUsageSchema,
   durationMs: z.number().int().nonnegative().nullable(),
   videoCodec: z.string().nullable(),
   audioCodec: z.string().nullable(),
@@ -1635,6 +1638,7 @@ export type LoadBoardSnapshot = z.infer<typeof LoadBoardSnapshotSchema>;
 export const CinemaMediaLinkRequestSchema = z.object({
   url: z.string().trim().min(1).max(8_192),
   label: z.string().trim().min(1).max(255).optional(),
+  usage: CinemaMediaUsageSchema.default('PLAYBACK'),
 }).strict().superRefine((value, ctx) => {
   try {
     const url = new URL(value.url);
@@ -1644,7 +1648,8 @@ export const CinemaMediaLinkRequestSchema = z.object({
     ctx.addIssue({ code: 'custom', path: ['url'], message: 'Liên kết video không hợp lệ.' });
   }
 });
-export type CinemaMediaLinkRequest = z.infer<typeof CinemaMediaLinkRequestSchema>;
+/** API input accepts an omitted usage and defaults it to PLAYBACK. */
+export type CinemaMediaLinkRequest = z.input<typeof CinemaMediaLinkRequestSchema>;
 
 export type PublicSnapshot = {
   contractVersion: number;

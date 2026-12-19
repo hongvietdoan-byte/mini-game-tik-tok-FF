@@ -66,6 +66,7 @@ describe('Cinema media link jobs', () => {
       await waitFor(() => h.jobs.list().length === 0);
       const [media] = await h.library.list();
       expect(media).toBeDefined();
+      expect(media!.usage).toBe('PLAYBACK');
       expect(runtime.snapshot().media).toMatchObject({ mediaId: media!.id, state: 'READY', durationMs: 2_000 });
     } finally {
       runtime.dispose();
@@ -82,10 +83,11 @@ describe('Cinema media link jobs', () => {
       response.end(mp4.subarray(5));
     });
     try {
-      const job = h.jobs.create(h.url('/movie%20one.mp4'));
+      const job = h.jobs.create(h.url('/movie%20one.mp4'), undefined, 'BACKGROUND');
       expect(job).toMatchObject({ source: 'LINK', state: 'DOWNLOADING', label: 'movie one.mp4', fileName: 'movie one.mp4' });
+      expect(job).not.toHaveProperty('usage');
       await waitFor(() => h.jobs.list().length === 0);
-      await expect(h.library.list()).resolves.toMatchObject([{ source: 'LINK', label: 'movie one.mp4', mimeType: 'video/mp4' }]);
+      await expect(h.library.list()).resolves.toMatchObject([{ source: 'LINK', usage: 'BACKGROUND', label: 'movie one.mp4', mimeType: 'video/mp4' }]);
       expect(h.store.raw.prepare('SELECT source FROM cinema_media').get()).toEqual({ source: 'LINK' });
       expect(outgoingHeaders.authorization).toBeUndefined();
       expect(outgoingHeaders.cookie).toBeUndefined();

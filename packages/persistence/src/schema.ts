@@ -426,6 +426,7 @@ export const liveEventReceipts = sqliteTable('live_event_receipts', {
 export const cinemaMedia = sqliteTable('cinema_media', {
   id: text('id').primaryKey(),
   kind: text('kind').notNull().default('LOCAL'),
+  usage: text('usage').notNull().default('PLAYBACK'),
   source: text('source').notNull().default('FILE'),
   label: text('label').notNull(),
   fileRelPath: text('file_rel_path').notNull().unique(),

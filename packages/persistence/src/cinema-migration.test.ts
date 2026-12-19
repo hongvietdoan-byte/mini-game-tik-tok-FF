@@ -1,4 +1,8 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import Database from 'better-sqlite3';
 import { Store } from './index';
 
 describe('Cinema P1 migration', () => {
@@ -18,6 +22,37 @@ describe('Cinema P1 migration', () => {
       expect(store.raw.prepare('SELECT source FROM cinema_media WHERE id = ?').get('legacy-media')).toEqual({ source: 'FILE' });
     } finally {
       store.close();
+    }
+  });
+
+  it('migrates a saved Cinema background to BACKGROUND and defaults existing media to PLAYBACK', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-media-usage-migration-'));
+    const path = join(directory, 'legacy.db');
+    let store: Store | null = null;
+    try {
+      store = new Store(path);
+      store.raw.prepare(
+        `INSERT INTO cinema_media (id, kind, label, file_rel_path, size_bytes, created_at_ms, updated_at_ms)
+         VALUES ('legacy-background', 'LOCAL', 'Background', 'background.mp4', 10, 1, 1),
+                ('legacy-playback', 'LOCAL', 'Playback', 'playback.mp4', 20, 2, 2)`,
+      ).run();
+      store.setJsonSetting('cinema_background', { mediaId: 'legacy-background' }, 3);
+      store.close();
+      store = null;
+
+      const legacy = new Database(path);
+      legacy.exec('ALTER TABLE cinema_media DROP COLUMN usage');
+      legacy.prepare('DELETE FROM __drizzle_migrations WHERE created_at = (SELECT MAX(created_at) FROM __drizzle_migrations)').run();
+      legacy.close();
+
+      store = new Store(path);
+      expect(store.raw.prepare('SELECT id, usage FROM cinema_media ORDER BY id').all()).toEqual([
+        { id: 'legacy-background', usage: 'BACKGROUND' },
+        { id: 'legacy-playback', usage: 'PLAYBACK' },
+      ]);
+    } finally {
+      store?.close();
+      await rm(directory, { recursive: true, force: true });
     }
   });
 });
