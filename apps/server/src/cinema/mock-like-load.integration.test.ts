@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AddressInfo } from 'node:net';
+import WebSocket from 'ws';
 import { ManualScheduler, MockAdapter, TikTokAdapterBlocked } from '@quiz/live-adapters';
 import { CINEMA_LAYOUT } from '@quiz/cinema-core';
 import { Store } from '@quiz/persistence';
@@ -6,6 +8,34 @@ import { buildApp } from '../app';
 import { AUTH, command, createSession, makeQuestions, TOKEN } from '../../../../tests/integration/helpers';
 import { CinemaRuntime } from './cinema-runtime';
 import { CinemaMediaLibrary } from './media-library';
+
+type WsRecord = { type?: string };
+
+function nextType(socket: WebSocket, type: string): Promise<WsRecord> {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => { cleanup(); reject(new Error(`Timeout waiting for ${type}.`)); }, 3_000);
+    const onMessage = (data: WebSocket.RawData) => {
+      let message: WsRecord;
+      try { message = JSON.parse(String(data)) as WsRecord; } catch { return; }
+      if (message.type !== type) return;
+      cleanup();
+      resolve(message);
+    };
+    const onError = (error: Error) => { cleanup(); reject(error); };
+    function cleanup() {
+      clearTimeout(timeout);
+      socket.off('message', onMessage);
+      socket.off('error', onError);
+    }
+    socket.on('message', onMessage);
+    socket.on('error', onError);
+  });
+}
+
+async function closeSocket(socket: WebSocket | null): Promise<void> {
+  if (!socket || socket.readyState === WebSocket.CLOSED) return;
+  await new Promise<void>((resolve) => { socket.once('close', resolve); socket.close(); });
+}
 
 async function bootCinema(questions = 40) {
   const scheduler = new ManualScheduler();
@@ -20,7 +50,58 @@ async function bootCinema(questions = 40) {
 
 describe('Cinema mock likes integration', () => {
   let close: (() => Promise<void>) | undefined;
-  afterEach(async () => { await close?.(); close = undefined; });
+  afterEach(async () => { await close?.(); close = undefined; vi.unstubAllEnvs(); });
+
+  it('does not send Quiz overlay snapshots while Cinema likes are pushed for five seconds', async () => {
+    vi.stubEnv('QUIZ_CINEMA_WS_PUSH', '1');
+    const h = await bootCinema(10);
+    close = async () => { await h.quiz.close(); h.store.close(); };
+    await createSession(h);
+    let overlay: WebSocket | null = null;
+    try {
+      await h.quiz.app.listen({ host: '127.0.0.1', port: 0 });
+      const port = (h.quiz.app.server.address() as AddressInfo).port;
+      overlay = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+      await new Promise<void>((resolve, reject) => {
+        overlay!.once('open', resolve);
+        overlay!.once('error', reject);
+      });
+
+      const types: string[] = [];
+      overlay.on('message', (data) => {
+        try { types.push((JSON.parse(String(data)) as WsRecord).type ?? ''); }
+        catch { types.push('invalid-json'); }
+      });
+      const initialSnapshot = nextType(overlay, 'STATE_SNAPSHOT');
+      overlay.send(JSON.stringify({ type: 'HELLO', role: 'overlay' }));
+      await initialSnapshot;
+
+      const initial = await h.quiz.app.inject({ url: '/api/cinema/state' });
+      const modeSnapshot = nextType(overlay, 'STATE_SNAPSHOT');
+      const mode = await h.quiz.app.inject({ method: 'PATCH', url: '/api/cinema/mode', headers: AUTH, payload: {
+        commandId: 'mock-like-no-quiz-snapshot-mode', expectedRevision: initial.json().modeEpoch, appMode: 'CINEMA',
+      } });
+      expect(mode.statusCode).toBe(200);
+      await modeSnapshot;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      types.length = 0;
+
+      const started = await h.quiz.app.inject({ method: 'POST', url: '/api/cinema/mock/likes', headers: AUTH, payload: {
+        viewers: 500, likesPerSecond: 10, durationSec: 5, seed: 82_101,
+      } });
+      expect(started.statusCode).toBe(202);
+      h.scheduler.advance(5_000);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(types.filter((type) => type === 'STATE_SNAPSHOT')).toHaveLength(0);
+    } finally {
+      await closeSocket(overlay);
+      await h.quiz.close();
+      h.store.close();
+      close = undefined;
+      vi.unstubAllEnvs();
+    }
+  });
 
   it('routes generated likes through Cinema and freezes them on manual stop or mode switch while Quiz stays available', async () => {
     const h = await bootCinema(10);
