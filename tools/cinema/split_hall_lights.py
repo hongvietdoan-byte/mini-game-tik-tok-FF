@@ -16,6 +16,7 @@ from typing import Iterable
 
 import numpy as np
 from PIL import Image, ImageDraw
+from PIL.PngImagePlugin import PngInfo
 from scipy import ndimage
 
 HALL_LAYERS = (
@@ -23,6 +24,73 @@ HALL_LAYERS = (
 )
 SILK_LAYERS = ('silk-bottom-light-left', 'silk-bottom-light-right')
 ALL_LAYERS = (*HALL_LAYERS, *SILK_LAYERS)
+SILK_STAIN_BOXES = ((165, 158, 235, 193), (850, 118, 995, 238))
+SILK_STAIN_CLEANUP_MARKER = 'c0845-alpha-mask-v1'
+
+
+def _silk_stain_mask(source: np.ndarray) -> np.ndarray:
+    """Find red-brown spill outside the gold ribbon in the reviewed regions."""
+    height, width, _ = source.shape
+    if (width, height) != (1080, 248):
+        raise ValueError(f'Các vùng vệt lụa cần ảnh 1080x248, nhận được {width}x{height}')
+
+    red, green, blue = source[..., :3].astype(np.float32).transpose(2, 0, 1)
+    luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+    alpha = source[..., 3]
+    x = np.arange(width, dtype=np.float32)[None, :]
+    y = np.arange(height, dtype=np.float32)[:, None]
+    left_box = (x >= 165) & (x < 235) & (y >= 158) & (y < 193)
+    right_box = (x >= 850) & (x < 995) & (y >= 118) & (y < 238)
+
+    # Follow the gold ribbon's visible edges. The left stain is above its
+    # upper edge; the right stain appears above and below the curved band.
+    left_top = 164.0 + (x - 165.0) * 0.38
+    left_bottom = 193.0 + (x - 165.0) * 0.17
+    right_top = 187.0 - (x - 850.0) * 0.47
+    right_bottom = 240.0 - (x - 850.0) * 0.50
+    outside_gold = ((left_box & (y < left_top - 2.0))
+                    | (left_box & (y > left_bottom + 2.0))
+                    | (right_box & (y < right_top - 2.0))
+                    | (right_box & (y > right_bottom + 2.0)))
+
+    red_spill = ((alpha > 8) & (red > green * 1.28) & (red > blue * 1.22)
+                 & (green < red * 0.68) & (luminance < 185))
+    reviewed = np.zeros((height, width), dtype=bool)
+    for x0, y0, x1, y1 in SILK_STAIN_BOXES:
+        reviewed[y0:y1, x0:x1] = True
+    return reviewed & outside_gold & red_spill
+
+
+def _soft_silk_stain_mask(mask: np.ndarray) -> np.ndarray:
+    """Antialias a stain mask, never extending beyond its reviewed boxes."""
+    if not np.any(mask):
+        return mask.astype(np.float32)
+    soft = ndimage.gaussian_filter(mask.astype(np.float32), sigma=1.0, mode='nearest')
+    soft = np.maximum(soft, mask.astype(np.float32))
+    reviewed = np.zeros(mask.shape, dtype=bool)
+    for x0, y0, x1, y1 in SILK_STAIN_BOXES:
+        reviewed[y0:y1, x0:x1] = True
+    return np.clip(soft, 0.0, 1.0) * reviewed
+
+
+def _clean_silk_stains(rgba: np.ndarray, soft_mask: np.ndarray, *, already_cleaned: bool = False) -> np.ndarray:
+    """Restore the stain matte in the PNG while retaining RGB to avoid resampling halos."""
+    if already_cleaned:
+        return rgba.copy()
+    result = rgba.copy()
+    result[..., 3] = np.rint(result[..., 3].astype(np.float32) * (1.0 - soft_mask)).astype(np.uint8)
+    return result
+
+
+def _has_silk_stain_cleanup_marker(path: Path) -> bool:
+    with Image.open(path) as image:
+        return image.info.get('silk_stain_cleanup') == SILK_STAIN_CLEANUP_MARKER
+
+
+def _save_cleaned_silk(path: Path, rgba: np.ndarray) -> None:
+    metadata = PngInfo()
+    metadata.add_text('silk_stain_cleanup', SILK_STAIN_CLEANUP_MARKER)
+    Image.fromarray(rgba, 'RGBA').save(path, optimize=True, pnginfo=metadata)
 
 
 def _inside_box(shape: tuple[int, int], box: tuple[int, int, int, int]) -> np.ndarray:
@@ -178,6 +246,8 @@ def _silk_split(asset_root: Path, review_dir: Path) -> dict[str, object]:
     source_path = fx_dir / 'silk-bottom-a01.png'
     source_image = Image.open(source_path).convert('RGBA')
     source = np.asarray(source_image, dtype=np.uint8)
+    stain_mask = _silk_stain_mask(source)
+    stain_soft_mask = _soft_silk_stain_mask(stain_mask)
     rgb = source[..., :3].astype(np.float32)
     alpha = source[..., 3].astype(np.float32) / 255.0
     height, width = alpha.shape
@@ -228,13 +298,22 @@ def _silk_split(asset_root: Path, review_dir: Path) -> dict[str, object]:
     cleaned[..., :3] = cleaned_rgb
     cleaned[..., 3] = cleaned_alpha
     cleaned_path = fx_dir / 'silk-bottom-clean.png'
-    Image.fromarray(cleaned, 'RGBA').save(cleaned_path, optimize=True)
+    cleaned_already_stain_cleaned = False
+    if cleaned_path.is_file():
+        cleaned_already_stain_cleaned = _has_silk_stain_cleanup_marker(cleaned_path)
+        previous_cleaned = np.asarray(Image.open(cleaned_path).convert('RGBA'), dtype=np.uint8)
+        if previous_cleaned.shape != cleaned.shape:
+            raise ValueError(f'Asset lụa sạch cũ sai kích thước: {previous_cleaned.shape} != {cleaned.shape}')
+        # Preserve the delivered B1 RGB and touch only the two reviewed mattes.
+        cleaned = previous_cleaned
+    cleaned = _clean_silk_stains(cleaned, stain_soft_mask, already_cleaned=cleaned_already_stain_cleaned)
+    _save_cleaned_silk(cleaned_path, cleaned)
 
     # Additive glow components; the cleaned silk itself remains the opaque
     # source-over layer and these two PNGs are used only with screen blending.
     luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue
     gold_core = ((cleaned_alpha > 0) & (red > 120) & (green > 45) & (red > green * 1.12)
-                 & (green > blue * 1.35) & (luminance > 95))
+                 & (green > blue * 1.35) & (luminance > 95) & ~stain_mask)
     side_masks = (np.broadcast_to(np.arange(width)[None, :] < width // 2, (height, width)),
                   np.broadcast_to(np.arange(width)[None, :] >= width // 2, (height, width)))
     blur = ndimage.gaussian_filter(rgb, sigma=(8.0, 8.0, 0.0), mode='nearest')
@@ -248,8 +327,17 @@ def _silk_split(asset_root: Path, review_dir: Path) -> dict[str, object]:
         layer = np.zeros_like(cleaned)
         layer[..., :3] = np.rint(np.clip(boost, 0, 255)).astype(np.uint8)
         layer[..., 3] = np.rint(mask * 255).astype(np.uint8)
+        layer_path = fx_dir / f'{name}.png'
+        layer_already_stain_cleaned = False
+        if layer_path.is_file():
+            layer_already_stain_cleaned = _has_silk_stain_cleanup_marker(layer_path)
+            previous_layer = np.asarray(Image.open(layer_path).convert('RGBA'), dtype=np.uint8)
+            if previous_layer.shape != layer.shape:
+                raise ValueError(f'Asset boost cũ sai kích thước ({name}): {previous_layer.shape} != {layer.shape}')
+            layer = previous_layer
+        layer = _clean_silk_stains(layer, stain_soft_mask, already_cleaned=layer_already_stain_cleaned)
         layers.append(layer)
-        Image.fromarray(layer, 'RGBA').save(fx_dir / f'{name}.png', optimize=True)
+        _save_cleaned_silk(layer_path, layer)
         _preview_layer(layer, review_dir / f'{name}-on-black.png')
         pixels[name] = int(np.count_nonzero(layer[..., 3]))
 
@@ -281,7 +369,11 @@ def _silk_split(asset_root: Path, review_dir: Path) -> dict[str, object]:
     return {'source': str(source_path), 'cleaned': str(cleaned_path), 'corrected_artifact_boxes': corrected_boxes,
             'red_components_detected': count, 'red_fringe_pixels_recolored': int(np.count_nonzero(red_fringe)),
             'fringe_recolor_preserves_source_alpha': True,
-            'red_fringe_composite_matches_unchanged_base': fringe_matches_base, 'glow_pixels': pixels}
+            'red_fringe_composite_matches_unchanged_base': fringe_matches_base,
+            'stain_mask_pixels_cleared': int(np.count_nonzero(stain_mask)),
+            'stain_mask_pixels_feathered': int(np.count_nonzero(stain_soft_mask)),
+            'stain_base_mask_alpha_cleared': bool(np.all(cleaned[..., 3][stain_mask] == 0)),
+            'stain_boxes': [list(box) for box in SILK_STAIN_BOXES], 'glow_pixels': pixels}
 
 
 def _floor_compare(asset_root: Path, review_dir: Path, reference: Path) -> None:

@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -1575,10 +1576,14 @@ test('animates Cinema additive light layers and honors static/reduced-motion swi
     group: node.getAttribute('data-light-group'),
     animation: getComputedStyle(node).animationName,
     duration: getComputedStyle(node).animationDuration,
+    opacity: getComputedStyle(node).opacity,
   })));
   expect(boostGroups.map(({ group }) => group)).toEqual(['frame', 'top-left', 'top-right', 'floor', 'silk-left', 'silk-right']);
-  expect(boostGroups.every(({ animation }) => animation === 'cinema-light-breathe')).toBe(true);
-  expect(boostGroups.every(({ duration }) => Number.parseFloat(duration) >= 6 && Number.parseFloat(duration) <= 10)).toBe(true);
+  const hallBoosts = boostGroups.filter(({ group }) => !group?.startsWith('silk-'));
+  expect(hallBoosts.every(({ animation }) => animation === 'cinema-light-breathe')).toBe(true);
+  expect(hallBoosts.every(({ duration }) => Number.parseFloat(duration) >= 6 && Number.parseFloat(duration) <= 10)).toBe(true);
+  expect(boostGroups.filter(({ group }) => group?.startsWith('silk-')).map(({ group, animation, opacity }) => ({ group, animation, opacity })))
+    .toEqual([{ group: 'silk-left', animation: 'none', opacity: '0' }, { group: 'silk-right', animation: 'none', opacity: '0' }]);
   await expect(page.getByTestId('cinema-light-sweep')).toHaveCount(2);
   expect(await page.getByTestId('cinema-light-sweep').first().evaluate((node) => getComputedStyle(node).animationName)).toBe('cinema-light-sweep-visible');
   expect((await page.getByTestId('cinema-light-sweep').first().evaluate((node) => getComputedStyle(node).maskImage)).startsWith('url(')).toBe(true);
@@ -1634,6 +1639,79 @@ test('animates Cinema additive light layers and honors static/reduced-motion swi
   await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-light-fx', 'off');
   await expect.poll(() => firstBoost.evaluate((node) => getComputedStyle(node).animationName)).toBe('none');
   await expect.poll(() => firstSweep.evaluate((node) => getComputedStyle(node).animationName)).toBe('none');
+});
+
+test('C-0843 verifies served B1 silk and isolates overlay sources on program role', async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: false };
+  await intercept(page, true);
+  setCurrentMode('WAITING');
+  await page.goto('/?mock=lobby&cinema=1&phase=IDLE&role=program&fx=live');
+  await expect(page.getByTestId('cinema-stage')).toBeVisible();
+  await waitForCinemaVisuals(page);
+
+  const silkUrl = '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-clean.png';
+  const silkPath = join(getE2eAssetDirectory(), 'cinema-ffa', 'v2-seated50', 'fx', 'silk-bottom-clean.png');
+  const fixedSha256 = 'c16d8488935521fbb4af52c39476c8e0b6bb8445b4abc9d26b12acd1b890a8de';
+  const sourceSha256 = createHash('sha256').update(readFileSync(silkPath)).digest('hex');
+  const served = await page.evaluate(async (url) => {
+    const response = await fetch(url, { cache: 'no-store' });
+    const bytes = await response.arrayBuffer();
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    const sha256 = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    return { status: response.status, contentType: response.headers.get('content-type'), sha256, bytes: bytes.byteLength };
+  }, silkUrl);
+  const silkImage = await page.getByTestId('cinema-silk-image').evaluate((element) => {
+    const image = element as HTMLImageElement;
+    return { src: new URL(image.currentSrc).pathname, complete: image.complete, naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight };
+  });
+  console.log(`C-0843 served silk: ${JSON.stringify({ served, sourceSha256, fixedSha256, silkImage })}`);
+  expect(sourceSha256).toBe(fixedSha256);
+  expect(served.status).toBe(200);
+  expect(served.contentType).toContain('image/png');
+  expect(served.sha256).toBe(fixedSha256);
+  expect(silkImage).toMatchObject({ src: silkUrl, complete: true, naturalWidth: 1080, naturalHeight: 248 });
+  const silkBoosts = await page.getByTestId('cinema-light-boost').evaluateAll((elements) =>
+    elements.filter((element) => element.getAttribute('data-light-group')?.startsWith('silk-'))
+      .map((element) => ({ opacity: getComputedStyle(element).opacity, animationName: getComputedStyle(element).animationName })));
+  expect(silkBoosts).toEqual([{ opacity: '0', animationName: 'none' }, { opacity: '0', animationName: 'none' }]);
+
+  const outputDir = process.env.CINEMA_C0843_OUTPUT_DIR?.trim();
+  if (!outputDir) return;
+  mkdirSync(outputDir, { recursive: true });
+  const captureCrop = async (name: string, css = '') => {
+    const style = css ? await page.addStyleTag({ content: css }) : null;
+    const rawPath = join(outputDir, `${name}.png`);
+    const scaledPath = join(outputDir, `${name}-2x.png`);
+    try {
+      await page.screenshot({ path: rawPath, clip: { x: 0, y: 1600, width: 1080, height: 320 } });
+      execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', rawPath, '-vf', 'scale=2160:640:flags=neighbor', '-frames:v', '1', scaledPath], { stdio: 'pipe' });
+    } finally {
+      if (style) await style.evaluate((node) => (node as HTMLStyleElement).remove());
+      rmSync(rawPath, { force: true });
+    }
+  };
+  await captureCrop('a-served-program');
+  await captureCrop('b-base-only', '.cinema-silk-light-boosts { display: none !important; }');
+  await captureCrop('b-boost-left-only', [
+    '.cinema-silk img { visibility: hidden !important; }',
+    '.cinema-silk-light-boosts .cinema-light-boost--silk-right { animation: none !important; opacity: 0 !important; }',
+    '.cinema-light-sweep--silk { animation: none !important; opacity: 0 !important; }',
+    '.cinema-silk-light-boosts .cinema-light-boost--silk-left { animation: none !important; opacity: .6 !important; }',
+  ].join('\n'));
+  await captureCrop('b-boost-right-only', [
+    '.cinema-silk img { visibility: hidden !important; }',
+    '.cinema-silk-light-boosts .cinema-light-boost--silk-left { animation: none !important; opacity: 0 !important; }',
+    '.cinema-light-sweep--silk { animation: none !important; opacity: 0 !important; }',
+    '.cinema-silk-light-boosts .cinema-light-boost--silk-right { animation: none !important; opacity: .6 !important; }',
+  ].join('\n'));
+  await captureCrop('b-sweep-only', [
+    '.cinema-silk img, .cinema-silk-light-boosts .cinema-light-boost--silk-left, .cinema-silk-light-boosts .cinema-light-boost--silk-right { animation: none !important; opacity: 0 !important; }',
+    '.cinema-light-sweep--silk { animation: none !important; opacity: .9 !important; }',
+    '.cinema-light-sweep--silk::before { animation: none !important; transform: translateX(420px) !important; }',
+  ].join('\n'));
+  await captureCrop('c-no-silk-layers', '.cinema-silk, .cinema-silk-light-boosts { display: none !important; }');
 });
 
 test('measures Cinema B2 browser process CPU against static baseline', async ({ page, browser }) => {

@@ -35,6 +35,8 @@
 .cinema-hall-light-boosts { position: absolute; z-index: 1; inset: 0; overflow: hidden; pointer-events: none; }
 .cinema-silk-light-boosts { position: absolute; z-index: 7; inset: 0; overflow: hidden; clip-path: inset(1740px 0 0 0); pointer-events: none; }
 .cinema-light-boost { position: absolute; display: block; max-width: none; pointer-events: none; mix-blend-mode: screen; opacity: 0; }
+.cinema-silk-light-boosts .cinema-light-boost--silk-left,
+.cinema-silk-light-boosts .cinema-light-boost--silk-right { animation: none !important; opacity: 0 !important; }
 .cinema-hall-light-boosts .cinema-light-boost:not(.cinema-light-boost--sweep) { inset: 0; width: 1080px; height: 1920px; object-fit: fill; animation: cinema-light-breathe 8s ease-in-out infinite; will-change: opacity; }
 .cinema-light-boost--frame { animation-duration: 8s !important; animation-delay: 0s !important; }
 .cinema-light-boost--top-left { animation-duration: 9s !important; animation-delay: -2s !important; }
