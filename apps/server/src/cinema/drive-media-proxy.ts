@@ -5,7 +5,7 @@ import { openPinnedHttpRequest, type Resolver } from './media-http';
 
 const MAX_REDIRECTS = 5;
 const MAX_CONFIRM_HTML_BYTES = 1024 * 1024;
-const MAX_ACTIVE_PER_MEDIA = 2;
+const MAX_ACTIVE_PER_MEDIA = 4;
 
 type OpenRemoteRequest = (url: URL, options: { range?: string; signal?: AbortSignal }) => Promise<IncomingMessage>;
 export type DriveMediaProxyOptions = {
@@ -53,6 +53,53 @@ async function collectLimited(response: IncomingMessage, limit: number): Promise
 function confirmationToken(html: string): string | null {
   const match = /(?:[?&]|&amp;)confirm=([A-Za-z0-9_-]{1,256})/u.exec(html);
   return match?.[1] ?? null;
+}
+
+function decodeHtmlAttribute(value: string): string {
+  return value
+    .replace(/&amp;/giu, '&')
+    .replace(/&quot;/giu, '"')
+    .replace(/&#39;|&apos;/giu, "'")
+    .replace(/&lt;/giu, '<')
+    .replace(/&gt;/giu, '>')
+    .replace(/&#(\d+);/gu, (_entity, decimal: string) => String.fromCodePoint(Number(decimal)))
+    .replace(/&#x([\da-f]+);/giu, (_entity, hexadecimal: string) => String.fromCodePoint(Number.parseInt(hexadecimal, 16)));
+}
+
+function htmlAttribute(attributes: string, name: string): string | null {
+  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  const match = new RegExp(`(?:^|\\s)${escapedName}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'iu').exec(attributes);
+  const value = match?.[1] ?? match?.[2] ?? match?.[3];
+  return value === undefined ? null : decodeHtmlAttribute(value);
+}
+
+function confirmationFormUrl(html: string, responseUrl: URL): URL | null {
+  const forms = html.matchAll(/<form\b([^>]*)>([\s\S]*?)<\/form\s*>/giu);
+  for (const form of forms) {
+    const attributes = form[1] ?? '';
+    const action = htmlAttribute(attributes, 'action');
+    const method = htmlAttribute(attributes, 'method')?.toLowerCase();
+    if (!action || (method && method !== 'get')) continue;
+
+    const fields: [string, string][] = [];
+    for (const input of (form[2] ?? '').matchAll(/<input\b([^>]*)\/?>/giu)) {
+      const inputAttributes = input[1] ?? '';
+      if (htmlAttribute(inputAttributes, 'type')?.toLowerCase() !== 'hidden') continue;
+      const name = htmlAttribute(inputAttributes, 'name');
+      if (!name) continue;
+      fields.push([name, htmlAttribute(inputAttributes, 'value') ?? '']);
+    }
+    if (!fields.some(([name]) => name.toLowerCase() === 'confirm')) continue;
+    if (fields.length > 128) throw new CinemaMediaError('Trang xác nhận Google Drive không hợp lệ.', 502, 'CINEMA_REMOTE_UPSTREAM_FAILED');
+
+    let nextUrl: URL;
+    try { nextUrl = new URL(action, responseUrl); }
+    catch { throw new CinemaMediaError('Đích xác nhận Google Drive không hợp lệ.', 502, 'CINEMA_REMOTE_UPSTREAM_FAILED'); }
+    validateDriveUrl(nextUrl);
+    for (const [name, value] of fields) nextUrl.searchParams.append(name, value);
+    return nextUrl;
+  }
+  return null;
 }
 
 function driveStartUrl(remoteId: string): URL {
@@ -118,12 +165,16 @@ export class DriveMediaProxy {
         const contentType = (response.headers['content-type'] ?? '').split(';', 1)[0]!.trim().toLowerCase();
         if (status >= 200 && status < 300 && contentType === 'text/html') {
           const html = (await collectLimited(response, MAX_CONFIRM_HTML_BYTES)).toString('utf8');
+          const formUrl = confirmationFormUrl(html, url);
           const token = confirmationToken(html);
-          if (!token || confirmationAttempted)
+          if ((!formUrl && !token) || confirmationAttempted)
             throw upstreamError(status, html);
           confirmationAttempted = true;
-          url = driveStartUrl(media.remoteId);
-          url.searchParams.set('confirm', token);
+          if (formUrl) url = formUrl;
+          else {
+            url = driveStartUrl(media.remoteId);
+            url.searchParams.set('confirm', token!);
+          }
           continue;
         }
         if (status !== 200 && status !== 206 && status !== 416) {

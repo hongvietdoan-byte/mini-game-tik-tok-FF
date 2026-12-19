@@ -44,6 +44,60 @@ describe('DriveMediaProxy', () => {
     } finally { store.close(); }
   });
 
+  it('submits Google Drive hidden confirmation fields to the validated form action', async () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const media = library.addRemote('DRIVE', 'file_id-012345');
+    const requested: URL[] = [];
+    const proxy = new DriveMediaProxy(library, {
+      openRequest: async (url) => {
+        requested.push(new URL(url));
+        if (requested.length === 1) return response(200, { 'content-type': 'text/html' }, [
+          '<form id="download-form" action="https://drive.usercontent.google.com/download" method="get">',
+          '<input type="hidden" name="id" value="file_id-012345">',
+          '<input type="hidden" name="export" value="download">',
+          '<input type="hidden" name="confirm" value="t">',
+          '<input type="hidden" name="uuid" value="request-uuid-123">',
+          '<button type="submit">Download</button></form>',
+        ].join(''));
+        return response(200, { 'content-type': 'video/mp4', 'content-length': '5', 'accept-ranges': 'bytes' }, 'video');
+      },
+    });
+    try {
+      const upstream = await proxy.open(media.id);
+      expect(upstream.statusCode).toBe(200);
+      expect(await collect(upstream)).toEqual(Buffer.from('video'));
+      expect(requested).toHaveLength(2);
+      expect(requested[1]!.hostname).toBe('drive.usercontent.google.com');
+      expect(requested[1]!.pathname).toBe('/download');
+      expect(requested[1]!.searchParams.get('id')).toBe('file_id-012345');
+      expect(requested[1]!.searchParams.get('export')).toBe('download');
+      expect(requested[1]!.searchParams.get('confirm')).toBe('t');
+      expect(requested[1]!.searchParams.get('uuid')).toBe('request-uuid-123');
+    } finally { store.close(); }
+  });
+
+  it('rejects an untrusted host in a Google Drive confirmation form action', async () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const media = library.addRemote('DRIVE', 'file_id-012345');
+    const requested: URL[] = [];
+    const proxy = new DriveMediaProxy(library, {
+      openRequest: async (url) => {
+        requested.push(new URL(url));
+        return response(200, { 'content-type': 'text/html' }, [
+          '<form action="https://attacker.example/download" method="get">',
+          '<input type="hidden" name="confirm" value="t">',
+          '</form>',
+        ].join(''));
+      },
+    });
+    try {
+      await expect(proxy.open(media.id)).rejects.toMatchObject({ statusCode: 502, code: 'CINEMA_REMOTE_UPSTREAM_FAILED' });
+      expect(requested).toHaveLength(1);
+    } finally { store.close(); }
+  });
+
   it('forwards upstream 416 and maps sharing and quota errors to safe Vietnamese errors', async () => {
     const store = new Store(':memory:');
     const library = new CinemaMediaLibrary(store, 'unused');
@@ -58,7 +112,7 @@ describe('DriveMediaProxy', () => {
     } finally { store.close(); }
   });
 
-  it('revalidates redirects and caps each media ID at two concurrent streams', async () => {
+  it('revalidates redirects, caps each media ID at four streams, and releases an aborted client immediately', async () => {
     const store = new Store(':memory:');
     const library = new CinemaMediaLibrary(store, 'unused');
     const media = library.addRemote('DRIVE', 'file_id-012345');
@@ -69,19 +123,31 @@ describe('DriveMediaProxy', () => {
       expect(requested).toHaveBeenCalledOnce();
 
       const hanging = new Map<number, PassThrough>();
-      const concurrentProxy = new DriveMediaProxy(library, { openRequest: async (_url) => {
+      const controller = new AbortController();
+      const concurrentProxy = new DriveMediaProxy(library, { openRequest: async (_url, options) => {
         const stream = new PassThrough() as PassThrough & Partial<IncomingMessage>;
         stream.statusCode = 200;
         stream.headers = { 'content-type': 'video/mp4' };
         hanging.set(hanging.size, stream);
+        const abortStream = () => stream.destroy();
+        if (options.signal?.aborted) abortStream();
+        else options.signal?.addEventListener('abort', abortStream, { once: true });
         return stream as IncomingMessage;
       } });
-      const first = await concurrentProxy.open(media.id);
+      const first = await concurrentProxy.open(media.id, undefined, controller.signal);
       const second = await concurrentProxy.open(media.id);
+      const third = await concurrentProxy.open(media.id);
+      const fourth = await concurrentProxy.open(media.id);
       await expect(concurrentProxy.open(media.id)).rejects.toMatchObject({ statusCode: 429, code: 'CINEMA_REMOTE_UPSTREAM_FAILED' });
-      first.destroy();
+      const firstClosed = new Promise<void>((resolve) => first.once('close', resolve));
+      controller.abort();
+      await firstClosed;
+      const fifth = await concurrentProxy.open(media.id);
+      expect(hanging.size).toBe(5);
       second.destroy();
-      expect(hanging.size).toBe(2);
+      third.destroy();
+      fourth.destroy();
+      fifth.destroy();
     } finally { store.close(); }
   });
 
