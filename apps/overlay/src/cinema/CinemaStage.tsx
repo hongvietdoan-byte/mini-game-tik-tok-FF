@@ -76,6 +76,7 @@ export function useCinemaState(enabled: boolean, pushed: CinemaStatePushPayload 
 
 const CINEMA_LOGO_ASSET = '/assets/cinema-ffa/logo-ffa-tach-nen.png';
 const CINEMA_A01_ASSET = '/assets/cinema-ffa/v2-seated50/background/master-hall-fit-2160.png';
+const CINEMA_SILK_ASSET = '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-clean.png';
 
 function pollTimerText(closesAtMs: number, nowMs: number): string {
   const seconds = Math.max(0, Math.ceil((closesAtMs - nowMs) / 1_000));
@@ -95,6 +96,12 @@ function CinemaTheaterBackground({ imageUrl, mediaId, mediaState, pollState }: {
     {playBackground && mediaId && <video key={mediaId} className="cinema-theater-background-video" data-testid="cinema-background-video"
       src={`/cinema/media/${encodeURIComponent(mediaId)}`} autoPlay loop muted playsInline preload="metadata" aria-hidden="true"
       onError={() => setFailedMediaId(mediaId)} />}
+  </div>;
+}
+
+function CinemaSilk() {
+  return <div className="cinema-silk" data-layer="8" data-testid="cinema-silk" aria-hidden="true">
+    <img src={CINEMA_SILK_ASSET} alt="" data-testid="cinema-silk-image" />
   </div>;
 }
 
@@ -542,6 +549,7 @@ export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }:
     <Audience snapshot={state.cinema} />
     <div className="cinema-lighting" data-layer="7" data-testid="cinema-lighting" aria-hidden="true"><i /><i /><i /><i /></div>
     <CinemaFloorLine />
+    <CinemaSilk />
     <CinemaFxLayer dimOpacity={houseLights.dimOpacity} transitionMs={houseLights.transitionMs} lightsOn={houseLights.lightsOn}
       sparkleEnabled={state.cinema.fx.sparkleEnabled} waiting={floorSweepWaiting} videoSpillEnabled={state.cinema.fx.videoSpillEnabled} spillRef={spillRef} />
     <CinemaNameplates snapshot={state.cinema} />

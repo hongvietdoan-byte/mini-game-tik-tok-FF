@@ -104,6 +104,8 @@
   background: #06060a;
 }
 .cinema-floor-edge-mask { position: absolute; z-index: 4; left: 0; top: 1672px; width: 1080px; height: 40px; pointer-events: none; background: #06060a; }
+.cinema-silk { position: absolute; z-index: 4; inset: 0; pointer-events: none; }
+.cinema-silk img { position: absolute; left: 0; top: 1672px; display: block; width: 1080px; height: 248px; object-fit: fill; }
 .cinema-floor-line { position: absolute; z-index: 5; left: 0; top: 1712px; width: 1080px; height: 5px; pointer-events: none; }
 .cinema-floor-line::before {
   content: "";

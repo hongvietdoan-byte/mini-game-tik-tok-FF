@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
@@ -543,6 +543,14 @@ test('keeps P1 local video behavior and renders the seated audience without geom
   await page.setViewportSize({ width: 1080, height: 1920 });
   activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: false };
   await intercept(page, true);
+  const cinemaAssetRoot = join(getE2eAssetDirectory(), 'cinema-ffa', 'v2-seated50');
+  const localReviewAssets = [
+    ['**/assets/cinema-ffa/v2-seated50/background/master-hall-fit-2160.png', join(cinemaAssetRoot, 'background', 'master-hall-fit-2160.png')],
+    ['**/assets/cinema-ffa/v2-seated50/fx/silk-bottom-clean.png', join(cinemaAssetRoot, 'fx', 'silk-bottom-clean.png')],
+  ] as const;
+  for (const [url, path] of localReviewAssets) {
+    if (existsSync(path)) await page.route(url, (route) => route.fulfill({ path }));
+  }
 
   audienceCount = 50;
   await openMode(page, 'PLAYING');
@@ -612,7 +620,16 @@ test('keeps P1 local video behavior and renders the seated audience without geom
   }
   expect(plates.some((plate) => plate.x < videoBox!.x + videoBox!.width && plate.x + plate.width > videoBox!.x
     && plate.y < videoBox!.y + videoBox!.height && plate.y + plate.height > videoBox!.y)).toBe(false);
-  await expect(page.getByTestId('cinema-silk-image')).toHaveCount(0);
+  const silk = page.getByTestId('cinema-silk-image');
+  await expect(silk).toHaveCount(1);
+  await expect(silk).toHaveAttribute('src', /silk-bottom-clean\.png$/);
+  expect(await page.getByTestId('cinema-silk').evaluate((node) => getComputedStyle(node).zIndex)).toBe('4');
+  expect(await silk.boundingBox()).toMatchObject({ x: 0, y: 1672, width: 1080, height: 248 });
+  const silkOutputPath = process.env.CINEMA_SILK_OUTPUT_PATH?.trim();
+  if (silkOutputPath) {
+    mkdirSync(dirname(silkOutputPath), { recursive: true });
+    await page.screenshot({ path: silkOutputPath, animations: 'disabled' });
+  }
 
   for (const mode of ['WAITING', 'RESULT', 'ENDED'] as const) {
     await openMode(page, mode);
@@ -696,7 +713,7 @@ test('uses CSS fallbacks when Cinema chair and character assets are missing', as
   audienceCount = 2;
   await intercept(page);
   await page.route('**/assets/cinema-ffa/v2-seated50/**', (route) => route.fulfill({ status: 404, body: 'asset pending' }));
-  await page.route('**/assets/cinema-ffa/v2-seated50/fx/silk-bottom-a01.png', (route) => route.fulfill({ status: 404, body: 'silk asset pending' }));
+  await page.route('**/assets/cinema-ffa/v2-seated50/fx/silk-bottom-clean.png', (route) => route.fulfill({ status: 404, body: 'silk asset pending' }));
   await page.route('**/assets/cinema-ffa/front-row/**', (route) => route.fulfill({ status: 404, body: 'asset pending' }));
   await page.route('**/assets/chibi-clean-back/**', (route) => route.fulfill({ status: 404, body: 'asset pending' }));
   await page.route('**/cinema-static/seated50-dev-placeholder/**', (route) => route.fulfill({ status: 404, body: 'temporary crop not committed' }));
@@ -704,7 +721,8 @@ test('uses CSS fallbacks when Cinema chair and character assets are missing', as
   await expect(page.getByTestId('cinema-seat')).toHaveCount(50);
   await expect(page.getByTestId('cinema-seat-fallback')).toHaveCount(50);
   await expect(page.getByTestId('cinema-head-fallback')).toHaveCount(2);
-  await expect(page.getByTestId('cinema-silk-image')).toHaveCount(0);
+  await expect(page.getByTestId('cinema-silk-image')).toHaveCount(1);
+  expect(await page.getByTestId('cinema-silk-image').evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(0);
   await expect(page.locator('.cinema-seat img, .cinema-occupant img')).toHaveCount(0);
 });
 
