@@ -1488,6 +1488,35 @@ test('animates Cinema additive light layers and honors static/reduced-motion swi
   const stage = page.getByTestId('cinema-stage');
   await expect(stage).toHaveAttribute('data-light-fx', 'on');
   await expect(stage).toHaveAttribute('data-sparkle', 'off');
+  const silkImage = page.getByTestId('cinema-silk-image');
+  const silkDiagnostics = await silkImage.evaluate((element) => {
+    const image = element as HTMLImageElement;
+    image.style.pointerEvents = 'auto';
+    const parent = image.parentElement;
+    if (!parent) throw new Error('Thiếu wrapper lụa đáy.');
+    const seatBottoms = Array.from(document.querySelectorAll<HTMLElement>('.cinema-audience:not(.cinema-audience-reflection-source) .cinema-seat'), (seat) => seat.getBoundingClientRect().bottom);
+    const points = [{ x: 120, y: 1850 }, { x: 960, y: 1850 }];
+    return {
+      complete: image.complete,
+      naturalWidth: image.naturalWidth,
+      naturalHeight: image.naturalHeight,
+      opacity: getComputedStyle(image).opacity,
+      visibility: getComputedStyle(image).visibility,
+      wrapperZIndex: getComputedStyle(parent).zIndex,
+      rect: (() => { const { x, y, width, height } = image.getBoundingClientRect(); return { x, y, width, height }; })(),
+      maxSeatBottom: Math.max(0, ...seatBottoms),
+      hits: points.map(({ x, y }) => document.elementFromPoint(x, y) === image),
+    };
+  });
+  console.log(`C-0842 silk overlay diagnostics: ${JSON.stringify(silkDiagnostics)}`);
+  expect(silkDiagnostics.complete).toBe(true);
+  expect(silkDiagnostics.naturalWidth).toBeGreaterThan(0);
+  expect(silkDiagnostics.opacity).toBe('1');
+  expect(silkDiagnostics.visibility).toBe('visible');
+  expect(silkDiagnostics.wrapperZIndex).toBe('7');
+  expect(silkDiagnostics.rect).toMatchObject({ x: 0, y: 1672, width: 1080, height: 248 });
+  expect(silkDiagnostics.maxSeatBottom).toBeLessThanOrEqual(1740);
+  expect(silkDiagnostics.hits).toEqual([true, true]);
   const boosts = page.getByTestId('cinema-light-boost');
   await expect(boosts).toHaveCount(6);
   const boostGroups = await boosts.evaluateAll((nodes) => nodes.map((node) => ({

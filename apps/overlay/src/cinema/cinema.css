@@ -33,7 +33,7 @@
 }
 
 .cinema-hall-light-boosts { position: absolute; z-index: 1; inset: 0; overflow: hidden; pointer-events: none; }
-.cinema-silk-light-boosts { position: absolute; z-index: 4; inset: 0; overflow: hidden; pointer-events: none; }
+.cinema-silk-light-boosts { position: absolute; z-index: 7; inset: 0; overflow: hidden; clip-path: inset(1740px 0 0 0); pointer-events: none; }
 .cinema-light-boost { position: absolute; display: block; max-width: none; pointer-events: none; mix-blend-mode: screen; opacity: 0; }
 .cinema-hall-light-boosts .cinema-light-boost:not(.cinema-light-boost--sweep) { inset: 0; width: 1080px; height: 1920px; object-fit: fill; animation: cinema-light-breathe 8s ease-in-out infinite; will-change: opacity; }
 .cinema-light-boost--frame { animation-duration: 8s !important; animation-delay: 0s !important; }
@@ -133,7 +133,7 @@
   background: #06060a;
 }
 .cinema-floor-edge-mask { position: absolute; z-index: 4; left: 0; top: 1672px; width: 1080px; height: 40px; pointer-events: none; background: #06060a; }
-.cinema-silk { position: absolute; z-index: 4; inset: 0; pointer-events: none; }
+.cinema-silk { position: absolute; z-index: 7; inset: 0; clip-path: inset(1740px 0 0 0); pointer-events: none; }
 .cinema-silk img { position: absolute; left: 0; top: 1672px; display: block; width: 1080px; height: 248px; object-fit: fill; }
 .cinema-floor-line { position: absolute; z-index: 5; left: 0; top: 1712px; width: 1080px; height: 5px; pointer-events: none; }
 .cinema-floor-line::before {
