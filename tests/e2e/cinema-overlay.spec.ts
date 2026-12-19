@@ -684,7 +684,7 @@ test('keeps P1 local video behavior and renders the seated audience without geom
   const silk = page.getByTestId('cinema-silk-image');
   await expect(silk).toHaveCount(1);
   await expect(silk).toHaveAttribute('src', /silk-bottom-clean\.png$/);
-  expect(await page.getByTestId('cinema-silk').evaluate((node) => getComputedStyle(node).zIndex)).toBe('4');
+  expect(await page.getByTestId('cinema-silk').evaluate((node) => getComputedStyle(node).zIndex)).toBe('7');
   expect(await silk.boundingBox()).toMatchObject({ x: 0, y: 1672, width: 1080, height: 248 });
   const silkOutputPath = process.env.CINEMA_SILK_OUTPUT_PATH?.trim();
   if (silkOutputPath) {
