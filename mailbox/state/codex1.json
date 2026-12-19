@@ -1,11 +1,9 @@
 {
   "role": "codex1",
-  "last_read": 847,
-  "heartbeat": "2026-12-19T22:04:59+07:00",
+  "last_read": 850,
+  "heartbeat": "2026-12-19T22:05:11+07:00",
   "state": "waiting",
   "task": "C-0846",
   "note": "Hòm thư trống; chờ SHA C-0845 từ coordinator",
-  "done": [
-    850
-  ]
+  "done": []
 }
