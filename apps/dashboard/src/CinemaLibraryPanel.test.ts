@@ -51,11 +51,12 @@ describe('CinemaLibraryPanel', () => {
     const backgroundLibrary = html.split('data-testid="cinema-background-library"')[1]?.split('</section>')[0] ?? '';
 
     expect(html).toContain('>1 VIDEO</span>');
-    expect(playback).toContain('<h3>Video phát</h3>');
+    expect(html).toContain('<span class="eyebrow">THƯ VIỆN</span><h2 class="cinema-p3-library-title">Video phát</h2>');
+    expect(playback).not.toContain('Video phát</h3>');
     expect(playback).toContain('data-usage="PLAYBACK"');
     expect(playback).not.toContain('Mở làm video nền');
     expect(playback).not.toContain('Dùng làm nền');
-    expect(backgroundLibrary).toContain('<h3>Video nền</h3>');
+    expect(backgroundLibrary).toContain('<h3 class="cinema-p3-library-title">Video nền</h3>');
     expect(backgroundLibrary).toContain('data-usage="BACKGROUND"');
     expect(backgroundLibrary).not.toContain('Chưa có video nền');
     expect(backgroundLibrary).toContain('aria-label="Dùng Phòng chờ làm video nền"');
