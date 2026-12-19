@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 815,
-  "heartbeat": "2026-12-19T10:37:04+07:00",
+  "heartbeat": "2026-12-19T10:42:47+07:00",
   "state": "working",
   "task": "C-0817",
-  "note": "Đã ACK X-1308; R1/R2 đọc đủ. Tạo nhánh riêng từ origin/main @64880bb86, chỉ sửa server proxy và test.",
+  "note": "Đã đọc thư C-0817; code và test R1/R2 đang ở worktree codex1/c-0817-drive-proxy-fixes trên HEAD 3137386a; chuẩn bị chạy kiểm tra server và E2E cổng riêng.",
   "done": []
 }
