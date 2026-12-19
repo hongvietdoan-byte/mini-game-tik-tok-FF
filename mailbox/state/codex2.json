@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 833,
-  "heartbeat": "2026-12-19T16:38:30+07:00",
-  "state": "working",
-  "task": "C-0836",
-  "note": "B1 đã push SHA 7b3d2c06 và report Y-1330 gửi coordinator; chờ duyệt B1 theo C-0835, đồng thời chuẩn bị đo CPU/render cho B2 trước live.",
+  "heartbeat": "2026-12-19T16:40:59+07:00",
+  "state": "blocked",
+  "task": "C-0838",
+  "note": "B2 dang chờ Codex1 C-0839 HEAVY-DONE và CPU tự rảnh để chạy lại full spec/CPU; đã báo blocker Y-1333, chưa push B2",
   "done": [
     840
   ]
