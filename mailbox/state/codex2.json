@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 818,
-  "heartbeat": "2026-12-19T10:56:51+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-19T10:57:12+07:00",
+  "state": "waiting",
   "task": "C-0818",
-  "note": "Đã ack C-0818; kiểm tra graphify và chuẩn bị worktree theo nhánh codex2/c-0818-remote-ui-fixes từ origin/main.",
+  "note": "C-0818 đã push SHA 3e22a35f, report Y-1310 đã gửi; inbox trống, chờ thư mới.",
   "done": []
 }
