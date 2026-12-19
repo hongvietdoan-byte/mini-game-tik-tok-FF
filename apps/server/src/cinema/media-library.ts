@@ -7,11 +7,11 @@ import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import type { Store } from '@quiz/persistence';
-import { MAX_CINEMA_MEDIA_BYTES } from '@quiz/contracts';
+import { MAX_REMOTE_DOWNLOAD_BYTES } from '@quiz/contracts';
 import type { CinemaMediaKind, CinemaMediaRecord } from '@quiz/contracts';
 
 const execFileAsync = promisify(execFile);
-export { MAX_CINEMA_MEDIA_BYTES } from '@quiz/contracts';
+export { MAX_CINEMA_MEDIA_BYTES, MAX_REMOTE_DOWNLOAD_BYTES } from '@quiz/contracts';
 const MIME_BY_EXTENSION: Record<string, 'video/mp4' | 'video/webm'> = { '.mp4': 'video/mp4', '.webm': 'video/webm' };
 
 export type AvailableSpaceProbe = (directory: string) => Promise<number>;
@@ -200,12 +200,12 @@ export class CinemaMediaLibrary {
     const { fileName, extension } = safeFileName(fileNameInput);
     if (expectedBytes !== undefined && (!Number.isSafeInteger(expectedBytes) || expectedBytes < 0))
       throw new CinemaMediaError('Kích thước video không hợp lệ.', 422, 'CINEMA_MEDIA_SIZE_INVALID');
-    if (expectedBytes !== undefined && expectedBytes > MAX_CINEMA_MEDIA_BYTES)
-      throw new CinemaMediaError('Video vượt quá giới hạn 10 GB.', 413, 'CINEMA_MEDIA_TOO_LARGE');
+    if (mediaSource === 'LINK' && expectedBytes !== undefined && expectedBytes > MAX_REMOTE_DOWNLOAD_BYTES)
+      throw new CinemaMediaError('Video từ liên kết vượt quá giới hạn 10 GB.', 413, 'CINEMA_MEDIA_TOO_LARGE');
     const label = (labelInput?.trim() || fileName).slice(0, 255);
     await mkdir(this.directory, { recursive: true });
     const freeBytes = await this.ensureFreeSpace(expectedBytes ?? 1);
-    const writableLimit = Math.min(MAX_CINEMA_MEDIA_BYTES, freeBytes);
+    const writableLimit = mediaSource === 'LINK' ? Math.min(MAX_REMOTE_DOWNLOAD_BYTES, freeBytes) : freeBytes;
     const id = randomUUID();
     const storedName = `${id}${extension}`;
     const destination = this.pathFor(storedName);
@@ -214,7 +214,7 @@ export class CinemaMediaLibrary {
     const count = new Transform({
       transform(chunk: Buffer, _encoding, callback) {
         sizeBytes += chunk.byteLength;
-        if (sizeBytes > MAX_CINEMA_MEDIA_BYTES) callback(new CinemaMediaError('Video vượt quá giới hạn 10 GB.', 413, 'CINEMA_MEDIA_TOO_LARGE'));
+        if (mediaSource === 'LINK' && sizeBytes > MAX_REMOTE_DOWNLOAD_BYTES) callback(new CinemaMediaError('Video từ liên kết vượt quá giới hạn 10 GB.', 413, 'CINEMA_MEDIA_TOO_LARGE'));
         else if (sizeBytes > writableLimit) callback(new CinemaMediaError('Ổ chứa video không đủ dung lượng trống để nhập tệp.', 507, 'CINEMA_MEDIA_INSUFFICIENT_SPACE'));
         else callback(null, chunk);
       },
@@ -239,6 +239,8 @@ export class CinemaMediaLibrary {
       await rm(temp, { force: true });
       await rm(destination, { force: true });
       if (error instanceof CinemaMediaError) throw error;
+      if (error && typeof error === 'object' && 'code' in error && ['ENOSPC', 'EDQUOT'].includes(String(error.code)))
+        throw new CinemaMediaError('Ổ chứa video không đủ dung lượng trống để nhập tệp.', 507, 'CINEMA_MEDIA_INSUFFICIENT_SPACE');
       throw new CinemaMediaError(error instanceof Error ? error.message : 'Không thể nhập video.', 422, 'CINEMA_MEDIA_IMPORT_FAILED');
     }
   }

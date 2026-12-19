@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaBackgroundCommandSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema, CinemaMediaLinkRequestSchema, CinemaMockLikesSchema, CinemaPollDisplayRequestSchema, CinemaPollOpenRequestSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaSeatPaceCommandSchema, MAX_CINEMA_MEDIA_BYTES, McVisibilityRequestSchema } from '@quiz/contracts';
+import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaBackgroundCommandSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema, CinemaMediaLinkRequestSchema, CinemaMockLikesSchema, CinemaPollDisplayRequestSchema, CinemaPollOpenRequestSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaSeatPaceCommandSchema, McVisibilityRequestSchema } from '@quiz/contracts';
 import type { CinemaSnapshot } from '@quiz/contracts';
 import type { CinemaRuntime } from './cinema-runtime';
 import type { CinemaMockLikeLoad } from './mock-like-load';
@@ -199,7 +199,7 @@ export async function registerCinemaRoutes(options: {
   });
 
   app.post<{ Headers: { 'x-file-name'?: string; 'x-media-label'?: string }; Body: Readable }>('/api/cinema/media/import', {
-    bodyLimit: MAX_CINEMA_MEDIA_BYTES,
+    bodyLimit: Number.MAX_SAFE_INTEGER,
   }, async (request, reply) => {
     if (!guard(request, reply, true)) return reply;
     const fileName = request.headers['x-file-name'];
