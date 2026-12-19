@@ -42,13 +42,13 @@ export type P3CinemaFixture = {
 };
 
 const media: CinemaMediaRecord[] = [
-  { id: 'p3-file-awards', label: 'Mở màn FFA Awards', kind: 'LOCAL', remoteId: null, fileName: 'mo-man-ffa-awards.mp4', mimeType: 'video/mp4', sizeBytes: 86_000_000, durationMs: 192_000, videoCodec: 'H.264', audioCodec: 'AAC', warning: null, source: 'FILE' },
-  { id: 'p3-link-kol', label: 'Vinh danh KOL 2026', kind: 'LOCAL', remoteId: null, fileName: 'vinh-danh-kol-2026.mp4', mimeType: 'video/mp4', sizeBytes: 240_000_000, durationMs: 520_000, videoCodec: 'H.264', audioCodec: 'AAC', warning: null, source: 'LINK' },
-  { id: 'p3-file-backstage', label: 'Hậu trường ngày 1', kind: 'LOCAL', remoteId: null, fileName: 'hau-truong-ngay-1.webm', mimeType: 'video/webm', sizeBytes: 128_000_000, durationMs: 305_000, videoCodec: 'VP9', audioCodec: 'Opus', warning: null, source: 'FILE' },
+  { id: 'p3-file-awards', label: 'Mở màn FFA Awards', kind: 'LOCAL', usage: 'PLAYBACK', remoteId: null, fileName: 'mo-man-ffa-awards.mp4', mimeType: 'video/mp4', sizeBytes: 86_000_000, durationMs: 192_000, videoCodec: 'H.264', audioCodec: 'AAC', warning: null, source: 'FILE' },
+  { id: 'p3-link-kol', label: 'Vinh danh KOL 2026', kind: 'LOCAL', usage: 'PLAYBACK', remoteId: null, fileName: 'vinh-danh-kol-2026.mp4', mimeType: 'video/mp4', sizeBytes: 240_000_000, durationMs: 520_000, videoCodec: 'H.264', audioCodec: 'AAC', warning: null, source: 'LINK' },
+  { id: 'p3-file-backstage', label: 'Hậu trường ngày 1', kind: 'LOCAL', usage: 'PLAYBACK', remoteId: null, fileName: 'hau-truong-ngay-1.webm', mimeType: 'video/webm', sizeBytes: 128_000_000, durationMs: 305_000, videoCodec: 'VP9', audioCodec: 'Opus', warning: null, source: 'FILE' },
 ];
 const remoteMedia: CinemaMediaRecord[] = [
-  { id: 'p3-youtube-highlight', label: 'YouTube · abcdefghijk', kind: 'YOUTUBE', remoteId: 'abcdefghijk', fileName: null, mimeType: null, sizeBytes: 0, durationMs: null, videoCodec: null, audioCodec: null, warning: null, source: 'LINK' },
-  { id: 'p3-drive-highlight', label: 'Google Drive · drive_file_012345', kind: 'DRIVE', remoteId: 'drive_file_012345', fileName: null, mimeType: null, sizeBytes: 0, durationMs: null, videoCodec: null, audioCodec: null, warning: null, source: 'LINK' },
+  { id: 'p3-youtube-highlight', label: 'YouTube · abcdefghijk', kind: 'YOUTUBE', usage: 'PLAYBACK', remoteId: 'abcdefghijk', fileName: null, mimeType: null, sizeBytes: 0, durationMs: null, videoCodec: null, audioCodec: null, warning: null, source: 'LINK' },
+  { id: 'p3-drive-highlight', label: 'Google Drive · drive_file_012345', kind: 'DRIVE', usage: 'PLAYBACK', remoteId: 'drive_file_012345', fileName: null, mimeType: null, sizeBytes: 0, durationMs: null, videoCodec: null, audioCodec: null, warning: null, source: 'LINK' },
 ];
 const rows: Array<Pick<P3LoadMetric, 'id' | 'label' | 'unit'>> = [
   { id: 'viewers', label: 'Người xem', unit: '' },

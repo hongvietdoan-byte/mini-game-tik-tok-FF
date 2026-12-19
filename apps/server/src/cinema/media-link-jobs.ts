@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { MAX_CINEMA_MEDIA_BYTES } from '@quiz/contracts';
-import type { CinemaMediaJob, CinemaMediaRecord } from '@quiz/contracts';
+import type { CinemaMediaJob, CinemaMediaRecord, CinemaMediaUsage } from '@quiz/contracts';
 import { CinemaMediaError, CinemaMediaLibrary } from './media-library';
 import { openPinnedHttpRequest, resolvePublicHost, type Resolver } from './media-http';
 
@@ -29,7 +29,7 @@ async function removeTempFile(path: string): Promise<void> {
   }
 }
 
-type InternalJob = CinemaMediaJob & { url: string };
+type InternalJob = CinemaMediaJob & { url: string; usage: CinemaMediaUsage };
 type Control = {
   controller: AbortController;
   cancelled: boolean;
@@ -124,14 +124,14 @@ export class CinemaMediaLinkJobs {
     this.onImported = options.onImported ?? (() => undefined);
   }
 
-  create(urlValue: string, labelValue?: string): CinemaMediaJob {
+  create(urlValue: string, labelValue?: string, usage: CinemaMediaUsage = 'PLAYBACK'): CinemaMediaJob {
     if (this.closed) throw new CinemaMediaError('Dịch vụ tải video đã dừng.', 503, 'CINEMA_MEDIA_JOBS_CLOSED');
     const url = validateUrl(urlValue);
     const fileName = urlFileName(url);
     const label = (labelValue?.trim() || fileName).slice(0, 255);
     const job: InternalJob = {
       id: randomUUID(), source: 'LINK', label, fileName, state: 'QUEUED', receivedBytes: 0,
-      totalBytes: null, error: null, createdAtMs: Math.floor(this.now()), url: url.toString(),
+      totalBytes: null, error: null, createdAtMs: Math.floor(this.now()), url: url.toString(), usage,
     };
     this.jobs.set(job.id, job);
     this.controls.set(job.id, this.newControl());
@@ -188,7 +188,7 @@ export class CinemaMediaLinkJobs {
   }
 
   private publicJob(job: InternalJob): CinemaMediaJob {
-    const { url: _url, ...publicValue } = job;
+    const { url: _url, usage: _usage, ...publicValue } = job;
     return { ...publicValue };
   }
 
@@ -221,7 +221,7 @@ export class CinemaMediaLinkJobs {
       this.onChange();
       const fileStream = createReadStream(control.tempPath);
       control.fileStream = fileStream;
-      const media = await this.library.addFromStream(job.fileName, fileStream, job.label, 'LINK', control.controller.signal, job.receivedBytes);
+      const media = await this.library.addFromStream(job.fileName, fileStream, job.label, 'LINK', control.controller.signal, job.receivedBytes, job.usage);
       if (!control.cancelled && this.jobs.get(job.id) === job) await this.onImported(media);
       if (!control.cancelled && this.jobs.get(job.id) === job) {
         this.jobs.delete(job.id);

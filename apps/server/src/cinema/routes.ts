@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaBackgroundCommandSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema, CinemaMediaLinkRequestSchema, CinemaMockLikesSchema, CinemaPollDisplayRequestSchema, CinemaPollOpenRequestSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaSeatPaceCommandSchema, MAX_CINEMA_MEDIA_BYTES, McVisibilityRequestSchema } from '@quiz/contracts';
+import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaBackgroundCommandSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema, CinemaMediaLinkRequestSchema, CinemaMediaUsageSchema, CinemaMockLikesSchema, CinemaPollDisplayRequestSchema, CinemaPollOpenRequestSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaSeatPaceCommandSchema, MAX_CINEMA_MEDIA_BYTES, McVisibilityRequestSchema } from '@quiz/contracts';
 import type { CinemaSnapshot } from '@quiz/contracts';
 import type { CinemaRuntime } from './cinema-runtime';
 import type { CinemaMockLikeLoad } from './mock-like-load';
@@ -127,7 +127,7 @@ export async function registerCinemaRoutes(options: {
     const parsed = CinemaMediaLinkRequestSchema.safeParse(request.body ?? {});
     if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Thông tin liên kết video không hợp lệ.' });
     try {
-      return reply.code(202).send({ ok: true, job: mediaJobs.create(parsed.data.url, parsed.data.label) });
+      return reply.code(202).send({ ok: true, job: mediaJobs.create(parsed.data.url, parsed.data.label, parsed.data.usage) });
     } catch (error) {
       return cinemaError(reply, error);
     }
@@ -198,7 +198,7 @@ export async function registerCinemaRoutes(options: {
     }
   });
 
-  app.post<{ Headers: { 'x-file-name'?: string; 'x-media-label'?: string }; Body: Readable }>('/api/cinema/media/import', {
+  app.post<{ Headers: { 'x-file-name'?: string; 'x-media-label'?: string; 'x-media-usage'?: string }; Body: Readable }>('/api/cinema/media/import', {
     bodyLimit: MAX_CINEMA_MEDIA_BYTES,
   }, async (request, reply) => {
     if (!guard(request, reply, true)) return reply;
@@ -211,11 +211,13 @@ export async function registerCinemaRoutes(options: {
       const decodedName = decodeURIComponent(fileName);
       const labelHeader = request.headers['x-media-label'];
       const label = typeof labelHeader === 'string' ? decodeURIComponent(labelHeader) : undefined;
+      const parsedUsage = CinemaMediaUsageSchema.safeParse(request.headers['x-media-usage'] ?? 'PLAYBACK');
+      if (!parsedUsage.success) throw new CinemaMediaError('Phân loại video không hợp lệ.', 422, 'VALIDATION_FAILED');
       const rawLength = request.headers['content-length'];
       const expectedBytes = rawLength === undefined ? undefined : Number(rawLength);
       if (expectedBytes !== undefined && (!Number.isSafeInteger(expectedBytes) || expectedBytes < 0))
         throw new CinemaMediaError('Kích thước video không hợp lệ.', 422, 'CINEMA_MEDIA_SIZE_INVALID');
-      const media = await library.addFromStream(decodedName, request.body as unknown as Readable, label, 'FILE', controller.signal, expectedBytes);
+      const media = await library.addFromStream(decodedName, request.body as unknown as Readable, label, 'FILE', controller.signal, expectedBytes, parsedUsage.data);
       await runtime.prepareImportedMedia(media.id, media.durationMs);
       broadcast();
       return reply.code(201).send({ ok: true, media });

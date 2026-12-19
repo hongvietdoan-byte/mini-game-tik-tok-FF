@@ -328,14 +328,20 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     const store = new Store(':memory:');
     const library = new CinemaMediaLibrary(store, directory, () => 1000,
       async () => ({ durationMs: 8_500, videoCodec: 'h264', audioCodec: 'aac' }));
-    const media = await library.addFromStream('background.mp4', Readable.from([Buffer.from('fake-video')]));
+    const media = await library.addFromStream('background.mp4', Readable.from([Buffer.from('fake-video')]), undefined, 'FILE', undefined, undefined, 'BACKGROUND');
+    const playback = await library.addFromStream('playback.mp4', Readable.from([Buffer.from('fake-video')]));
     store.setJsonSetting('cinema_background', { mediaId: 'missing-media' }, 1000);
     const cinema = new CinemaRuntime(store, library, () => 1000, () => null);
     try {
       expect(cinema.snapshot().background).toEqual({ mediaId: null });
       expect(store.getJsonSetting('cinema_background')).toEqual({ mediaId: null });
+      cinema.changeMode({ commandId: 'background-cinema-mode', expectedRevision: 0, appMode: 'CINEMA' });
+      expect(await cinema.changeMedia({ commandId: 'select-background-as-program', expectedRevision: cinema.revision, type: 'SELECT', mediaId: media.id }))
+        .toMatchObject({ ok: false, code: 'CINEMA_MEDIA_BACKGROUND_ONLY', message: 'Video này thuộc mục video nền' });
       expect(cinema.setBackground({ commandId: 'background-missing', expectedRevision: 0, mediaId: 'missing-media' }))
         .toMatchObject({ ok: false, code: 'CINEMA_MEDIA_NOT_FOUND', revision: 0 });
+      expect(cinema.setBackground({ commandId: 'playback-as-background', expectedRevision: 0, mediaId: playback.id }))
+        .toMatchObject({ ok: false, code: 'CINEMA_MEDIA_NOT_BACKGROUND' });
       const command = { commandId: 'background-select', expectedRevision: 0, mediaId: media.id };
       expect(cinema.setBackground(command)).toMatchObject({ ok: true, duplicate: false, revision: 1 });
       expect(cinema.snapshot().background).toEqual({ mediaId: media.id });
@@ -351,6 +357,37 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       expect(store.getJsonSetting('cinema_background')).toEqual({ mediaId: null });
       expect(cinema.revision).toBe(2);
       reloaded.dispose();
+    } finally {
+      cinema.dispose();
+      store.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('NEXT wraps through playback only and skips local files with unknown duration', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-next-playback-'));
+    const store = new Store(':memory:');
+    let createdAt = 1;
+    const library = new CinemaMediaLibrary(store, directory, () => createdAt++,
+      async () => ({ durationMs: 8_500, videoCodec: 'h264', audioCodec: 'aac' }));
+    const first = await library.addFromStream('first.mp4', Readable.from([Buffer.from('fake-video')]));
+    await library.addFromStream('background.mp4', Readable.from([Buffer.from('fake-video')]), undefined, 'FILE', undefined, undefined, 'BACKGROUND');
+    const unknown = await library.addFromStream('unknown.mp4', Readable.from([Buffer.from('fake-video')]));
+    store.raw.prepare('UPDATE cinema_media SET duration_ms = NULL WHERE id = ?').run(unknown.id);
+    const second = await library.addFromStream('second.mp4', Readable.from([Buffer.from('fake-video')]));
+    const cinema = new CinemaRuntime(store, library, () => 1000, () => null);
+    try {
+      cinema.changeMode({ commandId: 'next-cinema-mode', expectedRevision: 0, appMode: 'CINEMA' });
+      expect(await cinema.changeMedia({ commandId: 'next-select-first', expectedRevision: cinema.revision, type: 'SELECT', mediaId: first.id }))
+        .toMatchObject({ ok: true });
+      store.raw.prepare("UPDATE cinema_media SET usage = 'BACKGROUND' WHERE id = ?").run(first.id);
+      expect(await cinema.changeMedia({ commandId: 'play-background-only', expectedRevision: cinema.revision, type: 'PLAY' }))
+        .toMatchObject({ ok: false, code: 'CINEMA_MEDIA_BACKGROUND_ONLY', message: 'Video này thuộc mục video nền' });
+      store.raw.prepare("UPDATE cinema_media SET usage = 'PLAYBACK' WHERE id = ?").run(first.id);
+      expect(await cinema.changeMedia({ commandId: 'next-to-second', expectedRevision: cinema.revision, type: 'NEXT' })).toMatchObject({ ok: true });
+      expect(cinema.snapshot().media.mediaId).toBe(second.id);
+      expect(await cinema.changeMedia({ commandId: 'next-wrap-first', expectedRevision: cinema.revision, type: 'NEXT' })).toMatchObject({ ok: true });
+      expect(cinema.snapshot().media.mediaId).toBe(first.id);
     } finally {
       cinema.dispose();
       store.close();

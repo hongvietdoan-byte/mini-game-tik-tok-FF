@@ -5,11 +5,11 @@ import type { CinemaMediaRecord } from '@quiz/contracts';
 import { CinemaLibraryPanel } from './CinemaLibraryPanel';
 
 const media: CinemaMediaRecord[] = [{
-  id: 'media-1', label: 'Mở màn', kind: 'LOCAL', remoteId: null, fileName: 'mo-man.mp4', mimeType: 'video/mp4', sizeBytes: 1_024,
+  id: 'media-1', label: 'Mở màn', kind: 'LOCAL', usage: 'PLAYBACK', remoteId: null, fileName: 'mo-man.mp4', mimeType: 'video/mp4', sizeBytes: 1_024,
   durationMs: 5_000, videoCodec: 'H.264', audioCodec: 'AAC', warning: null, source: 'FILE',
 }];
 const youtube: CinemaMediaRecord = {
-  id: 'youtube-1', label: 'Trailer', kind: 'YOUTUBE', remoteId: 'abc123', fileName: null, mimeType: null, sizeBytes: 0,
+  id: 'youtube-1', label: 'Trailer', kind: 'YOUTUBE', usage: 'PLAYBACK', remoteId: 'abc123', fileName: null, mimeType: null, sizeBytes: 0,
   durationMs: null, videoCodec: null, audioCodec: null, warning: null, source: 'LINK',
 };
 
