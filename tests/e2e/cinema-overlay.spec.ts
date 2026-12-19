@@ -392,6 +392,57 @@ test('keeps Cinema MC bust crop stable when the image frame changes', async ({ p
   await expectCinemaMcCropToSurviveFrameChange(page);
 });
 
+test('C-0830 polls Cinema at 500 ms and shows RESULT within 700 ms without pushes', async ({ page }) => {
+  test.setTimeout(15_000);
+  const originalAudienceCount = audienceCount;
+  audienceCount = 0;
+  try {
+    await page.setViewportSize({ width: 640, height: 360 });
+    activeFx = DEFAULT_CINEMA_FX;
+    activeCinemaPoll = { state: 'IDLE' };
+    setCurrentMode('PLAYING');
+    let stateRequests = 0;
+    let endedAt = 0;
+    let firstPollStartedPlayback = false;
+    let stateMode: Mode = 'PLAYING';
+    await intercept(page);
+    await page.unroute('**/api/cinema/state*');
+    await page.route('**/api/cinema/state*', async (route) => {
+      const responseState = stateFor(stateMode);
+      await route.fulfill({ json: responseState });
+      stateRequests += 1;
+      if (stateRequests !== 1) return;
+      firstPollStartedPlayback = responseState.cinema.media.state === 'PLAYING';
+      endedAt = Date.now();
+      activeCinemaPoll = resultPollFixture(['Đỏ', 'Vàng'], [12, 8]);
+      stateMode = 'RESULT';
+      setCurrentMode('RESULT');
+    });
+
+    await page.goto('/?mock=lobby&cinema=1');
+    await expect.poll(() => firstPollStartedPlayback, { timeout: 5_000 }).toBe(true);
+    const readResultStage = () => page.evaluate(() => {
+      const stage = document.querySelector<HTMLElement>('[data-testid="cinema-stage"]');
+      return {
+        view: stage?.dataset.state,
+        lighting: stage?.dataset.lighting,
+        lights: stage?.dataset.lights,
+        resultBoard: Boolean(document.querySelector('[data-testid="cinema-screen-result"]')),
+      };
+    });
+    await expect.poll(readResultStage, { timeout: 700, intervals: [25, 50, 75, 100] }).toEqual({
+      view: 'RESULT', lighting: 'RESULT', lights: 'on', resultBoard: true,
+    });
+    expect(Date.now() - endedAt).toBeLessThanOrEqual(700);
+
+    await page.waitForTimeout(Math.max(0, 10_000 - (Date.now() - endedAt)));
+    expect(stateRequests, 'GET /api/cinema/state trong 10 giây').toBeLessThanOrEqual(22);
+  } finally {
+    audienceCount = originalAudienceCount;
+    activeCinemaPoll = { state: 'IDLE' };
+  }
+});
+
 test('defaults the idle audience threshold when like rules are missing', async ({ page }) => {
   await page.setViewportSize({ width: 1080, height: 1920 });
   await intercept(page, false, null);

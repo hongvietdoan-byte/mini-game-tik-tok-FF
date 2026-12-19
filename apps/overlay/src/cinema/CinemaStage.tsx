@@ -61,7 +61,7 @@ export function useCinemaState(enabled: boolean, pushed: CinemaStatePushPayload 
     const startPolling = () => {
       if (!active || pollTimer) return;
       void refresh();
-      pollTimer = window.setInterval(() => void refresh(), 150);
+      pollTimer = window.setInterval(() => void refresh(), 500);
     };
     if (!pushed || forceHttpPoll || reconnected) startPolling();
     else if (!socketConnected) fallbackTimer = window.setTimeout(startPolling, 2_000);
