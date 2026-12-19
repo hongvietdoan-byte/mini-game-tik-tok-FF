@@ -1,5 +1,5 @@
 import type { IncomingMessage } from 'node:http';
-import { MAX_CINEMA_MEDIA_BYTES } from '@quiz/contracts';
+import { MAX_REMOTE_DOWNLOAD_BYTES } from '@quiz/contracts';
 import { CinemaMediaError, CinemaMediaLibrary } from './media-library';
 import { openPinnedHttpRequest, type Resolver } from './media-http';
 
@@ -131,7 +131,7 @@ export class DriveMediaProxy {
           throw upstreamError(status, '');
         }
         const rawLength = response.headers['content-length'];
-        if (rawLength !== undefined && (!/^\d+$/u.test(rawLength) || Number(rawLength) > MAX_CINEMA_MEDIA_BYTES)) {
+        if (rawLength !== undefined && (!/^\d+$/u.test(rawLength) || Number(rawLength) > MAX_REMOTE_DOWNLOAD_BYTES)) {
           response.destroy();
           throw new CinemaMediaError('Tệp Google Drive vượt quá giới hạn phát.', 413, 'CINEMA_REMOTE_UPSTREAM_FAILED');
         }

@@ -5,7 +5,7 @@ import { PassThrough, Readable } from 'node:stream';
 import { readdir } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Store } from '@quiz/persistence';
-import { MAX_CINEMA_MEDIA_BYTES } from '@quiz/contracts';
+import { MAX_REMOTE_DOWNLOAD_BYTES } from '@quiz/contracts';
 import { CinemaMediaError, CinemaMediaLibrary, parseByteRange } from './media-library';
 
 const directories: string[] = [];
@@ -64,25 +64,43 @@ describe('Cinema media library', () => {
     } finally { store.close(); }
   });
 
-  it('uses the shared 10 GB ceiling and checks free space before consuming an upload', async () => {
+  it('accepts local uploads beyond 10 GB by available disk space and rejects insufficient disk or oversized remote files before reading', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-media-space-'));
     directories.push(directory);
     const store = new Store(':memory:');
-    let consumed = false;
-    const source = Readable.from((async function* () {
-      consumed = true;
-      yield Buffer.from('video');
-    })());
-    const library = new CinemaMediaLibrary(store, directory, Date.now,
-      async () => ({ durationMs: 1_000, videoCodec: 'h264', audioCodec: null }), async () => 4);
+    const twelveGiB = 12 * 1024 ** 3;
+    const enoughSpace = new CinemaMediaLibrary(store, directory, Date.now,
+      async () => ({ durationMs: 1_000, videoCodec: 'h264', audioCodec: null }), async () => twelveGiB + 1);
     try {
-      expect(MAX_CINEMA_MEDIA_BYTES).toBe(10 * 1024 ** 3);
-      await expect(library.addFromStream('clip.mp4', source, undefined, 'FILE', undefined, 5))
+      expect(MAX_REMOTE_DOWNLOAD_BYTES).toBe(10 * 1024 ** 3);
+      const media = await enoughSpace.addFromStream(
+        'simulated-12-gib.mp4', Readable.from([Buffer.from('small simulated body')]), undefined, 'FILE', undefined, twelveGiB,
+      );
+      expect(media.sizeBytes).toBe(Buffer.byteLength('small simulated body'));
+
+      const insufficientSpace = new CinemaMediaLibrary(store, directory, Date.now,
+        async () => ({ durationMs: 1_000, videoCodec: 'h264', audioCodec: null }), async () => 4);
+      let consumed = false;
+      const source = Readable.from((async function* () {
+        consumed = true;
+        yield Buffer.from('video');
+      })());
+      await expect(insufficientSpace.addFromStream('clip.mp4', source, undefined, 'FILE', undefined, 5))
         .rejects.toMatchObject({ statusCode: 507, code: 'CINEMA_MEDIA_INSUFFICIENT_SPACE' });
       expect(consumed).toBe(false);
-      await expect(library.addFromStream('unknown-size.mp4', Readable.from([Buffer.from('12345')]))).rejects
+
+      let remoteConsumed = false;
+      const remoteSource = Readable.from((async function* () {
+        remoteConsumed = true;
+        yield Buffer.from('remote');
+      })());
+      await expect(enoughSpace.addFromStream('remote.mp4', remoteSource, undefined, 'LINK', undefined, MAX_REMOTE_DOWNLOAD_BYTES + 1))
+        .rejects.toMatchObject({ statusCode: 413, code: 'CINEMA_MEDIA_TOO_LARGE' });
+      expect(remoteConsumed).toBe(false);
+
+      await expect(insufficientSpace.addFromStream('unknown-size.mp4', Readable.from([Buffer.from('12345')]))).rejects
         .toMatchObject({ statusCode: 507, code: 'CINEMA_MEDIA_INSUFFICIENT_SPACE' });
-      expect(await readdir(directory)).toEqual([]);
+      expect(await readdir(directory)).toHaveLength(1);
     } finally { store.close(); }
   });
 
