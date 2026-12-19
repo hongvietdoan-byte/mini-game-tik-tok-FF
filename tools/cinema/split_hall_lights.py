@@ -25,7 +25,10 @@ HALL_LAYERS = (
 SILK_LAYERS = ('silk-bottom-light-left', 'silk-bottom-light-right')
 ALL_LAYERS = (*HALL_LAYERS, *SILK_LAYERS)
 SILK_STAIN_BOXES = ((165, 158, 235, 193), (850, 118, 995, 238))
-SILK_STAIN_CLEANUP_MARKER = 'c0845-alpha-mask-v1'
+SILK_STAIN_FEATHER_PX = 12
+SILK_STAIN_DARK_RGB = (7, 7, 12)
+SILK_STAIN_ALPHA_CUT_MARKER = 'c0845-alpha-mask-v1'
+SILK_STAIN_CLEANUP_MARKER = 'c0848-dark-fill-v4'
 
 
 def _silk_stain_mask(source: np.ndarray) -> np.ndarray:
@@ -62,29 +65,53 @@ def _silk_stain_mask(source: np.ndarray) -> np.ndarray:
 
 
 def _soft_silk_stain_mask(mask: np.ndarray) -> np.ndarray:
-    """Antialias a stain mask, never extending beyond its reviewed boxes."""
+    """Fade color edits over 12 px and slightly beyond each reviewed box."""
     if not np.any(mask):
         return mask.astype(np.float32)
-    soft = ndimage.gaussian_filter(mask.astype(np.float32), sigma=1.0, mode='nearest')
-    soft = np.maximum(soft, mask.astype(np.float32))
-    reviewed = np.zeros(mask.shape, dtype=bool)
+    height, width = mask.shape
+    x = np.arange(width, dtype=np.float32)[None, :]
+    y = np.arange(height, dtype=np.float32)[:, None]
+    feathered_boxes = np.zeros(mask.shape, dtype=bool)
     for x0, y0, x1, y1 in SILK_STAIN_BOXES:
-        reviewed[y0:y1, x0:x1] = True
-    return np.clip(soft, 0.0, 1.0) * reviewed
+        feathered_boxes[max(0, y0 - SILK_STAIN_FEATHER_PX):min(height, y1 + SILK_STAIN_FEATHER_PX),
+                        max(0, x0 - SILK_STAIN_FEATHER_PX):min(width, x1 + SILK_STAIN_FEATHER_PX)] = True
+
+    left_area = (x >= 165 - SILK_STAIN_FEATHER_PX) & (x < 235 + SILK_STAIN_FEATHER_PX)
+    right_area = (x >= 850 - SILK_STAIN_FEATHER_PX) & (x < 995 + SILK_STAIN_FEATHER_PX)
+    left_top = 164.0 + (x - 165.0) * 0.38
+    left_bottom = 193.0 + (x - 165.0) * 0.17
+    right_top = 187.0 - (x - 850.0) * 0.47
+    right_bottom = 240.0 - (x - 850.0) * 0.50
+    outside_gold = ((left_area & ((y < left_top - 2.0) | (y > left_bottom + 2.0)))
+                    | (right_area & ((y < right_top - 2.0) | (y > right_bottom + 2.0)))
+                    | ~((left_area | right_area)))
+    distance = ndimage.distance_transform_edt(~mask)
+    soft = np.clip((SILK_STAIN_FEATHER_PX + 1.0 - distance) / (SILK_STAIN_FEATHER_PX + 1.0), 0.0, 1.0)
+    return soft * feathered_boxes * outside_gold
 
 
-def _clean_silk_stains(rgba: np.ndarray, soft_mask: np.ndarray, *, already_cleaned: bool = False) -> np.ndarray:
-    """Restore the stain matte in the PNG while retaining RGB to avoid resampling halos."""
+def _clean_silk_stains(rgba: np.ndarray, soft_mask: np.ndarray, fill_rgb: np.ndarray | tuple[int, int, int],
+                       *, already_cleaned: bool = False) -> np.ndarray:
+    """Inpaint stain color with the sampled adjacent stage shadow, preserving alpha."""
     if already_cleaned:
         return rgba.copy()
     result = rgba.copy()
-    result[..., 3] = np.rint(result[..., 3].astype(np.float32) * (1.0 - soft_mask)).astype(np.uint8)
+    rgb = rgba[..., :3].astype(np.float32)
+    fill = np.asarray(fill_rgb, dtype=np.float32)
+    if fill.ndim == 1:
+        fill = np.broadcast_to(fill, rgb.shape)
+    if fill.shape != rgb.shape:
+        raise ValueError(f'Màu inpaint cần dạng {rgb.shape}, nhận được {fill.shape}')
+    filled = fill
+    blended = rgb * (1.0 - soft_mask[..., None]) + filled * soft_mask[..., None]
+    result[..., :3] = np.rint(np.clip(blended, 0, 255)).astype(np.uint8)
     return result
 
 
-def _has_silk_stain_cleanup_marker(path: Path) -> bool:
+def _silk_stain_cleanup_marker(path: Path) -> str | None:
     with Image.open(path) as image:
-        return image.info.get('silk_stain_cleanup') == SILK_STAIN_CLEANUP_MARKER
+        marker = image.info.get('silk_stain_cleanup')
+        return marker if isinstance(marker, str) else None
 
 
 def _save_cleaned_silk(path: Path, rgba: np.ndarray) -> None:
@@ -300,13 +327,23 @@ def _silk_split(asset_root: Path, review_dir: Path) -> dict[str, object]:
     cleaned_path = fx_dir / 'silk-bottom-clean.png'
     cleaned_already_stain_cleaned = False
     if cleaned_path.is_file():
-        cleaned_already_stain_cleaned = _has_silk_stain_cleanup_marker(cleaned_path)
-        previous_cleaned = np.asarray(Image.open(cleaned_path).convert('RGBA'), dtype=np.uint8)
+        previous_marker = _silk_stain_cleanup_marker(cleaned_path)
+        cleaned_already_stain_cleaned = previous_marker == SILK_STAIN_CLEANUP_MARKER
+        previous_cleaned = np.asarray(Image.open(cleaned_path).convert('RGBA'), dtype=np.uint8).copy()
         if previous_cleaned.shape != cleaned.shape:
             raise ValueError(f'Asset lụa sạch cũ sai kích thước: {previous_cleaned.shape} != {cleaned.shape}')
-        # Preserve the delivered B1 RGB and touch only the two reviewed mattes.
+        if previous_marker == SILK_STAIN_ALPHA_CUT_MARKER:
+            previous_cleaned[..., 3][stain_soft_mask > 0] = cleaned[..., 3][stain_soft_mask > 0]
+        # Preserve the delivered B1 pixels; an older alpha-cut output is
+        # migrated back to the source matte inside the reviewed feather only.
         cleaned = previous_cleaned
-    cleaned = _clean_silk_stains(cleaned, stain_soft_mask, already_cleaned=cleaned_already_stain_cleaned)
+        cleaned_alpha = cleaned[..., 3].astype(np.float32)
+    base_alpha_before_color = cleaned[..., 3].copy()
+    base_rgb_before_color = cleaned[..., :3].copy()
+    cleaned = _clean_silk_stains(cleaned, stain_soft_mask, SILK_STAIN_DARK_RGB,
+                                  already_cleaned=cleaned_already_stain_cleaned)
+    base_alpha_preserved = bool(np.array_equal(cleaned[..., 3], base_alpha_before_color))
+    base_recolored = np.any(cleaned[..., :3] != base_rgb_before_color, axis=2)
     _save_cleaned_silk(cleaned_path, cleaned)
 
     # Additive glow components; the cleaned silk itself remains the opaque
@@ -320,6 +357,8 @@ def _silk_split(asset_root: Path, review_dir: Path) -> dict[str, object]:
     boost = np.maximum(rgb - blur * 0.82, 0) * np.array([2.2, 2.15, 1.8], dtype=np.float32)
     layers: list[np.ndarray] = []
     pixels: dict[str, int] = {}
+    boost_alpha_preserved: dict[str, bool] = {}
+    recolored_pixels: dict[str, int] = {'silk-bottom-clean': int(np.count_nonzero(base_recolored & (stain_soft_mask > 0)))}
     feather = ndimage.gaussian_filter(gold_core.astype(np.float32), sigma=4.0, mode='nearest')
     for name, side in zip(SILK_LAYERS, side_masks, strict=True):
         mask = np.minimum(cleaned_alpha.astype(np.float32) / 255.0 * 0.55, feather * side * 0.55)
@@ -330,12 +369,21 @@ def _silk_split(asset_root: Path, review_dir: Path) -> dict[str, object]:
         layer_path = fx_dir / f'{name}.png'
         layer_already_stain_cleaned = False
         if layer_path.is_file():
-            layer_already_stain_cleaned = _has_silk_stain_cleanup_marker(layer_path)
-            previous_layer = np.asarray(Image.open(layer_path).convert('RGBA'), dtype=np.uint8)
+            previous_marker = _silk_stain_cleanup_marker(layer_path)
+            layer_already_stain_cleaned = previous_marker == SILK_STAIN_CLEANUP_MARKER
+            previous_layer = np.asarray(Image.open(layer_path).convert('RGBA'), dtype=np.uint8).copy()
             if previous_layer.shape != layer.shape:
                 raise ValueError(f'Asset boost cũ sai kích thước ({name}): {previous_layer.shape} != {layer.shape}')
+            if previous_marker == SILK_STAIN_ALPHA_CUT_MARKER:
+                previous_layer[..., 3][stain_soft_mask > 0] = layer[..., 3][stain_soft_mask > 0]
             layer = previous_layer
-        layer = _clean_silk_stains(layer, stain_soft_mask, already_cleaned=layer_already_stain_cleaned)
+        layer_alpha_before_color = layer[..., 3].copy()
+        layer_rgb_before_color = layer[..., :3].copy()
+        layer = _clean_silk_stains(layer, stain_soft_mask, (0, 0, 0),
+                                   already_cleaned=layer_already_stain_cleaned)
+        boost_alpha_preserved[name] = bool(np.array_equal(layer[..., 3], layer_alpha_before_color))
+        recolored_pixels[name] = int(np.count_nonzero(np.any(layer[..., :3] != layer_rgb_before_color, axis=2)
+                                                       & (stain_soft_mask > 0)))
         layers.append(layer)
         _save_cleaned_silk(layer_path, layer)
         _preview_layer(layer, review_dir / f'{name}-on-black.png')
@@ -370,9 +418,12 @@ def _silk_split(asset_root: Path, review_dir: Path) -> dict[str, object]:
             'red_components_detected': count, 'red_fringe_pixels_recolored': int(np.count_nonzero(red_fringe)),
             'fringe_recolor_preserves_source_alpha': True,
             'red_fringe_composite_matches_unchanged_base': fringe_matches_base,
-            'stain_mask_pixels_cleared': int(np.count_nonzero(stain_mask)),
-            'stain_mask_pixels_feathered': int(np.count_nonzero(stain_soft_mask)),
-            'stain_base_mask_alpha_cleared': bool(np.all(cleaned[..., 3][stain_mask] == 0)),
+            'stain_mask_pixels_recolored': recolored_pixels,
+            'stain_feather_pixels': int(np.count_nonzero(stain_soft_mask)),
+            'stain_feather_px': SILK_STAIN_FEATHER_PX,
+            'stain_fill_rgb': list(SILK_STAIN_DARK_RGB),
+            'stain_base_alpha_preserved': base_alpha_preserved,
+            'stain_boost_alpha_preserved': boost_alpha_preserved,
             'stain_boxes': [list(box) for box in SILK_STAIN_BOXES], 'glow_pixels': pixels}
 
 
