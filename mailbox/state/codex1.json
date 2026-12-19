@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 828,
-  "heartbeat": "2026-12-19T15:01:46+07:00",
-  "state": "working",
-  "task": "C-0830",
-  "note": "Typecheck đạt; Vitest tuần tự 154 file/1062 test đạt; push=1 E2E 49/49, repeat-each 78/78, overlay 83/83, dashboard 25/25; rerun full push=0 sau fixes",
+  "heartbeat": "2026-12-19T15:02:03+07:00",
+  "state": "waiting",
+  "task": "C-0837",
+  "note": "Đã push và report checkpoint C-0830 SHA 58c416bf; chờ coordinator gửi SHA codex2/c-0823-ui-light-fx để merge và chạy full E2E cuối",
   "done": [
     832,
     834
