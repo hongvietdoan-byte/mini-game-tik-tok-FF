@@ -12,6 +12,10 @@ const youtube: CinemaMediaRecord = {
   id: 'youtube-1', label: 'Trailer', kind: 'YOUTUBE', usage: 'PLAYBACK', remoteId: 'abc123', fileName: null, mimeType: null, sizeBytes: 0,
   durationMs: null, videoCodec: null, audioCodec: null, warning: null, source: 'LINK',
 };
+const background: CinemaMediaRecord = {
+  id: 'background-1', label: 'Phòng chờ', kind: 'LOCAL', usage: 'BACKGROUND', remoteId: null, fileName: 'cho.mp4', mimeType: 'video/mp4', sizeBytes: 2_048,
+  durationMs: 8_000, videoCodec: 'H.264', audioCodec: null, warning: null, source: 'FILE',
+};
 
 function renderPanel(playingMediaId: string | null, backgroundMediaId: string | null = null, items = media) {
   return renderToStaticMarkup(createElement(CinemaLibraryPanel, {
@@ -31,23 +35,53 @@ describe('CinemaLibraryPanel', () => {
     expect(renderPanel(null)).toContain('aria-label="Xoá video Mở màn"');
   });
 
-  it('shows the coordinated 10 GB file-size limit', () => {
-    expect(renderPanel(null)).toContain('tối đa 10 GB');
+  it('uses disk space for local file limits and keeps 10 GB guidance for downloaded links', () => {
+    const html = renderPanel(null);
+    expect(html).toContain('MP4 / WebM · tối đa theo dung lượng ổ trống.');
+    expect(html).toContain('Link .mp4 / .webm được tải về máy trước khi phát · tối đa 10 GB.');
+    const playback = html.split('data-testid="cinema-playback-library"')[1]?.split('</section>')[0] ?? '';
+    const localUpload = playback.split('class="cinema-p3-file-row">')[1]?.split('</div>')[0] ?? '';
+    expect(localUpload).toContain('MP4 / WebM · tối đa theo dung lượng ổ trống.');
+    expect(localUpload).not.toContain('10 GB');
   });
 
-  it('offers a looping background action and labels the active background', () => {
-    expect(renderPanel(null)).toContain('Chỉ video đã có trên máy mới đặt làm nền');
-    expect(renderPanel(null)).toContain('khuyến nghị video nền ≤720p');
-    expect(renderPanel(null)).toContain('aria-label="Đặt Mở màn làm video nền"');
-    expect(renderPanel(null, 'media-1')).toContain('aria-label="Bỏ video nền Mở màn"');
-    expect(renderPanel(null, 'media-1')).toContain('>Bỏ nền</button>');
+  it('separates playback and background rows and only counts playback media', () => {
+    const html = renderPanel(null, null, [...media, background]);
+    const playback = html.split('data-testid="cinema-playback-library"')[1]?.split('</section>')[0] ?? '';
+    const backgroundLibrary = html.split('data-testid="cinema-background-library"')[1]?.split('</section>')[0] ?? '';
+
+    expect(html).toContain('>1 VIDEO</span>');
+    expect(playback).toContain('<h3>Video phát</h3>');
+    expect(playback).toContain('data-usage="PLAYBACK"');
+    expect(playback).not.toContain('Mở làm video nền');
+    expect(playback).not.toContain('Dùng làm nền');
+    expect(backgroundLibrary).toContain('<h3>Video nền</h3>');
+    expect(backgroundLibrary).toContain('data-usage="BACKGROUND"');
+    expect(backgroundLibrary).not.toContain('Chưa có video nền');
+    expect(backgroundLibrary).toContain('aria-label="Dùng Phòng chờ làm video nền"');
+    expect(backgroundLibrary).toContain('>Dùng làm nền</button>');
+  });
+
+  it('shows the image fallback when no background media exists', () => {
+    expect(renderPanel(null)).toContain('Chưa có video nền · màn chiếu dùng ảnh sảnh');
+  });
+
+  it('labels the selected background and offers removing it', () => {
+    const html = renderPanel(null, 'background-1', [...media, background]);
+    const backgroundLibrary = html.split('data-testid="cinema-background-library"')[1]?.split('</section>')[0] ?? '';
+
+    expect(backgroundLibrary).toContain('ĐANG DÙNG');
+    expect(backgroundLibrary).toContain('aria-label="Bỏ video nền Phòng chờ"');
+    expect(backgroundLibrary).toContain('>Bỏ nền</button>');
+    expect(backgroundLibrary).toContain('aria-label="Xoá video nền Phòng chờ"');
   });
 
   it('labels remote sources, warns that they need a network, and blocks them as backgrounds', () => {
     const html = renderPanel(null, null, [youtube]);
     expect(html).toContain('YouTube');
     expect(html).toContain('Phát trực tiếp, cần mạng ổn định.');
-    expect(html).toContain('Chỉ video local mới dùng làm nền.');
-    expect(html).toContain('aria-label="Đặt Trailer làm video nền"');
+    const playback = html.split('data-testid="cinema-playback-library"')[1]?.split('</section>')[0] ?? '';
+    expect(playback).toContain('data-usage="PLAYBACK"');
+    expect(playback).not.toContain('Dùng làm nền');
   });
 });

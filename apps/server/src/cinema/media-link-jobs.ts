@@ -291,7 +291,7 @@ export class CinemaMediaLinkJobs {
       }
       if (totalBytes > MAX_REMOTE_DOWNLOAD_BYTES) {
         response.destroy();
-        throw new CinemaMediaError('Video vượt quá giới hạn 10 GB.', 413, 'CINEMA_MEDIA_TOO_LARGE');
+        throw new CinemaMediaError('Video từ liên kết vượt quá giới hạn 10 GB.', 413, 'CINEMA_MEDIA_TOO_LARGE');
       }
       job.totalBytes = totalBytes;
       this.onChange();

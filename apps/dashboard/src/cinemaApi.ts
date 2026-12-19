@@ -1,4 +1,4 @@
-import { DEFAULT_CINEMA_FX, type AppMode, type CinemaAudioCommand, type CinemaBackgroundCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaMediaDeleteResponse, type CinemaMediaJob, type CinemaMediaRecord, type CinemaPollOpenRequest, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot, type McDirectorState } from '@quiz/contracts';
+import { DEFAULT_CINEMA_FX, type AppMode, type CinemaAudioCommand, type CinemaBackgroundCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaMediaDeleteResponse, type CinemaMediaJob, type CinemaMediaRecord, type CinemaMediaUsage, type CinemaPollOpenRequest, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot, type McDirectorState } from '@quiz/contracts';
 import { ApiError } from './api/client';
 import { p3CinemaFixture, type P3CinemaFixture, type P3CinemaJobView } from './mock/p3Fixtures';
 
@@ -292,6 +292,8 @@ export const cinemaApi = {
         throw new ApiError('Video nền không còn trong thư viện.', 409, 'CINEMA_BACKGROUND_MEDIA_NOT_FOUND');
       }
       const selectedBackground = mediaId ? p3Fixture.media.find((item) => item.id === mediaId) : null;
+      if (selectedBackground && selectedBackground.usage !== 'BACKGROUND')
+        throw new ApiError('Video này chưa thuộc mục video nền.', 409, 'CINEMA_MEDIA_NOT_BACKGROUND');
       if (selectedBackground && selectedBackground.kind !== 'LOCAL')
         throw new ApiError('Chỉ video local mới dùng làm nền.', 409, 'CINEMA_BACKGROUND_LOCAL_ONLY');
       p3BackgroundMediaId = mediaId;
@@ -321,7 +323,7 @@ export const cinemaApi = {
       method: 'POST', body: JSON.stringify({ commandId: crypto.randomUUID(), expectedRevision: revision }),
     });
   },
-  importMedia(token: string, file: File, onProgress?: (received: number, total: number) => void, signal?: AbortSignal) {
+  importMedia(token: string, file: File, onProgress?: (received: number, total: number) => void, signal?: AbortSignal, usage: CinemaMediaUsage = 'PLAYBACK') {
     return new Promise<CinemaMediaRecord>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       const cleanup = () => signal?.removeEventListener('abort', abort);
@@ -330,6 +332,7 @@ export const cinemaApi = {
       xhr.setRequestHeader('Content-Type', 'application/x-cinema-video');
       xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
       xhr.setRequestHeader('X-Media-Label', encodeURIComponent(file.name));
+      xhr.setRequestHeader('X-Media-Usage', usage);
       if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
       xhr.upload.onprogress = (event) => {
         if (event.lengthComputable) onProgress?.(event.loaded, event.total);
@@ -344,6 +347,10 @@ export const cinemaApi = {
         if (xhr.status < 200 || xhr.status >= 300 || !body.media) {
           reject(new ApiError(body.message ?? `Không nhập được video (${xhr.status}).`, xhr.status, body.code, body));
           return;
+        }
+        if (p3Mock && p3Fixture && !p3Fixture.media.some((item) => item.id === body.media?.id)) {
+          p3Fixture.media = [...p3Fixture.media, body.media];
+          p3Revision += 1;
         }
         resolve(body.media);
       };
