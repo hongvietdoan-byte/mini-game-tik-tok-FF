@@ -99,6 +99,42 @@ async function assertGoldenBoxes(page: Page) {
   })) await expectRect(page, selector, fixture.rects[name]!);
 }
 
+test('preview Drive stays off; YouTube is muted and its label fits inside the 16:9 frame', async ({ page }) => {
+  const driveRequests: string[] = [];
+  await page.route('**/cinema/stream/**', async (route) => {
+    driveRequests.push(route.request().url());
+    await route.abort();
+  });
+  await page.route('https://www.youtube-nocookie.com/**', (route) => route.abort());
+  await openScene(page, 5);
+  await page.getByRole('tab', { name: 'Video' }).click();
+
+  const driveRow = page.getByTestId('cinema-media-row').filter({ hasText: 'drive_file_012345' });
+  await expect(driveRow).toBeVisible();
+  await driveRow.getByRole('button', { name: 'Chọn' }).click();
+  const preview = page.getByTestId('cinema-preview');
+  await expect(preview).toContainText('PREVIEW DRIVE TẮT · tiết kiệm hạn mức tải');
+  await expect(preview.locator('video')).toHaveCount(0);
+  expect(driveRequests).toEqual([]);
+  await page.screenshot({ path: join(screenshotDirectory, 'c-0818-dashboard-drive-preview.png'), fullPage: true, animations: 'disabled' });
+
+  const youtubeRow = page.getByTestId('cinema-media-row').filter({ hasText: 'abcdefghijk' });
+  await youtubeRow.getByRole('button', { name: 'Chọn' }).click();
+  const youtubePreview = preview.locator('iframe');
+  await expect(youtubePreview).toBeVisible();
+  await expect(youtubePreview).toHaveAttribute('src', /[?&]mute=1(?:&|$)/u);
+  const badge = preview.locator('.cinema-muted-badge');
+  await expect(badge).toHaveText('PREVIEW · YOUTUBE · TẮT TIẾNG');
+  const [previewBox, badgeBox] = await Promise.all([preview.boundingBox(), badge.boundingBox()]);
+  expect(previewBox).not.toBeNull();
+  expect(badgeBox).not.toBeNull();
+  expect(badgeBox!.x).toBeGreaterThanOrEqual(previewBox!.x);
+  expect(badgeBox!.y).toBeGreaterThanOrEqual(previewBox!.y);
+  expect(badgeBox!.x + badgeBox!.width).toBeLessThanOrEqual(previewBox!.x + previewBox!.width);
+  expect(badgeBox!.y + badgeBox!.height).toBeLessThanOrEqual(previewBox!.y + previewBox!.height);
+  await page.screenshot({ path: join(screenshotDirectory, 'c-0818-dashboard-youtube-preview.png'), fullPage: true, animations: 'disabled' });
+});
+
 test('1920×1080: năm tab khớp bố cục vàng, không cuộn trang hoặc che tâm điều khiển', async ({ page }) => {
   test.setTimeout(120_000);
   await openScene(page, 2);

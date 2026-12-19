@@ -70,11 +70,12 @@ function MutedPreview({ state, media }: { state: CinemaStateResponse | null; med
     ? `/cinema/stream/${encodeURIComponent(media.id)}`
     : media ? `/cinema/media/${encodeURIComponent(media.id)}` : '';
   return <div className="cinema-preview" data-testid="cinema-preview">
-    {media?.kind === 'YOUTUBE' ? <iframe key={media.id} src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(media.remoteId)}?playsinline=1`}
+    {media?.kind === 'YOUTUBE' ? <iframe key={media.id} src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(media.remoteId)}?playsinline=1&mute=1`}
       title={`Preview YouTube: ${media.label}`} allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture" allowFullScreen />
-      : media ? <video ref={video} key={media.id} src={previewSource} muted playsInline controls aria-label="Preview video tắt tiếng" />
-      : <div className="cinema-preview-empty"><span>FFA AWARDS</span><b>MÀN CHIẾU</b><small>Chọn hoặc nhập một video để xem preview tắt tiếng.</small></div>}
-    <span className="cinema-muted-badge">{media?.kind === 'YOUTUBE' ? 'PREVIEW · YOUTUBE' : media?.kind === 'DRIVE' ? 'PREVIEW · DRIVE · TẮT TIẾNG' : 'PREVIEW · TẮT TIẾNG'}</span>
+      : media?.kind === 'DRIVE' ? <div className="cinema-preview-empty"><span>FFA AWARDS</span><b>MÀN CHIẾU</b><small>PREVIEW DRIVE TẮT · tiết kiệm hạn mức tải</small></div>
+        : media ? <video ref={video} key={media.id} src={previewSource} muted playsInline controls aria-label="Preview video tắt tiếng" />
+          : <div className="cinema-preview-empty"><span>FFA AWARDS</span><b>MÀN CHIẾU</b><small>Chọn hoặc nhập một video để xem preview tắt tiếng.</small></div>}
+    {media?.kind !== 'DRIVE' && <span className="cinema-muted-badge">{media?.kind === 'YOUTUBE' ? 'PREVIEW · YOUTUBE · TẮT TIẾNG' : 'PREVIEW · TẮT TIẾNG'}</span>}
   </div>;
 }
 
