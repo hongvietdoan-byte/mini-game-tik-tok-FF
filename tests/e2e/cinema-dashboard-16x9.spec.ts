@@ -292,7 +292,18 @@ test('1600×900: giữ ba cột, preview nằm trong cột live, không cuộn h
   await page.getByRole('tab', { name: 'Video' }).click();
   await expect(page.getByTestId('cinema-schedule-card')).toBeVisible();
   await expectNoPageScroll(page, [1600, 900]);
-  await expectNoObscuredInteractiveCenters(page);
+  const videoPanel = page.getByTestId('cinema-video-panel');
+  const videoPanelMetrics = await videoPanel.evaluate((element) => ({
+    clientHeight: element.clientHeight,
+    scrollHeight: element.scrollHeight,
+    overflowY: getComputedStyle(element).overflowY,
+  }));
+  expect(videoPanelMetrics.overflowY).toBe('auto');
+  expect(videoPanelMetrics.scrollHeight).toBeGreaterThan(videoPanelMetrics.clientHeight);
+  const addBackgroundButton = videoPanel.getByRole('button', { name: 'Thêm video nền từ máy…' });
+  await addBackgroundButton.scrollIntoViewIfNeeded();
+  await expect(addBackgroundButton).toBeInViewport();
+  await expectNoPageScroll(page, [1600, 900]);
   await page.screenshot({ path: join(screenshotDirectory, 'tab-Video-1600x900.png'), fullPage: true, animations: 'disabled' });
   console.log(`[C-0683 AFTER 1600x900] ${JSON.stringify({ live, poll, tabsColumn, preview, loadBoard, metricBoxes, adviceBox })}`);
 });

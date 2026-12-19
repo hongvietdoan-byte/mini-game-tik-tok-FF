@@ -288,8 +288,8 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
   await overlay.goto('/?role=program');
   await expect(overlay.getByTestId('cinema-stage')).toBeVisible();
 
-  const uploadRow = library.getByTestId('cinema-media-row').filter({ hasText: 'Từ máy' });
-  await library.getByLabel('Chọn video từ máy').setInputFiles({
+  const uploadRow = library.getByTestId('cinema-media-row').filter({ hasText: 'c0620-upload.mp4' });
+  await library.getByLabel('Chọn video phát từ máy').setInputFiles({
     name: 'c0620-upload.mp4', mimeType: 'video/mp4', buffer: media,
   });
   const uploadJob = library.getByTestId('cinema-media-job').filter({ hasText: 'c0620-upload.mp4' });

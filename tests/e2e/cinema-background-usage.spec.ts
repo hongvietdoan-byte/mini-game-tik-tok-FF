@@ -96,7 +96,7 @@ test('C-0820 API rejects background SELECT, overlay plays its background and NEX
   expect(backgroundSet.status(), await backgroundSet.text()).toBe(200);
   state = await readState(request);
   expect(state.cinema.background.mediaId).toBe(background.id);
-  await page.goto('/');
+  await page.goto('/?mock=lobby&cinema=1&phase=IDLE');
   await expect(page.getByTestId('cinema-background-video')).toHaveAttribute('src', `/cinema/media/${encodeURIComponent(background.id)}`);
 
   const rejected = await command(request, state, 'SELECT', background.id);
