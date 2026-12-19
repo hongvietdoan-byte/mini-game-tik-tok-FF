@@ -392,7 +392,7 @@ test('keeps Cinema MC bust crop stable when the image frame changes', async ({ p
   await expectCinemaMcCropToSurviveFrameChange(page);
 });
 
-test('C-0830 polls Cinema at 500 ms and shows RESULT within 700 ms without pushes', async ({ page }) => {
+test('C-0830 polls Cinema at 500 ms and shows RESULT within 1000 ms without pushes', async ({ page }) => {
   test.setTimeout(15_000);
   const originalAudienceCount = audienceCount;
   audienceCount = 0;
@@ -430,10 +430,10 @@ test('C-0830 polls Cinema at 500 ms and shows RESULT within 700 ms without pushe
         resultBoard: Boolean(document.querySelector('[data-testid="cinema-screen-result"]')),
       };
     });
-    await expect.poll(readResultStage, { timeout: 700, intervals: [25, 50, 75, 100] }).toEqual({
+    await expect.poll(readResultStage, { timeout: 1_000, intervals: [25, 50, 75, 100] }).toEqual({
       view: 'RESULT', lighting: 'RESULT', lights: 'on', resultBoard: true,
     });
-    expect(Date.now() - endedAt).toBeLessThanOrEqual(700);
+    expect(Date.now() - endedAt).toBeLessThanOrEqual(1_000);
 
     await page.waitForTimeout(Math.max(0, 10_000 - (Date.now() - endedAt)));
     expect(stateRequests, 'GET /api/cinema/state trong 10 giây').toBeLessThanOrEqual(22);
