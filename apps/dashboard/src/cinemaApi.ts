@@ -59,6 +59,7 @@ function p3State(): CinemaStateResponse {
     state: p3Fixture.scene === 2 || p3Fixture.scene === 4 ? 'PLAYING' : 'READY',
     mediaId: p3Fixture.scene === 1 ? null : p3SelectedMediaId,
     kind: 'LOCAL',
+    remoteId: null,
     positionMs: p3Fixture.scene === 2 ? 12_000 : 0,
     durationMs: p3Fixture.scene === 1 ? null : 192_000,
     paused: p3Fixture.scene !== 2 && p3Fixture.scene !== 4,
@@ -114,7 +115,7 @@ export const cinemaApi = {
         p3SelectedMediaId = p3Fixture.media[0]?.id ?? null;
         p3Playback = p3SelectedMediaId
           ? { ...current, state: 'READY', mediaId: p3SelectedMediaId, positionMs: 0, startsAtServerMs: null, paused: true, error: null }
-          : { state: 'EMPTY', mediaId: null, kind: null, positionMs: 0, durationMs: null, paused: true, startsAtServerMs: null, error: null };
+          : { state: 'EMPTY', mediaId: null, kind: null, remoteId: null, positionMs: 0, durationMs: null, paused: true, startsAtServerMs: null, error: null };
       }
       if (p3BackgroundMediaId === mediaId) p3BackgroundMediaId = null;
       p3Revision += 1;
@@ -130,6 +131,39 @@ export const cinemaApi = {
       return Promise.resolve({ ok: true as const, job });
     }
     return p3Request<{ ok: true; job: CinemaMediaJob }>('/api/cinema/media/link', token, { method: 'POST', body: JSON.stringify({ url }) });
+  },
+  addRemoteMedia(token: string, url: string) {
+    if (p3Mock && p3Fixture) {
+      const parsed = new URL(url);
+      const kind = parsed.hostname === 'drive.google.com' ? 'DRIVE' : 'YOUTUBE';
+      const segments = parsed.pathname.split('/').filter(Boolean);
+      const marker = segments.findIndex((segment) => ['d', 'shorts', 'embed'].includes(segment));
+      const remoteId = kind === 'DRIVE'
+        ? parsed.searchParams.get('id') ?? (marker >= 0 ? segments[marker + 1] : null)
+        : parsed.hostname === 'youtu.be' ? segments[0] ?? null : parsed.searchParams.get('v') ?? (marker >= 0 ? segments[marker + 1] : null);
+      if (!remoteId) throw new ApiError('Link từ xa không hợp lệ.', 400, 'CINEMA_REMOTE_MEDIA_INVALID');
+      const existing = p3Fixture.media.find((item) => item.kind === kind && item.remoteId === remoteId);
+      if (existing) return Promise.resolve({ ok: true as const, media: existing });
+      const media: CinemaMediaRecord = {
+        id: `p3-${kind.toLowerCase()}-${remoteId}`, label: `${kind === 'YOUTUBE' ? 'YouTube' : 'Google Drive'} · ${remoteId}`,
+        kind, remoteId, fileName: null, mimeType: null, sizeBytes: 0, durationMs: null,
+        videoCodec: null, audioCodec: null, warning: null, source: 'LINK',
+      };
+      p3Fixture.media = [...p3Fixture.media, media];
+      p3Revision += 1;
+      return Promise.resolve({ ok: true as const, media });
+    }
+    return p3Request<{ ok: true; media: CinemaMediaRecord }>('/api/cinema/media/remote', token, { method: 'POST', body: JSON.stringify({ url }) });
+  },
+  reportRemoteMediaReady(mediaId: string, durationMs: number) {
+    return request<{ ok: true }>(`/api/cinema/media/${encodeURIComponent(mediaId)}/ready`, null, {
+      method: 'POST', body: JSON.stringify({ durationMs }),
+    });
+  },
+  reportRemoteMediaError(mediaId: string) {
+    return request<{ ok: true }>(`/api/cinema/media/${encodeURIComponent(mediaId)}/player-error`, null, {
+      method: 'POST', body: '{}',
+    });
   },
   cancelJob(token: string, jobId: string) {
     if (p3Mock && p3Fixture) {
@@ -211,7 +245,8 @@ export const cinemaApi = {
       const current = p3Playback ?? p3State().cinema.media;
       if (command.type === 'SELECT') {
         p3SelectedMediaId = command.mediaId;
-        p3Playback = { ...current, state: 'READY', mediaId: command.mediaId, positionMs: 0, startsAtServerMs: null, paused: true };
+        const selected = p3Fixture?.media.find((item) => item.id === command.mediaId);
+        p3Playback = { ...current, state: 'READY', mediaId: command.mediaId, kind: selected?.kind ?? 'LOCAL', remoteId: selected?.remoteId ?? null, durationMs: selected?.durationMs ?? null, positionMs: 0, startsAtServerMs: null, paused: true };
       } else if (command.type === 'PLAY') {
         p3Playback = { ...current, state: 'PLAYING', mediaId: current.mediaId ?? p3SelectedMediaId, startsAtServerMs: command.startsAtServerMs ?? Date.now(), paused: false };
       } else if (command.type === 'PAUSE') {
@@ -254,6 +289,9 @@ export const cinemaApi = {
       if (mediaId && !p3Fixture.media.some((item) => item.id === mediaId)) {
         throw new ApiError('Video nền không còn trong thư viện.', 409, 'CINEMA_BACKGROUND_MEDIA_NOT_FOUND');
       }
+      const selectedBackground = mediaId ? p3Fixture.media.find((item) => item.id === mediaId) : null;
+      if (selectedBackground && selectedBackground.kind !== 'LOCAL')
+        throw new ApiError('Chỉ video local mới dùng làm nền.', 409, 'CINEMA_BACKGROUND_LOCAL_ONLY');
       p3BackgroundMediaId = mediaId;
       p3Revision += 1;
       return Promise.resolve(p3Ack());

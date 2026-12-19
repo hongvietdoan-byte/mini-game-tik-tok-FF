@@ -9,6 +9,23 @@ export function validateDirectVideoUrl(raw: string) {
   return null;
 }
 
+export type RemoteCinemaMediaKind = 'YOUTUBE' | 'DRIVE';
+
+export function remoteCinemaMediaKind(raw: string): RemoteCinemaMediaKind | null {
+  let url: URL;
+  try { url = new URL(raw.trim()); } catch { return null; }
+  if (!['http:', 'https:'].includes(url.protocol)) return null;
+  const host = url.hostname.toLowerCase();
+  if (host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com')) return 'YOUTUBE';
+  if (host === 'drive.google.com') return 'DRIVE';
+  return null;
+}
+
+export function validateCinemaMediaUrl(raw: string) {
+  if (remoteCinemaMediaKind(raw)) return null;
+  return validateDirectVideoUrl(raw);
+}
+
 export function formatBytes(bytes: number) {
   const safeBytes = Math.max(0, Number.isFinite(bytes) ? bytes : 0);
   const unit = safeBytes >= 1_000_000_000 ? 'GB' : 'MB';

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { p3LoadScenario } from './mock/p3Fixtures';
-import { buildPollOpenInput, cinemaPageStatus, formatBytes, formatPollTime, pollLeadOptionIndexes, pollRemainingMs, validateDirectVideoUrl, validatePollDraft } from './p3Ui';
+import { buildPollOpenInput, cinemaPageStatus, formatBytes, formatPollTime, pollLeadOptionIndexes, pollRemainingMs, remoteCinemaMediaKind, validateCinemaMediaUrl, validateDirectVideoUrl, validatePollDraft } from './p3Ui';
 
 describe('P3 dashboard helpers', () => {
   it('formats bytes with Vietnamese decimal punctuation and one digit', () => {
@@ -27,6 +27,16 @@ describe('P3 dashboard helpers', () => {
     expect(validateDirectVideoUrl('https://media.example/live.webm')).toBeNull();
     expect(validateDirectVideoUrl('https://youtu.be/example')).toContain('chưa hỗ trợ');
     expect(validateDirectVideoUrl('https://media.example/watch?id=1')).toContain('trỏ thẳng');
+  });
+
+  it('recognizes supported remote providers while keeping direct file validation', () => {
+    expect(remoteCinemaMediaKind('https://www.youtube.com/watch?v=abc123')).toBe('YOUTUBE');
+    expect(remoteCinemaMediaKind('https://youtu.be/abc123')).toBe('YOUTUBE');
+    expect(remoteCinemaMediaKind('https://drive.google.com/file/d/drive123/view')).toBe('DRIVE');
+    expect(validateCinemaMediaUrl('https://youtube.com/shorts/abc123')).toBeNull();
+    expect(validateCinemaMediaUrl('https://drive.google.com/open?id=drive123')).toBeNull();
+    expect(validateCinemaMediaUrl('https://media.example/live.mp4')).toBeNull();
+    expect(validateCinemaMediaUrl('https://tiktok.com/video/123')).toContain('chưa hỗ trợ');
   });
 
   it('includes allowChange in the open-poll request input', () => {

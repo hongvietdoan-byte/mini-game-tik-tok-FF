@@ -79,4 +79,37 @@ describe('Cinema API: media library', () => {
     });
     expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer admin-secret');
   });
+
+  it('registers a remote URL through the contract endpoint without changing the legacy link route', async () => {
+    const result = { ok: true, media: { id: 'remote-1', kind: 'YOUTUBE', remoteId: 'abc123' } };
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(result), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(cinemaApi.addRemoteMedia('admin-secret', 'https://youtu.be/abc123')).resolves.toEqual(result);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/cinema/media/remote');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ url: 'https://youtu.be/abc123' });
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer admin-secret');
+  });
+
+  it('reports remote readiness and player errors without an admin token', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ ok: true }), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await cinemaApi.reportRemoteMediaReady('remote/a', 12_000);
+    await cinemaApi.reportRemoteMediaError('remote/a');
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/cinema/media/remote%2Fa/ready', '/api/cinema/media/remote%2Fa/player-error',
+    ]);
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ durationMs: 12_000 });
+    expect(fetchMock.mock.calls[1]?.[1]?.body).toBe('{}');
+    for (const [, init] of fetchMock.mock.calls) expect(new Headers(init?.headers).get('Authorization')).toBeNull();
+  });
 });

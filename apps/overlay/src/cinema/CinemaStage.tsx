@@ -13,6 +13,7 @@ import { calculateCinemaResult, CINEMA_COPY, normalizeCinemaText } from './cinem
 import { shouldPlayCinemaBackgroundVideo } from './cinemaBackground';
 import { CinemaFxLayer } from './CinemaFxLayer';
 import { CinemaMc } from './CinemaMc';
+import { CinemaYoutubePlayer } from './CinemaYoutubePlayer';
 import { CinemaPushRevisionGate, shouldAcceptCinemaHttpPoll } from './cinemaRevision';
 import { resolveCinemaViewState, shouldRenderCinemaResult, shouldUseCinemaResultPreview, type CinemaScreenViewState } from './cinemaViewState';
 import './cinema.css';
@@ -234,6 +235,8 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
   const video = useRef<HTMLVideoElement>(null);
   const spillCanvas = useRef<HTMLCanvasElement | null>(null);
   const warnedSpill = useRef(false);
+  const reportedDriveReady = useRef(false);
+  const reportedDriveError = useRef(false);
   const theme = useTheme();
   const [videoError, setVideoError] = useState(false);
   const [needsAudioGesture, setNeedsAudioGesture] = useState(false);
@@ -258,7 +261,10 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
   const isPlaying = media.state === 'PLAYING' && !isScheduled && !videoError;
   const isEnded = media.state === 'ENDED';
   const hasWaitingImage = theme.cinemaAssets?.['cinema.waitingBackground'];
-  const source = media.mediaId ? `/cinema/media/${encodeURIComponent(media.mediaId)}` : '';
+  const source = media.mediaId
+    ? media.kind === 'DRIVE' ? `/cinema/stream/${encodeURIComponent(media.mediaId)}`
+      : media.kind === 'LOCAL' ? `/cinema/media/${encodeURIComponent(media.mediaId)}` : ''
+    : '';
   const pollResult = state.cinema.poll.state === 'RESULT' ? state.cinema.poll : null;
   const showResultPreview = shouldUseCinemaResultPreview(phase, Boolean(pollResult));
   const result = pollResult
@@ -268,7 +274,12 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
   const resultFooter = result?.footer ?? '';
   const canShowVideo = viewState === 'PLAYING' || viewState === 'POLLC';
 
-  useEffect(() => { setVideoError(false); setNeedsAudioGesture(false); }, [media.mediaId]);
+  useEffect(() => {
+    setVideoError(false);
+    setNeedsAudioGesture(false);
+    reportedDriveReady.current = false;
+    reportedDriveError.current = false;
+  }, [media.mediaId]);
   useEffect(() => {
     const element = video.current;
     if (!element) return;
@@ -311,7 +322,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
   useEffect(() => {
     const target = spillRef.current;
     const element = video.current;
-    if (!target || !element || !videoSpillEnabled || !isPlaying) {
+    if (!target || !element || media.kind !== 'LOCAL' || !videoSpillEnabled || !isPlaying) {
       if (target) delete target.dataset.disabled;
       return;
     }
@@ -351,19 +362,51 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
     sample();
     const timer = window.setInterval(sample, 500);
     return () => window.clearInterval(timer);
-  }, [media.mediaId, media.state, isPlaying, videoSpillEnabled, spillRef]);
+  }, [media.kind, media.mediaId, media.state, isPlaying, videoSpillEnabled, spillRef]);
 
-  const videoElement = isPlaying && source && canShowVideo ? <video
+  const remotePlayerVisible = Boolean(media.kind === 'YOUTUBE' && media.mediaId && media.remoteId && !videoError
+    && (canShowVideo || media.state === 'LOADING' || media.state === 'PAUSED'));
+  const drivePlayerVisible = Boolean(media.kind === 'DRIVE' && source && !videoError
+    && (canShowVideo || media.state === 'LOADING' || media.state === 'PAUSED'));
+  const videoElement = remotePlayerVisible && media.mediaId && media.remoteId ? <CinemaYoutubePlayer
+    key={media.mediaId}
+    mediaId={media.mediaId}
+    remoteId={media.remoteId}
+    state={media.state as 'LOADING' | 'PLAYING' | 'PAUSED'}
+    positionMs={media.positionMs}
+    durationMs={media.durationMs}
+    startsAtServerMs={media.startsAtServerMs}
+    serverNowMs={Date.now() + clockOffsetMs}
+    isGlobal={viewState === 'POLLC'}
+    onFailure={() => setVideoError(true)}
+  /> : drivePlayerVisible || (media.kind === 'LOCAL' && isPlaying && source && canShowVideo) ? <video
     ref={video}
     key={media.mediaId}
     className={`cinema-screen-video ${viewState === 'POLLC' ? 'is-global' : ''}`}
-    data-testid="cinema-screen-video"
+    data-testid={media.kind === 'DRIVE' ? 'cinema-drive-video' : 'cinema-screen-video'}
     src={source}
     playsInline
-    autoPlay
+    autoPlay={isPlaying}
     preload="auto"
     aria-label={normalizeCinemaText(CINEMA_COPY.videoLabel)}
-    onError={() => setVideoError(true)}
+    onLoadedMetadata={media.kind === 'DRIVE' ? (event) => {
+      if (reportedDriveReady.current) return;
+      const durationMs = Math.round(event.currentTarget.duration * 1_000);
+      if (Number.isSafeInteger(durationMs) && durationMs >= 1_000 && durationMs <= 43_200_000) {
+        reportedDriveReady.current = true;
+        void fetch(`/api/cinema/media/${encodeURIComponent(media.mediaId ?? '')}/ready`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ durationMs }),
+        }).catch(() => undefined);
+      }
+    } : undefined}
+    onError={media.kind === 'DRIVE' ? () => {
+      if (reportedDriveError.current) return;
+      reportedDriveError.current = true;
+      void fetch(`/api/cinema/media/${encodeURIComponent(media.mediaId ?? '')}/player-error`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+      }).catch(() => undefined);
+      setVideoError(true);
+    } : () => setVideoError(true)}
   /> : null;
   const audioButton = needsAudioGesture && <button className="cinema-audio-unlock" type="button" data-testid="cinema-audio-unlock" onClick={() => {
     const element = video.current;
@@ -484,7 +527,7 @@ export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }:
     data-state={viewState}
     data-media-state={state.cinema.media.state}
     data-lights={houseLights.lightsOn ? 'on' : 'off'}
-    data-spill={state.cinema.fx.videoSpillEnabled && !houseLights.lightsOn ? 'on' : 'off'}
+    data-spill={state.cinema.fx.videoSpillEnabled && state.cinema.media.kind === 'LOCAL' && !houseLights.lightsOn ? 'on' : 'off'}
     data-sparkle={state.cinema.fx.sparkleEnabled && houseLights.lightsOn ? 'on' : 'off'}
     style={stageFxStyle}
   >
