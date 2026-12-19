@@ -1500,8 +1500,10 @@ export const CinemaRemoteMediaErrorCodeSchema = z.enum([
 ]);
 export type CinemaRemoteMediaErrorCode = z.infer<typeof CinemaRemoteMediaErrorCodeSchema>;
 
-/** Shared limit for local and linked Cinema media imports (10 GiB). */
-export const MAX_CINEMA_MEDIA_BYTES = 10 * 1024 ** 3;
+/** Maximum size for Cinema videos fetched from a remote link (10 GiB). */
+export const MAX_REMOTE_DOWNLOAD_BYTES = 10 * 1024 ** 3;
+/** @deprecated Prefer MAX_REMOTE_DOWNLOAD_BYTES; local uploads are limited by free disk space. */
+export const MAX_CINEMA_MEDIA_BYTES = MAX_REMOTE_DOWNLOAD_BYTES;
 
 /** Successful DELETE /api/cinema/media/:id response. */
 export const CinemaMediaDeleteResponseSchema = z.object({

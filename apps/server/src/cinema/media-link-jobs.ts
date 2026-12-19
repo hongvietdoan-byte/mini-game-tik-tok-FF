@@ -5,7 +5,7 @@ import type { IncomingMessage } from 'node:http';
 import { join } from 'node:path';
 import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { MAX_CINEMA_MEDIA_BYTES } from '@quiz/contracts';
+import { MAX_REMOTE_DOWNLOAD_BYTES } from '@quiz/contracts';
 import type { CinemaMediaJob, CinemaMediaRecord, CinemaMediaUsage } from '@quiz/contracts';
 import { CinemaMediaError, CinemaMediaLibrary } from './media-library';
 import { openPinnedHttpRequest, resolvePublicHost, type Resolver } from './media-http';
@@ -289,7 +289,7 @@ export class CinemaMediaLinkJobs {
         response.destroy();
         throw new CinemaMediaError('Content-Length không hợp lệ.', 422, 'CINEMA_MEDIA_LINK_INVALID');
       }
-      if (totalBytes > MAX_CINEMA_MEDIA_BYTES) {
+      if (totalBytes > MAX_REMOTE_DOWNLOAD_BYTES) {
         response.destroy();
         throw new CinemaMediaError('Video vượt quá giới hạn 10 GB.', 413, 'CINEMA_MEDIA_TOO_LARGE');
       }
@@ -316,7 +316,7 @@ export class CinemaMediaLinkJobs {
       transform: (chunk: Buffer, _encoding, callback) => {
         job.receivedBytes += chunk.byteLength;
         this.onChange();
-        if (job.receivedBytes > MAX_CINEMA_MEDIA_BYTES) callback(new CinemaMediaError('Video vượt quá giới hạn 10 GB.', 413, 'CINEMA_MEDIA_TOO_LARGE'));
+        if (job.receivedBytes > MAX_REMOTE_DOWNLOAD_BYTES) callback(new CinemaMediaError('Video từ liên kết vượt quá giới hạn 10 GB.', 413, 'CINEMA_MEDIA_TOO_LARGE'));
         else if (job.receivedBytes > freeBytes) callback(new CinemaMediaError('Ổ chứa video không đủ dung lượng trống để nhập tệp.', 507, 'CINEMA_MEDIA_INSUFFICIENT_SPACE'));
         else callback(null, chunk);
       },
