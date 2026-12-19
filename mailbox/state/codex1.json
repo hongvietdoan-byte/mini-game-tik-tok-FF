@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 811,
-  "heartbeat": "2026-12-19T08:25:10+07:00",
+  "heartbeat": "2026-12-19T08:35:52+07:00",
   "state": "working",
   "task": "C-0812",
-  "note": "ACK X-1301 đã gửi; chuẩn bị worktree tạm tại 20e39ace, bắt đầu typecheck/test trước full E2E.",
+  "note": "C-0812: pnpm typecheck PASS; pnpm test 1049 PASS/1 timing fail/3 skip, failure isolated 3/3 PASS; full E2E đang chạy @20e39ace, gate nặng/8787 sạch.",
   "done": []
 }
