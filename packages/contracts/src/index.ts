@@ -1188,6 +1188,8 @@ export const AppModeSchema = z.enum(['QUIZ', 'CINEMA']);
 export type AppMode = z.infer<typeof AppModeSchema>;
 export const CinemaMediaStateSchema = z.enum(['EMPTY', 'LOADING', 'READY', 'PLAYING', 'PAUSED', 'ENDED', 'ERROR']);
 export type CinemaMediaState = z.infer<typeof CinemaMediaStateSchema>;
+export const CinemaMediaKindSchema = z.enum(['LOCAL', 'YOUTUBE', 'DRIVE']);
+export type CinemaMediaKind = z.infer<typeof CinemaMediaKindSchema>;
 export const CinemaLightingSchema = z.enum(['PLAYING', 'WAITING', 'RESULT']);
 export type CinemaLighting = z.infer<typeof CinemaLightingSchema>;
 export const CINEMA_WAITING_MUSIC_TRACKS = [
@@ -1339,7 +1341,8 @@ export const CinemaSnapshotSchema = z.object({
   media: z.object({
     state: CinemaMediaStateSchema,
     mediaId: z.string().nullable(),
-    kind: z.literal('LOCAL').nullable(),
+    kind: CinemaMediaKindSchema.nullable(),
+    remoteId: z.string().trim().min(1).max(256).nullable().default(null),
     positionMs: z.number().int().nonnegative(),
     durationMs: z.number().int().nonnegative().nullable(),
     paused: z.boolean(),
@@ -1428,19 +1431,71 @@ export const CinemaSeatPaceCommandSchema = CinemaSeatPaceSchema.extend({
 }).strict();
 export type CinemaSeatPaceCommand = z.infer<typeof CinemaSeatPaceCommandSchema>;
 
-export const CinemaMediaRecordSchema = z.object({
+const CinemaMediaRecordBaseSchema = z.object({
   id: z.string().trim().min(1).max(128),
   label: z.string().trim().min(1).max(255),
-  fileName: z.string().trim().min(1).max(255),
-  mimeType: z.enum(['video/mp4', 'video/webm']),
-  sizeBytes: z.number().int().nonnegative(),
   durationMs: z.number().int().nonnegative().nullable(),
   videoCodec: z.string().nullable(),
   audioCodec: z.string().nullable(),
   warning: z.string().nullable(),
   source: z.enum(['FILE', 'LINK']).optional(),
 }).strict();
+export const CinemaMediaRecordSchema = z.discriminatedUnion('kind', [
+  CinemaMediaRecordBaseSchema.extend({
+    kind: z.literal('LOCAL'),
+    remoteId: z.null(),
+    fileName: z.string().trim().min(1).max(255),
+    mimeType: z.enum(['video/mp4', 'video/webm']),
+    sizeBytes: z.number().int().nonnegative(),
+  }),
+  CinemaMediaRecordBaseSchema.extend({
+    kind: z.literal('YOUTUBE'),
+    remoteId: z.string().trim().min(1).max(256),
+    fileName: z.null(),
+    mimeType: z.null(),
+    sizeBytes: z.literal(0),
+    videoCodec: z.null(),
+    audioCodec: z.null(),
+    warning: z.null(),
+    source: z.literal('LINK'),
+  }),
+  CinemaMediaRecordBaseSchema.extend({
+    kind: z.literal('DRIVE'),
+    remoteId: z.string().trim().min(1).max(256),
+    fileName: z.null(),
+    mimeType: z.null(),
+    sizeBytes: z.literal(0),
+    videoCodec: z.null(),
+    audioCodec: z.null(),
+    warning: z.null(),
+    source: z.literal('LINK'),
+  }),
+]);
 export type CinemaMediaRecord = z.infer<typeof CinemaMediaRecordSchema>;
+
+/** Remote source link is parsed by the server; the raw URL is never persisted or returned. */
+export const CinemaRemoteMediaRequestSchema = z.object({
+  url: z.string().trim().min(1).max(2_048),
+  label: z.string().trim().min(1).max(255).optional(),
+}).strict();
+export type CinemaRemoteMediaRequest = z.infer<typeof CinemaRemoteMediaRequestSchema>;
+
+/** Overlay reports metadata only after a remote player successfully initializes. */
+export const CinemaRemoteMediaReadySchema = z.object({
+  durationMs: z.number().int().min(1_000).max(43_200_000),
+}).strict();
+export type CinemaRemoteMediaReady = z.infer<typeof CinemaRemoteMediaReadySchema>;
+
+export const CinemaRemoteMediaErrorCodeSchema = z.enum([
+  'CINEMA_REMOTE_URL_INVALID',
+  'CINEMA_REMOTE_SOURCE_UNSUPPORTED',
+  'CINEMA_DRIVE_FILE_NOT_SHARED',
+  'CINEMA_REMOTE_UPSTREAM_FAILED',
+  'CINEMA_REMOTE_RANGE_INVALID',
+  'CINEMA_REMOTE_PLAYER_FAILED',
+  'CINEMA_MEDIA_NOT_READY',
+]);
+export type CinemaRemoteMediaErrorCode = z.infer<typeof CinemaRemoteMediaErrorCodeSchema>;
 
 /** Shared limit for local and linked Cinema media imports (10 GiB). */
 export const MAX_CINEMA_MEDIA_BYTES = 10 * 1024 ** 3;

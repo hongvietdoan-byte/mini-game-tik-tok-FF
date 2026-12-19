@@ -12,7 +12,7 @@ function snapshot(playerIds: string[]): CinemaSnapshot {
   return {
     revision: 1,
     background: { mediaId: null },
-    media: { state: 'EMPTY', mediaId: null, kind: null, positionMs: 0, durationMs: null, paused: false, startsAtServerMs: null, error: null },
+    media: { state: 'EMPTY', mediaId: null, kind: null, remoteId: null, positionMs: 0, durationMs: null, paused: false, startsAtServerMs: null, error: null },
     poll: { state: 'IDLE' },
     audience: {
       variant: 'A',
