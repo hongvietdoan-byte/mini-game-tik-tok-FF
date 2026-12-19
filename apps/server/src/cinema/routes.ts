@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaBackgroundCommandSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema, CinemaMediaLinkRequestSchema, CinemaMockLikesSchema, CinemaPollDisplayRequestSchema, CinemaPollOpenRequestSchema, CinemaSeatPaceCommandSchema, MAX_CINEMA_MEDIA_BYTES, McVisibilityRequestSchema } from '@quiz/contracts';
+import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaBackgroundCommandSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaMediaCommandSchema, CinemaMediaLinkRequestSchema, CinemaMockLikesSchema, CinemaPollDisplayRequestSchema, CinemaPollOpenRequestSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaSeatPaceCommandSchema, MAX_CINEMA_MEDIA_BYTES, McVisibilityRequestSchema } from '@quiz/contracts';
 import type { CinemaSnapshot } from '@quiz/contracts';
 import type { CinemaRuntime } from './cinema-runtime';
 import type { CinemaMockLikeLoad } from './mock-like-load';
@@ -10,6 +10,8 @@ import type { CinemaMockLikeLoad } from './mock-like-load';
 type CinemaMockLikesController = Pick<CinemaMockLikeLoad, 'snapshot' | 'start' | 'stop'>;
 import { CinemaMediaError, CinemaMediaLibrary, parseByteRange } from './media-library';
 import type { CinemaMediaLinkJobs } from './media-link-jobs';
+import { parseCinemaRemoteUrl } from './remote-media';
+import type { DriveMediaProxy } from './drive-media-proxy';
 import type { CinemaWsChange } from './cinema-ws-publisher';
 
 type CinemaGuard = (request: FastifyRequest, reply: FastifyReply, mutating: boolean) => boolean;
@@ -20,6 +22,7 @@ export async function registerCinemaRoutes(options: {
   runtime: CinemaRuntime;
   library: CinemaMediaLibrary;
   mediaJobs?: CinemaMediaLinkJobs;
+  driveMedia?: DriveMediaProxy;
   guard: CinemaGuard;
   sameOrigin: CinemaOriginGuard;
   now: () => number;
@@ -27,7 +30,7 @@ export async function registerCinemaRoutes(options: {
   mockLikes: CinemaMockLikesController;
   decorateSnapshot?: (snapshot: CinemaSnapshot, nowMs: number) => CinemaSnapshot;
 }) {
-  const { app, runtime, library, mediaJobs, guard, sameOrigin, now, broadcast, decorateSnapshot } = options;
+  const { app, runtime, library, mediaJobs, driveMedia, guard, sameOrigin, now, broadcast, decorateSnapshot } = options;
   const { mockLikes } = options;
   if (mediaJobs) app.addHook('onClose', async () => mediaJobs.dispose());
   app.addContentTypeParser('application/x-cinema-video', (_request, payload, done) => done(null, payload));
@@ -128,6 +131,45 @@ export async function registerCinemaRoutes(options: {
     } catch (error) {
       return cinemaError(reply, error);
     }
+  });
+
+  app.post('/api/cinema/media/remote', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    const parsed = CinemaRemoteMediaRequestSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Thông tin video từ xa không hợp lệ.' });
+    try {
+      const mediaSource = parseCinemaRemoteUrl(parsed.data.url);
+      const media = library.addRemote(mediaSource.kind, mediaSource.remoteId, parsed.data.label);
+      broadcast();
+      return reply.code(201).send({ ok: true, media });
+    } catch (error) {
+      return cinemaError(reply, error);
+    }
+  });
+
+  app.post<{ Params: { mediaId: string } }>('/api/cinema/media/:mediaId/ready', async (request, reply) => {
+    if (typeof request.headers.origin !== 'string' || !sameOrigin(request))
+      return reply.code(403).send({ ok: false, code: 'FORBIDDEN_ORIGIN', message: 'Origin không được phép.' });
+    const parsed = CinemaRemoteMediaReadySchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Thời lượng video từ xa không hợp lệ.' });
+    const media = library.get(request.params.mediaId);
+    if (!media) return reply.code(404).send({ ok: false, code: 'CINEMA_MEDIA_NOT_FOUND', message: 'Không tìm thấy video.' });
+    if (media.kind === 'LOCAL') return reply.code(422).send({ ok: false, code: 'CINEMA_REMOTE_SOURCE_UNSUPPORTED', message: 'Video này không dùng trình phát từ xa.' });
+    if (runtime.reportRemoteMediaReady(media.id, parsed.data.durationMs)) broadcast();
+    return reply.code(204).send();
+  });
+
+  app.post<{ Params: { mediaId: string } }>('/api/cinema/media/:mediaId/player-error', async (request, reply) => {
+    if (typeof request.headers.origin !== 'string' || !sameOrigin(request))
+      return reply.code(403).send({ ok: false, code: 'FORBIDDEN_ORIGIN', message: 'Origin không được phép.' });
+    const media = library.get(request.params.mediaId);
+    if (!media) return reply.code(404).send({ ok: false, code: 'CINEMA_MEDIA_NOT_FOUND', message: 'Không tìm thấy video.' });
+    if (media.kind === 'LOCAL') return reply.code(422).send({ ok: false, code: 'CINEMA_REMOTE_SOURCE_UNSUPPORTED', message: 'Video này không dùng trình phát từ xa.' });
+    if (runtime.reportRemotePlayerError(media.id)) {
+      broadcast();
+      return reply.code(200).send({ ok: true, code: 'CINEMA_REMOTE_PLAYER_FAILED', message: 'Trình phát video từ xa không thể phát video.' });
+    }
+    return reply.code(204).send();
   });
 
   app.post<{ Params: { jobId: string } }>('/api/cinema/media/jobs/:jobId/cancel', async (request, reply) => {
@@ -289,6 +331,7 @@ export async function registerCinemaRoutes(options: {
     try {
       const record = library.get(request.params.mediaId);
       if (!record) throw new CinemaMediaError('Không tìm thấy video.', 404, 'CINEMA_MEDIA_NOT_FOUND');
+      if (record.kind !== 'LOCAL') throw new CinemaMediaError('Video từ xa phải được phát qua trình phát tương ứng.', 400, 'CINEMA_REMOTE_SOURCE_UNSUPPORTED');
       const size = await library.size(request.params.mediaId);
       const range = parseByteRange(request.headers.range, size);
       reply.header('Accept-Ranges', 'bytes').header('Cache-Control', 'no-store').type(record.mimeType);
@@ -300,6 +343,41 @@ export async function registerCinemaRoutes(options: {
         .header('Content-Length', length)
         .send(createReadStream(library.pathForMedia(request.params.mediaId), { start: range.start, end: range.end }));
     } catch (error) {
+      return cinemaError(reply, error);
+    }
+  });
+
+  app.get<{ Params: { mediaId: string } }>('/cinema/stream/:mediaId', async (request, reply) => {
+    if (!driveMedia) return reply.code(503).send({ ok: false, code: 'CINEMA_REMOTE_UPSTREAM_FAILED', message: 'Luồng Google Drive hiện không khả dụng.' });
+    const record = library.get(request.params.mediaId);
+    if (!record) return reply.code(404).send({ ok: false, code: 'CINEMA_MEDIA_NOT_FOUND', message: 'Không tìm thấy video.' });
+    if (record.kind !== 'DRIVE') return reply.code(404).send({ ok: false, code: 'CINEMA_REMOTE_SOURCE_UNSUPPORTED', message: 'Chỉ video Google Drive được phát qua luồng này.' });
+    const rangeHeader = request.headers.range;
+    if (rangeHeader !== undefined && !/^bytes=(?:\d+-\d*|-\d+)$/u.test(rangeHeader.trim()))
+      return reply.code(416).header('Accept-Ranges', 'bytes').send({ ok: false, code: 'CINEMA_REMOTE_RANGE_INVALID', message: 'Khoảng byte video không hợp lệ.' });
+    const controller = new AbortController();
+    const abort = () => controller.abort(new Error('Remote media client disconnected'));
+    const disconnect = () => { if (!reply.raw.writableEnded) abort(); };
+    request.raw.once('aborted', abort);
+    reply.raw.once('close', disconnect);
+    try {
+      const upstream = await driveMedia.open(request.params.mediaId, rangeHeader, controller.signal);
+      const cleanup = () => {
+        request.raw.removeListener('aborted', abort);
+        reply.raw.removeListener('close', disconnect);
+      };
+      upstream.once('end', cleanup);
+      upstream.once('close', cleanup);
+      const contentType = (upstream.headers['content-type'] ?? 'video/mp4').split(';', 1)[0]!.trim();
+      reply.header('Cache-Control', 'no-store').header('Accept-Ranges', upstream.headers['accept-ranges'] ?? 'bytes').type(contentType || 'video/mp4');
+      for (const name of ['content-length', 'content-range'] as const) {
+        const value = upstream.headers[name];
+        if (value) reply.header(name, value);
+      }
+      return reply.code(upstream.statusCode ?? 502).send(upstream);
+    } catch (error) {
+      request.raw.removeListener('aborted', abort);
+      reply.raw.removeListener('close', disconnect);
       return cinemaError(reply, error);
     }
   });

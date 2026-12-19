@@ -429,6 +429,7 @@ export const cinemaMedia = sqliteTable('cinema_media', {
   source: text('source').notNull().default('FILE'),
   label: text('label').notNull(),
   fileRelPath: text('file_rel_path').notNull().unique(),
+  remoteRef: text('remote_ref').unique(),
   durationMs: integer('duration_ms'),
   codecOk: integer('codec_ok').notNull().default(0),
   videoCodec: text('video_codec'),

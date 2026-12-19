@@ -24,6 +24,7 @@
 .cinema-empty { color:#aaa69b; padding:20px 4px; }
 .cinema-preview { position:relative; width:100%; aspect-ratio:16/9; overflow:hidden; border:1px solid #8a6a2b; border-radius:9px; background:radial-gradient(ellipse at 50% 110%,#59421c,#161510 68%); }
 .cinema-preview video { width:100%; height:100%; object-fit:contain; background:#080908; }
+.cinema-preview iframe { width:100%; height:100%; border:0; background:#080908; }
 .cinema-preview-empty { width:100%; height:100%; display:grid; place-content:center; text-align:center; gap:8px; color:#e6c87c; }
 .cinema-preview-empty span { font-size:12px; letter-spacing:.35em; }
 .cinema-preview-empty b { font-size:20px; }

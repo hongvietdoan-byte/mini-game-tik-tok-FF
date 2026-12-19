@@ -86,6 +86,7 @@ import { CinemaMockLikeLoad } from './cinema/mock-like-load';
 import { CinemaCharacterEnricher, loadCinemaBackSpriteIds } from './cinema/character-enrichment';
 import { CinemaMediaLibrary } from './cinema/media-library';
 import { CinemaMediaLinkJobs } from './cinema/media-link-jobs';
+import { DriveMediaProxy } from './cinema/drive-media-proxy';
 import { shouldAllowPrivateMediaLinks } from './cinema/private-media-link-opt-in';
 import { registerCinemaRoutes } from './cinema/routes';
 import { Audience } from './audience';
@@ -306,6 +307,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
       },
     )
     : undefined;
+  const cinemaDriveMedia = cinemaEnabled ? new DriveMediaProxy(cinemaMedia) : undefined;
   const cinemaCharacterEnricher = new CinemaCharacterEnricher(
     loadCinemaBackSpriteIds(opts.webRoots?.assets ?? join(opts.repositoryRoot ?? process.cwd(), 'assets-local')),
     (playerIds) => audience.latestCharacters(playerIds),
@@ -850,7 +852,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   });
 
   if (cinemaEnabled) await registerCinemaRoutes({
-    app, runtime: cinema, library: cinemaMedia, mediaJobs: cinemaMediaJobs, guard, now: () => scheduler.now(),
+    app, runtime: cinema, library: cinemaMedia, mediaJobs: cinemaMediaJobs, driveMedia: cinemaDriveMedia, guard, now: () => scheduler.now(),
     broadcast: (change) => change === 'admin' ? cinemaWsPublisher.publish('admin') : pushCinemaSnapshots(change ?? 'all'),
     mockLikes,
     sameOrigin: originOk,

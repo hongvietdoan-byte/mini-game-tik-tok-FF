@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { MAX_CINEMA_MEDIA_BYTES, type CinemaMediaJob, type CinemaMediaRecord } from '@quiz/contracts';
 import { cinemaApi, type CinemaMediaCommandInput } from './cinemaApi';
-import { formatBytes, validateDirectVideoUrl } from './p3Ui';
+import { formatBytes, remoteCinemaMediaKind, validateCinemaMediaUrl } from './p3Ui';
 
 type FileJob = {
   id: string;
@@ -118,7 +118,8 @@ export function CinemaLibraryPanel({
   async function submitLink() {
     setBusyLink(true); setLinkError('');
     try {
-      await cinemaApi.addLink(token, url.trim());
+      if (remoteCinemaMediaKind(url)) await cinemaApi.addRemoteMedia(token, url.trim());
+      else await cinemaApi.addLink(token, url.trim());
       setUrl('');
       await onRefresh();
     } catch (cause) {
@@ -130,10 +131,13 @@ export function CinemaLibraryPanel({
 
   function addLink(event: FormEvent) {
     event.preventDefault();
-    const error = validateDirectVideoUrl(url);
+    const remoteKind = remoteCinemaMediaKind(url);
+    const error = validateCinemaMediaUrl(url);
     if (error) { setLinkError(error); return; }
     if (isLive) {
-      onRequestConfirm('Đang live — tải file lớn có thể làm giật stream. Vẫn tải?', () => void submitLink());
+      onRequestConfirm(remoteKind
+        ? `Nguồn ${remoteKind === 'YOUTUBE' ? 'YouTube' : 'Google Drive'} phụ thuộc mạng khi phát live. Vẫn thêm?`
+        : 'Đang live — tải file lớn có thể làm giật stream. Vẫn tải?', () => void submitLink());
       return;
     }
     void submitLink();
@@ -204,7 +208,7 @@ export function CinemaLibraryPanel({
         <button className="cinema-p3-btn primary" type="submit" disabled={busyLink}>Thêm link</button>
       </div>
       {linkError ? <p id="cinema-link-error" className="cinema-p3-error" role="alert">{linkError}</p>
-        : <p id="cinema-link-help" className="cinema-p3-help">Link trực tiếp tới file .mp4 / .webm. Máy tải về thư viện rồi mới phát, live không phụ thuộc mạng.</p>}
+        : <p id="cinema-link-help" className="cinema-p3-help">Link YouTube hoặc Google Drive phát trực tiếp và cần mạng ổn định khi live. Link .mp4 / .webm được tải về máy trước khi phát.</p>}
     </form>
     <div className="cinema-p3-or"><span>HOẶC</span></div>
     <div className="cinema-p3-file-row">
@@ -241,14 +245,18 @@ export function CinemaLibraryPanel({
     </div>}
     <div className="cinema-p3-block">
       <span className="cinema-p3-label">Trong thư viện</span>
-      <p className="cinema-p3-help">Đặt video nền để phát lặp khi chờ; không chọn thì giữ nền tĩnh. Khuyến nghị video nền ≤720p.</p>
+      <p className="cinema-p3-help">Chỉ video đã có trên máy mới đặt làm nền; khuyến nghị video nền ≤720p. Video YouTube/Drive phát trực tiếp nên phụ thuộc mạng khi live.</p>
       {media.length > 0 ? <ul className="cinema-p3-media">
         {media.map((item) => {
           const selected = item.id === selectedMediaId;
           const source = (item as CinemaMediaRecord & { source?: 'FILE' | 'LINK' }).source ?? (item.id.includes('link') ? 'LINK' : 'FILE');
+          const local = item.kind === 'LOCAL';
+          const kindLabel = item.kind === 'YOUTUBE' ? 'YouTube' : item.kind === 'DRIVE' ? 'Drive' : source === 'LINK' ? 'Link đã tải' : 'Từ máy';
+          const formatLabel = item.kind === 'YOUTUBE' ? 'YouTube' : item.kind === 'DRIVE' ? 'Google Drive' : item.mimeType === 'video/mp4' ? 'MP4' : 'WebM';
           return <li className={`cinema-p3-mrow ${selected ? 'is-selected' : ''}`} key={item.id} data-testid="cinema-media-row">
-            <span className="cinema-p3-source">{source === 'LINK' ? 'Link' : 'Từ máy'}</span>
-            <div><b title={item.label}>{item.label}</b><small>{item.mimeType === 'video/mp4' ? 'MP4' : 'WebM'} · {mediaDuration(item.durationMs)} · {item.videoCodec ?? 'codec chưa rõ'}</small>
+            <span className="cinema-p3-source">{kindLabel}</span>
+            <div><b title={item.label}>{item.label}</b><small>{formatLabel} · {mediaDuration(item.durationMs)}{local ? ` · ${item.videoCodec ?? 'codec chưa rõ'}` : ''}</small>
+              {!local && <small className="cinema-warning">Phát trực tiếp, cần mạng ổn định.</small>}
               {item.warning && <small className="cinema-warning">{item.warning}</small>}</div>
             <div className="cinema-p3-row-actions">
               <button type="button" className={`cinema-p3-btn ${selected ? '' : 'ghost'}`} disabled={!canControl} title={!canControl ? 'Chỉ chọn được video khi có mã quản trị và Cinema đang hoạt động.' : undefined}
@@ -259,8 +267,8 @@ export function CinemaLibraryPanel({
                 onClick={() => requestDelete(item)}>{deletingMediaId === item.id ? 'Đang xoá…' : 'Xoá'}</button>
               <button type="button" className={`cinema-p3-btn ${backgroundMediaId === item.id ? '' : 'ghost'}`}
                 aria-label={backgroundMediaId === item.id ? `Bỏ video nền ${item.label}` : `Đặt ${item.label} làm video nền`}
-                disabled={!canControl}
-                title={!canControl ? 'Chỉ đổi video nền khi có mã quản trị và Cinema đang hoạt động.' : 'Video phát lặp khi chờ. Khuyến nghị ≤720p.'}
+                disabled={!canControl || (!local && backgroundMediaId !== item.id)}
+                title={!canControl ? 'Chỉ đổi video nền khi có mã quản trị và Cinema đang hoạt động.' : !local && backgroundMediaId !== item.id ? 'Chỉ video local mới dùng làm nền.' : 'Video local phát lặp khi chờ. Khuyến nghị ≤720p.'}
                 onClick={() => onSetBackground(backgroundMediaId === item.id ? null : item.id)}>
                 {backgroundMediaId === item.id ? 'Bỏ nền' : 'Đặt làm nền'}
               </button>
