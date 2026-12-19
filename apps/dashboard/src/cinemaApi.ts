@@ -137,6 +137,8 @@ export const cinemaApi = {
       const parsed = new URL(url);
       const kind = parsed.hostname === 'drive.google.com' ? 'DRIVE' : 'YOUTUBE';
       const segments = parsed.pathname.split('/').filter(Boolean);
+      if (kind === 'DRIVE' && segments[0] === 'drive' && segments[1] === 'folders')
+        throw new ApiError('Chỉ hỗ trợ liên kết tệp Google Drive; thư mục không được hỗ trợ.', 422, 'CINEMA_REMOTE_SOURCE_UNSUPPORTED');
       const marker = segments.findIndex((segment) => ['d', 'shorts', 'embed'].includes(segment));
       const remoteId = kind === 'DRIVE'
         ? parsed.searchParams.get('id') ?? (marker >= 0 ? segments[marker + 1] : null)

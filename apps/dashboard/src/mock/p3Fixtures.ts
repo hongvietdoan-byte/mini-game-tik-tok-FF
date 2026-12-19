@@ -46,6 +46,10 @@ const media: CinemaMediaRecord[] = [
   { id: 'p3-link-kol', label: 'Vinh danh KOL 2026', kind: 'LOCAL', remoteId: null, fileName: 'vinh-danh-kol-2026.mp4', mimeType: 'video/mp4', sizeBytes: 240_000_000, durationMs: 520_000, videoCodec: 'H.264', audioCodec: 'AAC', warning: null, source: 'LINK' },
   { id: 'p3-file-backstage', label: 'Hậu trường ngày 1', kind: 'LOCAL', remoteId: null, fileName: 'hau-truong-ngay-1.webm', mimeType: 'video/webm', sizeBytes: 128_000_000, durationMs: 305_000, videoCodec: 'VP9', audioCodec: 'Opus', warning: null, source: 'FILE' },
 ];
+const remoteMedia: CinemaMediaRecord[] = [
+  { id: 'p3-youtube-highlight', label: 'YouTube · abcdefghijk', kind: 'YOUTUBE', remoteId: 'abcdefghijk', fileName: null, mimeType: null, sizeBytes: 0, durationMs: null, videoCodec: null, audioCodec: null, warning: null, source: 'LINK' },
+  { id: 'p3-drive-highlight', label: 'Google Drive · drive_file_012345', kind: 'DRIVE', remoteId: 'drive_file_012345', fileName: null, mimeType: null, sizeBytes: 0, durationMs: null, videoCodec: null, audioCodec: null, warning: null, source: 'LINK' },
+];
 const rows: Array<Pick<P3LoadMetric, 'id' | 'label' | 'unit'>> = [
   { id: 'viewers', label: 'Người xem', unit: '' },
   { id: 'commentsPerSecond', label: 'Bình luận/giây', unit: '' },
@@ -144,7 +148,9 @@ export function p3CinemaFixture(scene: 1 | 2 | 3 | 4 | 5 | 6 | 7, now = Date.now
     scene,
     load: highLoad ? { ...p3LoadScenario('bad'), activeLevel: 'L2', appliedLevel: 'L2' } : p3LoadScenario(warn ? 'warn' : 'ok'),
     ...(failed ? { linkUrl: 'https://www.youtube.com/watch?v=abc', linkError: 'Link phải trỏ thẳng tới file .mp4 hoặc .webm. Link trang YouTube/TikTok chưa hỗ trợ.' } : {}),
-    media: media.map((item) => ({ ...item })),
+    media: scene === 5
+      ? [media[0]!, ...remoteMedia].map((item) => ({ ...item }))
+      : media.map((item) => ({ ...item })),
     jobs,
     mc: { visible: busy || fullMcQueue, mode: 'AUTO', text: scene === 1 ? 'Cả nhà thả tim để có ghế VIP nhé!' : busy ? 'Bình chọn đã mở, bình luận tên KOL nhé!' : fullMcQueue ? 'Hàng chờ MC đã có năm câu.' : null, pose: busy || fullMcQueue ? 'SPEAKING' : 'IDLE', cueId: busy || fullMcQueue ? 'p3-speaking' : null, autoHideAfterMs: 4_000 },
     mcPresets: [

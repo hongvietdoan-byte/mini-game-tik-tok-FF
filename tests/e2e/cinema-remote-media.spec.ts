@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { DEFAULT_CINEMA_FX, THEME_DEFAULT_TEXTS } from '@quiz/contracts';
 import { getE2eTempDirectory } from './assets';
@@ -34,7 +35,12 @@ async function installRoutes(page: Page, kind: 'YOUTUBE' | 'DRIVE', mediaState: 
     if (route.request().url() === 'https://www.youtube.com/iframe_api') {
       return route.fulfill({ status: 200, contentType: 'text/javascript', body: `
         window.__cinemaYoutubeCalls = [];
-        window.YT = { Player: function (_mount, options) {
+        window.YT = { Player: function (mount, options) {
+          mount.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;';
+          const frame = document.createElement('div');
+          frame.style.cssText = 'width:100%;height:100%;display:grid;place-items:center;box-sizing:border-box;background:linear-gradient(135deg,#172a4a,#241d37 55%,#7b243a);color:#fff;font:700 28px system-ui;text-shadow:0 2px 8px #000;padding:32px;text-align:center;';
+          frame.textContent = 'YOUTUBE · KHUNG PHÁT MOCK 1024 × 576';
+          mount.append(frame);
           const player = {
             current: 0,
             getCurrentTime() { return this.current; }, getDuration() { return 12; },
@@ -82,7 +88,18 @@ test('YouTube uses the fake IFrame API, synchronizes playback, and reports ready
   await installRoutes(page, 'YOUTUBE');
   await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
 
-  await expect(page.getByTestId('cinema-youtube-player')).toBeVisible();
+  const playerFrame = page.getByTestId('cinema-youtube-player');
+  await expect(playerFrame).toBeVisible();
+  const playerBox = await playerFrame.boundingBox();
+  expect(playerBox).not.toBeNull();
+  expect(Math.abs(playerBox!.x - 28)).toBeLessThanOrEqual(1);
+  expect(Math.abs(playerBox!.y - 352)).toBeLessThanOrEqual(1);
+  expect(Math.abs(playerBox!.width - 1024)).toBeLessThanOrEqual(1);
+  expect(Math.abs(playerBox!.height - 576)).toBeLessThanOrEqual(1);
+  await expect(playerFrame).toContainText('YOUTUBE · KHUNG PHÁT MOCK 1024 × 576');
+  const screenshotDirectory = resolve(process.env.CINEMA_REMOTE_OUTPUT_DIR?.trim() || getE2eTempDirectory());
+  mkdirSync(screenshotDirectory, { recursive: true });
+  await page.screenshot({ path: resolve(screenshotDirectory, '05-program-youtube-v2.png'), fullPage: true, animations: 'disabled' });
   await expect.poll(() => reports.some((item) => item.url.endsWith('/ready'))).toBe(true);
   expect(reports.find((item) => item.url.endsWith('/ready'))).toMatchObject({
     url: '/api/cinema/media/remote-youtube/ready', method: 'POST', body: JSON.stringify({ durationMs: 12_000 }),

@@ -2,12 +2,14 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { createServer, type ViteDevServer } from '../../apps/dashboard/node_modules/vite/dist/node/index.js';
+import { getE2eTempDirectory } from './assets';
 
 type Rect = [number, number, number, number];
 const fixture = JSON.parse(readFileSync(resolve(process.cwd(), 'tests/e2e/fixtures/cinema-dash-16x9-layout.json'), 'utf8').replace(/^\uFEFF/u, '')) as {
   viewport: [number, number]; tolerancePx: number; rects: Record<string, Rect>;
 };
-const screenshotDirectory = 'E:/temp/c-0688';
+const screenshotDirectory = resolve(process.env.CINEMA_REMOTE_OUTPUT_DIR?.trim() || 'E:/temp/c-0688');
+const e2eServerUrl = `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_SERVER_PORT ?? 18792)}`;
 const tabs = ['MC', 'Video', 'Không khí', 'Khán giả', 'Hệ thống'] as const;
 const tabIds: Record<(typeof tabs)[number], string> = { MC: 'mc', Video: 'video', 'Không khí': 'atmosphere', 'Khán giả': 'audience', 'Hệ thống': 'system' };
 let dashboardUrl = '';
@@ -16,7 +18,16 @@ let dashboardServer: ViteDevServer | undefined;
 test.beforeAll(async ({}, workerInfo) => {
   const dashboardRoot = resolve(process.cwd(), 'apps/dashboard');
   const dashboardPort = 30_000 + (process.pid % 10_000) + workerInfo.workerIndex;
-  dashboardServer = await createServer({ root: dashboardRoot, configFile: resolve(dashboardRoot, 'vite.config.ts'), server: { host: '127.0.0.1', port: dashboardPort, strictPort: true } });
+  dashboardServer = await createServer({ root: dashboardRoot, configFile: resolve(dashboardRoot, 'vite.config.ts'), server: {
+    host: '127.0.0.1', port: dashboardPort, strictPort: true,
+    proxy: {
+      '/api': {
+        target: e2eServerUrl,
+        configure: (proxy) => proxy.on('proxyReq', (request) => request.setHeader('origin', 'http://127.0.0.1:5173')),
+      },
+      '/ws': { target: e2eServerUrl.replace('http:', 'ws:'), ws: true },
+    },
+  } });
   await dashboardServer.listen();
   const address = dashboardServer.httpServer?.address();
   if (!address || typeof address === 'string') throw new Error('Không lấy được cổng dashboard Cinema E2E.');
@@ -230,6 +241,75 @@ test('tải link khi live và các xác nhận huỷ không gửi thao tác', as
   await expect(mode).toContainText('Đổi chế độ sẽ đóng bình chọn và tạm dừng video.');
   await mode.getByRole('button', { name: 'Huỷ' }).click();
   expect(actionRequests).toEqual([]);
+});
+
+test('nhãn nguồn Từ máy, YouTube và Drive nằm gọn, cách cột tên video tối thiểu 8 px', async ({ page }) => {
+  await openScene(page, 5);
+  await page.getByRole('tab', { name: 'Video' }).click();
+  const rows = page.getByTestId('cinema-media-row');
+  await expect(rows).toHaveCount(3);
+  const measured = await rows.evaluateAll((elements) => elements.map((row) => {
+    const source = row.querySelector<HTMLElement>('.cinema-p3-source')!;
+    const nameColumn = row.querySelector<HTMLElement>(':scope > div')!;
+    const sourceBox = source.getBoundingClientRect();
+    return {
+      label: source.textContent?.trim() ?? '',
+      scrollWidth: source.scrollWidth,
+      clientWidth: source.clientWidth,
+      gapToName: nameColumn.getBoundingClientRect().left - sourceBox.right,
+    };
+  }));
+  expect(measured.map(({ label }) => label)).toEqual(['Từ máy', 'YouTube', 'Drive']);
+  for (const source of measured) {
+    expect(source.scrollWidth, `${source.label} tràn ô nhãn`).toBeLessThanOrEqual(source.clientWidth);
+    expect(source.gapToName, `${source.label} sát cột tên`).toBeGreaterThanOrEqual(8);
+  }
+  mkdirSync(screenshotDirectory, { recursive: true });
+  await page.locator('.cinema-p3-media').screenshot({ path: join(screenshotDirectory, '02-crop-library-v2.png'), animations: 'disabled' });
+});
+
+test('mock hiển thị lỗi cụ thể khi người vận hành dán link thư mục Drive', async ({ page }) => {
+  await openScene(page, 5);
+  await page.getByRole('tab', { name: 'Video' }).click();
+  const library = page.getByTestId('cinema-library');
+  await library.locator('#cinema-video-url').fill('https://drive.google.com/drive/folders/folder_id-012345');
+  await library.getByRole('button', { name: 'Thêm link' }).click();
+  await expect(page.locator('#cinema-link-error')).toHaveText('Chỉ hỗ trợ liên kết tệp Google Drive; thư mục không được hỗ trợ.');
+});
+
+test('server thật trả lỗi thư mục Drive chính xác trên dashboard', async ({ page }) => {
+  test.skip(process.env.QUIZ_CINEMA_ENABLED !== '1', 'Cần bật Cinema cho server E2E thật.');
+  const runId = process.env.QUIZ_E2E_RUN_ID;
+  if (!runId) throw new Error('Thiếu QUIZ_E2E_RUN_ID do Playwright config cấp.');
+  const adminToken = readFileSync(resolve(getE2eTempDirectory(), `server-data-${runId}`, 'admin-token.txt'), 'utf8').trim();
+  await page.addInitScript((token) => {
+    localStorage.clear();
+    sessionStorage.clear();
+    localStorage.setItem('quiz.setupDone', '1');
+    sessionStorage.setItem('quiz.adminToken', token);
+  }, adminToken);
+  await page.goto(`${dashboardUrl}/?mock=1&cinema=1`);
+  expect(new URL(page.url()).searchParams.has('p3')).toBe(false);
+  await expect(page.getByRole('heading', { name: 'Tạo phiên MOCK' })).toBeVisible();
+  await page.getByRole('button', { name: 'Tạo phiên và mở Live Control' }).click();
+  await expect(page.getByRole('heading', { name: 'Phiên MOCK' })).toBeVisible();
+  const cinemaTab = page.getByRole('button', { name: 'Cinema', exact: true });
+  await expect(cinemaTab).toBeVisible();
+  await cinemaTab.click();
+  await expect(page.getByTestId('cinema-dashboard')).toBeVisible();
+  await page.getByRole('tab', { name: 'Video' }).click();
+  const library = page.getByTestId('cinema-library');
+  await library.locator('#cinema-video-url').fill('https://drive.google.com/drive/folders/folder_id-012345');
+  const folderResponse = page.waitForResponse((response) =>
+    response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/cinema/media/remote');
+  await library.getByRole('button', { name: 'Thêm link' }).click();
+  const response = await folderResponse;
+  expect(response.status()).toBe(422);
+  expect(await response.json()).toMatchObject({ message: 'Chỉ hỗ trợ liên kết tệp Google Drive; thư mục không được hỗ trợ.' });
+  const error = page.locator('#cinema-link-error');
+  await expect(error).toHaveText('Chỉ hỗ trợ liên kết tệp Google Drive; thư mục không được hỗ trợ.');
+  mkdirSync(screenshotDirectory, { recursive: true });
+  await library.screenshot({ path: join(screenshotDirectory, '04-drive-folder-error-v2.png'), animations: 'disabled' });
 });
 
 test('lưu ảnh ca biên: poll mở, lịch hẹn giờ, tải L2 và queue MC đầy', async ({ page }) => {

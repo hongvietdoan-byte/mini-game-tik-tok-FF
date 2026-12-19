@@ -251,7 +251,7 @@ export function CinemaLibraryPanel({
           const selected = item.id === selectedMediaId;
           const source = (item as CinemaMediaRecord & { source?: 'FILE' | 'LINK' }).source ?? (item.id.includes('link') ? 'LINK' : 'FILE');
           const local = item.kind === 'LOCAL';
-          const kindLabel = item.kind === 'YOUTUBE' ? 'YouTube' : item.kind === 'DRIVE' ? 'Google Drive' : source === 'LINK' ? 'Link đã tải' : 'Từ máy';
+          const kindLabel = item.kind === 'YOUTUBE' ? 'YouTube' : item.kind === 'DRIVE' ? 'Drive' : source === 'LINK' ? 'Link đã tải' : 'Từ máy';
           const formatLabel = item.kind === 'YOUTUBE' ? 'YouTube' : item.kind === 'DRIVE' ? 'Google Drive' : item.mimeType === 'video/mp4' ? 'MP4' : 'WebM';
           return <li className={`cinema-p3-mrow ${selected ? 'is-selected' : ''}`} key={item.id} data-testid="cinema-media-row">
             <span className="cinema-p3-source">{kindLabel}</span>

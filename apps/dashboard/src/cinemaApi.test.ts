@@ -45,7 +45,10 @@ describe('Cinema API: top likes', () => {
 });
 
 describe('Cinema API: media library', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
 
   it('deletes the encoded media id with the admin token', async () => {
     const result = { ok: true, mediaId: 'media/a' };
@@ -94,6 +97,19 @@ describe('Cinema API: media library', () => {
     expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
     expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ url: 'https://youtu.be/abc123' });
     expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer admin-secret');
+  });
+
+  it('returns the server-specific message for a Drive folder in the P3 mock', async () => {
+    vi.resetModules();
+    vi.stubGlobal('location', { search: '?mock=1&p3=5' });
+    const { cinemaApi: p3CinemaApi } = await import('./cinemaApi');
+
+    expect(() => p3CinemaApi.addRemoteMedia('', 'https://drive.google.com/drive/folders/folder_id-012345'))
+      .toThrowError(expect.objectContaining({
+        message: 'Chỉ hỗ trợ liên kết tệp Google Drive; thư mục không được hỗ trợ.',
+        status: 422,
+        code: 'CINEMA_REMOTE_SOURCE_UNSUPPORTED',
+      }));
   });
 
   it('reports remote readiness and player errors without an admin token', async () => {
