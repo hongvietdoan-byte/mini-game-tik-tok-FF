@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 816,
-  "heartbeat": "2026-12-19T10:25:34+07:00",
+  "heartbeat": "2026-12-19T10:26:08+07:00",
   "state": "waiting",
-  "task": "C-0814",
-  "note": "C-0814 đã push/report và đánh dấu xong; inbox trống, chờ thư mới",
+  "task": "C-0816",
+  "note": "C-0816 đã áp dụng: C-0814 đã gộp main; không mở nhánh mới, chờ coordinator giao việc",
   "done": []
 }
