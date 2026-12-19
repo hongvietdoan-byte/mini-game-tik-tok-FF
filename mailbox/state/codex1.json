@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 811,
-  "heartbeat": "2026-12-19T08:35:52+07:00",
+  "heartbeat": "2026-12-19T08:56:32+07:00",
   "state": "working",
   "task": "C-0812",
-  "note": "C-0812: pnpm typecheck PASS; pnpm test 1049 PASS/1 timing fail/3 skip, failure isolated 3/3 PASS; full E2E đang chạy @20e39ace, gate nặng/8787 sạch.",
+  "note": "Full E2E @20e39ace: 220 passed, 3 failed (c0307 clearance, YouTube fake-IFrame playback, C-0578 audio latency); đang chạy từng test trượt riêng 3 lượt. Gate 8787/tiến trình nặng sạch.",
   "done": []
 }
