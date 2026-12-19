@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 828,
-  "heartbeat": "2026-12-19T15:33:38+07:00",
+  "heartbeat": "2026-12-19T15:43:44+07:00",
   "state": "waiting",
   "task": "C-0837",
-  "note": "Hòm thư chưa có thư mới; đã gửi checkpoint C-0830, chờ coordinator gửi SHA nhánh ánh sáng để merge",
+  "note": "Chờ coordinator gửi SHA nhánh ánh sáng; checkpoint C-0830 đã report, không có thư mới",
   "done": [
     832,
     834
