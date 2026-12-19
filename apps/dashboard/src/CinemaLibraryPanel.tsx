@@ -232,11 +232,10 @@ export function CinemaLibraryPanel({
   }
 
   return <section className="cinema-card" data-p3="library" data-testid="cinema-library">
-    <div className="cinema-p3-head"><div><span className="eyebrow">THƯ VIỆN</span><h2>Video</h2></div><span className="cinema-p3-pill mute">{playbackMedia.length} VIDEO</span></div>
+    <div className="cinema-p3-head"><div><span className="eyebrow">THƯ VIỆN</span><h2 className="cinema-p3-library-title">Video phát</h2></div><span className="cinema-p3-pill mute">{playbackMedia.length} VIDEO</span></div>
     {actionError && <p className="cinema-p3-error" role="alert">{actionError}</p>}
 
     <section className="cinema-p3-library-section" data-testid="cinema-playback-library">
-      <h3>Video phát</h3>
       <form className="cinema-p3-block" onSubmit={(event) => void addLink(event)}>
         <label className="cinema-p3-label" htmlFor="cinema-video-url">Gắn link video</label>
         <div className="cinema-p3-add-grid">
@@ -283,7 +282,7 @@ export function CinemaLibraryPanel({
     </section>
 
     <section className="cinema-p3-library-section cinema-p3-background-section" data-testid="cinema-background-library">
-      <h3>Video nền</h3>
+      <h3 className="cinema-p3-library-title">Video nền</h3>
       <div className="cinema-p3-file-row">
         <button type="button" className="cinema-p3-btn" onClick={() => backgroundFileInput.current?.click()}>Thêm video nền từ máy…</button>
         <input ref={backgroundFileInput} id="cinema-background-file-input" className="sr-only" type="file" multiple accept="video/mp4,video/webm,.mp4,.webm" aria-label="Chọn video nền từ máy" onChange={(event) => {
