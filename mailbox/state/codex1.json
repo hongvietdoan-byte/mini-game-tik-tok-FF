@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 856,
-  "heartbeat": "2026-12-20T23:16:58+07:00",
+  "heartbeat": "2026-12-20T23:21:37+07:00",
   "state": "working",
   "task": "C-0858",
-  "note": "C-0620 repeat 10/10 đạt (6.6m); P3 6/6 đạt; đã thêm fallback cổng dashboard 5173/5174. Gate 23:16 mở, chuẩn bị full E2E chạy lại 2 lượt.",
+  "note": "C-0806 gate 23:21+07 mở (không app nặng, 8787 đóng); mailbox vẫn 4 thư C-0858–0861. Full E2E sau sửa cổng đang ở ~73/244.",
   "done": []
 }
