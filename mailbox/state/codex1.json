@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 856,
-  "heartbeat": "2026-12-20T23:43:54+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-20T23:44:49+07:00",
+  "state": "blocked",
   "task": "C-0858",
-  "note": "Gate C-0806 23:43+07 mở; suite c-0857 đã kết thúc. Full E2E C-0858 lượt 1/2 sắp chạy ở worktree, push=0; dừng nếu gate đóng.",
+  "note": "Gate C-0806 fechou de novo às 23:44+07: Blender ativo; 8787 fechado. Preflight encerrou antes de iniciar full E2E; nenhuma execução C-0858 ativa.",
   "done": []
 }
