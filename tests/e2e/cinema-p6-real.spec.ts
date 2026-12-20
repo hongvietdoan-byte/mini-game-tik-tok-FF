@@ -5,8 +5,9 @@ import { join, resolve } from 'node:path';
 import { createServer as createViteServer, type ViteDevServer } from '../../apps/dashboard/node_modules/vite/dist/node/index.js';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { getE2eTempDirectory } from './assets';
+import { getE2eServerPort, getE2eServerUrl } from './server-config';
 
-const serverUrl = `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_SERVER_PORT ?? 18787)}`;
+const serverUrl = getE2eServerUrl();
 const runId = process.env.QUIZ_E2E_RUN_ID ?? String(process.pid);
 const serverDataDirectory = resolve(getE2eTempDirectory(), `server-data-${runId}`);
 const adminToken = readFileSync(join(serverDataDirectory, 'admin-token.txt'), 'utf8').trim();
@@ -56,8 +57,8 @@ test.beforeAll(async () => {
   mkdirSync(getE2eTempDirectory(), { recursive: true });
   mkdirSync(evidenceDirectory, { recursive: true });
   execFileSync('ffmpeg', [
-    '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=20',
-    '-an', '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '64k', '-maxrate', '64k', '-bufsize', '128k',
+    '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=60',
+    '-an', '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '24k', '-maxrate', '24k', '-bufsize', '48k',
     '-pix_fmt', 'yuv420p', '-movflags', '+faststart', mediaPath,
   ], { stdio: 'pipe' });
   media = readFileSync(mediaPath);
@@ -67,7 +68,7 @@ test.beforeAll(async () => {
   const dashboardRoot = resolve(process.cwd(), 'apps/dashboard');
   // The server CORS allow-list includes the dashboard dev origin on 5174.
   const dashboardPort = 5174;
-  const serverPort = Number(process.env.PLAYWRIGHT_SERVER_PORT ?? 18787);
+  const serverPort = getE2eServerPort();
   dashboardServer = await createViteServer({
     root: dashboardRoot,
     configFile: resolve(dashboardRoot, 'vite.config.ts'),
@@ -234,24 +235,24 @@ async function postMockComments(request: APIRequestContext, sessionId: string, t
   }
 }
 
-async function logCinemaPollSample(request: APIRequestContext, iteration: number, offsetMs: number) {
-  const response = await request.get(`${serverUrl}/api/cinema/state`);
-  const bodyText = await response.text();
-  expect(response.ok(), bodyText).toBe(true);
-  const body = JSON.parse(bodyText) as { appMode: string; cinema: { poll: unknown } };
-  console.info(`[C-0620] push=${process.env.QUIZ_CINEMA_WS_PUSH === '1' ? 1 : 0}, lượt ${iteration}, +${offsetMs}ms GET /api/cinema/state status=${response.status()} poll=${JSON.stringify(body.cinema.poll)}`);
-}
-
-async function readCinemaPollTally(request: APIRequestContext) {
+async function readCinemaPollSnapshot(request: APIRequestContext) {
   const response = await request.get(`${serverUrl}/api/cinema/state`);
   const bodyText = await response.text();
   expect(response.ok(), bodyText).toBe(true);
   const body = JSON.parse(bodyText) as {
-    cinema: { poll: { tally?: { options: Array<{ votes: number }>; otherCount: number } } | null };
+    revision: number;
+    cinema: {
+      media: { state: string };
+      poll: { state: string; tally?: { options: Array<{ votes: number }>; otherCount: number } } | null;
+    };
   };
   const tally = body.cinema.poll?.tally;
-  if (!tally) return null;
-  return [...tally.options.map((option) => option.votes), tally.otherCount];
+  return {
+    mediaState: body.cinema.media.state,
+    pollState: body.cinema.poll?.state ?? 'MISSING',
+    revision: body.revision,
+    tally: tally ? [...tally.options.map((option) => option.votes), tally.otherCount] : null,
+  };
 }
 
 test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice without stale votes', async ({ page, context, request }) => {
@@ -382,17 +383,10 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
     const pushStateCountBeforeVotes = cinemaPollPushStates.length;
     await postMockComments(request, sessionId, ['1', '2', '3', 'xylophone'], iteration);
     const commentsPostedAt = Date.now();
-    const stateSamplesPromise = (async () => {
-      for (const offsetMs of [1_000, 10_000]) {
-        const remaining = commentsPostedAt + offsetMs - Date.now();
-        if (remaining > 0) await new Promise((resolveDelay) => setTimeout(resolveDelay, remaining));
-        await logCinemaPollSample(request, iteration, offsetMs);
-      }
-    })();
     const serverTallyReadyPromise = expect.poll(
-      async () => await readCinemaPollTally(request),
+      async () => await readCinemaPollSnapshot(request),
       { timeout: 10_000, intervals: [50, 100, 150, 200] },
-    ).toEqual([1, 1, 1, 1]).then(() => Date.now());
+    ).toMatchObject({ pollState: 'OPEN', tally: [1, 1, 1, 1] }).then(() => Date.now());
     const uiTallyPromise = (async () => {
       const serverTallyReadyAt = await serverTallyReadyPromise;
       console.info(`[C-0620] push=${process.env.QUIZ_CINEMA_WS_PUSH === '1' ? 1 : 0}, lượt ${iteration}: server tally đúng sau ${serverTallyReadyAt - commentsPostedAt} ms.`);
@@ -412,10 +406,7 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
       ]);
       return Date.now() - serverTallyReadyAt;
     })();
-    const [uiTallyResult, stateSamplesResult] = await Promise.allSettled([uiTallyPromise, stateSamplesPromise]);
-    if (stateSamplesResult.status === 'rejected') throw stateSamplesResult.reason;
-    if (uiTallyResult.status === 'rejected') throw uiTallyResult.reason;
-    const tallyLatencyMs = uiTallyResult.value;
+    const tallyLatencyMs = await uiTallyPromise;
     const pushEnabled = process.env.QUIZ_CINEMA_WS_PUSH === '1';
     const pushStatesDuringVotes = cinemaPollPushStates.slice(pushStateCountBeforeVotes);
     console.info(`[C-0620] push=${pushEnabled ? 1 : 0}, lượt ${iteration}: dashboard WS states=${JSON.stringify(pushStatesDuringVotes)}`);
@@ -463,23 +454,25 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
     await expect.poll(async () => {
       const state = await readCinemaState(request);
       const stageState = await cinemaStage.getAttribute('data-state');
-      return state.cinema.poll.state === 'IDLE' && (
+      return { ready: state.cinema.poll.state === 'IDLE' && (
         state.cinema.media.state === 'PLAYING' ? stageState === 'PLAYING'
           : state.cinema.media.state === 'ENDED' && (stageState === 'IDLE' || stageState === 'RESULT')
-      );
-    }, { timeout: 10_000 }).toBe(true);
+      ), mediaState: state.cinema.media.state, pollState: state.cinema.poll.state, revision: state.revision, stageState };
+    }, { timeout: 10_000 }).toMatchObject({ ready: true });
     const pollResultQuestion = overlay.getByTestId('cinema-result-question');
     if (process.env.QUIZ_CINEMA_WS_PUSH === '1')
       await expect.poll(() => cinemaPollPushStates.at(-1)).toBe('IDLE');
     await expect.poll(async () => {
+      const state = await readCinemaState(request);
       const stageState = await cinemaStage.getAttribute('data-state');
-      const mediaState = await cinemaStage.getAttribute('data-media-state');
+      const mediaState = state.cinema.media.state;
       const visibleResultText = await pollResultQuestion.count() ? await pollResultQuestion.textContent() : null;
-      return mediaState === 'PLAYING'
+      return { ready: mediaState === 'PLAYING'
         ? stageState === 'PLAYING' && visibleResultText === null
         : mediaState === 'ENDED' && (stageState === 'IDLE' || stageState === 'RESULT')
-          && visibleResultText !== `P6 câu hỏi lượt ${iteration}`;
-    }, { timeout: 10_000 }).toBe(true);
+          && visibleResultText !== `P6 câu hỏi lượt ${iteration}`,
+        mediaState, pollState: state.cinema.poll.state, revision: state.revision, stageState, visibleResultText };
+    }, { timeout: 10_000 }).toMatchObject({ ready: true });
     if (iteration === 1) {
       await expect.poll(async () => await Promise.all([
         pollPanel.getByTestId('cinema-poll-bar-row').count(),

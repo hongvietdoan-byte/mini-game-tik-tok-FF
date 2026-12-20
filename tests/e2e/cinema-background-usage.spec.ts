@@ -3,8 +3,9 @@ import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { getE2eTempDirectory } from './assets';
+import { getE2eServerUrl } from './server-config';
 
-const serverUrl = `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_SERVER_PORT ?? 18787)}`;
+const serverUrl = getE2eServerUrl();
 const runId = process.env.QUIZ_E2E_RUN_ID ?? String(process.pid);
 const dataDirectory = join(getE2eTempDirectory(), `server-data-${runId}`);
 const adminToken = readFileSync(join(dataDirectory, 'admin-token.txt'), 'utf8').trim();

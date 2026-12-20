@@ -1,7 +1,9 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { createServer as createHttpServer, type Server } from 'node:http';
 import { expect, test, type Page } from '@playwright/test';
 import { createServer, type ViteDevServer } from '../../apps/dashboard/node_modules/vite/dist/node/index.js';
+import { getE2eServerUrl } from './server-config';
 
 const fixture = JSON.parse(readFileSync(resolve(process.cwd(), 'tests/e2e/fixtures/p3-ui-layout.json'), 'utf8').replace(/^\uFEFF/u, '')) as {
   viewport: [number, number]; responsive: string;
@@ -10,11 +12,21 @@ const screenshotDirectory = 'E:/temp/c-0688/p3-responsive';
 const backgroundUiScreenshotDirectory = resolve(process.env.CINEMA_BACKGROUND_UI_OUTPUT_DIR?.trim() || 'E:/temp/c-0826-ui');
 let dashboardUrl = '';
 let dashboardServer: ViteDevServer | undefined;
+const e2eServerUrl = getE2eServerUrl();
 
 test.beforeAll(async ({}, workerInfo) => {
   const dashboardRoot = resolve(process.cwd(), 'apps/dashboard');
   const dashboardPort = 30_000 + (process.pid % 10_000) + workerInfo.workerIndex;
-  dashboardServer = await createServer({ root: dashboardRoot, configFile: resolve(dashboardRoot, 'vite.config.ts'), server: { host: '127.0.0.1', port: dashboardPort, strictPort: true } });
+  dashboardServer = await createServer({ root: dashboardRoot, configFile: resolve(dashboardRoot, 'vite.config.ts'), server: {
+    host: '127.0.0.1', port: dashboardPort, strictPort: true,
+    proxy: {
+      '/api': {
+        target: e2eServerUrl,
+        configure: (proxy) => proxy.on('proxyReq', (request) => request.setHeader('origin', 'http://127.0.0.1:5173')),
+      },
+      '/ws': { target: e2eServerUrl.replace('http:', 'ws:'), ws: true },
+    },
+  } });
   await dashboardServer.listen();
   const address = dashboardServer.httpServer?.address();
   if (!address || typeof address === 'string') throw new Error('Không lấy được cổng dashboard P3 E2E.');
@@ -24,6 +36,28 @@ test.beforeAll(async ({}, workerInfo) => {
 });
 
 test.afterAll(async () => { await dashboardServer?.close(); });
+
+test('C-0858: proxy P3 không gửi request tới cổng LIVE 8787', async ({ page, request }) => {
+  test.skip(process.env.QUIZ_E2E_ASSERT_8787_SENTINEL !== '1', 'Chỉ chạy riêng khi xác minh proxy không chạm cổng 8787.');
+  let requestsToLivePort = 0;
+  const livePortSentinel: Server = createHttpServer((_request, response) => {
+    requestsToLivePort += 1;
+    response.writeHead(204).end();
+  });
+  await new Promise<void>((resolveListen, rejectListen) => {
+    livePortSentinel.once('error', rejectListen);
+    livePortSentinel.listen(8787, '127.0.0.1', resolveListen);
+  });
+  try {
+    await openScene(page, 1);
+    const response = await request.get(`${dashboardUrl}/api/cinema/state`);
+    expect(response.status(), await response.text()).toBe(200);
+    expect(response.headers()['content-type']).toContain('application/json');
+    expect(requestsToLivePort, 'Vite proxy P3 không được gửi request tới 127.0.0.1:8787').toBe(0);
+  } finally {
+    await new Promise<void>((resolveClose, rejectClose) => livePortSentinel.close((error) => error ? rejectClose(error) : resolveClose()));
+  }
+});
 
 test('upload nền đi vào đúng khối, không lẫn video phát; có thể bật làm nền và chữ không tràn', async ({ page }) => {
   const backgroundRecord = {
