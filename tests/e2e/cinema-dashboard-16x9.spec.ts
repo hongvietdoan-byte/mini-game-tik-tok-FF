@@ -309,6 +309,43 @@ test('1600×900: giữ ba cột, preview nằm trong cột live, không cuộn h
   console.log(`[C-0683 AFTER 1600x900] ${JSON.stringify({ live, poll, tabsColumn, preview, loadBoard, metricBoxes, adviceBox })}`);
 });
 
+test('C-0857 dashboard Cinema reflows without overlap at 1920, 1280 and 988px', async ({ page }) => {
+  test.setTimeout(90_000);
+  const outputDirectory = process.env.C0857_OUTPUT_DIR?.trim() || 'E:/temp/c-0857';
+  mkdirSync(outputDirectory, { recursive: true });
+  for (const [width, height] of [[1920, 1080], [1280, 800], [988, 1112]] as const) {
+    await openScene(page, 2, [width, height]);
+    const metrics = await page.evaluate(() => {
+      const control = document.querySelector<HTMLElement>('[data-testid="cinema-playback-card"]')!.getBoundingClientRect();
+      const poll = document.querySelector<HTMLElement>('[data-testid="cinema-poll-panel"]')!.getBoundingClientRect();
+      const horizontalGap = poll.left >= control.right ? poll.left - control.right
+        : control.left >= poll.right ? control.left - poll.right : Number.NEGATIVE_INFINITY;
+      const verticalGap = poll.top >= control.bottom ? poll.top - control.bottom
+        : control.top >= poll.bottom ? control.top - poll.bottom : Number.NEGATIVE_INFINITY;
+      const gap = Math.max(horizontalGap, verticalGap);
+      const seek = document.querySelector<HTMLElement>('.cinema-seek-row button')!;
+      const seekBox = seek.getBoundingClientRect();
+      return {
+        control: [control.x, control.y, control.width, control.height],
+        poll: [poll.x, poll.y, poll.width, poll.height],
+        gap,
+        seekVisible: getComputedStyle(seek).visibility !== 'hidden' && seekBox.width > 0 && seekBox.height > 0,
+        seekEnabled: !(seek as HTMLButtonElement).disabled,
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+      };
+    });
+    expect(metrics.gap, `${width}×${height} panel boxes overlap or gap is under 12px: ${JSON.stringify(metrics)}`).toBeGreaterThanOrEqual(12);
+    expect(metrics.seekVisible, `${width}×${height} seek button hidden: ${JSON.stringify(metrics)}`).toBe(true);
+    expect(metrics.seekEnabled, `${width}×${height} seek button disabled: ${JSON.stringify(metrics)}`).toBe(true);
+    expect(metrics.scrollWidth, `${width}×${height} has horizontal page overflow`).toBeLessThanOrEqual(metrics.clientWidth);
+    const seek = page.getByRole('button', { name: 'Tua', exact: true });
+    await seek.click();
+    await expect(page.locator('.cinema-toast')).toContainText('Đã nhận lệnh video.');
+    await page.screenshot({ path: join(outputDirectory, `dashboard-${width}x${height}.png`), fullPage: true, animations: 'disabled' });
+  }
+});
+
 test('chuyển tab và tải lại vẫn giữ nháp MC, link; phím mũi tên và localStorage hoạt động', async ({ page }) => {
   await openScene(page, 1);
   const mcDraft = 'Nháp MC vẫn còn sau khi đổi tab';
