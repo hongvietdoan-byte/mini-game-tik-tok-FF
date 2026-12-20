@@ -336,6 +336,9 @@ async function openC0857RemotePlayer(page: Page, kind: 'DRIVE' | 'YOUTUBE') {
           let current = 0;
           let startedAt = Date.now();
           let playing = false;
+          const playbackTimer = window.setInterval(() => {
+            if (playing) state.time = current + (Date.now() - startedAt) / 1000;
+          }, 25);
           const iframe = document.createElement('iframe');
           iframe.title = 'Mock YouTube player';
           iframe.dataset.c0857Player = String(id);
@@ -349,7 +352,7 @@ async function openC0857RemotePlayer(page: Page, kind: 'DRIVE' | 'YOUTUBE') {
             unMute() { state.muted = false; state.unMuteCalls += 1; },
             playVideo() { if (!playing) { playing = true; startedAt = Date.now(); } state.playing = true; },
             pauseVideo() { if (playing) { current += (Date.now() - startedAt) / 1000; playing = false; } state.time = current; state.playing = false; },
-            destroy() { iframe.remove(); },
+            destroy() { window.clearInterval(playbackTimer); iframe.remove(); },
           };
           options.events.onReady({ target: player });
           return player;
@@ -2185,16 +2188,16 @@ test('C-0867 YouTube retained player mutes and unmutes through the IFrame API', 
   await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
   await expect(remote.player).toBeHidden();
   await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { muted: boolean } }).__c0857YtState?.muted ?? false)).toBe(true);
+  await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { time: number } }).__c0857YtState?.time ?? 0)).toBeGreaterThan(startTime);
   const mutedCounts = await page.evaluate(() => (window as Window & { __c0857YtState?: { time: number; muteCalls: number; unMuteCalls: number } }).__c0857YtState!);
   expect(mutedCounts.muteCalls).toBeGreaterThan(initial.muteCalls);
-  expect(mutedCounts.time).toBeGreaterThan(startTime);
 
   remote.setPoll({ state: 'IDLE' });
   await expect(remote.player).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { muted: boolean } }).__c0857YtState?.muted ?? true)).toBe(false);
+  await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { time: number } }).__c0857YtState?.time ?? 0)).toBeGreaterThan(mutedCounts.time);
   const unmutedCounts = await page.evaluate(() => (window as Window & { __c0857YtState?: { time: number; muteCalls: number; unMuteCalls: number } }).__c0857YtState!);
   expect(unmutedCounts.unMuteCalls).toBeGreaterThan(initial.unMuteCalls);
-  expect(unmutedCounts.time).toBeGreaterThan(mutedCounts.time);
 });
 
 test('C-0857 overlay state polling times out a hanging request and resumes within four seconds', async ({ page }) => {
