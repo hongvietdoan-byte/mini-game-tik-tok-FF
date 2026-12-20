@@ -1,13 +1,14 @@
 {
   "role": "codex2",
   "last_read": 854,
-  "heartbeat": "2026-12-20T23:53:19+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-21T00:52:39+07:00",
+  "state": "waiting",
   "task": "C-0867",
-  "note": "Đang sửa fit poll question + mute retained YT/Drive khi ẩn; E2E chờ gate theo C-0866",
+  "note": "Code C-0867 đã push; chờ Codex 1 hoàn tất full E2E lượt 2 C-0858, sau đó chạy spec lọc 5/5",
   "done": [
     862,
     864,
-    866
+    866,
+    868
   ]
 }
