@@ -273,6 +273,8 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
   const reportedDriveReady = useRef(false);
   const reportedDriveError = useRef(false);
   const driveRetryAttempted = useRef(false);
+  const driveRetryAtMs = useRef<number | null>(null);
+  const driveRetryCount = useRef(0);
   const driveRetryTimer = useRef<number | null>(null);
   const theme = useTheme();
   const [videoError, setVideoError] = useState(false);
@@ -317,6 +319,8 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
     reportedDriveReady.current = false;
     reportedDriveError.current = false;
     driveRetryAttempted.current = false;
+    driveRetryAtMs.current = null;
+    driveRetryCount.current = 0;
     if (driveRetryTimer.current !== null) window.clearTimeout(driveRetryTimer.current);
     driveRetryTimer.current = null;
     return () => {
@@ -443,10 +447,19 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
         }).catch(() => undefined);
       }
     } : undefined}
+    onTimeUpdate={media.kind === 'DRIVE' ? (event) => {
+      if (driveRetryAttempted.current && !event.currentTarget.paused && driveRetryAtMs.current !== null
+        && Date.now() - driveRetryAtMs.current >= 15_000) {
+        driveRetryAttempted.current = false;
+        driveRetryAtMs.current = null;
+      }
+    } : undefined}
     onError={media.kind === 'DRIVE' ? (event) => {
       const element = event.currentTarget;
-      if (!driveRetryAttempted.current) {
+      if (!driveRetryAttempted.current && driveRetryCount.current < 5) {
         driveRetryAttempted.current = true;
+        driveRetryAtMs.current = Date.now();
+        driveRetryCount.current += 1;
         element.load();
         driveRetryTimer.current = window.setTimeout(() => {
           if (video.current !== element) return;
