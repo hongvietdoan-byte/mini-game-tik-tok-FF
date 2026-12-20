@@ -148,22 +148,30 @@ function CinemaMeasuredQuestion({ text, className, testId, width, fontSize, minF
   useLayoutEffect(() => {
     const node = element.current;
     if (!node) return;
+    let active = true;
     const measure = () => {
+      if (!active || !node.isConnected) return;
+      const context = document.createElement('canvas').getContext('2d');
+      if (!context) return;
+      const style = getComputedStyle(node);
+      const letterSpacing = Number.parseFloat(style.letterSpacing) || 0;
+      const spacingCount = Math.max(0, Array.from(text).length - 1);
       let nextSize = fontSize;
-      node.style.textOverflow = 'clip';
-      node.style.fontSize = `${nextSize}px`;
-      while (nextSize > minFontSize && node.scrollWidth > node.clientWidth) {
+      let measuredWidth = Number.POSITIVE_INFINITY;
+      while (nextSize >= minFontSize) {
+        context.font = `${style.fontStyle} ${style.fontWeight} ${nextSize}px ${style.fontFamily}`;
+        measuredWidth = context.measureText(text).width + letterSpacing * spacingCount;
+        if (measuredWidth <= width || nextSize === minFontSize) break;
         nextSize -= 1;
-        node.style.fontSize = `${nextSize}px`;
       }
-      const overflow = node.scrollWidth > node.clientWidth;
+      const overflow = measuredWidth > width;
       setFit((current) => current.fontSize === nextSize && current.overflow === overflow
         ? current : { fontSize: nextSize, overflow });
     };
-    measure();
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => { void document.fonts.ready.then(measure); });
     observer.observe(node);
-    return () => observer.disconnect();
+    void document.fonts.ready.then(measure);
+    return () => { active = false; observer.disconnect(); };
   }, [fontSize, minFontSize, text, width]);
   return <span ref={element} className={className} data-testid={testId}
     style={{ width, fontSize: fit.fontSize, textOverflow: fit.overflow ? 'ellipsis' : 'clip' }}>{text}</span>;
@@ -346,6 +354,10 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
   const resultRows = result?.rows ?? [];
   const resultFooter = result?.footer ?? '';
   const canShowVideo = viewState === 'PLAYING' || viewState === 'POLLC';
+  const retainRemotePlayer = media.kind === 'YOUTUBE' || media.kind === 'DRIVE';
+  const retainPausedRemotePlayer = media.state === 'PAUSED' && retainRemotePlayer;
+  const retainedPlayerHidden = retainPausedRemotePlayer || (!canShowVideo && media.state !== 'LOADING');
+  const retainedPlayerMuted = isPlaying && retainedPlayerHidden;
 
   useEffect(() => {
     setVideoError(false);
@@ -459,6 +471,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
     durationMs={media.durationMs}
     startsAtServerMs={media.startsAtServerMs}
     clockOffsetMs={clockOffsetMs}
+    muted={retainedPlayerMuted}
     isGlobal={viewState === 'POLLC'}
     onFailure={() => setVideoError(true)}
   /> : drivePlayerVisible || (media.kind === 'LOCAL' && isPlaying && source && canShowVideo) ? <video
@@ -469,6 +482,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
     src={source}
     playsInline
     autoPlay={isPlaying}
+    muted={retainedPlayerMuted || needsAudioGesture}
     preload="auto"
     aria-label={normalizeCinemaText(CINEMA_COPY.videoLabel)}
     onLoadedMetadata={media.kind === 'DRIVE' ? (event) => {
@@ -520,11 +534,9 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
     void element.play().then(() => setNeedsAudioGesture(false)).catch(() => setNeedsAudioGesture(true));
   }}>{normalizeCinemaText(CINEMA_COPY.audioUnlock)}</button>;
 
-  const retainRemotePlayer = media.kind === 'YOUTUBE' || media.kind === 'DRIVE';
-  const retainPausedRemotePlayer = media.state === 'PAUSED' && retainRemotePlayer;
   const retainedPlayer = retainRemotePlayer && videoElement
     ? <div className="cinema-screen-retained-player" data-testid="cinema-screen-retained-player" aria-hidden="true"
-        style={{ visibility: retainPausedRemotePlayer || (!canShowVideo && media.state !== 'LOADING') ? 'hidden' : 'visible' }}>{videoElement}</div>
+        style={{ visibility: retainedPlayerHidden ? 'hidden' : 'visible' }}>{videoElement}</div>
     : null;
   const screenVideoElement = retainRemotePlayer ? null : videoElement;
   if (viewState === 'IDLE') return <>

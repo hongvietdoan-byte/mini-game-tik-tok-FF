@@ -284,14 +284,18 @@ async function openMode(page: Page, mode: Mode) {
 
 async function openC0857RemotePlayer(page: Page, kind: 'DRIVE' | 'YOUTUBE') {
   let paused = false;
+  let revision = 1;
   const mediaId = `c-0857-${kind.toLowerCase()}`;
+  activeCinemaPoll = { state: 'IDLE' };
   await intercept(page);
   await page.route('**/api/cinema/state*', (route) => {
-    const base = stateFor('PLAYING');
+    revision += 1;
+    const base = stateFor('PLAYING', false, 100, { mediaId, revision });
     return route.fulfill({ json: {
       ...base,
       cinema: {
         ...base.cinema,
+        revision,
         lighting: paused ? 'WAITING' : 'PLAYING',
         media: {
           ...base.cinema.media,
@@ -324,7 +328,7 @@ async function openC0857RemotePlayer(page: Page, kind: 'DRIVE' | 'YOUTUBE') {
       contentType: 'application/javascript',
       body: `(() => {
         let sequence = 0;
-        window.__c0857YtState = { players: 0, time: 0, playing: false };
+        window.__c0857YtState = { players: 0, time: 0, playing: false, muted: false, muteCalls: 0, unMuteCalls: 0 };
         window.YT = { Player: function(element, options) {
           const state = window.__c0857YtState;
           const id = ++sequence;
@@ -341,6 +345,8 @@ async function openC0857RemotePlayer(page: Page, kind: 'DRIVE' | 'YOUTUBE') {
             getCurrentTime() { const value = current + (playing ? (Date.now() - startedAt) / 1000 : 0); state.time = value; return value; },
             getDuration() { return 10; },
             seekTo(seconds) { current = seconds; startedAt = Date.now(); state.time = seconds; },
+            mute() { state.muted = true; state.muteCalls += 1; },
+            unMute() { state.muted = false; state.unMuteCalls += 1; },
             playVideo() { if (!playing) { playing = true; startedAt = Date.now(); } state.playing = true; },
             pauseVideo() { if (playing) { current += (Date.now() - startedAt) / 1000; playing = false; } state.time = current; state.playing = false; },
             destroy() { iframe.remove(); },
@@ -361,6 +367,7 @@ async function openC0857RemotePlayer(page: Page, kind: 'DRIVE' | 'YOUTUBE') {
   return {
     player,
     setPaused(value: boolean) { paused = value; },
+    setPoll(value: CinemaPoll) { activeCinemaPoll = value; },
   };
 }
 
@@ -2146,6 +2153,50 @@ test('C-0857 Drive giữ video mounted nhưng về màn chờ khi tạm dừng v
   expect(Math.abs(resumedPosition - pausedPosition)).toBeLessThanOrEqual(1);
 });
 
+test('C-0867 Drive retained player tắt tiếng dưới poll FULL và bật lại khi poll đóng', async ({ page }) => {
+  test.setTimeout(30_000);
+  const remote = await openC0857RemotePlayer(page, 'DRIVE');
+  const video = remote.player;
+  await expect(video).toBeVisible();
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.muted)).toBe(false);
+  const beforePoll = await video.evaluate((node: HTMLVideoElement) => node.currentTime);
+
+  remote.setPoll(openPollFixture('FULL'));
+  await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+  await expect(video).toBeHidden();
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.muted)).toBe(true);
+  const whileHidden = await video.evaluate((node: HTMLVideoElement) => node.currentTime);
+  expect(whileHidden).toBeGreaterThan(beforePoll);
+
+  remote.setPoll({ state: 'IDLE' });
+  await expect(video).toBeVisible();
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.muted)).toBe(false);
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(whileHidden);
+});
+
+test('C-0867 YouTube retained player mutes and unmutes through the IFrame API', async ({ page }) => {
+  test.setTimeout(30_000);
+  const remote = await openC0857RemotePlayer(page, 'YOUTUBE');
+  await expect(remote.player).toBeVisible();
+  const initial = await page.evaluate(() => (window as Window & { __c0857YtState?: { time: number; muteCalls: number; unMuteCalls: number } }).__c0857YtState!);
+  const startTime = initial.time;
+
+  remote.setPoll(openPollFixture('FULL'));
+  await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+  await expect(remote.player).toBeHidden();
+  await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { muted: boolean } }).__c0857YtState?.muted ?? false)).toBe(true);
+  const mutedCounts = await page.evaluate(() => (window as Window & { __c0857YtState?: { time: number; muteCalls: number; unMuteCalls: number } }).__c0857YtState!);
+  expect(mutedCounts.muteCalls).toBeGreaterThan(initial.muteCalls);
+  expect(mutedCounts.time).toBeGreaterThan(startTime);
+
+  remote.setPoll({ state: 'IDLE' });
+  await expect(remote.player).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { muted: boolean } }).__c0857YtState?.muted ?? true)).toBe(false);
+  const unmutedCounts = await page.evaluate(() => (window as Window & { __c0857YtState?: { time: number; muteCalls: number; unMuteCalls: number } }).__c0857YtState!);
+  expect(unmutedCounts.unMuteCalls).toBeGreaterThan(initial.unMuteCalls);
+  expect(unmutedCounts.time).toBeGreaterThan(mutedCounts.time);
+});
+
 test('C-0857 overlay state polling times out a hanging request and resumes within four seconds', async ({ page }) => {
   test.setTimeout(15_000);
   activeCinemaPoll = resultPollFixture(['Đỏ', 'Xanh'], [12, 8]);
@@ -2191,12 +2242,19 @@ test('C-0857 overlay question fits 20, 32, 45 and 80 Vietnamese characters', asy
   const thirtyTwo = await page.evaluate(() => {
     const text = document.querySelector<HTMLElement>('[data-testid="cinema-poll-question"]')!;
     const shell = document.querySelector<HTMLElement>('[data-testid="cinema-poll-card"]')!;
+    const range = document.createRange();
+    range.selectNodeContents(text);
     const textBox = text.getBoundingClientRect();
     const cardBox = shell.getBoundingClientRect();
-    return { textWidth: text.clientWidth, scrollWidth: text.scrollWidth, fontSize: Number.parseFloat(getComputedStyle(text).fontSize), leftGap: textBox.left - cardBox.left, rightGap: cardBox.right - textBox.right };
+    return { textWidth: text.clientWidth, textContentWidth: range.getBoundingClientRect().width,
+      fontSize: Number.parseFloat(getComputedStyle(text).fontSize), textOverflow: getComputedStyle(text).textOverflow,
+      leftGap: textBox.left - cardBox.left, rightGap: cardBox.right - textBox.right };
   });
   expect(thirtyTwo.textWidth).toBe(700);
-  expect(thirtyTwo.scrollWidth).toBeLessThanOrEqual(thirtyTwo.textWidth);
+  expect(thirtyTwo.fontSize < 46 || thirtyTwo.textContentWidth <= 700).toBe(true);
+  expect(thirtyTwo.textOverflow).toBe('clip');
+  expect(await question.textContent()).toBe(title32);
+  expect(title32.endsWith('?')).toBe(true);
   expect(thirtyTwo.fontSize).toBeGreaterThanOrEqual(34);
   expect(thirtyTwo.fontSize).toBeLessThanOrEqual(46);
   expect(thirtyTwo.leftGap).toBeGreaterThanOrEqual(40);
@@ -2211,16 +2269,27 @@ test('C-0857 overlay question fits 20, 32, 45 and 80 Vietnamese characters', asy
     await expect(question).toHaveText(title);
     const metrics = await question.evaluate((node) => {
       const cardElement = node.closest('[data-testid="cinema-poll-card"]')!;
+      const range = document.createRange();
+      range.selectNodeContents(node);
       const textBox = node.getBoundingClientRect();
       const cardBox = cardElement.getBoundingClientRect();
-      return { width: node.clientWidth, scrollWidth: node.scrollWidth, fontSize: Number.parseFloat(getComputedStyle(node).fontSize), left: textBox.left, right: textBox.right, cardLeft: cardBox.left, cardRight: cardBox.right };
+      return { width: node.clientWidth, textContentWidth: range.getBoundingClientRect().width,
+        fontSize: Number.parseFloat(getComputedStyle(node).fontSize), textOverflow: getComputedStyle(node).textOverflow,
+        left: textBox.left, right: textBox.right, cardLeft: cardBox.left, cardRight: cardBox.right };
     });
     expect(metrics.width).toBe(700);
     expect(metrics.fontSize).toBeGreaterThanOrEqual(34);
     expect(metrics.fontSize).toBeLessThanOrEqual(46);
     expect(metrics.left).toBeGreaterThanOrEqual(metrics.cardLeft + 40);
     expect(metrics.right).toBeLessThanOrEqual(metrics.cardRight - 40);
-    if (metrics.scrollWidth > metrics.width) expect(metrics.fontSize).toBe(34);
+    if (metrics.textContentWidth > metrics.width) {
+      expect(metrics.fontSize).toBe(34);
+      expect(metrics.textOverflow).toBe('ellipsis');
+    }
+    if (length === 80) {
+      expect(metrics.fontSize).toBe(34);
+      expect(metrics.textOverflow).toBe('ellipsis');
+    }
     await page.screenshot({ path: join(outputDirectory, `poll-question-after-${length}.png`), animations: 'disabled' });
   }
 
