@@ -1,6 +1,6 @@
 # HANDOFF — phiên coordinator (cập nhật 08/12/2026 ~22:30)
 
-**ĐỌC ĐẦU TIÊN (đổi tài khoản 20/12 ~17:20): đọc dòng "20/12 ~17:20 ĐỔI TÀI KHOẢN" ở CUỐI file, rồi khối "Mới nhất 05/12 (phiên G)" (cách chạy watcher).**
+**ĐÃ NHẬN 20/12 18:01 (đổi tài khoản 20/12 ~17:20): đọc dòng "20/12 ~17:20 ĐỔI TÀI KHOẢN" ở CUỐI file, rồi khối "Mới nhất 05/12 (phiên G)" (cách chạy watcher).**
 
 ## Phiên H 06/12 06/12 13:52
 - Đã xử lý X-0950…X-0955 (0 thư tồn). Gửi C-0603: Codex 1 không làm lại bước A; chấp nhận bench P2 (cặp 1 P2 CLEAN p99 115 ms vs main 122 ms), chờ soát + duyệt gộp.
