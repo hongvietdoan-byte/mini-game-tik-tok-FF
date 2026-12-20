@@ -233,6 +233,11 @@ async function checkUiBoxes(page: Page, view: CinemaView) {
     // intentionally gives the question a 350×32 box inside the bordered card.
     const expectedBox = view === 'POLLC' && key === 'pollRibbonQuestion'
       ? [82, 861, 350, 32]
+      // C-0857 widens the full poll question while preserving the 1080×1920 card position.
+      : view === 'POLL' && key === 'pollQuestion'
+      ? [190, 574, 700, 55]
+      : view === 'RESULT' && key === 'resultQuestion'
+      ? [130, 466, 820, 31]
       // The imported result golden predates the current result row grid (218px bar).
       : view === 'RESULT' && key === 'resultBar'
       ? [462, 538, 218, 18]

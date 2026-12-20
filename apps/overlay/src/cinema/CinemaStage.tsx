@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import type { CinemaSnapshot, CinemaStatePushPayload, CinemaStateView } from '@quiz/contracts';
 import { resolveHouseLights } from '@quiz/cinema-core';
 import { useTheme } from '../theme';
@@ -134,6 +134,40 @@ function CinemaSilkLightBoosts() {
 }
 
 type CinemaViewState = CinemaScreenViewState;
+
+function CinemaMeasuredQuestion({ text, className, testId, width, fontSize, minFontSize = fontSize }: {
+  text: string;
+  className: string;
+  testId: string;
+  width: number;
+  fontSize: number;
+  minFontSize?: number;
+}) {
+  const element = useRef<HTMLSpanElement>(null);
+  const [fit, setFit] = useState({ fontSize, overflow: false });
+  useLayoutEffect(() => {
+    const node = element.current;
+    if (!node) return;
+    const measure = () => {
+      let nextSize = fontSize;
+      node.style.textOverflow = 'clip';
+      node.style.fontSize = `${nextSize}px`;
+      while (nextSize > minFontSize && node.scrollWidth > node.clientWidth) {
+        nextSize -= 1;
+        node.style.fontSize = `${nextSize}px`;
+      }
+      const overflow = node.scrollWidth > node.clientWidth;
+      setFit((current) => current.fontSize === nextSize && current.overflow === overflow
+        ? current : { fontSize: nextSize, overflow });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [fontSize, minFontSize, text, width]);
+  return <span ref={element} className={className} data-testid={testId}
+    style={{ width, fontSize: fit.fontSize, textOverflow: fit.overflow ? 'ellipsis' : 'clip' }}>{text}</span>;
+}
 
 function CinemaFloor() {
   return <div className="cinema-floor" data-layer="6" data-testid="cinema-floor" aria-hidden="true" />;
@@ -511,7 +545,8 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
     <i className="cinema-screen-dim" data-testid="cinema-screen-dim" aria-hidden="true" />
     <div className="cinema-result-card" data-testid="cinema-result-card-shell">
       <b className="cinema-result-heading" data-testid="cinema-result-heading">{normalizeCinemaText(CINEMA_COPY.resultHeading)}</b>
-      <span className="cinema-result-question" data-testid="cinema-result-question">{normalizeCinemaText(measuredCinemaNameplateText(pollResult?.title ?? CINEMA_COPY.resultQuestion, 820, 26))}</span>
+      <CinemaMeasuredQuestion className="cinema-result-question" testId="cinema-result-question" width={820} fontSize={26}
+        text={normalizeCinemaText(pollResult?.title ?? CINEMA_COPY.resultQuestion)} />
       <div className={`cinema-result-rows ${pollResult ? 'is-live-poll-result' : ''}`} data-testid="cinema-result-cards" style={pollResult ? {
         gridTemplateRows: `repeat(${resultRows.length}, minmax(0, ${Math.min(70, (320 - (resultRows.length - 1) * 6) / resultRows.length)}px))`,
       } : undefined}>{resultRows.map((result, index) => {
@@ -537,7 +572,8 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
       {viewState === 'POLL' ? <>
         <b className="cinema-poll-heading" data-testid="cinema-poll-heading">{normalizeCinemaText(CINEMA_COPY.pollHeading)}</b>
         <i className="cinema-poll-divider" aria-hidden="true" />
-        <span className="cinema-poll-question" data-testid="cinema-poll-question">{normalizeCinemaText(measuredCinemaNameplateText(openPoll?.title ?? CINEMA_COPY.pollQuestion, 700, 46))}</span>
+        <CinemaMeasuredQuestion className="cinema-poll-question" testId="cinema-poll-question" width={700} fontSize={46} minFontSize={34}
+          text={normalizeCinemaText(openPoll?.title ?? CINEMA_COPY.pollQuestion)} />
         <small className="cinema-poll-subheading" data-testid="cinema-poll-subheading">{normalizeCinemaText(openPoll?.subtitle ?? CINEMA_COPY.pollSubheading)}</small>
         {openPoll && <div className="cinema-poll-result-tally" data-testid="cinema-poll-result-tally" aria-live="polite" style={{
           gridTemplateRows: `repeat(${openPoll.options.length}, minmax(0, ${Math.min(46, (272 - (openPoll.options.length - 1) * 4) / openPoll.options.length)}px))`,

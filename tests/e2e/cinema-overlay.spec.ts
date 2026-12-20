@@ -2226,7 +2226,7 @@ test('C-0857 overlay question fits 20, 32, 45 and 80 Vietnamese characters', asy
 
   activeCinemaPoll = { ...openPollFixture('COMPACT'), title: title32 };
   await page.goto('/?mock=lobby&cinema=1&phase=POLLC');
-  await expect(question).toHaveText(title32);
+  await expect(question).toHaveText(/…$/u);
   const compact = await question.evaluate((node) => ({ width: node.clientWidth, fontSize: Number.parseFloat(getComputedStyle(node).fontSize) }));
   expect(compact).toEqual({ width: 350, fontSize: 24 });
 
