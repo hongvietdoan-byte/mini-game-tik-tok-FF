@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 865,
-  "heartbeat": "2026-12-21T01:56:24+07:00",
+  "heartbeat": "2026-12-21T02:01:26+07:00",
   "state": "waiting",
   "task": "C-0858",
-  "note": "Hòm thư trống; chờ task mới, C-0858 hoàn tất.",
+  "note": "Hòm thư trống; C-0858 hoàn tất, chờ task mới.",
   "done": []
 }
