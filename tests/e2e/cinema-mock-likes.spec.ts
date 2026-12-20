@@ -3,12 +3,13 @@ import { join, resolve } from 'node:path';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { CINEMA_LAYOUT } from '@quiz/cinema-core';
 import { getE2eTempDirectory } from './assets';
+import { getE2eServerUrl } from './server-config';
 
-const serverUrl = `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_SERVER_PORT ?? 18787)}`;
+const serverUrl = getE2eServerUrl();
 const runId = process.env.QUIZ_E2E_RUN_ID ?? String(process.pid);
 const dataDirectory = resolve(getE2eTempDirectory(), `server-data-${runId}`);
 const adminToken = readFileSync(join(dataDirectory, 'admin-token.txt'), 'utf8').trim();
-const outputDirectory = 'E:/temp/c-0571';
+const outputDirectory = process.env.CINEMA_C0571_OUTPUT_DIR?.trim() || 'E:/temp/c-0571';
 const auth = { authorization: `Bearer ${adminToken}` };
 
 type CinemaState = {
@@ -194,8 +195,10 @@ test('C-0571 MOCK likes fill Cinema seats at three scales and stop safely', asyn
     const start = await request.post(`${serverUrl}/api/cinema/mock/likes`, { headers: auth, data: {
       ...scenario, seed,
     } });
-    expect(start.status(), await start.text()).toBe(202);
-    const startedAt = Date.now();
+    const startResult = await start.json() as { state: { startedAtMs: number | null } };
+    expect(start.status(), JSON.stringify(startResult)).toBe(202);
+    const startedAtServerMs = startResult.state.startedAtMs;
+    if (startedAtServerMs === null) throw new Error('C-0571 mock likes response missing startedAtMs.');
     const thresholdEntries = new Map<string, {
       playerId: string;
       crossedAtMs: number;
@@ -229,8 +232,8 @@ test('C-0571 MOCK likes fill Cinema seats at three scales and stop safely', asyn
     let elapsedMs = 0;
     while (elapsedMs < scenario.durationSec * 1_000) {
       await page.waitForTimeout(250);
-      elapsedMs = Date.now() - startedAt;
       const current = await sample(request);
+      elapsedMs = current.serverTimeMs - startedAtServerMs;
       const seats = current.cinema.audience.slots;
       const leaders = await topLeaders(request);
       const threshold = current.cinema.likeRules.audienceThreshold as AudienceThreshold;
@@ -356,6 +359,7 @@ test('C-0571 MOCK likes fill Cinema seats at three scales and stop safely', asyn
       viewers: scenario.viewers,
       likesPerSecond: scenario.likesPerSecond,
       durationSec: scenario.durationSec,
+      elapsedClock: 'serverTimeMs - mockLikes.startedAtMs',
       totalEmitted: finalState.mockLikes.totalEmitted,
       firstSeatSeconds: firstSeatMs === null ? null : firstSeatMs / 1_000,
       thresholdToSeatWhileAvailableSeconds: { sampleSize: waitsSeconds.length, p50: percentile(waitsSeconds, 0.5), p95: percentile(waitsSeconds, 0.95) },

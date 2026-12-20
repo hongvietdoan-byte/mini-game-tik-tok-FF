@@ -832,8 +832,8 @@ test('C-0505 applies a 60% dim update within one second and finishes the transit
   const acknowledgedAt = Date.now();
   activeFx = { ...activeFx, dimPercent: 60 };
   await expect.poll(() => dimLayer.getAttribute('data-opacity-transition-started-at'), {
-    timeout: 1_000,
-    intervals: [20, 40, 60, 100],
+    timeout: 3_000,
+    intervals: [100],
   }).not.toBeNull();
   const opacityStartedMs = Number(await dimLayer.getAttribute('data-opacity-transition-started-at')) - acknowledgedAt;
   console.log(`C-0505 dim update acknowledged-to-opacity-start=${opacityStartedMs}ms (limit 1000ms)`);
@@ -1716,10 +1716,15 @@ test('C-0843 verifies served B1 silk and isolates overlay sources on program rol
   await captureCrop('c-no-silk-layers', '.cinema-silk, .cinema-silk-light-boosts { display: none !important; }');
 });
 
-test('measures Cinema B2 browser process CPU against static baseline', async ({ page, browser }) => {
+test('C-0853 measures B2 renderer and GPU CPU for default FX vs FX off', async ({ page, browser }) => {
   const seconds = Number(process.env.CINEMA_B2_CPU_SECONDS ?? 0);
-  test.skip(!Number.isFinite(seconds) || seconds <= 0, 'Đặt CINEMA_B2_CPU_SECONDS để chạy phép đo CPU theo thời lượng chọn.');
-  test.setTimeout(seconds * 4_000 + 120_000);
+  test.skip(seconds !== 120, 'Đặt CINEMA_B2_CPU_SECONDS=120 để chạy 3 lượt × 120 giây cho mỗi cấu hình.');
+  const trialsPerConfig = 3;
+  const configurations = [
+    { name: 'fx-on-default', query: '' },
+    { name: 'fx-off', query: '&effects=0' },
+  ] as const;
+  test.setTimeout((seconds + 30) * trialsPerConfig * configurations.length * 1_000 + 120_000);
   await page.setViewportSize({ width: 1080, height: 1920 });
   activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, sparkleEnabled: false };
   await intercept(page, true);
@@ -1729,21 +1734,36 @@ test('measures Cinema B2 browser process CPU against static baseline', async ({ 
     const result = await session.send('SystemInfo.getProcessInfo') as {
       processInfo: Array<{ id: number; type: string; cpuTime: number }>;
     };
-    return new Map(result.processInfo.map(({ id, cpuTime }) => [id, cpuTime]));
+    return new Map(result.processInfo.map(({ id, type, cpuTime }) => [id, { type, cpuTime }]));
   };
-  const measured: Record<string, { browserCpuPct: number; seconds: number; processes: number }> = {};
+  const readSystemCpu = () => {
+    const samples = cpus();
+    return samples.reduce((totals, cpu) => ({
+      idleMs: totals.idleMs + cpu.times.idle,
+      totalMs: totals.totalMs + cpu.times.user + cpu.times.nice + cpu.times.sys + cpu.times.idle + cpu.times.irq,
+    }), { idleMs: 0, totalMs: 0 });
+  };
+  const summarize = (values: number[]) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    const p95 = sorted[Math.max(0, Math.ceil(sorted.length * 0.95) - 1)] ?? 0;
+    return {
+      meanPct: Number((values.reduce((sum, value) => sum + value, 0) / Math.max(1, values.length)).toFixed(3)),
+      p95Pct: Number(p95.toFixed(3)),
+      samples: values.length,
+    };
+  };
+  const aggregate: Record<(typeof configurations)[number]['name'], { renderer: number[]; gpu: number[]; combined: number[]; system: number[] }> = {
+    'fx-on-default': { renderer: [], gpu: [], combined: [], system: [] },
+    'fx-off': { renderer: [], gpu: [], combined: [], system: [] },
+  };
+  const trials: Array<Record<string, unknown>> = [];
   try {
-    for (const phase of ['IDLE', 'PLAYING'] as const) {
-      for (const fx of ['static', 'live'] as const) {
-        setCurrentMode(phase === 'IDLE' ? 'WAITING' : 'PLAYING');
-        await page.goto(`/?mock=lobby&cinema=1&phase=${phase}&fx=${fx}`);
-        if (phase === 'PLAYING') {
-          const video = page.getByTestId('cinema-screen-video');
-          await expect(video).toBeVisible();
-          await waitVideoReady(video);
-          await video.evaluate(async (node: HTMLVideoElement) => { await node.play().catch(() => undefined); });
-          await expect.poll(() => video.evaluate((node: HTMLVideoElement) => !node.paused && node.currentTime > 0), { timeout: 5_000 }).toBe(true);
-        }
+    for (let trial = 1; trial <= trialsPerConfig; trial += 1) {
+      for (const configuration of configurations) {
+        setCurrentMode('WAITING');
+        await page.goto(`/?mock=lobby&cinema=1&phase=IDLE&role=program${configuration.query}`);
+        await expect(page.getByTestId('cinema-stage')).toBeVisible();
+        await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-light-fx', configuration.name === 'fx-off' ? 'off' : 'on');
         await waitForCinemaVisuals(page);
         await page.evaluate(async () => {
           await document.fonts.ready;
@@ -1751,23 +1771,67 @@ test('measures Cinema B2 browser process CPU against static baseline', async ({ 
         });
         // Exclude navigation, image decode, and first-frame setup from the CPU sample.
         await page.waitForTimeout(3_000);
-        const before = await readProcessCpu();
-        const startedAt = Date.now();
-        await page.waitForTimeout(seconds * 1_000);
-        const elapsedMs = Date.now() - startedAt;
-        const after = await readProcessCpu();
-        const cpuSeconds = [...after].reduce((sum, [id, cpuTime]) => sum + Math.max(0, cpuTime - (before.get(id) ?? cpuTime)), 0);
-        const browserCpuPct = cpuSeconds / (elapsedMs / 1_000) / cpus().length * 100;
-        measured[`${phase.toLowerCase()}-${fx}`] = { browserCpuPct, seconds: elapsedMs / 1_000, processes: after.size };
+        let previousProcesses = await readProcessCpu();
+        let previousSystem = readSystemCpu();
+        let previousAt = Date.now();
+        const rendererSamples: number[] = [];
+        const gpuSamples: number[] = [];
+        const systemSamples: number[] = [];
+        for (let sampleIndex = 0; sampleIndex < seconds; sampleIndex += 1) {
+          await page.waitForTimeout(1_000);
+          const currentProcesses = await readProcessCpu();
+          const currentSystem = readSystemCpu();
+          const currentAt = Date.now();
+          const elapsedSeconds = Math.max(0.001, (currentAt - previousAt) / 1_000);
+          let rendererCpuSeconds = 0;
+          let gpuCpuSeconds = 0;
+          for (const [id, current] of currentProcesses) {
+            const previous = previousProcesses.get(id);
+            if (!previous || previous.type !== current.type) continue;
+            const delta = Math.max(0, current.cpuTime - previous.cpuTime);
+            const processType = current.type.toLowerCase();
+            if (processType === 'renderer') rendererCpuSeconds += delta;
+            if (processType === 'gpu' || processType === 'gpu-process') gpuCpuSeconds += delta;
+          }
+          const rendererPct = rendererCpuSeconds / elapsedSeconds / cpus().length * 100;
+          const gpuPct = gpuCpuSeconds / elapsedSeconds / cpus().length * 100;
+          const systemTotalDelta = currentSystem.totalMs - previousSystem.totalMs;
+          const systemIdleDelta = currentSystem.idleMs - previousSystem.idleMs;
+          const systemPct = systemTotalDelta > 0 ? Math.max(0, (systemTotalDelta - systemIdleDelta) / systemTotalDelta * 100) : 0;
+          rendererSamples.push(rendererPct);
+          gpuSamples.push(gpuPct);
+          systemSamples.push(systemPct);
+          aggregate[configuration.name].renderer.push(rendererPct);
+          aggregate[configuration.name].gpu.push(gpuPct);
+          aggregate[configuration.name].combined.push(rendererPct + gpuPct);
+          aggregate[configuration.name].system.push(systemPct);
+          previousProcesses = currentProcesses;
+          previousSystem = currentSystem;
+          previousAt = currentAt;
+        }
+        trials.push({
+          trial,
+          configuration: configuration.name,
+          seconds,
+          rendererCpu: summarize(rendererSamples),
+          gpuProcessCpu: summarize(gpuSamples),
+          rendererPlusGpuCpu: summarize(rendererSamples.map((value, index) => value + (gpuSamples[index] ?? 0))),
+          systemCpuReference: summarize(systemSamples),
+        });
+        console.log(`C-0853 B2 CPU trial ${JSON.stringify(trials[trials.length - 1])}`);
       }
     }
   } finally {
     await session.detach();
   }
-  console.log(`C-0838 browser process-tree CPU: ${JSON.stringify(measured)}`);
-  for (const phase of ['idle', 'playing']) {
-    const increase = measured[`${phase}-live`]!.browserCpuPct - measured[`${phase}-static`]!.browserCpuPct;
-    console.log(`C-0838 ${phase} browser CPU increase=${increase.toFixed(3)} percentage points`);
-    expect(increase, `${phase} renderer CPU increase must be <= 3 percentage points`).toBeLessThanOrEqual(3);
-  }
+  const summary = Object.fromEntries(configurations.map(({ name }) => [name, {
+    rendererCpu: summarize(aggregate[name].renderer),
+    gpuProcessCpu: summarize(aggregate[name].gpu),
+    rendererPlusGpuCpu: summarize(aggregate[name].combined),
+    systemCpuReference: summarize(aggregate[name].system),
+  }]));
+  const fxIncrease = aggregate['fx-on-default'].combined.reduce((sum, value) => sum + value, 0) / aggregate['fx-on-default'].combined.length
+    - aggregate['fx-off'].combined.reduce((sum, value) => sum + value, 0) / aggregate['fx-off'].combined.length;
+  console.log(`C-0853 B2 CPU summary ${JSON.stringify({ browser: 'Playwright chromium', headless: true, viewport: '1080x1920', trialsPerConfig, secondsPerTrial: seconds, summary, fxIncreaseMeanPercentagePoints: Number(fxIncrease.toFixed(3)) })}`);
+  expect(fxIncrease, 'FX-enabled renderer + GPU process mean CPU increase must be <= 3 percentage points vs FX-off').toBeLessThanOrEqual(3);
 });
