@@ -2228,7 +2228,8 @@ test('C-0857 overlay question fits 20, 32, 45 and 80 Vietnamese characters', asy
   mkdirSync(outputDirectory, { recursive: true });
   await intercept(page);
 
-  const title32 = c0857VietnameseTitle(32);
+  const title32 = 'Nhân vật Free Fire bạn thích gì?';
+  expect(Array.from(title32)).toHaveLength(32);
   activeCinemaPoll = { ...openPollFixture('FULL'), title: title32 };
   setCurrentMode('WAITING');
   await page.goto('/?mock=lobby&cinema=1&phase=POLL');
