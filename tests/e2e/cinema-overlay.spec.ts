@@ -2309,11 +2309,17 @@ test('C-0857 overlay question fits 20, 32, 45 and 80 Vietnamese characters', asy
   await expect(resultQuestion).toHaveText(c0857VietnameseTitle(80));
   const resultMetrics = await resultQuestion.evaluate((node) => {
     const cardElement = node.closest('[data-testid="cinema-result-card-shell"]')!;
+    const range = document.createRange();
+    range.selectNodeContents(node);
     const box = node.getBoundingClientRect();
     const cardBox = cardElement.getBoundingClientRect();
-    return { width: node.clientWidth, centerDelta: Math.abs((box.left + box.right) / 2 - (cardBox.left + cardBox.right) / 2), right: box.right, cardRight: cardBox.right, scrollWidth: node.scrollWidth };
+    return { width: node.clientWidth, textContentWidth: range.getBoundingClientRect().width,
+      textOverflow: getComputedStyle(node).textOverflow,
+      centerDelta: Math.abs((box.left + box.right) / 2 - (cardBox.left + cardBox.right) / 2), right: box.right, cardRight: cardBox.right };
   });
   expect(resultMetrics.width).toBe(820);
+  expect(resultMetrics.textContentWidth).toBeGreaterThan(820);
+  expect(resultMetrics.textOverflow).toBe('ellipsis');
   expect(resultMetrics.centerDelta).toBeLessThanOrEqual(1);
   expect(resultMetrics.right).toBeLessThanOrEqual(resultMetrics.cardRight - 50);
 });
