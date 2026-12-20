@@ -413,9 +413,9 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
   }, [media.kind, media.mediaId, media.state, isPlaying, videoSpillEnabled, spillRef]);
 
   const remotePlayerVisible = Boolean(media.kind === 'YOUTUBE' && media.mediaId && media.remoteId && !videoError
-    && (canShowVideo || media.state === 'LOADING' || media.state === 'PAUSED'));
+    && (canShowVideo || media.state === 'LOADING' || media.state === 'PAUSED' || media.state === 'PLAYING'));
   const drivePlayerVisible = Boolean(media.kind === 'DRIVE' && source && !videoError
-    && (canShowVideo || media.state === 'LOADING' || media.state === 'PAUSED'));
+    && (canShowVideo || media.state === 'LOADING' || media.state === 'PAUSED' || media.state === 'PLAYING'));
   const videoElement = remotePlayerVisible && media.mediaId && media.remoteId ? <CinemaYoutubePlayer
     key={media.mediaId}
     mediaId={media.mediaId}
@@ -486,7 +486,16 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
     void element.play().then(() => setNeedsAudioGesture(false)).catch(() => setNeedsAudioGesture(true));
   }}>{normalizeCinemaText(CINEMA_COPY.audioUnlock)}</button>;
 
-  if (viewState === 'IDLE') return <div className="cinema-screen-idle" data-layer="9" data-testid="cinema-screen-idle">
+  const retainRemotePlayer = media.kind === 'YOUTUBE' || media.kind === 'DRIVE';
+  const retainPausedRemotePlayer = media.state === 'PAUSED' && retainRemotePlayer;
+  const retainedPlayer = retainRemotePlayer && videoElement
+    ? <div className="cinema-screen-retained-player" data-testid="cinema-screen-retained-player" aria-hidden="true"
+        style={{ visibility: retainPausedRemotePlayer || (!canShowVideo && media.state !== 'LOADING') ? 'hidden' : 'visible' }}>{videoElement}</div>
+    : null;
+  const screenVideoElement = retainRemotePlayer ? null : videoElement;
+  if (viewState === 'IDLE') return <>
+    {retainedPlayer}
+    <div className="cinema-screen-idle" data-layer="9" data-testid="cinema-screen-idle">
     <i className="cinema-idle-screen" data-testid="cinema-idle-screen" aria-hidden="true" />
     <b className="cinema-idle-title" data-testid="cinema-idle-title">{normalizeCinemaText(measuredCinemaNameplateText(CINEMA_COPY.idleHeading, 900, 48))}</b>
     <i className="cinema-idle-divider" aria-hidden="true" />
@@ -494,8 +503,11 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
       <span data-testid="cinema-idle-threshold">{normalizeCinemaText(`Thả tim để lên rạp · Từ ${state.cinema.likeRules?.audienceThreshold ?? 100} tim vào hàng chờ`)}</span>
       <span>{normalizeCinemaText('Thả nhiều nhất ngồi ghế VIP')}</span>
     </span>
-  </div>;
-  if (shouldRenderCinemaResult(viewState, Boolean(pollResult), phase)) return <div className={`cinema-screen-result ${mcVisible ? 'is-mc-visible' : ''}`} data-layer="9" data-testid="cinema-screen-result">
+    </div>
+  </>;
+  if (shouldRenderCinemaResult(viewState, Boolean(pollResult), phase)) return <>
+    {retainedPlayer}
+    <div className={`cinema-screen-result ${mcVisible ? 'is-mc-visible' : ''}`} data-layer="9" data-testid="cinema-screen-result">
     <i className="cinema-screen-dim" data-testid="cinema-screen-dim" aria-hidden="true" />
     <div className="cinema-result-card" data-testid="cinema-result-card-shell">
       <b className="cinema-result-heading" data-testid="cinema-result-heading">{normalizeCinemaText(CINEMA_COPY.resultHeading)}</b>
@@ -514,10 +526,13 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
         ? `${pollResult.validVotes + pollResult.otherCount} người bình chọn · Khác ${pollResult.otherCount} (${pollResult.otherPercent}%)`
         : resultFooter)}</footer>
     </div>
-  </div>;
-  if (viewState === 'POLL' || viewState === 'POLLC') return <div className={`cinema-screen-poll ${viewState === 'POLLC' ? 'is-compact' : ''} ${mcVisible ? 'is-mc-visible' : ''}`} data-layer="9" data-testid="cinema-screen-poll">
+    </div>
+  </>;
+  if (viewState === 'POLL' || viewState === 'POLLC') return <>
+    {retainedPlayer}
+    <div className={`cinema-screen-poll ${viewState === 'POLLC' ? 'is-compact' : ''} ${mcVisible ? 'is-mc-visible' : ''}`} data-layer="9" data-testid="cinema-screen-poll">
     {viewState === 'POLL' && <i className="cinema-screen-dim" data-testid="cinema-screen-dim" aria-hidden="true" />}
-    {viewState === 'POLLC' && videoElement}
+    {viewState === 'POLLC' && screenVideoElement}
     <div className={`cinema-poll-card ${viewState === 'POLLC' ? 'is-compact' : ''} ${openPoll ? 'has-live-tally' : ''}`} data-testid="cinema-poll-card">
       {viewState === 'POLL' ? <>
         <b className="cinema-poll-heading" data-testid="cinema-poll-heading">{normalizeCinemaText(CINEMA_COPY.pollHeading)}</b>
@@ -558,18 +573,25 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
       </>}
     </div>
     {audioButton}
-  </div>;
-  if (isEnded) return <div className="cinema-screen-ended" data-layer="9" data-testid="cinema-screen-ended">
+    </div>
+  </>;
+  if (isEnded) return <>
+    {retainedPlayer}
+    <div className="cinema-screen-ended" data-layer="9" data-testid="cinema-screen-ended">
     <span className="cinema-result-kicker">{normalizeCinemaText(CINEMA_COPY.endedKicker)}</span>
     <b>{normalizeCinemaText(CINEMA_COPY.endedHeading)}</b>
     <small>{normalizeCinemaText(CINEMA_COPY.endedThanks)}</small>
-  </div>;
-  return <div className={`cinema-screen-waiting ${hasWaitingImage ? 'has-waiting-image' : ''}`} data-layer="9" data-testid="cinema-screen-waiting">
-    {videoElement}
+    </div>
+  </>;
+  return <>
+    {retainedPlayer}
+    <div className={`cinema-screen-waiting ${hasWaitingImage ? 'has-waiting-image' : ''}`} data-layer="9" data-testid="cinema-screen-waiting">
+    {screenVideoElement}
     {hasWaitingImage && !videoElement && <img src={hasWaitingImage} alt="" aria-hidden="true" />}
     <span className="cinema-screen-waiting-status">{normalizeCinemaText(videoError || media.state === 'ERROR' ? CINEMA_COPY.waitingRetry : isScheduled ? CINEMA_COPY.scheduled : CINEMA_COPY.waiting)}</span>
     {audioButton}
-  </div>;
+    </div>
+  </>;
 }
 
 export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }: { state: CinemaStateResponse; clockOffsetMs?: number; mcVoiceActive?: boolean }) {
@@ -577,12 +599,16 @@ export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }:
   const search = new URLSearchParams(window.location.search);
   const phase = search.get('phase');
   const lightFxEnabled = search.get('fx') !== 'static' && search.get('fx') !== 'off' && search.get('effects') !== '0';
-  const viewState: CinemaViewState = resolveCinemaViewState({
+  const resolvedViewState = resolveCinemaViewState({
     phase,
     pollState: state.cinema.poll.state,
     pollDisplay: state.cinema.poll.state === 'OPEN' ? state.cinema.poll.display : '',
     lighting,
   });
+  const pausedRemoteWithoutPoll = state.cinema.media.state === 'PAUSED'
+    && (state.cinema.media.kind === 'YOUTUBE' || state.cinema.media.kind === 'DRIVE')
+    && state.cinema.poll.state !== 'OPEN' && state.cinema.poll.state !== 'RESULT';
+  const viewState: CinemaViewState = pausedRemoteWithoutPoll ? 'IDLE' : resolvedViewState;
   const houseLights = resolveHouseLights(state.cinema.fx, viewState === 'POLLC' ? 'POLL' : viewState);
   const backgroundMediaId = state.cinema.background?.mediaId ?? null;
   const floorSweepWaiting = viewState === 'IDLE' && state.cinema.poll.state === 'IDLE'
