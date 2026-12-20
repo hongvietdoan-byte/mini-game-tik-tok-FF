@@ -46,7 +46,7 @@ export function useCinemaState(enabled: boolean, pushed: CinemaStatePushPayload 
       if (refreshing) return;
       refreshing = true;
       try {
-        const response = await fetch('/api/cinema/state', { cache: 'no-store' });
+        const response = await fetch('/api/cinema/state', { cache: 'no-store', signal: AbortSignal.timeout(3_000) });
         if (!response.ok) return;
         const next = await response.json() as CinemaStateResponse;
         if (!next || !['QUIZ', 'CINEMA'].includes(next.appMode) || !Number.isFinite(next.serverTimeMs)
