@@ -90,12 +90,12 @@ test.beforeAll(async () => {
 
   mediaServer = createHttpServer((request, response) => {
     const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
-    if (pathname === '/missing.mp4') {
+    if (/^\/missing-c0620-\d+\.mp4$/u.test(pathname)) {
       response.writeHead(404, { 'Content-Type': 'text/plain' }).end('missing');
       return;
     }
-    if (pathname === '/video.mp4') { writeVideo(response, 500); return; }
-    if (pathname === '/slow-cancel.mp4') { writeVideo(response, 1_000); return; }
+    if (/^\/video-c0620-\d+\.mp4$/u.test(pathname)) { writeVideo(response, 500); return; }
+    if (/^\/slow-cancel-c0620-\d+\.mp4$/u.test(pathname)) { writeVideo(response, 1_000); return; }
     response.writeHead(404, { 'Content-Type': 'text/plain' }).end('not found');
   });
   await new Promise<void>((resolveListen, reject) => {
@@ -259,6 +259,11 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
   test.skip(process.env.QUIZ_CINEMA_ENABLED !== '1', 'C-0620 real Cinema cần QUIZ_CINEMA_ENABLED=1; khi tắt, route Cinema trả 404 theo thiết kế.');
   test.setTimeout(240_000);
   page.setDefaultTimeout(15_000);
+  const uploadFileName = `c0620-upload-${Date.now()}.mp4`;
+  const linkSuffix = Date.now();
+  const validLinkFileName = `video-c0620-${linkSuffix}.mp4`;
+  const missingLinkFileName = `missing-c0620-${linkSuffix}.mp4`;
+  const cancelLinkFileName = `slow-cancel-c0620-${linkSuffix}.mp4`;
   const pageErrors: string[] = [];
   const pollOpenBodies: Record<string, unknown>[] = [];
   const cinemaPollPushStates: string[] = [];
@@ -289,36 +294,36 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
   await overlay.goto('/?role=program');
   await expect(overlay.getByTestId('cinema-stage')).toBeVisible();
 
-  const uploadRow = library.getByTestId('cinema-media-row').filter({ hasText: 'c0620-upload.mp4' });
+  const uploadRow = library.getByTestId('cinema-media-row').filter({ hasText: uploadFileName });
   await library.getByLabel('Chọn video phát từ máy').setInputFiles({
-    name: 'c0620-upload.mp4', mimeType: 'video/mp4', buffer: media,
+    name: uploadFileName, mimeType: 'video/mp4', buffer: media,
   });
-  const uploadJob = library.getByTestId('cinema-media-job').filter({ hasText: 'c0620-upload.mp4' });
+  const uploadJob = library.getByTestId('cinema-media-job').filter({ hasText: uploadFileName });
   await expect.poll(async () => await uploadRow.count() === 1
     || await uploadJob.locator('.cinema-p3-job-progress').isVisible().catch(() => false), { timeout: 30_000 })
     .toBe(true);
   await expect(uploadRow).toHaveCount(1, { timeout: 30_000 });
   await expect(uploadRow).toContainText('Từ máy');
 
-  await library.getByLabel('Gắn link video').fill(`${mediaServerUrl}/video.mp4`);
+  await library.getByLabel('Gắn link video').fill(`${mediaServerUrl}/${validLinkFileName}`);
   await library.getByRole('button', { name: 'Thêm link', exact: true }).click();
-  const validLinkJob = library.getByTestId('cinema-media-job').filter({ hasText: 'video.mp4' });
+  const validLinkJob = library.getByTestId('cinema-media-job').filter({ hasText: validLinkFileName });
   await expect(validLinkJob).toBeVisible();
   await expect(validLinkJob.locator('.cinema-p3-job-progress')).toBeVisible();
   await page.screenshot({ path: join(evidenceDirectory, 'dashboard-link-downloading.png'), fullPage: true });
-  const linkRow = library.getByTestId('cinema-media-row').filter({ hasText: 'Link' });
+  const linkRow = library.getByTestId('cinema-media-row').filter({ hasText: validLinkFileName });
   await expect(linkRow).toHaveCount(1, { timeout: 30_000 });
-  await expect(linkRow).toContainText('Link');
+  await expect(linkRow).toContainText(validLinkFileName);
 
-  await library.getByLabel('Gắn link video').fill(`${mediaServerUrl}/missing.mp4`);
+  await library.getByLabel('Gắn link video').fill(`${mediaServerUrl}/${missingLinkFileName}`);
   await library.getByRole('button', { name: 'Thêm link', exact: true }).click();
-  const missingJob = library.getByTestId('cinema-media-job').filter({ hasText: 'missing.mp4' });
+  const missingJob = library.getByTestId('cinema-media-job').filter({ hasText: missingLinkFileName });
   await expect(missingJob).toHaveAttribute('data-status', 'FAILED', { timeout: 10_000 });
   await expect(missingJob.getByRole('button', { name: 'Thử lại' })).toBeVisible();
 
-  await library.getByLabel('Gắn link video').fill(`${mediaServerUrl}/slow-cancel.mp4`);
+  await library.getByLabel('Gắn link video').fill(`${mediaServerUrl}/${cancelLinkFileName}`);
   await library.getByRole('button', { name: 'Thêm link', exact: true }).click();
-  const cancelJob = library.getByTestId('cinema-media-job').filter({ hasText: 'slow-cancel.mp4' });
+  const cancelJob = library.getByTestId('cinema-media-job').filter({ hasText: cancelLinkFileName });
   await expect(cancelJob).toHaveAttribute('data-status', 'DOWNLOADING', { timeout: 10_000 });
   await expect(cancelJob.locator('.cinema-p3-job-progress')).toBeVisible();
   await cancelJob.getByRole('button', { name: 'Huỷ' }).click();
@@ -329,7 +334,7 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
     catch { return []; }
   }, { timeout: 5_000 }).toEqual([]);
 
-  const uploaded = library.getByTestId('cinema-media-row').filter({ hasText: 'c0620-upload.mp4' });
+  const uploaded = library.getByTestId('cinema-media-row').filter({ hasText: uploadFileName });
   await uploaded.getByRole('button', { name: 'Chọn' }).click();
   await expect(uploaded.getByRole('button', { name: 'Đang chọn' })).toBeVisible();
   await page.getByRole('button', { name: 'Phát ngay', exact: true }).click();
