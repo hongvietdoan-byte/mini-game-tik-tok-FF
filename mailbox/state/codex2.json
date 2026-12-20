@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 854,
-  "heartbeat": "2026-12-20T23:46:44+07:00",
+  "heartbeat": "2026-12-20T23:48:39+07:00",
   "state": "waiting",
   "task": "C-0857",
-  "note": "Full E2E tạm dừng: chờ Codex 1 xong C-0858 và Blender tự tắt; không chạy E2E khi gate đóng",
+  "note": "Code đã push Y-1371 trên codex2/c-0857-cinema-ui-fixes; chờ Codex 1 xong C-0858 và gate tự mở rồi chạy full E2E",
   "done": [
     862,
     864,
