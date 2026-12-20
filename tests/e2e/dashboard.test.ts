@@ -8,6 +8,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { SessionConfigSchema, type AdminSnapshot, type CommandEnvelope, type CreateSessionRequest } from '@quiz/contracts';
 import { mockClient } from '../../apps/dashboard/src/api/mockClient';
 import type { NameModerationSettingsResponse, NameRuleGroup } from '../../apps/dashboard/src/nameModerationData';
+import { getE2eServerPort } from './server-config';
 
 let dashboardUrl = '';
 const adminToken = 'e2e-admin-token-must-not-appear-in-url';
@@ -15,7 +16,7 @@ let dashboardServer: ViteDevServer | undefined;
 
 test.beforeAll(async ({}, workerInfo) => {
   const dashboardRoot = resolve(process.cwd(), 'apps/dashboard');
-  const serverPort = Number(process.env.PLAYWRIGHT_SERVER_PORT ?? 18787);
+  const serverPort = getE2eServerPort();
   const dashboardPort = 20_000 + (process.pid % 10_000) + workerInfo.workerIndex;
   dashboardServer = await createServer({
     root: dashboardRoot,

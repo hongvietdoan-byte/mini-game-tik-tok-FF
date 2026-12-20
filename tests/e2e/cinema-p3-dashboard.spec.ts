@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { createServer, type ViteDevServer } from '../../apps/dashboard/node_modules/vite/dist/node/index.js';
+import { getE2eServerUrl } from './server-config';
 
 const fixture = JSON.parse(readFileSync(resolve(process.cwd(), 'tests/e2e/fixtures/p3-ui-layout.json'), 'utf8').replace(/^\uFEFF/u, '')) as {
   viewport: [number, number]; responsive: string;
@@ -10,11 +11,21 @@ const screenshotDirectory = 'E:/temp/c-0688/p3-responsive';
 const backgroundUiScreenshotDirectory = resolve(process.env.CINEMA_BACKGROUND_UI_OUTPUT_DIR?.trim() || 'E:/temp/c-0826-ui');
 let dashboardUrl = '';
 let dashboardServer: ViteDevServer | undefined;
+const e2eServerUrl = getE2eServerUrl();
 
 test.beforeAll(async ({}, workerInfo) => {
   const dashboardRoot = resolve(process.cwd(), 'apps/dashboard');
   const dashboardPort = 30_000 + (process.pid % 10_000) + workerInfo.workerIndex;
-  dashboardServer = await createServer({ root: dashboardRoot, configFile: resolve(dashboardRoot, 'vite.config.ts'), server: { host: '127.0.0.1', port: dashboardPort, strictPort: true } });
+  dashboardServer = await createServer({ root: dashboardRoot, configFile: resolve(dashboardRoot, 'vite.config.ts'), server: {
+    host: '127.0.0.1', port: dashboardPort, strictPort: true,
+    proxy: {
+      '/api': {
+        target: e2eServerUrl,
+        configure: (proxy) => proxy.on('proxyReq', (request) => request.setHeader('origin', 'http://127.0.0.1:5173')),
+      },
+      '/ws': { target: e2eServerUrl.replace('http:', 'ws:'), ws: true },
+    },
+  } });
   await dashboardServer.listen();
   const address = dashboardServer.httpServer?.address();
   if (!address || typeof address === 'string') throw new Error('Không lấy được cổng dashboard P3 E2E.');

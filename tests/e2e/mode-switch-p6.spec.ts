@@ -4,8 +4,9 @@ import { join, resolve } from 'node:path';
 import { createServer as createViteServer, type ViteDevServer } from '../../apps/dashboard/node_modules/vite/dist/node/index.js';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { getE2eTempDirectory } from './assets';
+import { getE2eDashboardPort, getE2eServerPort, getE2eServerUrl } from './server-config';
 
-const serverUrl = `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_SERVER_PORT ?? 18787)}`;
+const serverUrl = getE2eServerUrl();
 const runId = process.env.QUIZ_E2E_RUN_ID ?? String(process.pid);
 const dataDirectory = resolve(getE2eTempDirectory(), `server-data-${runId}`);
 const adminToken = readFileSync(join(dataDirectory, 'admin-token.txt'), 'utf8').trim();
@@ -135,12 +136,13 @@ test.beforeAll(async () => {
   ], { stdio: 'pipe' });
 
   const dashboardRoot = resolve(process.cwd(), 'apps/dashboard');
-  const serverPort = Number(process.env.PLAYWRIGHT_SERVER_PORT ?? 18787);
+  const serverPort = getE2eServerPort();
+  const dashboardPort = await getE2eDashboardPort();
   dashboardServer = await createViteServer({
     root: dashboardRoot,
     configFile: resolve(dashboardRoot, 'vite.config.ts'),
     server: {
-      host: '127.0.0.1', port: 5174, strictPort: true,
+      host: '127.0.0.1', port: dashboardPort, strictPort: true,
       proxy: {
         '/api': { target: `http://127.0.0.1:${serverPort}`, changeOrigin: true },
         '/assets': { target: `http://127.0.0.1:${serverPort}`, changeOrigin: true },
@@ -150,7 +152,9 @@ test.beforeAll(async () => {
     },
   });
   await dashboardServer.listen();
-  dashboardUrl = 'http://127.0.0.1:5174';
+  const dashboardAddress = dashboardServer.httpServer?.address();
+  if (!dashboardAddress || typeof dashboardAddress === 'string') throw new Error('Không lấy được cổng dashboard E2E.');
+  dashboardUrl = `http://127.0.0.1:${dashboardAddress.port}`;
 });
 
 test.afterAll(async () => {
