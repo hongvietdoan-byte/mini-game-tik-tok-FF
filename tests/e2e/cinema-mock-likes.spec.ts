@@ -159,16 +159,19 @@ test.afterEach(async ({ request }) => {
 test('C-0571 MOCK likes fill Cinema seats at three scales and stop safely', async ({ page, request }) => {
   test.skip(process.env.QUIZ_CINEMA_ENABLED !== '1', 'C-0571 cần Cinema bật để gọi API Cinema thật.');
   test.setTimeout(720_000);
+  const config = { mode: 'MOCK' as const, packId: 'demo', questionsPerRound: 10, allowDemoQuestions: true, seed: 571 };
   const created = await request.post(`${serverUrl}/api/sessions`, { headers: auth, data: {
-    name: 'C-0571 Cinema mock likes', config: { mode: 'MOCK', packId: 'demo', questionsPerRound: 10, allowDemoQuestions: true, seed: 571 },
+    name: 'C-0571 Cinema mock likes', config,
   } });
   expect(created.status(), await created.text()).toBe(201);
   const { sessionId } = await created.json() as { sessionId: string };
+  const connect = await request.post(`${serverUrl}/api/live/connect`, { headers: auth, data: { config } });
+  expect(connect.status(), await connect.text()).toBe(200);
   await expect.poll(async () => {
     const response = await request.get(`${serverUrl}/api/sessions/${sessionId}/state`, { headers: auth });
     if (!response.ok()) return 'MISSING';
     return (await response.json() as { live: { status: string } }).live.status;
-  }).toBe('CONNECTED');
+  }, { timeout: 10_000 }).toBe('CONNECTED');
 
   await ensureCinemaMode(request);
   await page.setViewportSize({ width: 1080, height: 1920 });

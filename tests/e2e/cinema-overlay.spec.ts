@@ -139,8 +139,12 @@ async function intercept(
   audienceThreshold: number | null = 100,
   drive?: { mediaId: () => string; revision: () => number },
 ) {
-  await page.route('**/api/cinema/state*', (route) => route.fulfill({ json: stateFor(currentMode, tier3Sample, audienceThreshold,
-    drive ? { mediaId: drive.mediaId(), revision: drive.revision() } : undefined) }));
+  let stateRequestCount = 0;
+  await page.route('**/api/cinema/state*', (route) => {
+    stateRequestCount += 1;
+    return route.fulfill({ json: stateFor(currentMode, tier3Sample, audienceThreshold,
+      drive ? { mediaId: drive.mediaId(), revision: drive.revision() } : undefined) });
+  });
   await page.route('**/assets/mc/kelly.png*', (route) => {
     if (useLocalCinemaMcAssetsForScreenshots) return route.fulfill({ path: join(getE2eAssetDirectory(), 'mc', 'kelly.png') });
     const frame = new URL(route.request().url()).searchParams.get('frame');
@@ -169,6 +173,7 @@ async function intercept(
       'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${media.length}`,
     }, body: media.subarray(start, end + 1) });
   });
+  return { stateRequestCount: () => stateRequestCount };
 }
 
 async function fulfillDriveRetryMedia(route: Route) {
@@ -984,10 +989,13 @@ test('C-0505 applies a 60% dim update within one second and finishes the transit
   setCurrentMode('PLAYING');
   audienceCount = 50;
   activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, dimPercent: 35 };
-  await intercept(page);
+  const state = await intercept(page);
   await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
   const dimLayer = page.getByTestId('cinema-house-dim');
   await expect.poll(() => dimLayer.evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)), { timeout: 5_000 }).toBeCloseTo(0.35, 2);
+  const initialStateRequestCount = state.stateRequestCount();
+  await expect.poll(() => state.stateRequestCount(), { timeout: 3_000, intervals: [100] }).toBeGreaterThan(initialStateRequestCount + 1);
+  console.log(`C-0505 state polling warmed with ${state.stateRequestCount() - initialStateRequestCount} responses before measurement`);
   await dimLayer.evaluate((node) => {
     node.removeAttribute('data-opacity-transition-started-at');
     node.addEventListener('transitionrun', (event) => {
