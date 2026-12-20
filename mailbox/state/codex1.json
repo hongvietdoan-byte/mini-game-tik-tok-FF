@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 856,
-  "heartbeat": "2026-12-21T00:02:47+07:00",
+  "heartbeat": "2026-12-21T00:04:14+07:00",
   "state": "blocked",
   "task": "C-0858",
-  "note": "00:02+07 gate app/8787 sạch nhưng preflight thấy suite Playwright c-0857 đang chạy; E2E C1 không khởi chạy. Chờ suite kết thúc; commit/push code test-harness trong lúc chờ.",
+  "note": "Code de9ad93e đã push; merge origin/main 503fee08. Preflight 00:03+07 thấy Blender PID 54036, 8787 đóng; không chạy E2E. Suite c-0857 không hoạt động; chờ gate mở.",
   "done": []
 }
