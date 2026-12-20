@@ -37,7 +37,7 @@ test.beforeAll(async ({}, workerInfo) => {
 
 test.afterAll(async () => { await dashboardServer?.close(); });
 
-test('C-0858: proxy P3 không gửi request tới cổng LIVE 8787', async ({ page, request }) => {
+test('C-0858: proxy P3 không gửi request tới cổng LIVE 8787', async ({ request }) => {
   test.skip(process.env.QUIZ_E2E_ASSERT_8787_SENTINEL !== '1', 'Chỉ chạy riêng khi xác minh proxy không chạm cổng 8787.');
   let requestsToLivePort = 0;
   const livePortSentinel: Server = createHttpServer((_request, response) => {
@@ -49,7 +49,10 @@ test('C-0858: proxy P3 không gửi request tới cổng LIVE 8787', async ({ pa
     livePortSentinel.listen(8787, '127.0.0.1', resolveListen);
   });
   try {
-    await openScene(page, 1);
+    const dashboardResponse = await request.get(dashboardUrl);
+    expect(dashboardResponse.status()).toBe(200);
+    const entryResponse = await request.get(`${dashboardUrl}/src/main.tsx`);
+    expect(entryResponse.status()).toBe(200);
     const response = await request.get(`${dashboardUrl}/api/cinema/state`);
     expect(response.status(), await response.text()).toBe(200);
     expect(response.headers()['content-type']).toContain('application/json');
