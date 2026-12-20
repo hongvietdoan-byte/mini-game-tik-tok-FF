@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 856,
-  "heartbeat": "2026-12-20T22:14:05+07:00",
+  "heartbeat": "2026-12-20T22:24:03+07:00",
   "state": "blocked",
   "task": "C-0858",
-  "note": "Gate check 2026-12-20 22:13: Blender PID 23004 vẫn chạy; port 8787 đóng. C-0620 10/10/typecheck pass; sentinel teardown fix ở db083e25, chờ gate để chạy sentinel 5/5 và full E2E 2x. Đã đọc hòm thư C-0858/C-0859/C-0860/C-0861; tự kiểm lại sau 5 phút.",
+  "note": "Gate check 2026-12-20 22:23: Blender PID 23004 vẫn chạy; port 8787 đóng. C-0620 10/10/typecheck pass; sentinel teardown fix push db083e25, chờ gate để sentinel 5/5 và full E2E 2x. Đã đọc C-0858/C-0859/C-0860/C-0861; tự kiểm lại sau 5 phút.",
   "done": []
 }
