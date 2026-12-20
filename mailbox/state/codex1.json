@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 856,
-  "heartbeat": "2026-12-20T22:38:40+07:00",
+  "heartbeat": "2026-12-20T22:56:51+07:00",
   "state": "working",
   "task": "C-0858",
-  "note": "Gate C-0806 22:38+07 mở (không thấy app nặng, 8787 đóng); sentinel 5/5 đạt, đang chuẩn bị full E2E 2 lượt push=0.",
+  "note": "C-0806 gate 22:56+07 vẫn mở (không app nặng, 8787 đóng); sentinel 5/5 đạt; full E2E lượt 1/2 đang chạy, chưa báo lỗi.",
   "done": []
 }
