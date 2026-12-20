@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 868,
-  "heartbeat": "2026-12-21T04:12:00+07:00",
+  "heartbeat": "2026-12-21T04:12:53+07:00",
   "state": "working",
-  "task": "C-0869",
-  "note": "Đã gửi Y-1381; đang kiểm gate và chạy E2E/unit cuối theo C-0869",
+  "task": "C-0870",
+  "note": "Đã ack; đang sửa vị trí retained Drive/YouTube khi POLLC và bổ sung bbox tests",
   "done": []
 }
