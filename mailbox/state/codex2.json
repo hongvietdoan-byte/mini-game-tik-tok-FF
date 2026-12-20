@@ -1,9 +1,13 @@
 {
   "role": "codex2",
   "last_read": 854,
-  "heartbeat": "2026-12-20T21:01:08+07:00",
+  "heartbeat": "2026-12-20T23:53:19+07:00",
   "state": "working",
-  "task": "C-0857",
-  "note": "Đã ack Y-1363; bắt đầu kiểm tra main/worktree và triển khai 5 mục UI cùng timeout fetch.",
-  "done": []
+  "task": "C-0867",
+  "note": "Đang sửa fit poll question + mute retained YT/Drive khi ẩn; E2E chờ gate theo C-0866",
+  "done": [
+    862,
+    864,
+    866
+  ]
 }
