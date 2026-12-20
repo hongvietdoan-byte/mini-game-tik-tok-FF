@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { dirname, join } from 'node:path';
-import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Locator, type Page, type Route } from '@playwright/test';
 import { DEFAULT_CINEMA_FX, THEME_DEFAULT_TEXTS, type CinemaPoll } from '@quiz/contracts';
 import { CINEMA_SLOT_PRIORITY, GLINT_ANCHORS } from '@quiz/cinema-core';
 import { getE2eAssetDirectory, getE2eTempDirectory } from './assets';
@@ -91,18 +91,24 @@ function setCurrentMode(mode: Mode) {
   playbackStartedAtServerMs = mode === 'PLAYING' || mode === 'MISSING' ? Date.now() - 500 : null;
 }
 
-function stateFor(mode: Mode, tier3Sample = false, audienceThreshold: number | null = 100) {
+function stateFor(
+  mode: Mode,
+  tier3Sample = false,
+  audienceThreshold: number | null = 100,
+  drive?: { mediaId: string; revision: number },
+) {
   const now = Date.now();
+  const revision = drive?.revision ?? 1;
   const isPlaying = mode === 'PLAYING' || mode === 'MISSING';
   const mediaState = isPlaying ? 'PLAYING' : mode === 'ENDED' ? 'ENDED' : mode === 'ERROR' ? 'ERROR' : 'READY';
   return {
-    appMode: 'CINEMA', modeEpoch: 1, revision: 1, modeSwitchDisabledReason: null, serverTimeMs: now,
+    appMode: 'CINEMA', modeEpoch: 1, revision, modeSwitchDisabledReason: null, serverTimeMs: now,
     cinema: {
-      revision: 1,
+      revision,
       media: {
         state: mediaState,
-        mediaId: isPlaying || mode === 'ERROR' ? 'cinema-p1-test' : null,
-        kind: isPlaying || mode === 'ERROR' ? 'LOCAL' : null,
+        mediaId: isPlaying || mode === 'ERROR' ? drive?.mediaId ?? 'cinema-p1-test' : null,
+        kind: isPlaying || mode === 'ERROR' ? drive ? 'DRIVE' : 'LOCAL' : null,
         positionMs: 0, durationMs: mediaDurationMs, paused: !isPlaying,
         startsAtServerMs: isPlaying ? playbackStartedAtServerMs : null, error: mode === 'ERROR' ? 'Video bị thiếu.' : null,
       },
@@ -127,8 +133,14 @@ function stateFor(mode: Mode, tier3Sample = false, audienceThreshold: number | n
   };
 }
 
-async function intercept(page: Page, tier3Sample = false, audienceThreshold: number | null = 100) {
-  await page.route('**/api/cinema/state*', (route) => route.fulfill({ json: stateFor(currentMode, tier3Sample, audienceThreshold) }));
+async function intercept(
+  page: Page,
+  tier3Sample = false,
+  audienceThreshold: number | null = 100,
+  drive?: { mediaId: () => string; revision: () => number },
+) {
+  await page.route('**/api/cinema/state*', (route) => route.fulfill({ json: stateFor(currentMode, tier3Sample, audienceThreshold,
+    drive ? { mediaId: drive.mediaId(), revision: drive.revision() } : undefined) }));
   await page.route('**/assets/mc/kelly.png*', (route) => {
     if (useLocalCinemaMcAssetsForScreenshots) return route.fulfill({ path: join(getE2eAssetDirectory(), 'mc', 'kelly.png') });
     const frame = new URL(route.request().url()).searchParams.get('frame');
@@ -157,6 +169,81 @@ async function intercept(page: Page, tier3Sample = false, audienceThreshold: num
       'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${media.length}`,
     }, body: media.subarray(start, end + 1) });
   });
+}
+
+async function fulfillDriveRetryMedia(route: Route) {
+  const range = route.request().headers().range;
+  if (!range) return route.fulfill({ status: 200, contentType: 'video/mp4', headers: { 'Accept-Ranges': 'bytes' }, body: media });
+  const match = /^bytes=(\d*)-(\d*)$/u.exec(range);
+  if (!match) return route.fulfill({ status: 416, headers: { 'Content-Range': `bytes */${media.length}` } });
+  const start = match[1] ? Number(match[1]) : Math.max(0, media.length - Number(match[2]));
+  const end = match[1] && match[2] ? Math.min(media.length - 1, Number(match[2])) : media.length - 1;
+  return route.fulfill({ status: 206, contentType: 'video/mp4', headers: {
+    'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${media.length}`,
+  }, body: media.subarray(start, end + 1) });
+}
+
+async function openDriveRetryPage(page: Page, abortEveryRequest = false) {
+  let mediaId = 'cinema-drive-retry-a';
+  let revision = 10;
+  let abortNextRequest = true;
+  let streamRequests = 0;
+  let playerErrors = 0;
+  await page.clock.install({ time: new Date('2026-12-07T00:00:00.000Z') });
+  await page.addInitScript(() => {
+    const originalLoad = HTMLMediaElement.prototype.load;
+    const testWindow = window as Window & { __driveRetryLoadCalls?: number };
+    testWindow.__driveRetryLoadCalls = 0;
+    HTMLMediaElement.prototype.load = function load() {
+      testWindow.__driveRetryLoadCalls = (testWindow.__driveRetryLoadCalls ?? 0) + 1;
+      originalLoad.call(this);
+    };
+  });
+  setCurrentMode('PLAYING');
+  await intercept(page, false, 100, { mediaId: () => mediaId, revision: () => revision });
+  await page.route('**/cinema/stream/*', async (route) => {
+    streamRequests += 1;
+    if (abortEveryRequest || abortNextRequest) {
+      abortNextRequest = false;
+      await route.abort('failed');
+      return;
+    }
+    await fulfillDriveRetryMedia(route);
+  });
+  await page.route('**/api/cinema/media/*/ready', (route) => route.fulfill({ status: 204, body: '' }));
+  await page.route('**/api/cinema/media/*/player-error', async (route) => {
+    playerErrors += 1;
+    await route.fulfill({ status: 204, body: '' });
+  });
+  await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
+  const video = page.getByTestId('cinema-drive-video');
+  await expect(video).toBeVisible();
+  await expect.poll(() => streamRequests, { timeout: 5_000 }).toBeGreaterThanOrEqual(2);
+  return {
+    video,
+    get streamRequests() { return streamRequests; },
+    get playerErrors() { return playerErrors; },
+    async loadCalls() {
+      return page.evaluate(() => (window as Window & { __driveRetryLoadCalls?: number }).__driveRetryLoadCalls ?? 0);
+    },
+    failNextRequest() { abortNextRequest = true; },
+    async changeMedia() {
+      mediaId = 'cinema-drive-retry-b';
+      revision += 1;
+    },
+  };
+}
+
+async function markDriveRetryStable(page: Page, video: Locator) {
+  await page.clock.fastForward(15_000);
+  await video.evaluate((node: HTMLVideoElement) => {
+    Object.defineProperty(node, 'paused', { configurable: true, get: () => false });
+    node.dispatchEvent(new Event('timeupdate'));
+  });
+}
+
+async function triggerDriveFailure(video: Locator) {
+  await video.evaluate((node: HTMLVideoElement) => node.load());
 }
 
 async function routeCinemaReviewAssets(page: Page) {
@@ -606,6 +693,85 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(() => { rmSync(mediaPath, { force: true }); rmSync(longFxMediaPath, { force: true }); });
+
+test('Drive retries an aborted stream once without reporting a player error', async ({ page }) => {
+  const drive = await openDriveRetryPage(page);
+
+  await expect.poll(() => drive.loadCalls()).toBe(1);
+  await expect(page.getByTestId('cinema-drive-video')).toBeVisible();
+  expect(drive.playerErrors).toBe(0);
+});
+
+test('Drive can retry a later abort after fifteen seconds of active playback', async ({ page }) => {
+  const drive = await openDriveRetryPage(page);
+  await expect.poll(() => drive.loadCalls()).toBe(1);
+  const video = page.getByTestId('cinema-drive-video');
+
+  await markDriveRetryStable(page, video);
+  const before = await drive.loadCalls();
+  drive.failNextRequest();
+  await triggerDriveFailure(video);
+
+  await expect.poll(() => drive.loadCalls()).toBe(before + 2);
+  await expect(video).toBeVisible();
+  expect(drive.playerErrors).toBe(0);
+});
+
+test('Drive reports a player error on the next abort when no stable playback follows its retry', async ({ page }) => {
+  const drive = await openDriveRetryPage(page, true);
+
+  await expect.poll(() => drive.playerErrors).toBe(1);
+  expect(await drive.loadCalls()).toBe(1);
+  expect(drive.streamRequests).toBe(2);
+});
+
+test('Drive stops retrying after five stable retry attempts for one media item', async ({ page }) => {
+  const drive = await openDriveRetryPage(page);
+  await expect.poll(() => drive.loadCalls()).toBe(1);
+  const video = page.getByTestId('cinema-drive-video');
+
+  for (let error = 2; error <= 5; error += 1) {
+    await markDriveRetryStable(page, video);
+    const before = await drive.loadCalls();
+    drive.failNextRequest();
+    await triggerDriveFailure(video);
+    await expect.poll(() => drive.loadCalls()).toBe(before + 2);
+  }
+
+  await markDriveRetryStable(page, video);
+  const beforeSixthError = await drive.loadCalls();
+  drive.failNextRequest();
+  await triggerDriveFailure(video);
+
+  await expect.poll(() => drive.playerErrors).toBe(1);
+  expect(await drive.loadCalls()).toBe(beforeSixthError + 1);
+});
+
+test('changing Drive media resets its retry limit', async ({ page }) => {
+  const drive = await openDriveRetryPage(page);
+  await expect.poll(() => drive.loadCalls()).toBe(1);
+  const video = page.getByTestId('cinema-drive-video');
+
+  for (let error = 2; error <= 5; error += 1) {
+    await markDriveRetryStable(page, video);
+    const before = await drive.loadCalls();
+    drive.failNextRequest();
+    await triggerDriveFailure(video);
+    await expect.poll(() => drive.loadCalls()).toBe(before + 2);
+  }
+
+  await drive.changeMedia();
+  await page.clock.fastForward(500);
+  const nextVideo = page.getByTestId('cinema-drive-video');
+  await expect(nextVideo).toHaveAttribute('src', '/cinema/stream/cinema-drive-retry-b');
+  const beforeNewMediaError = await drive.loadCalls();
+  drive.failNextRequest();
+  await triggerDriveFailure(nextVideo);
+
+  await expect.poll(() => drive.loadCalls()).toBe(beforeNewMediaError + 2);
+  await expect(nextVideo).toBeVisible();
+  expect(drive.playerErrors).toBe(0);
+});
 
 test('keeps P1 local video behavior and renders the seated audience without geometry drift', async ({ page }) => {
   test.setTimeout(120_000);
