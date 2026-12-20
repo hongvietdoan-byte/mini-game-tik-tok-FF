@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 856,
-  "heartbeat": "2026-12-20T23:54:07+07:00",
+  "heartbeat": "2026-12-21T00:01:50+07:00",
   "state": "working",
   "task": "C-0858",
-  "note": "Đã áp dụng C-0865 (report trước 08:00, hạn ngừng test 09:00). Gate 23:52+07 mở, suite c-0857 kết thúc; đã merge origin/main 503fee08 vào nhánh riêng. Sắp chạy full E2E push=0 lượt 1.",
+  "note": "Gate 00:01+07 mở lại sau Blender PID 51688; E2E lượt 1 cũ dừng an toàn ở 93/244, test process đã thoát. Chuẩn bị preflight và rerun nếu suite c-0857 không hoạt động.",
   "done": []
 }
