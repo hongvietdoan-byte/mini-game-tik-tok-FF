@@ -52,7 +52,7 @@ let mediaDurationMs = 10_000;
 let longFxMedia = Buffer.alloc(0);
 let playbackStartedAtServerMs: number | null = null;
 
-function resultPollFixture(labels: string[], votes: number[]): CinemaPoll {
+function resultPollFixture(labels: string[], votes: number[]): Extract<CinemaPoll, { state: 'RESULT' }> {
   const validVotes = votes.reduce((sum, count) => sum + count, 0);
   return {
     state: 'RESULT', questionId: 'p6-result', title: 'Kết quả bình chọn',
@@ -69,7 +69,7 @@ function openPollFixture(
   labels = ['Đỏ', 'Vàng', 'Xanh', 'Tím'],
   counts = [12, 8, 4, 1],
   otherCount = 3,
-): CinemaPoll {
+): Extract<CinemaPoll, { state: 'OPEN' }> {
   const options = labels.map((label, index) => ({ index, label }));
   const validVotes = counts.reduce((sum, count) => sum + count, 0);
   const totalVotes = validVotes + otherCount;
@@ -282,14 +282,115 @@ async function openMode(page: Page, mode: Mode) {
   else await expect(page.getByTestId('cinema-screen-waiting')).toBeVisible();
 }
 
-async function expectCinemaBox(locator: Locator, expected: readonly number[]) {
+async function openC0857RemotePlayer(page: Page, kind: 'DRIVE' | 'YOUTUBE') {
+  let paused = false;
+  let revision = 1;
+  let startsAtServerMs = Date.now() - 2_500;
+  const mediaId = `c-0857-${kind.toLowerCase()}`;
+  activeCinemaPoll = { state: 'IDLE' };
+  await intercept(page);
+  await page.route('**/api/cinema/state*', (route) => {
+    revision += 1;
+    const base = stateFor('PLAYING', false, 100, { mediaId, revision });
+    return route.fulfill({ json: {
+      ...base,
+      cinema: {
+        ...base.cinema,
+        revision,
+        lighting: paused ? 'WAITING' : 'PLAYING',
+        media: {
+          ...base.cinema.media,
+          state: paused ? 'PAUSED' : 'PLAYING',
+          kind,
+          mediaId,
+          remoteId: kind === 'YOUTUBE' ? 'c0857-test-video' : null,
+          positionMs: paused ? 2_500 : 0,
+          durationMs: 10_000,
+          startsAtServerMs: paused ? null : startsAtServerMs,
+          paused,
+        },
+      },
+    } });
+  });
+  if (kind === 'DRIVE') {
+    await page.route(`**/cinema/stream/${mediaId}`, async (route) => {
+      const range = route.request().headers().range;
+      if (!range) return route.fulfill({ status: 200, contentType: 'video/mp4', headers: { 'Accept-Ranges': 'bytes' }, body: media });
+      const match = /^bytes=(\d+)-(\d*)$/u.exec(range);
+      if (!match) return route.fulfill({ status: 416, headers: { 'Content-Range': `bytes */${media.length}` } });
+      const start = Number(match[1]);
+      const end = match[2] ? Math.min(media.length - 1, Number(match[2])) : media.length - 1;
+      return route.fulfill({ status: 206, contentType: 'video/mp4', headers: {
+        'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${media.length}`,
+      }, body: media.subarray(start, end + 1) });
+    });
+  } else {
+    await page.route('https://www.youtube.com/iframe_api', (route) => route.fulfill({
+      contentType: 'application/javascript',
+      body: `(() => {
+        let sequence = 0;
+        window.__c0857YtState = { players: 0, time: 0, playing: false, muted: false, muteCalls: 0, unMuteCalls: 0 };
+        window.YT = { Player: function(element, options) {
+          const state = window.__c0857YtState;
+          const id = ++sequence;
+          state.players = id;
+          let current = 0;
+          let startedAt = Date.now();
+          let playing = false;
+          const playbackTimer = window.setInterval(() => {
+            if (playing) state.time = current + (Date.now() - startedAt) / 1000;
+          }, 25);
+          const iframe = document.createElement('iframe');
+          iframe.title = 'Mock YouTube player';
+          iframe.dataset.c0857Player = String(id);
+          iframe.src = 'about:blank';
+          element.replaceChildren(iframe);
+          const player = {
+            getCurrentTime() { const value = current + (playing ? (Date.now() - startedAt) / 1000 : 0); state.time = value; return value; },
+            getDuration() { return 10; },
+            seekTo(seconds) { current = seconds; startedAt = Date.now(); state.time = seconds; },
+            mute() { state.muted = true; state.muteCalls += 1; },
+            unMute() { state.muted = false; state.unMuteCalls += 1; },
+            playVideo() { if (!playing) { playing = true; startedAt = Date.now(); } state.playing = true; },
+            pauseVideo() { if (playing) { current += (Date.now() - startedAt) / 1000; playing = false; } state.time = current; state.playing = false; },
+            destroy() { window.clearInterval(playbackTimer); iframe.remove(); },
+          };
+          options.events.onReady({ target: player });
+          return player;
+        } };
+        window.onYouTubeIframeAPIReady?.();
+      })();`,
+    }));
+  }
+  await page.route('**/api/cinema/media/*/ready', (route) => route.fulfill({ status: 204, body: '' }));
+  await page.goto('/?mock=lobby&cinema=1');
+  const player = kind === 'DRIVE' ? page.getByTestId('cinema-drive-video') : page.getByTestId('cinema-youtube-player');
+  await expect(player).toBeVisible();
+  if (kind === 'DRIVE') await expect.poll(() => player.evaluate((node: HTMLVideoElement) => node.readyState)).toBeGreaterThanOrEqual(1);
+  else await expect(page.locator('[data-c0857-player]')).toBeVisible();
+  return {
+    player,
+    setPaused(value: boolean) {
+      if (paused && !value) startsAtServerMs = Date.now() - 2_500;
+      paused = value;
+    },
+    setPoll(value: CinemaPoll) { activeCinemaPoll = value; },
+  };
+}
+
+function c0857VietnameseTitle(length: number) {
+  const source = 'Nhân vật Free Fire bạn thích nhất trong giải đấu năm nay?';
+  return Array.from(source.repeat(3)).slice(0, length).join('');
+}
+
+async function expectCinemaBox(locator: Locator, expected: readonly number[], tolerance = 2) {
   let actual: number[] | null = null;
   await expect.poll(async () => {
     const box = await locator.boundingBox();
     actual = box ? [box.x, box.y, box.width, box.height] : null;
-    return actual?.length === expected.length && actual.every((value, index) => Math.abs(value - (expected[index] ?? 0)) <= 2);
+    return actual?.length === expected.length && actual.every((value, index) => Math.abs(value - (expected[index] ?? 0)) <= tolerance);
   }, {
-    message: `Cinema bbox mismatch: actual=${JSON.stringify(actual)}, expected=${JSON.stringify(expected)} (tolerance: 2px)`,
+    message: `Cinema bbox mismatch: actual=${JSON.stringify(actual)}, expected=${JSON.stringify(expected)} (tolerance: ${tolerance}px)`,
     timeout: 5_000,
   }).toBe(true);
 }
@@ -2008,4 +2109,270 @@ test('C-0853 measures B2 renderer and GPU CPU for default FX vs FX off', async (
     - aggregate['fx-off'].combined.reduce((sum, value) => sum + value, 0) / aggregate['fx-off'].combined.length;
   console.log(`C-0853 B2 CPU summary ${JSON.stringify({ browser: 'Playwright chromium', headless: true, viewport: '1080x1920', trialsPerConfig, secondsPerTrial: seconds, summary, fxIncreaseMeanPercentagePoints: Number(fxIncrease.toFixed(3)) })}`);
   expect(fxIncrease, 'FX-enabled renderer + GPU process mean CPU increase must be <= 3 percentage points vs FX-off').toBeLessThanOrEqual(3);
+});
+
+test('C-0857 YouTube giữ player mounted nhưng về màn chờ khi tạm dừng và tiếp tục từ vị trí', async ({ page }) => {
+  test.setTimeout(30_000);
+  const remote = await openC0857RemotePlayer(page, 'YOUTUBE');
+  const iframe = page.locator('[data-c0857-player]');
+  const playerId = await iframe.getAttribute('data-c0857-player');
+  await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { time: number; playing: boolean } }).__c0857YtState?.time ?? 0)).toBeGreaterThan(2);
+
+  remote.setPaused(true);
+  await expect(page.getByTestId('cinema-idle-title')).toHaveText('CHƯƠNG TRÌNH SẮP BẮT ĐẦU');
+  await expect(page.getByTestId('cinema-screen-retained-player')).toBeAttached();
+  await expect(iframe).toBeHidden();
+  const pausedPosition = await page.evaluate(() => (window as Window & { __c0857YtState?: { time: number } }).__c0857YtState?.time ?? 0);
+  expect(Math.abs(pausedPosition - 2.5)).toBeLessThanOrEqual(1);
+
+  remote.setPaused(false);
+  await expect(remote.player).toBeVisible();
+  await expect(iframe).toHaveAttribute('data-c0857-player', playerId ?? '');
+  await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { time: number; playing: boolean } }).__c0857YtState?.playing ?? false)).toBe(true);
+  await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { time: number } }).__c0857YtState?.time ?? 0)).toBeGreaterThan(pausedPosition);
+  const resumedPosition = await page.evaluate(() => (window as Window & { __c0857YtState?: { time: number } }).__c0857YtState?.time ?? 0);
+  expect(Math.abs(resumedPosition - pausedPosition)).toBeLessThanOrEqual(1);
+});
+
+test('C-0857 Drive giữ video mounted nhưng về màn chờ khi tạm dừng và tiếp tục từ vị trí', async ({ page }) => {
+  test.setTimeout(30_000);
+  const remote = await openC0857RemotePlayer(page, 'DRIVE');
+  const video = remote.player;
+  await video.evaluate((node) => {
+    (window as Window & { __c0857DriveNode?: HTMLVideoElement }).__c0857DriveNode = node as HTMLVideoElement;
+  });
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(2);
+  remote.setPaused(true);
+  await expect(page.getByTestId('cinema-idle-title')).toHaveText('CHƯƠNG TRÌNH SẮP BẮT ĐẦU');
+  await expect(page.getByTestId('cinema-screen-retained-player')).toBeAttached();
+  await expect(video).toBeHidden();
+  expect(await page.evaluate(() => {
+    const original = (window as Window & { __c0857DriveNode?: HTMLVideoElement }).__c0857DriveNode;
+    return original === document.querySelector<HTMLVideoElement>('[data-testid="cinema-drive-video"]');
+  })).toBe(true);
+  const pausedPosition = await video.evaluate((node: HTMLVideoElement) => node.currentTime);
+  expect(Math.abs(pausedPosition - 2.5)).toBeLessThanOrEqual(1);
+
+  remote.setPaused(false);
+  await expect(video).toBeVisible();
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(pausedPosition);
+  const resumedPosition = await video.evaluate((node: HTMLVideoElement) => node.currentTime);
+  expect(Math.abs(resumedPosition - pausedPosition)).toBeLessThanOrEqual(1);
+});
+
+test('C-0867 Drive retained player tắt tiếng dưới poll FULL và bật lại khi poll đóng', async ({ page }) => {
+  test.setTimeout(30_000);
+  const remote = await openC0857RemotePlayer(page, 'DRIVE');
+  const video = remote.player;
+  await expect(video).toBeVisible();
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.muted)).toBe(false);
+  const beforePoll = await video.evaluate((node: HTMLVideoElement) => node.currentTime);
+
+  remote.setPoll(openPollFixture('FULL'));
+  await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+  await expect(video).toBeHidden();
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.muted)).toBe(true);
+  const whileHidden = await video.evaluate((node: HTMLVideoElement) => node.currentTime);
+  expect(whileHidden).toBeGreaterThan(beforePoll);
+
+  remote.setPoll({ state: 'IDLE' });
+  await expect(video).toBeVisible();
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.muted)).toBe(false);
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(whileHidden);
+});
+
+test('C-0867 YouTube retained player mutes and unmutes through the IFrame API', async ({ page }) => {
+  test.setTimeout(30_000);
+  const remote = await openC0857RemotePlayer(page, 'YOUTUBE');
+  await expect(remote.player).toBeVisible();
+  const initial = await page.evaluate(() => (window as Window & { __c0857YtState?: { time: number; muteCalls: number; unMuteCalls: number } }).__c0857YtState!);
+  const startTime = initial.time;
+
+  remote.setPoll(openPollFixture('FULL'));
+  await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+  await expect(remote.player).toBeHidden();
+  await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { muted: boolean } }).__c0857YtState?.muted ?? false)).toBe(true);
+  await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { time: number } }).__c0857YtState?.time ?? 0)).toBeGreaterThan(startTime);
+  const mutedCounts = await page.evaluate(() => (window as Window & { __c0857YtState?: { time: number; muteCalls: number; unMuteCalls: number } }).__c0857YtState!);
+  expect(mutedCounts.muteCalls).toBeGreaterThan(initial.muteCalls);
+
+  remote.setPoll({ state: 'IDLE' });
+  await expect(remote.player).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { muted: boolean } }).__c0857YtState?.muted ?? true)).toBe(false);
+  await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { time: number } }).__c0857YtState?.time ?? 0)).toBeGreaterThan(mutedCounts.time);
+  const unmutedCounts = await page.evaluate(() => (window as Window & { __c0857YtState?: { time: number; muteCalls: number; unMuteCalls: number } }).__c0857YtState!);
+  expect(unmutedCounts.unMuteCalls).toBeGreaterThan(initial.unMuteCalls);
+});
+
+test('C-0870 Drive retained player stays aligned in compact poll', async ({ page }) => {
+  test.setTimeout(30_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  const outputDirectory = process.env.C0870_OUTPUT_DIR?.trim() || 'E:/temp/c-0870';
+  mkdirSync(outputDirectory, { recursive: true });
+  setCurrentMode('PLAYING');
+  const remote = await openC0857RemotePlayer(page, 'DRIVE');
+  const video = remote.player;
+  remote.setPoll(openPollFixture('COMPACT'));
+  await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+  await expect(video).toBeVisible();
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.paused)).toBe(false);
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.muted)).toBe(false);
+  await expectCinemaBox(video, [28, 352, 1024, 576], 1);
+  await page.screenshot({ path: join(outputDirectory, 'drive-poll-compact.png'), animations: 'disabled' });
+});
+
+test('C-0870 YouTube retained player stays aligned in compact poll', async ({ page }) => {
+  test.setTimeout(30_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  const outputDirectory = process.env.C0870_OUTPUT_DIR?.trim() || 'E:/temp/c-0870';
+  mkdirSync(outputDirectory, { recursive: true });
+  setCurrentMode('PLAYING');
+  const remote = await openC0857RemotePlayer(page, 'YOUTUBE');
+  const player = remote.player;
+  remote.setPoll(openPollFixture('COMPACT'));
+  await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+  await expect(player).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { playing: boolean; muted: boolean } }).__c0857YtState?.playing ?? false)).toBe(true);
+  await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { muted: boolean } }).__c0857YtState?.muted ?? true)).toBe(false);
+  await expectCinemaBox(player, [28, 352, 1024, 576], 1);
+  await page.screenshot({ path: join(outputDirectory, 'youtube-poll-compact.png'), animations: 'disabled' });
+});
+
+test('C-0870 LOCAL poll compact keeps the legacy global video position', async ({ page }) => {
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  setCurrentMode('PLAYING');
+  activeCinemaPoll = openPollFixture('COMPACT');
+  await intercept(page);
+  await page.goto('/?mock=lobby&cinema=1&phase=POLLC');
+  const video = page.getByTestId('cinema-screen-video');
+  await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+  await expect(video).toBeVisible();
+  await expectCinemaBox(video, [28, 352, 1024, 576], 1);
+});
+
+test('C-0857 overlay state polling times out a hanging request and resumes within four seconds', async ({ page }) => {
+  test.setTimeout(15_000);
+  activeCinemaPoll = resultPollFixture(['Đỏ', 'Xanh'], [12, 8]);
+  setCurrentMode('RESULT');
+  let stateRequests = 0;
+  let stateRequestStartedAt = 0;
+  await intercept(page);
+  await page.route('**/api/cinema/state*', async (route) => {
+    stateRequests += 1;
+    if (stateRequests === 1) {
+      stateRequestStartedAt = Date.now();
+      await new Promise((resolve) => setTimeout(resolve, 4_500));
+      try { await route.fulfill({ json: stateFor('WAITING') }); }
+      catch { /* AbortSignal.timeout cancels the first request after three seconds. */ }
+      return;
+    }
+    await route.fulfill({ json: stateFor('RESULT') });
+  });
+  await page.goto('/?mock=lobby&cinema=1');
+  await expect(page.getByTestId('cinema-screen-result')).toBeVisible({ timeout: 4_000 });
+  expect(Date.now() - stateRequestStartedAt).toBeLessThanOrEqual(4_000);
+  expect(stateRequests).toBeGreaterThanOrEqual(2);
+});
+
+test('C-0857 overlay question fits 20, 32, 45 and 80 Vietnamese characters', async ({ page }) => {
+  test.setTimeout(45_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  const outputDirectory = process.env.C0857_OUTPUT_DIR?.trim() || 'E:/temp/c-0857';
+  mkdirSync(outputDirectory, { recursive: true });
+  await intercept(page);
+
+  const title32 = 'Nhân vật Free Fire bạn thích gì?';
+  expect(Array.from(title32)).toHaveLength(32);
+  activeCinemaPoll = { ...openPollFixture('FULL'), title: title32 };
+  setCurrentMode('WAITING');
+  await page.goto('/?mock=lobby&cinema=1&phase=POLL');
+  await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+  await page.addStyleTag({ content: '.cinema-poll-question { width: 521px !important; max-width: 521px !important; font-size: 46px !important; }' });
+  await page.screenshot({ path: join(outputDirectory, 'poll-question-before-32.png'), animations: 'disabled' });
+  await page.goto('/?mock=lobby&cinema=1&phase=POLL');
+  const question = page.getByTestId('cinema-poll-question');
+  await expect(question).toHaveText(title32);
+  const card = page.getByTestId('cinema-poll-card');
+  const thirtyTwo = await page.evaluate(() => {
+    const text = document.querySelector<HTMLElement>('[data-testid="cinema-poll-question"]')!;
+    const shell = document.querySelector<HTMLElement>('[data-testid="cinema-poll-card"]')!;
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const textBox = text.getBoundingClientRect();
+    const cardBox = shell.getBoundingClientRect();
+    return { textWidth: text.clientWidth, textContentWidth: range.getBoundingClientRect().width,
+      fontSize: Number.parseFloat(getComputedStyle(text).fontSize), textOverflow: getComputedStyle(text).textOverflow,
+      leftGap: textBox.left - cardBox.left, rightGap: cardBox.right - textBox.right };
+  });
+  expect(thirtyTwo.textWidth).toBe(700);
+  expect(thirtyTwo.fontSize < 46 || thirtyTwo.textContentWidth <= 700).toBe(true);
+  expect(thirtyTwo.textOverflow).toBe('clip');
+  expect(await question.textContent()).toBe(title32);
+  expect(title32.endsWith('?')).toBe(true);
+  expect(thirtyTwo.fontSize).toBeGreaterThanOrEqual(34);
+  expect(thirtyTwo.fontSize).toBeLessThanOrEqual(46);
+  expect(thirtyTwo.leftGap).toBeGreaterThanOrEqual(40);
+  expect(thirtyTwo.rightGap).toBeGreaterThanOrEqual(40);
+  await page.screenshot({ path: join(outputDirectory, 'poll-question-after-32.png'), animations: 'disabled' });
+  await card.screenshot({ path: join(outputDirectory, 'poll-question-after-32-zoom.png'), animations: 'disabled' });
+
+  for (const length of [20, 45, 80]) {
+    const title = c0857VietnameseTitle(length);
+    activeCinemaPoll = { ...openPollFixture('FULL'), title };
+    await page.goto('/?mock=lobby&cinema=1&phase=POLL');
+    await expect(question).toHaveText(title);
+    const metrics = await question.evaluate((node) => {
+      const cardElement = node.closest('[data-testid="cinema-poll-card"]')!;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const textBox = node.getBoundingClientRect();
+      const cardBox = cardElement.getBoundingClientRect();
+      return { width: node.clientWidth, textContentWidth: range.getBoundingClientRect().width,
+        fontSize: Number.parseFloat(getComputedStyle(node).fontSize), textOverflow: getComputedStyle(node).textOverflow,
+        left: textBox.left, right: textBox.right, cardLeft: cardBox.left, cardRight: cardBox.right };
+    });
+    expect(metrics.width).toBe(700);
+    expect(metrics.fontSize).toBeGreaterThanOrEqual(34);
+    expect(metrics.fontSize).toBeLessThanOrEqual(46);
+    expect(metrics.left).toBeGreaterThanOrEqual(metrics.cardLeft + 40);
+    expect(metrics.right).toBeLessThanOrEqual(metrics.cardRight - 40);
+    if (metrics.textContentWidth > metrics.width) {
+      expect(metrics.fontSize).toBe(34);
+      expect(metrics.textOverflow).toBe('ellipsis');
+    }
+    if (length === 80) {
+      expect(metrics.fontSize).toBe(34);
+      expect(metrics.textOverflow).toBe('ellipsis');
+    }
+    await page.screenshot({ path: join(outputDirectory, `poll-question-after-${length}.png`), animations: 'disabled' });
+  }
+
+  activeCinemaPoll = { ...openPollFixture('COMPACT'), title: title32 };
+  await page.goto('/?mock=lobby&cinema=1&phase=POLLC');
+  await expect(question).toHaveText(/…$/u);
+  const compact = await question.evaluate((node) => ({ width: node.clientWidth, fontSize: Number.parseFloat(getComputedStyle(node).fontSize) }));
+  expect(compact).toEqual({ width: 350, fontSize: 24 });
+
+  activeCinemaPoll = {
+    ...resultPollFixture(['Đỏ', 'Xanh'], [12, 8]),
+    title: c0857VietnameseTitle(80),
+  };
+  await page.goto('/?mock=lobby&cinema=1&phase=RESULT');
+  const resultQuestion = page.getByTestId('cinema-result-question');
+  await expect(resultQuestion).toHaveText(c0857VietnameseTitle(80));
+  const resultMetrics = await resultQuestion.evaluate((node) => {
+    const cardElement = node.closest('[data-testid="cinema-result-card-shell"]')!;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const box = node.getBoundingClientRect();
+    const cardBox = cardElement.getBoundingClientRect();
+    return { width: node.clientWidth, textContentWidth: range.getBoundingClientRect().width,
+      textOverflow: getComputedStyle(node).textOverflow,
+      centerDelta: Math.abs((box.left + box.right) / 2 - (cardBox.left + cardBox.right) / 2), right: box.right, cardRight: cardBox.right };
+  });
+  expect(resultMetrics.width).toBe(820);
+  expect(resultMetrics.textContentWidth).toBeGreaterThan(820);
+  expect(resultMetrics.textOverflow).toBe('ellipsis');
+  expect(resultMetrics.centerDelta).toBeLessThanOrEqual(1);
+  expect(resultMetrics.right).toBeLessThanOrEqual(resultMetrics.cardRight - 50);
 });

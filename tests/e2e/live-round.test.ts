@@ -753,14 +753,17 @@ test('C-0062: trình duyệt chạy đủ vòng TikTok bằng server thật và 
     return /^\/assets\/audio\/(question-enter|countdown-tick|timeout|correct-answer|top10|victory|victory-music-\d+|transition|bgm|bgm-lobby|bgm-game)\.(mp3|ogg)$/.test(pathname);
   });
   const optionalVideo404s = response404s.filter((url) => /^\/assets\/arena\/bg-loop\.(webm|mp4)$/.test(new URL(url).pathname));
-  const unexpected404s = response404s.filter((url) => url !== missingKellyManifestUrl && !optionalAudio404s.includes(url) && !optionalVideo404s.includes(url));
+  // C-0857 checks server appMode through this endpoint; the Quiz-only fixture intentionally has Cinema disabled.
+  const cinemaDisabled404s = response404s.filter((url) => new URL(url).pathname === '/api/cinema/state');
+  const unexpected404s = response404s.filter((url) => url !== missingKellyManifestUrl && !optionalAudio404s.includes(url) && !optionalVideo404s.includes(url) && !cinemaDisabled404s.includes(url));
   const uniqueAsset404s = [...asset404s].sort();
   const expected404Assets = [...new Set([...(optionalManifest404s.length ? [missingKellyManifestUrl] : []), ...optionalAudio404s, ...optionalVideo404s])].sort();
+  const expected404ResponseCount = optionalManifest404s.length + optionalAudio404s.length + optionalVideo404s.length + cinemaDisabled404s.length;
   // Có hai document overlay vì bài test ngắt rồi mở lại page; mỗi module/document chỉ tải manifest một lần.
   expect(assetManifestRequests, 'Mỗi document overlay chỉ được yêu cầu manifest MC một lần').toHaveLength(2);
   expect(unexpected404s, 'Chỉ chấp nhận 404 cho manifest MC, các khe audio và video loop tuỳ chọn không có file').toEqual([]);
   expect(optionalManifest404s.length).toBe(asset404s.has(missingKellyManifestUrl) ? assetManifestRequests.length : 0);
-  expect(resource404Messages, 'Mỗi resource 404 tuỳ chọn có một console resource error').toHaveLength(optionalManifest404s.length + optionalAudio404s.length + optionalVideo404s.length);
+  expect(resource404Messages, 'Mỗi resource 404 tùy chọn và lần kiểm tra endpoint Cinema bị tắt có một console resource error').toHaveLength(expected404ResponseCount);
   expect(uniqueAsset404s).toEqual(expected404Assets);
   console.log(`C-0062 hoàn tất vòng 10 câu; FPS trung bình=${fps.averageFps.toFixed(1)}; manifestRequests=${assetManifestRequests.length}; asset404=${JSON.stringify(uniqueAsset404s)}; DB scratch=${running.dbPath}.`);
 });

@@ -8,6 +8,7 @@ import {
   type CommandType,
   type CreateSessionRequest,
   type SimulatorRequest,
+  type AppMode,
 } from '@quiz/contracts';
 import { ApiError, apiClient, type DashboardClient, type PreflightResponse, type SelfTestResponse, type SocketStatus, type SourceControlAction, type SystemChecksResponse } from './api/client';
 import { mockClient } from './api/mockClient';
@@ -24,6 +25,7 @@ import { ThemePage } from './ThemePage';
 import { WinnersPage } from './WinnersPage';
 import { CinemaPage } from './CinemaPage';
 import { ModeSwitch } from './ModeSwitch';
+import { cinemaApi } from './cinemaApi';
 import { LoadBoard } from './load/LoadBoard';
 import { useLoadBoard } from './load/useLoadBoard';
 import { isSetupComplete, SETUP_DONE_KEY } from './setupWizardLogic';
@@ -116,6 +118,21 @@ function App() {
   const [acceptingSinceMs, setAcceptingSinceMs] = useState<number | null>(null);
   const disconnectRef = useRef<(() => void) | null>(null);
 
+  const syncDashboardPageToMode = useCallback((mode: AppMode) => {
+    setPage((current) => current === 'live' || current === 'cinema'
+      ? mode === 'CINEMA' ? 'cinema' : 'live'
+      : current);
+  }, []);
+
+  useEffect(() => {
+    if (isMock) return;
+    let active = true;
+    void cinemaApi.getState().then((state) => {
+      if (active) syncDashboardPageToMode(state.appMode);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [syncDashboardPageToMode]);
+
   useEffect(() => {
     try {
       if (tiktokUsername.trim()) localStorage.setItem(TIKTOK_USERNAME_KEY, tiktokUsername.trim());
@@ -199,6 +216,8 @@ function App() {
     }
     try {
       const openSession = await client.currentSession();
+      try { syncDashboardPageToMode((await cinemaApi.getState()).appMode); }
+      catch { /* A server without Cinema does not expose this optional endpoint. */ }
       if (openSession) {
         const next = await client.getState(cleanToken, openSession);
         connectSession(openSession, next, cleanToken);
@@ -211,7 +230,7 @@ function App() {
       setBusy(false);
       setDesktopAuthLoading(false);
     }
-  }, [connectSession, desktopBridge]);
+  }, [connectSession, desktopBridge, syncDashboardPageToMode]);
 
   useEffect(() => {
     if (!desktopBridge) return;

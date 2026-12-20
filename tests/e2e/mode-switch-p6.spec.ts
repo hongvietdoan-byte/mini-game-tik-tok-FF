@@ -66,6 +66,24 @@ async function launchRealDashboard(page: Page) {
   await wizard.getByRole('button', { name: 'Hoàn tất thiết lập' }).click();
 }
 
+async function launchFreshDashboard(page: Page) {
+  await page.addInitScript(() => { localStorage.clear(); sessionStorage.clear(); });
+  await page.goto(dashboardUrl);
+  const wizard = page.getByTestId('setup-wizard');
+  await expect(wizard.getByTestId('setup-step-health')).toBeVisible();
+  await wizard.getByRole('button', { name: 'Tiếp', exact: true }).click();
+  const databaseStep = wizard.getByTestId('setup-step-database');
+  await databaseStep.getByLabel('Mã quản trị').fill(adminToken);
+  await databaseStep.getByRole('button', { name: 'Kết nối và kiểm tra lại' }).click();
+  await wizard.getByRole('button', { name: 'Tiếp', exact: true }).click();
+  await wizard.getByRole('button', { name: 'Tiếp', exact: true }).click();
+  await wizard.getByRole('button', { name: 'Bỏ qua — chạy offline' }).click();
+  await wizard.getByRole('button', { name: 'Tiếp', exact: true }).click();
+  await wizard.getByRole('button', { name: 'Tiếp', exact: true }).click();
+  await wizard.getByRole('button', { name: 'Kiểm tra sau' }).click();
+  await wizard.getByRole('button', { name: 'Hoàn tất thiết lập' }).click();
+}
+
 async function issueMediaCommand(request: APIRequestContext, command: { type: 'SELECT'; mediaId: string } | { type: 'PLAY' }) {
   const state = await readCinemaState(request);
   const response = await request.post(`${serverUrl}/api/cinema/commands`, { headers: auth, data: {
@@ -125,6 +143,26 @@ test.beforeEach(async ({ request }) => {
 test.afterEach(async ({ request }) => {
   try { await stopCurrentSession(request); }
   catch { /* Keep cleanup failures from hiding the test's primary assertion. */ }
+});
+
+test('C-0857 fresh setup follows server Cinema mode and first toggle returns to Quiz', async ({ page, request }) => {
+  test.skip(process.env.QUIZ_CINEMA_ENABLED !== '1', 'C-0857 cần QUIZ_CINEMA_ENABLED=1.');
+  test.setTimeout(120_000);
+  await createMockSession(request);
+  const before = await readCinemaState(request);
+  const modeResponse = await request.patch(`${serverUrl}/api/cinema/mode`, { headers: auth, data: {
+    commandId: `c0857-fresh-cinema-${Date.now()}`, expectedRevision: before.modeEpoch, appMode: 'CINEMA',
+  } });
+  expect(modeResponse.status(), await modeResponse.text()).toBe(200);
+  await expect.poll(async () => (await readCinemaState(request)).appMode).toBe('CINEMA');
+
+  await launchFreshDashboard(page);
+  const modeSwitch = page.getByRole('switch', { name: 'Đổi giữa Quiz và Cinema' });
+  await expect(modeSwitch).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('cinema-dashboard')).toBeVisible();
+  await modeSwitch.click();
+  await expect(modeSwitch).toHaveAttribute('aria-checked', 'false');
+  await expect.poll(async () => (await readCinemaState(request)).appMode).toBe('QUIZ');
 });
 
 test.beforeAll(async () => {

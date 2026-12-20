@@ -6,6 +6,8 @@ type YoutubePlayer = {
   seekTo(seconds: number, allowSeekAhead: boolean): void;
   playVideo(): void;
   pauseVideo(): void;
+  mute?(): void;
+  unMute?(): void;
   destroy(): void;
 };
 type YoutubePlayerEvent = { target: YoutubePlayer };
@@ -85,7 +87,7 @@ function reportError(mediaId: string) {
 }
 
 export function CinemaYoutubePlayer({
-  mediaId, remoteId, state, positionMs, durationMs, startsAtServerMs, clockOffsetMs, isGlobal = false, onFailure,
+  mediaId, remoteId, state, positionMs, durationMs, startsAtServerMs, clockOffsetMs, muted, isGlobal = false, onFailure,
 }: {
   mediaId: string;
   remoteId: string;
@@ -94,6 +96,7 @@ export function CinemaYoutubePlayer({
   durationMs: number | null;
   startsAtServerMs: number | null;
   clockOffsetMs: number;
+  muted: boolean;
   isGlobal?: boolean;
   onFailure: () => void;
 }) {
@@ -105,8 +108,15 @@ export function CinemaYoutubePlayer({
   const failureCallback = useRef(onFailure);
   failureCallback.current = onFailure;
   const playbackCommand = useRef<boolean | null>(null);
-  const playbackState = useRef({ state, positionMs, durationMs, startsAtServerMs, clockOffsetMs });
-  playbackState.current = { state, positionMs, durationMs, startsAtServerMs, clockOffsetMs };
+  const muteCommand = useRef<boolean | null>(null);
+  const playbackState = useRef({ state, positionMs, durationMs, startsAtServerMs, clockOffsetMs, muted });
+  playbackState.current = { state, positionMs, durationMs, startsAtServerMs, clockOffsetMs, muted };
+  const applyMuteState = (instance: YoutubePlayer, nextMuted: boolean) => {
+    if (muteCommand.current === nextMuted) return;
+    muteCommand.current = nextMuted;
+    if (nextMuted) instance.mute?.();
+    else instance.unMute?.();
+  };
 
   useEffect(() => {
     let active = true;
@@ -114,6 +124,7 @@ export function CinemaYoutubePlayer({
     playerReady.current = false;
     reportedReady.current = false;
     reportedError.current = false;
+    muteCommand.current = null;
     const fail = () => {
       if (!active || reportedError.current) return;
       reportedError.current = true;
@@ -144,6 +155,7 @@ export function CinemaYoutubePlayer({
           if (Number.isFinite(seconds) && seconds > 0) reportedReady.current = reportReady(mediaId, seconds);
         }
         const current = playbackState.current;
+        applyMuteState(instance, current.muted);
         const serverNow = Date.now() + current.clockOffsetMs;
         const shouldPlay = current.state === 'PLAYING' && (current.startsAtServerMs ?? serverNow) <= serverNow;
         const elapsed = shouldPlay ? Math.max(0, serverNow - (current.startsAtServerMs ?? serverNow)) : 0;
@@ -167,12 +179,14 @@ export function CinemaYoutubePlayer({
       player.current?.destroy();
       player.current = null;
       playbackCommand.current = null;
+      muteCommand.current = null;
     };
   }, [mediaId, remoteId]);
 
   useEffect(() => {
     const instance = player.current;
     if (!instance || !playerReady.current) return;
+    applyMuteState(instance, muted);
     const serverNow = Date.now() + clockOffsetMs;
     const shouldPlay = state === 'PLAYING' && (startsAtServerMs ?? serverNow) <= serverNow;
     const elapsed = shouldPlay ? Math.max(0, serverNow - (startsAtServerMs ?? serverNow)) : 0;
@@ -185,7 +199,7 @@ export function CinemaYoutubePlayer({
       if (shouldPlay) instance.playVideo();
       else instance.pauseVideo();
     }
-  }, [clockOffsetMs, durationMs, positionMs, startsAtServerMs, state]);
+  }, [clockOffsetMs, durationMs, muted, positionMs, startsAtServerMs, state]);
 
   return <div className={`cinema-screen-youtube ${isGlobal ? 'is-global' : ''}`} data-testid="cinema-youtube-player" data-media-id={mediaId}>
     <div ref={mount} data-video-id={remoteId} />
