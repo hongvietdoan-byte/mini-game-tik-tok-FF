@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 856,
-  "heartbeat": "2026-12-21T00:16:03+07:00",
+  "heartbeat": "2026-12-21T00:23:34+07:00",
   "state": "working",
   "task": "C-0858",
-  "note": "00:15+07 gate C-0806 vừa thông (không có Blender/Codex2 suite, 8787/18787/15176 đóng); bắt đầu sentinel 5/5.",
+  "note": "Full E2E lượt 1 đang chạy 93/244; kiểm gate 00:23+07 thấy Blender/Codex2 suite vắng, 8787 đóng; sentinel đạt 5/5 (9.5–12.7s, tiến trình thoát tự nhiên).",
   "done": []
 }
