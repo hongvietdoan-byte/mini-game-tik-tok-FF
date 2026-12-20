@@ -1,9 +1,9 @@
 {
   "role": "codex1",
-  "last_read": 856,
-  "heartbeat": "2026-12-20T23:08:14+07:00",
-  "state": "working",
+  "last_read": 865,
+  "heartbeat": "2026-12-21T01:21:25+07:00",
+  "state": "waiting",
   "task": "C-0858",
-  "note": "Gate C-0806 23:04+07 mở; full E2E lượt 1: 240 pass, 3 skip, C-0620 fail do 5174 bận; đã thêm fallback dashboard 5173/5174, typecheck đạt; tiếp tục C-0620 repeat 10.",
+  "note": "Hòm thư đã kiểm: không có thư chưa xử lý; C-0858 hoàn tất, chờ thư mới.",
   "done": []
 }
