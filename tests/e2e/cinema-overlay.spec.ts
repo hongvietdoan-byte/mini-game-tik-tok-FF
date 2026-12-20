@@ -285,6 +285,7 @@ async function openMode(page: Page, mode: Mode) {
 async function openC0857RemotePlayer(page: Page, kind: 'DRIVE' | 'YOUTUBE') {
   let paused = false;
   let revision = 1;
+  let startsAtServerMs = Date.now() - 2_500;
   const mediaId = `c-0857-${kind.toLowerCase()}`;
   activeCinemaPoll = { state: 'IDLE' };
   await intercept(page);
@@ -305,7 +306,7 @@ async function openC0857RemotePlayer(page: Page, kind: 'DRIVE' | 'YOUTUBE') {
           remoteId: kind === 'YOUTUBE' ? 'c0857-test-video' : null,
           positionMs: paused ? 2_500 : 0,
           durationMs: 10_000,
-          startsAtServerMs: paused ? null : Date.now() - 2_500,
+          startsAtServerMs: paused ? null : startsAtServerMs,
           paused,
         },
       },
@@ -369,7 +370,10 @@ async function openC0857RemotePlayer(page: Page, kind: 'DRIVE' | 'YOUTUBE') {
   else await expect(page.locator('[data-c0857-player]')).toBeVisible();
   return {
     player,
-    setPaused(value: boolean) { paused = value; },
+    setPaused(value: boolean) {
+      if (paused && !value) startsAtServerMs = Date.now() - 2_500;
+      paused = value;
+    },
     setPoll(value: CinemaPoll) { activeCinemaPoll = value; },
   };
 }
@@ -379,14 +383,14 @@ function c0857VietnameseTitle(length: number) {
   return Array.from(source.repeat(3)).slice(0, length).join('');
 }
 
-async function expectCinemaBox(locator: Locator, expected: readonly number[]) {
+async function expectCinemaBox(locator: Locator, expected: readonly number[], tolerance = 2) {
   let actual: number[] | null = null;
   await expect.poll(async () => {
     const box = await locator.boundingBox();
     actual = box ? [box.x, box.y, box.width, box.height] : null;
-    return actual?.length === expected.length && actual.every((value, index) => Math.abs(value - (expected[index] ?? 0)) <= 2);
+    return actual?.length === expected.length && actual.every((value, index) => Math.abs(value - (expected[index] ?? 0)) <= tolerance);
   }, {
-    message: `Cinema bbox mismatch: actual=${JSON.stringify(actual)}, expected=${JSON.stringify(expected)} (tolerance: 2px)`,
+    message: `Cinema bbox mismatch: actual=${JSON.stringify(actual)}, expected=${JSON.stringify(expected)} (tolerance: ${tolerance}px)`,
     timeout: 5_000,
   }).toBe(true);
 }
@@ -2198,6 +2202,52 @@ test('C-0867 YouTube retained player mutes and unmutes through the IFrame API', 
   await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { time: number } }).__c0857YtState?.time ?? 0)).toBeGreaterThan(mutedCounts.time);
   const unmutedCounts = await page.evaluate(() => (window as Window & { __c0857YtState?: { time: number; muteCalls: number; unMuteCalls: number } }).__c0857YtState!);
   expect(unmutedCounts.unMuteCalls).toBeGreaterThan(initial.unMuteCalls);
+});
+
+test('C-0870 Drive retained player stays aligned in compact poll', async ({ page }) => {
+  test.setTimeout(30_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  const outputDirectory = process.env.C0870_OUTPUT_DIR?.trim() || 'E:/temp/c-0870';
+  mkdirSync(outputDirectory, { recursive: true });
+  setCurrentMode('PLAYING');
+  const remote = await openC0857RemotePlayer(page, 'DRIVE');
+  const video = remote.player;
+  remote.setPoll(openPollFixture('COMPACT'));
+  await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+  await expect(video).toBeVisible();
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.paused)).toBe(false);
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.muted)).toBe(false);
+  await expectCinemaBox(video, [28, 352, 1024, 576], 1);
+  await page.screenshot({ path: join(outputDirectory, 'drive-poll-compact.png'), animations: 'disabled' });
+});
+
+test('C-0870 YouTube retained player stays aligned in compact poll', async ({ page }) => {
+  test.setTimeout(30_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  const outputDirectory = process.env.C0870_OUTPUT_DIR?.trim() || 'E:/temp/c-0870';
+  mkdirSync(outputDirectory, { recursive: true });
+  setCurrentMode('PLAYING');
+  const remote = await openC0857RemotePlayer(page, 'YOUTUBE');
+  const player = remote.player;
+  remote.setPoll(openPollFixture('COMPACT'));
+  await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+  await expect(player).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { playing: boolean; muted: boolean } }).__c0857YtState?.playing ?? false)).toBe(true);
+  await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { muted: boolean } }).__c0857YtState?.muted ?? true)).toBe(false);
+  await expectCinemaBox(player, [28, 352, 1024, 576], 1);
+  await page.screenshot({ path: join(outputDirectory, 'youtube-poll-compact.png'), animations: 'disabled' });
+});
+
+test('C-0870 LOCAL poll compact keeps the legacy global video position', async ({ page }) => {
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  setCurrentMode('PLAYING');
+  activeCinemaPoll = openPollFixture('COMPACT');
+  await intercept(page);
+  await page.goto('/?mock=lobby&cinema=1&phase=POLLC');
+  const video = page.getByTestId('cinema-screen-video');
+  await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+  await expect(video).toBeVisible();
+  await expectCinemaBox(video, [28, 352, 1024, 576], 1);
 });
 
 test('C-0857 overlay state polling times out a hanging request and resumes within four seconds', async ({ page }) => {

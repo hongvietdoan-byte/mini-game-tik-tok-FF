@@ -355,6 +355,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
   const resultFooter = result?.footer ?? '';
   const canShowVideo = viewState === 'PLAYING' || viewState === 'POLLC';
   const retainRemotePlayer = media.kind === 'YOUTUBE' || media.kind === 'DRIVE';
+  const globalVideo = viewState === 'POLLC' && !retainRemotePlayer;
   const retainPausedRemotePlayer = media.state === 'PAUSED' && retainRemotePlayer;
   const retainedPlayerHidden = retainPausedRemotePlayer || (!canShowVideo && media.state !== 'LOADING');
   const retainedPlayerMuted = isPlaying && retainedPlayerHidden;
@@ -472,12 +473,12 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
     startsAtServerMs={media.startsAtServerMs}
     clockOffsetMs={clockOffsetMs}
     muted={retainedPlayerMuted}
-    isGlobal={viewState === 'POLLC'}
+    isGlobal={globalVideo}
     onFailure={() => setVideoError(true)}
   /> : drivePlayerVisible || (media.kind === 'LOCAL' && isPlaying && source && canShowVideo) ? <video
     ref={video}
     key={media.mediaId}
-    className={`cinema-screen-video ${viewState === 'POLLC' ? 'is-global' : ''}`}
+    className={`cinema-screen-video ${globalVideo ? 'is-global' : ''}`}
     data-testid={media.kind === 'DRIVE' ? 'cinema-drive-video' : 'cinema-screen-video'}
     src={source}
     playsInline
