@@ -2,6 +2,7 @@ import { defineConfig } from '@playwright/test';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getE2eAssetDirectory, getE2eTempDirectory } from './tests/e2e/assets';
+import { getE2eServerPort } from './tests/e2e/server-config';
 
 const repoRoot = dirname(fileURLToPath(import.meta.url));
 const repoTempRoot = resolve(repoRoot, '.tmp-test');
@@ -17,7 +18,7 @@ process.env.QUIZ_E2E_RUN_ID ??= String(process.pid);
 const e2eTempDirectory = getE2eTempDirectory();
 const serverDataDirectory = resolve(e2eTempDirectory, 'server-data-' + process.env.QUIZ_E2E_RUN_ID);
 const commentPersistenceMode = process.env.QUIZ_PERSIST_MODE === 'sync' ? 'sync' : 'worker';
-const serverPort = Number(process.env.PLAYWRIGHT_SERVER_PORT ?? 18787);
+const serverPort = getE2eServerPort();
 const overlayPort = Number(process.env.PLAYWRIGHT_OVERLAY_PORT ?? 15176);
 if (!Number.isInteger(serverPort) || !Number.isInteger(overlayPort) || serverPort === overlayPort)
   throw new Error('Cổng E2E phải là hai cổng nguyên khác nhau.');

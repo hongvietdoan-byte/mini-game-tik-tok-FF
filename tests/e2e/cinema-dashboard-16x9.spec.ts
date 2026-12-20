@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { createServer, type ViteDevServer } from '../../apps/dashboard/node_modules/vite/dist/node/index.js';
 import { getE2eTempDirectory } from './assets';
+import { getE2eServerUrl } from './server-config';
 
 type Rect = [number, number, number, number];
 const fixture = JSON.parse(readFileSync(resolve(process.cwd(), 'tests/e2e/fixtures/cinema-dash-16x9-layout.json'), 'utf8').replace(/^\uFEFF/u, '')) as {
@@ -11,7 +12,7 @@ const fixture = JSON.parse(readFileSync(resolve(process.cwd(), 'tests/e2e/fixtur
 };
 const previewVideoPath = join(getE2eTempDirectory(), 'c-0819-preview.mp4');
 const screenshotDirectory = resolve(process.env.CINEMA_REMOTE_OUTPUT_DIR?.trim() || 'E:/temp/c-0688');
-const e2eServerUrl = `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_SERVER_PORT ?? 18792)}`;
+const e2eServerUrl = getE2eServerUrl();
 const tabs = ['MC', 'Video', 'Không khí', 'Khán giả', 'Hệ thống'] as const;
 const tabIds: Record<(typeof tabs)[number], string> = { MC: 'mc', Video: 'video', 'Không khí': 'atmosphere', 'Khán giả': 'audience', 'Hệ thống': 'system' };
 let dashboardUrl = '';
