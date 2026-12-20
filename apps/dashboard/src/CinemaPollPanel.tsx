@@ -24,7 +24,7 @@ function PollBars({ poll, updatedLabel }: { poll: Extract<CinemaPoll, { state: '
     : poll.options;
   const leadOptionIndexes = pollLeadOptionIndexes(options, tally.otherCount);
   const rows = [
-    ...options.map((option) => ({ index: String(option.index), label: option.label, count: option.votes, percent: option.percent, lead: leadOptionIndexes.has(option.index), other: false })),
+    ...options.map((option, index) => ({ index: String(index + 1), label: option.label, count: option.votes, percent: option.percent, lead: leadOptionIndexes.has(option.index), other: false })),
     { index: '–', label: 'Khác', count: tally.otherCount, percent: tally.otherPercent, lead: false, other: true },
   ];
   const maxCount = Math.max(1, ...rows.map((row) => row.count));
