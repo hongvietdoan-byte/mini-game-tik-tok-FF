@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 856,
-  "heartbeat": "2026-12-20T20:04:29+07:00",
-  "state": "blocked",
+  "heartbeat": "2026-12-20T20:04:45+07:00",
+  "state": "waiting",
   "task": "C-0853",
-  "note": "C-0855 áp dụng: merge origin/main 494c5ab9 vào branch, push 2ebe7ffb; typecheck pass; E2E/CPU còn chặn do Premiere PID 29336",
+  "note": "Đã push c76dbdec, gửi report X-1362; chờ coordinator phản hồi về baseline B1 và C-0620 flake",
   "done": []
 }
