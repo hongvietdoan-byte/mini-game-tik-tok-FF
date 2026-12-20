@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { createServer as createViteServer, type ViteDevServer } from '../../apps/dashboard/node_modules/vite/dist/node/index.js';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { getE2eTempDirectory } from './assets';
-import { getE2eServerPort, getE2eServerUrl } from './server-config';
+import { getE2eDashboardPort, getE2eServerPort, getE2eServerUrl } from './server-config';
 
 const serverUrl = getE2eServerUrl();
 const runId = process.env.QUIZ_E2E_RUN_ID ?? String(process.pid);
@@ -66,8 +66,7 @@ test.beforeAll(async () => {
     throw new Error(`Kích thước video E2E ngoài khoảng đã kiểm tra: ${media.byteLength} byte.`);
 
   const dashboardRoot = resolve(process.cwd(), 'apps/dashboard');
-  // The server CORS allow-list includes the dashboard dev origin on 5174.
-  const dashboardPort = 5174;
+  const dashboardPort = await getE2eDashboardPort();
   const serverPort = getE2eServerPort();
   dashboardServer = await createViteServer({
     root: dashboardRoot,
