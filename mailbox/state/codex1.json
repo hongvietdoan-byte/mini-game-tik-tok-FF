@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 856,
-  "heartbeat": "2026-12-20T21:52:52+07:00",
+  "heartbeat": "2026-12-20T21:54:14+07:00",
   "state": "blocked",
   "task": "C-0858",
-  "note": "Đã đọc hòm thư: C-0858 và C-0859 tiếp tục active. C-0620 10/10 pass, code/push db083e25; full E2E 2x và sentinel 5/5 đang chờ Blender PID 49796 đóng theo gate C-0806; port 8787 closed.",
+  "note": "C-0620 10/10 và typecheck pass; sentinel teardown fix đã push ở db083e25. C-0860 gate báo thông nhưng kiểm lại thấy Blender PID 58124 mở, 8787/18787/15176/5174 đóng; theo gate C-0806 dừng trước sentinel 5/5 và full E2E 2x. Đã báo coordinator X-1367, chờ máy rảnh.",
   "done": []
 }
