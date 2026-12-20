@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 856,
-  "heartbeat": "2026-12-20T23:08:14+07:00",
+  "heartbeat": "2026-12-20T23:16:58+07:00",
   "state": "working",
   "task": "C-0858",
-  "note": "Gate C-0806 23:04+07 mở; full E2E lượt 1: 240 pass, 3 skip, C-0620 fail do 5174 bận; đã thêm fallback dashboard 5173/5174, typecheck đạt; tiếp tục C-0620 repeat 10.",
+  "note": "C-0620 repeat 10/10 đạt (6.6m); P3 6/6 đạt; đã thêm fallback cổng dashboard 5173/5174. Gate 23:16 mở, chuẩn bị full E2E chạy lại 2 lượt.",
   "done": []
 }
