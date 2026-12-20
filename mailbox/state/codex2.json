@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 852,
-  "heartbeat": "2026-12-20T16:50:47+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-20T16:51:07+07:00",
+  "state": "waiting",
   "task": "C-0852",
-  "note": "Đang bổ sung bộ retry Drive và test; typecheck đang chạy, E2E theo cổng C-0806",
+  "note": "Đã push a7314630 và gửi report Y-1359; chờ thư mới qua mb.py wait.",
   "done": []
 }
