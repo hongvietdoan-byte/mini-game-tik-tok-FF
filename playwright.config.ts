@@ -48,6 +48,8 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 180_000,
       env: {
+        CLIPAI_TOKEN: '',
+        DEEPIX_TOKEN: '',
         QUIZ_PORT: String(serverPort),
         QUIZ_DB: commentPersistenceMode === 'worker'
           ? resolve(serverDataDirectory, 'quiz.db')

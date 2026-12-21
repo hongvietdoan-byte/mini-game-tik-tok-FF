@@ -41,6 +41,7 @@ const runLogger = new RunLogger({
 });
 await runLogger.readyForLogging();
 runLogger.addSecret(process.env.CLIPAI_TOKEN ?? '');
+runLogger.addSecret(process.env.DEEPIX_TOKEN ?? '');
 installRunLogging(runLogger);
 console.log('SERVER_PROCESS_STARTED host=%s port=%d', HOST, PORT);
 
@@ -74,7 +75,7 @@ if (process.env.QUIZ_BENCH_PROFILE_STEPS === '1') {
   gcObserver.observe({ entryTypes: ['gc'] });
 }
 const mcVoice = await configuredMcVoiceRuntime({ cacheDirectory: join(dirname(store.path), 'mc-voice-cache') });
-if (!mcVoice && process.env.CLIPAI_TOKEN?.trim())
+if (!mcVoice && (process.env.CLIPAI_TOKEN?.trim() || process.env.DEEPIX_TOKEN?.trim()))
   console.warn('[quiz] MC Voice chưa sẵn sàng; cần cấu hình runtime cục bộ đã duyệt. Không có chi tiết provider nào được ghi log.');
 const tokenPath = join(DATA, 'admin-token.txt');
 const adminToken = loadOrCreateAdminToken(tokenPath);

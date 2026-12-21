@@ -5,11 +5,12 @@ import { ManualScheduler, MockAdapter, TikTokAdapterBlocked } from '@quiz/live-a
 import { CINEMA_LAYOUT } from '@quiz/cinema-core';
 import { Store } from '@quiz/persistence';
 import { buildApp } from '../app';
+import type { Outgoing } from '../runtime';
 import { AUTH, command, createSession, makeQuestions, TOKEN } from '../../../../tests/integration/helpers';
 import { CinemaRuntime } from './cinema-runtime';
 import { CinemaMediaLibrary } from './media-library';
 
-type WsRecord = { type?: string };
+type WsRecord = { type?: string; payload?: unknown };
 
 function nextType(socket: WebSocket, type: string): Promise<WsRecord> {
   return new Promise((resolve, reject) => {
@@ -100,6 +101,72 @@ describe('Cinema mock likes integration', () => {
       h.store.close();
       close = undefined;
       vi.unstubAllEnvs();
+    }
+  });
+
+  it('passes a one-shot MC voice snapshot in Cinema while blocking ordinary public session events', async () => {
+    const h = await bootCinema(10);
+    close = async () => { await h.quiz.close(); h.store.close(); };
+    await createSession(h);
+    let overlay: WebSocket | null = null;
+    try {
+      await h.quiz.app.listen({ host: '127.0.0.1', port: 0 });
+      const port = (h.quiz.app.server.address() as AddressInfo).port;
+      const connectOverlay = async () => {
+        const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+        await new Promise<void>((resolve, reject) => {
+          socket.once('open', resolve);
+          socket.once('error', reject);
+        });
+        const initial = nextType(socket, 'STATE_SNAPSHOT');
+        socket.send(JSON.stringify({ type: 'HELLO', role: 'overlay' }));
+        return { socket, initial: await initial };
+      };
+      const connected = await connectOverlay();
+      overlay = connected.socket;
+      expect((connected.initial.payload as { mcVoiceCue?: unknown }).mcVoiceCue).toBeNull();
+
+      const cinemaState = await h.quiz.app.inject({ url: '/api/cinema/state' });
+      const mode = await h.quiz.app.inject({ method: 'PATCH', url: '/api/cinema/mode', headers: AUTH, payload: {
+        commandId: 'mc-voice-one-shot-cinema', expectedRevision: cinemaState.json().modeEpoch, appMode: 'CINEMA',
+      } });
+      expect(mode.statusCode).toBe(200);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      const messages: WsRecord[] = [];
+      overlay.on('message', (data) => {
+        try { messages.push(JSON.parse(String(data)) as WsRecord); }
+        catch { messages.push({ type: 'invalid-json' }); }
+      });
+      const runtime = h.quiz.runtime();
+      if (!runtime) throw new Error('Thiếu SessionRuntime cho kiểm tra Cinema voice WebSocket.');
+      const cue = {
+        cueId: 'd62300f6-80a2-4d1e-bc8a-cc6c438d4cf5', eventType: 'OPERATOR_CHAT' as const,
+        assetUrl: `/api/mc-voice/assets/${'a'.repeat(64)}`, durationMs: 1_200, startsAtServerMs: h.scheduler.now(),
+      };
+      const publicSnapshot = runtime.publicSnapshot();
+      const ordinarySnapshot = runtime.wrap('STATE_SNAPSHOT', { ...publicSnapshot, mcVoiceCue: null });
+      const ordinaryEvent = runtime.wrap('SCENE_CHANGED', { scene: publicSnapshot.scene, state: publicSnapshot.state });
+      const voiceSnapshot = runtime.wrap('STATE_SNAPSHOT', { ...publicSnapshot, mcVoiceCue: cue });
+      (runtime as unknown as { emit(batch: Outgoing[]): void }).emit([
+        { audience: 'public', message: ordinarySnapshot },
+        { audience: 'public', message: ordinaryEvent },
+        { audience: 'public', message: voiceSnapshot },
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(messages.map((message) => message.type)).toEqual(['STATE_SNAPSHOT']);
+      expect(messages[0]?.payload).toMatchObject({ mcVoiceCue: { cueId: cue.cueId } });
+
+      await closeSocket(overlay);
+      overlay = null;
+      const reconnected = await connectOverlay();
+      overlay = reconnected.socket;
+      expect((reconnected.initial.payload as { mcVoiceCue?: unknown }).mcVoiceCue).toBeNull();
+    } finally {
+      await closeSocket(overlay);
+      await h.quiz.close();
+      h.store.close();
+      close = undefined;
     }
   });
 

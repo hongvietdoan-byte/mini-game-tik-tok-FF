@@ -90,6 +90,24 @@ function openPollFixture(
   };
 }
 
+function resultForC0896Poll(
+  openPoll: Extract<CinemaPoll, { state: 'OPEN' }>,
+  votes = [12, 8, 4, 1],
+  otherCount = 0,
+) {
+  const result = resultPollFixture(openPoll.options.map((option) => option.label), votes);
+  return {
+    ...result,
+    questionId: openPoll.questionId,
+    title: openPoll.title,
+    otherCount,
+    otherPercent: result.validVotes + otherCount > 0
+      ? Math.round(otherCount / (result.validVotes + otherCount) * 100)
+      : 0,
+    closedAtMs: Date.now(),
+  } satisfies Extract<CinemaPoll, { state: 'RESULT' }>;
+}
+
 function setCurrentMode(mode: Mode) {
   currentMode = mode;
   activeModeRevision += 1;
@@ -301,6 +319,65 @@ async function openMode(page: Page, mode: Mode) {
   else if (mode === 'ENDED') await expect(page.getByTestId('cinema-screen-ended')).toBeVisible();
   else if (mode === 'WAITING') await expect(page.getByTestId('cinema-screen-idle')).toBeVisible();
   else await expect(page.getByTestId('cinema-screen-waiting')).toBeVisible();
+}
+
+async function openC0896LocalPoll(
+  page: Page,
+  display: 'FULL' | 'COMPACT',
+  options: { closesInMs: number; closeOnExpiry?: boolean },
+) {
+  const poll = {
+    ...openPollFixture(display),
+    closesAtMs: Date.now() + options.closesInMs,
+  } satisfies Extract<CinemaPoll, { state: 'OPEN' }>;
+  activeCinemaPoll = poll;
+  activeCinemaMc = { visible: false, text: null };
+  media = longFxMedia;
+  mediaDurationMs = 70_000;
+  setCurrentMode('PLAYING');
+  await intercept(page);
+  await page.unroute('**/api/cinema/state*');
+  await page.route('**/api/cinema/state*', (route) => {
+    if (options.closeOnExpiry && activeCinemaPoll.state === 'OPEN' && Date.now() >= poll.closesAtMs) {
+      activeCinemaPoll = resultForC0896Poll(activeCinemaPoll);
+    }
+    return route.fulfill({ json: stateFor(currentMode) });
+  });
+  await page.goto('/?mock=lobby&cinema=1');
+  const video = page.getByTestId('cinema-screen-video');
+  await expect(video).toHaveCount(1);
+  await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+  await waitVideoReady(video);
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => !node.paused && node.currentTime > 0)).toBe(true);
+  if (display === 'COMPACT') await expect(video).toBeVisible();
+  else await expect(video).not.toBeVisible();
+  return {
+    poll,
+    video,
+    closeManually(votes?: number[], otherCount?: number) {
+      if (activeCinemaPoll.state !== 'OPEN') throw new Error('C-0896 poll đã đóng trước khi người kiểm thử đóng tay.');
+      activeCinemaPoll = resultForC0896Poll(activeCinemaPoll, votes, otherCount);
+    },
+  };
+}
+
+async function captureC0896CompactScreenshots(page: Page, name: string, outputDirectory: string) {
+  const fullPath = join(outputDirectory, `${name}-1080x1920.png`);
+  const zoomPath = join(outputDirectory, `${name}-compact-x3.png`);
+  const zoomSourcePath = join(outputDirectory, `${name}-compact-source.png`);
+  await page.screenshot({ path: fullPath, animations: 'disabled' });
+  const card = await page.getByTestId('cinema-poll-card').boundingBox();
+  expect(card, `${name} compact poll card bounds`).not.toBeNull();
+  await page.screenshot({ path: zoomSourcePath, clip: {
+    x: Math.floor(card!.x), y: Math.floor(card!.y),
+    width: Math.ceil(card!.width), height: Math.ceil(card!.height),
+  }, animations: 'disabled' });
+  execFileSync('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-y', '-i', zoomSourcePath,
+    '-vf', 'scale=iw*3:ih*3:flags=lanczos', zoomPath,
+  ], { stdio: 'pipe' });
+  rmSync(zoomSourcePath, { force: true });
+  return { fullPath, zoomPath };
 }
 
 async function openC0857RemotePlayer(page: Page, kind: 'DRIVE' | 'YOUTUBE') {
@@ -672,6 +749,184 @@ test('C-0830 polls Cinema at 500 ms and shows RESULT within 1000 ms without push
   } finally {
     audienceCount = originalAudienceCount;
     activeCinemaPoll = { state: 'IDLE' };
+  }
+});
+
+test('C-0896 compact poll countdown ticks and manual close keeps the same local video under an eight-second result', async ({ page }) => {
+  test.setTimeout(35_000);
+  const savedMedia = media;
+  const savedDuration = mediaDurationMs;
+  const savedPoll = activeCinemaPoll;
+  const savedMode = currentMode;
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  try {
+    const cinema = await openC0896LocalPoll(page, 'COMPACT', { closesInMs: 30_000 });
+    const timer = page.getByTestId('cinema-poll-timer');
+    const readings: number[] = [];
+    for (let reading = 0; reading < 3; reading += 1) {
+      const [minutes, seconds] = (await timer.innerText()).split(':').map(Number);
+      readings.push((minutes ?? 0) * 60 + (seconds ?? 0));
+      if (reading < 2) await page.waitForTimeout(1_050);
+    }
+    expect(readings[1]).toBeLessThan(readings[0]!);
+    expect(readings[2]).toBeLessThan(readings[1]!);
+
+    await cinema.video.evaluate((node: HTMLVideoElement) => {
+      (window as Window & { __c0896SavedVideo?: HTMLVideoElement }).__c0896SavedVideo = node;
+    });
+    const beforeClose = await cinema.video.evaluate((node: HTMLVideoElement) => node.currentTime);
+    cinema.closeManually();
+    await expect(page.getByTestId('cinema-poll-heading')).toHaveText('KẾT QUẢ');
+    await expect(page.getByTestId('cinema-poll-question')).toHaveText(cinema.poll.title);
+    await expect(page.getByTestId('cinema-poll-compact-leader')).toHaveText('Dẫn đầu: Đỏ · 12 phiếu');
+    await expect(page.getByTestId('cinema-poll-timer')).toHaveCount(0);
+    await expect(page.getByTestId('cinema-screen-result')).toHaveCount(0);
+    const continuity = await page.evaluate(() => {
+      const saved = (window as Window & { __c0896SavedVideo?: HTMLVideoElement }).__c0896SavedVideo;
+      const current = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
+      return { sameElement: Boolean(saved && current === saved), currentTime: current?.currentTime, muted: current?.muted };
+    });
+    expect(continuity.sameElement).toBe(true);
+    expect(continuity.currentTime).toBeGreaterThan(beforeClose);
+    expect(continuity.muted).toBe(false);
+
+    await page.waitForTimeout(7_250);
+    await expect(page.getByTestId('cinema-poll-heading')).toHaveText('KẾT QUẢ');
+    await page.waitForTimeout(1_200);
+    await expect(page.getByTestId('cinema-screen-poll')).toHaveCount(0);
+    await expect(page.getByTestId('cinema-screen-result')).toHaveCount(0);
+    expect(await page.evaluate(() => {
+      const saved = (window as Window & { __c0896SavedVideo?: HTMLVideoElement }).__c0896SavedVideo;
+      const current = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
+      return Boolean(saved && current === saved && current.currentTime > 0 && !current.muted);
+    })).toBe(true);
+  } finally {
+    media = savedMedia;
+    mediaDurationMs = savedDuration;
+    activeCinemaPoll = savedPoll;
+    setCurrentMode(savedMode);
+  }
+});
+
+test('C-0896 poll expiry also keeps the local video and returns to it after the compact result', async ({ page }) => {
+  test.setTimeout(35_000);
+  const savedMedia = media;
+  const savedDuration = mediaDurationMs;
+  const savedPoll = activeCinemaPoll;
+  const savedMode = currentMode;
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  try {
+    const cinema = await openC0896LocalPoll(page, 'COMPACT', { closesInMs: 7_000, closeOnExpiry: true });
+    const timer = page.getByTestId('cinema-poll-timer');
+    const readings: number[] = [];
+    for (let reading = 0; reading < 3; reading += 1) {
+      const [minutes, seconds] = (await timer.innerText()).split(':').map(Number);
+      readings.push((minutes ?? 0) * 60 + (seconds ?? 0));
+      if (reading < 2) await page.waitForTimeout(1_050);
+    }
+    expect(readings[1]).toBeLessThan(readings[0]!);
+    expect(readings[2]).toBeLessThan(readings[1]!);
+    await cinema.video.evaluate((node: HTMLVideoElement) => {
+      (window as Window & { __c0896SavedVideo?: HTMLVideoElement }).__c0896SavedVideo = node;
+    });
+    const beforeClose = await cinema.video.evaluate((node: HTMLVideoElement) => node.currentTime);
+    await expect(page.getByTestId('cinema-poll-heading')).toHaveText('KẾT QUẢ', { timeout: 5_000 });
+    await expect(page.getByTestId('cinema-screen-result')).toHaveCount(0);
+    const continuity = await page.evaluate(() => {
+      const saved = (window as Window & { __c0896SavedVideo?: HTMLVideoElement }).__c0896SavedVideo;
+      const current = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
+      return { sameElement: Boolean(saved && current === saved), currentTime: current?.currentTime, muted: current?.muted };
+    });
+    expect(continuity.sameElement).toBe(true);
+    expect(continuity.currentTime).toBeGreaterThan(beforeClose);
+    expect(continuity.muted).toBe(false);
+    await page.waitForTimeout(7_250);
+    await expect(page.getByTestId('cinema-poll-heading')).toHaveText('KẾT QUẢ');
+    await page.waitForTimeout(1_200);
+    await expect(page.getByTestId('cinema-screen-poll')).toHaveCount(0);
+    expect(await page.evaluate(() => {
+      const saved = (window as Window & { __c0896SavedVideo?: HTMLVideoElement }).__c0896SavedVideo;
+      const current = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
+      return Boolean(saved && current === saved && current.currentTime > 0 && !current.muted);
+    })).toBe(true);
+  } finally {
+    media = savedMedia;
+    mediaDurationMs = savedDuration;
+    activeCinemaPoll = savedPoll;
+    setCurrentMode(savedMode);
+  }
+});
+
+test('C-0896 closing a full poll over video returns to the compact result, while no-video results stay large', async ({ page }) => {
+  test.setTimeout(20_000);
+  const savedMedia = media;
+  const savedDuration = mediaDurationMs;
+  const savedPoll = activeCinemaPoll;
+  const savedMode = currentMode;
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  try {
+    const cinema = await openC0896LocalPoll(page, 'FULL', { closesInMs: 30_000 });
+    await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+    await cinema.video.evaluate((node: HTMLVideoElement) => {
+      (window as Window & { __c0896SavedVideo?: HTMLVideoElement }).__c0896SavedVideo = node;
+    });
+    const beforeClose = await cinema.video.evaluate((node: HTMLVideoElement) => node.currentTime);
+    cinema.closeManually();
+    await expect(page.getByTestId('cinema-poll-heading')).toHaveText('KẾT QUẢ');
+    await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+    await expect(page.getByTestId('cinema-poll-compact-leader')).toHaveText('Dẫn đầu: Đỏ · 12 phiếu');
+    await expect(page.getByTestId('cinema-screen-result')).toHaveCount(0);
+    expect(await page.evaluate((priorTime: number) => {
+      const saved = (window as Window & { __c0896SavedVideo?: HTMLVideoElement }).__c0896SavedVideo;
+      const current = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
+      return Boolean(saved && current === saved && current.currentTime > priorTime && !current.muted);
+    }, beforeClose)).toBe(true);
+
+    activeCinemaPoll = resultPollFixture(['Đỏ', 'Vàng'], [12, 8]);
+    setCurrentMode('WAITING');
+    await page.goto('/?mock=lobby&cinema=1');
+    await expect(page.getByTestId('cinema-screen-result')).toBeVisible();
+    await expect(page.getByTestId('cinema-poll-heading')).toHaveCount(0);
+  } finally {
+    media = savedMedia;
+    mediaDurationMs = savedDuration;
+    activeCinemaPoll = savedPoll;
+    setCurrentMode(savedMode);
+  }
+});
+
+test('C-0896 saves 1080x1920 and three-times compact poll references on E:', async ({ page }) => {
+  test.setTimeout(25_000);
+  const savedMedia = media;
+  const savedDuration = mediaDurationMs;
+  const savedPoll = activeCinemaPoll;
+  const savedMode = currentMode;
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  const outputDirectory = 'E:/temp/c-0896';
+  mkdirSync(outputDirectory, { recursive: true });
+  try {
+    await openC0896LocalPoll(page, 'COMPACT', { closesInMs: 30_000 });
+    await captureC0896CompactScreenshots(page, 'active-poll', outputDirectory);
+
+    const longTiedLeader = 'D'.repeat(72);
+    activeCinemaPoll = resultPollFixture([longTiedLeader, 'Vàng', 'Xanh', 'Tím'], [12, 12, 4, 1]);
+    await expect(page.getByTestId('cinema-poll-heading')).toHaveText('KẾT QUẢ');
+    await expect(page.getByTestId('cinema-poll-compact-leader')).toHaveText(`Dẫn đầu: ${longTiedLeader} · 12 phiếu`);
+    const compactBounds = await page.getByTestId('cinema-poll-card').boundingBox();
+    const leaderVotesBounds = await page.getByTestId('cinema-poll-compact-leader-votes').boundingBox();
+    expect(compactBounds).not.toBeNull();
+    expect(leaderVotesBounds).not.toBeNull();
+    expect(leaderVotesBounds!.x + leaderVotesBounds!.width).toBeLessThanOrEqual(compactBounds!.x + compactBounds!.width);
+    await captureC0896CompactScreenshots(page, 'result-with-votes', outputDirectory);
+
+    activeCinemaPoll = resultPollFixture(['Có', 'Không'], [0, 0]);
+    await expect(page.getByTestId('cinema-poll-compact-leader')).toHaveText('Chưa có phiếu');
+    await captureC0896CompactScreenshots(page, 'result-zero-votes', outputDirectory);
+  } finally {
+    media = savedMedia;
+    mediaDurationMs = savedDuration;
+    activeCinemaPoll = savedPoll;
+    setCurrentMode(savedMode);
   }
 });
 

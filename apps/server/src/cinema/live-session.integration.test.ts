@@ -2,13 +2,29 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 import { describe, expect, it, vi } from 'vitest';
-import { ManualScheduler, MockAdapter } from '@quiz/live-adapters';
+import { hashTikTokUserId, ManualScheduler, MockAdapter, TikTokLiveAdapter, type TikTokConnectionLike } from '@quiz/live-adapters';
 import { Store } from '@quiz/persistence';
 import { removeTestTempRootAsync, testTempRootAsync } from '../../../../tests/support/repoTemp';
 import { buildApp } from '../app';
 
 const TOKEN = 'cinema-live-session-integration-token';
 const AUTH = { authorization: `Bearer ${TOKEN}` };
+
+class FakeTikTokConnection implements TikTokConnectionLike {
+  private handlers = new Map<string, Array<(data: any) => void>>();
+  async connect() { return { roomId: 'fake-v3-room' }; }
+  async disconnect() {}
+  on(event: string, callback: (data: any) => void) {
+    this.handlers.set(event, [...(this.handlers.get(event) ?? []), callback]);
+  }
+  removeAllListeners(event?: string) {
+    if (event) this.handlers.delete(event);
+    else this.handlers.clear();
+  }
+  emit(event: string, data: unknown) {
+    for (const callback of this.handlers.get(event) ?? []) callback(data);
+  }
+}
 
 function nextAppState(socket: WebSocket): Promise<{ type: string; payload: { appMode: string; modeEpoch: number; features: { cinema: boolean; liveConnected: boolean } } }> {
   return new Promise((resolve, reject) => {
@@ -31,6 +47,54 @@ function nextAppState(socket: WebSocket): Promise<{ type: string; payload: { app
 }
 
 describe('app-owned LiveSession without a Quiz runtime', () => {
+  it('ingests TikTok proto v3 count deltas once in Cinema and reads roomUser.total as viewers', async () => {
+    const root = await testTempRootAsync('quiz-live-session-tiktok-v3-');
+    const store = new Store(join(root, 'data', 'quiz.db'));
+    const scheduler = new ManualScheduler(10_000);
+    const connection = new FakeTikTokConnection();
+    const adapter = new TikTokLiveAdapter({ username: '@fake_v3_room', scheduler, createConnection: () => connection });
+    let viewerCount: number | null = null;
+    adapter.onViewerCount((count) => { viewerCount = count; });
+    const quiz = await buildApp({
+      store, scheduler, adminToken: TOKEN, cinemaEnabled: true, adapterFactory: () => adapter,
+    });
+    try {
+      const connected = await quiz.app.inject({ method: 'POST', url: '/api/live/connect', headers: AUTH, payload: {
+        config: { mode: 'TIKTOK', tiktokUsername: '@fake_v3_room', packId: 'cinema-v3' },
+      } });
+      expect(connected.statusCode, connected.body).toBe(200);
+      const initial = await quiz.app.inject('/api/cinema/state');
+      const mode = await quiz.app.inject({ method: 'PATCH', url: '/api/cinema/mode', headers: AUTH, payload: {
+        commandId: 'v3-like-count-to-cinema', expectedRevision: initial.json().modeEpoch, appMode: 'CINEMA',
+      } });
+      expect(mode.statusCode, mode.body).toBe(200);
+
+      const repeated = {
+        common: { msgId: 'v3-same-msg', createTime: '1800000000000' },
+        count: 15, total: '5300', user: { id: 'private-tiktok-user-105', nickname: 'Viewer V3', displayId: 'viewer_v3' },
+      };
+      for (let index = 0; index < 7; index++) {
+        if (index > 0) scheduler.advance(2_500);
+        connection.emit('like', { ...repeated, common: { ...repeated.common, msgId: `v3-like-${index}` } });
+        if (index === 0) connection.emit('like', { ...repeated, common: { ...repeated.common, msgId: 'v3-like-0' } });
+      }
+      connection.emit('roomUser', { common: {}, ranks: [], total: '282', popularity: 0, totalUser: 654, anonymous: 63 });
+      expect(viewerCount).toBe(282);
+
+      scheduler.advance(5_000);
+      const leaders = await quiz.app.inject({ url: '/api/cinema/likes/top', headers: AUTH });
+      expect(leaders.json().leaders).toContainEqual(expect.objectContaining({ safeDisplayName: 'Viewer V3', likeCount: 105, countedLikes: 105 }));
+      const state = await quiz.app.inject('/api/cinema/state');
+      expect(state.json().cinema.audience.slots).toContainEqual(expect.objectContaining({
+        playerId: hashTikTokUserId('private-tiktok-user-105'),
+      }));
+    } finally {
+      await quiz.close();
+      store.close();
+      await removeTestTempRootAsync(root);
+    }
+  });
+
   it('connects once, emits app-state, dedupes Cinema likes, and is reused by a matching Quiz session', async () => {
     const root = await testTempRootAsync('quiz-live-session-app-');
     const store = new Store(join(root, 'data', 'quiz.db'));

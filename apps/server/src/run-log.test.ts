@@ -43,8 +43,9 @@ describe('RunLogger', () => {
     const path = await logger.getFilePath();
     expect(path).toMatch(/\\logs\\run-20250506-070809\.log$/u);
     logger.addSecret('ADMIN_TOKEN_SAMPLE_123');
+    logger.addSecret('DEEPIX_TOKEN_SAMPLE_456');
     logger.log('INFO', 'SERVER_READY port=%d', 8787);
-    logger.logFatal('ERROR', new Error('adminToken=ADMIN_TOKEN_SAMPLE_123'));
+    logger.logFatal('ERROR', new Error('adminToken=ADMIN_TOKEN_SAMPLE_123 deePix=DEEPIX_TOKEN_SAMPLE_456'));
     await logger.flush();
 
     const contents = await readFile(path!, 'utf8');
@@ -52,6 +53,7 @@ describe('RunLogger', () => {
     expect(contents).toContain('[ERROR] Error: adminToken=[REDACTED]');
     expect(contents).toContain('at ');
     expect(contents).not.toContain('ADMIN_TOKEN_SAMPLE_123');
+    expect(contents).not.toContain('DEEPIX_TOKEN_SAMPLE_456');
   });
 
   it('rotates at the byte cap and keeps only the newest 20 run files', async () => {

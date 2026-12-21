@@ -419,13 +419,12 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
     if (iteration === 1) await page.screenshot({ path: join(evidenceDirectory, 'dashboard-poll-open.png'), fullPage: true });
 
     await pollPanel.getByRole('button', { name: 'Đóng ngay' }).click();
-    await expect(overlay.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'RESULT', { timeout: 10_000 });
-    await expect(overlay.getByTestId('cinema-result-question')).toHaveText(`P6 câu hỏi lượt ${iteration}`);
-    await expect(overlay.getByTestId('cinema-result-card')).toHaveCount(3);
-    await expect(overlay.getByTestId('cinema-result-card').nth(0).getByTestId('cinema-result-vote-count')).toContainText('1');
-    await expect(overlay.getByTestId('cinema-result-card').nth(1).getByTestId('cinema-result-vote-count')).toContainText('1');
-    await expect(overlay.getByTestId('cinema-result-card').nth(2).getByTestId('cinema-result-vote-count')).toContainText('1');
-    await expect(overlay.getByTestId('cinema-result-footer')).toHaveText('4 người bình chọn · Khác 1 (25%)');
+    // Video đang phát: kết quả hiện ở thanh gọn, không che video (C-0896).
+    await expect(overlay.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'POLLC', { timeout: 10_000 });
+    await expect(overlay.getByTestId('cinema-poll-heading')).toHaveText('KẾT QUẢ');
+    await expect(overlay.getByTestId('cinema-poll-question')).toContainText('P6 câu hỏi');
+    await expect(overlay.getByTestId('cinema-poll-compact-leader-votes')).toContainText('1 phiếu');
+    await expect(overlay.getByTestId('cinema-result-card')).toHaveCount(0);
     if (iteration === 1) await overlay.screenshot({ path: join(evidenceDirectory, 'overlay-poll-result.png'), fullPage: true });
     await expect.poll(async () => await Promise.all([
       pollPanel.getByTestId('cinema-poll-bar-row').nth(0).locator('.cinema-p3-num').textContent(),
@@ -448,7 +447,7 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
       await expect.poll(() => pollOpenBodies.length).toBe(previousOpenCount + 1);
       expect(pollOpenBodies.at(-1)).toMatchObject({ title: 'P6 câu hỏi lượt 1', display: 'FULL' });
       await pollPanel.getByRole('button', { name: 'Đóng ngay' }).click();
-      await expect(overlay.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'RESULT', { timeout: 10_000 });
+      await expect(overlay.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'POLLC', { timeout: 10_000 });
     }
     await pollPanel.getByRole('button', { name: 'Xoá bình chọn' }).click();
     const clearPollConfirmation = page.getByRole('dialog', { name: 'Xác nhận thao tác' });

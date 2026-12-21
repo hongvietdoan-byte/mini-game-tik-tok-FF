@@ -80,17 +80,26 @@ describe('TikTokLiveAdapter (không chính thức, chỉ đọc)', () => {
     expect(mapTikTokChat({ user: { id: '0' }, content: 'A' })).toBeNull();
   });
 
-  it('chỉ phát likeCount theo người, băm user id và bỏ payload thiếu/không hợp lệ', async () => {
+  it('đọc delta count của proto v3 hoặc likeCount cũ, băm user id và bỏ payload thiếu/không hợp lệ', async () => {
     const connection = new FakeConn();
     const { adapter, scheduler, likes } = setup([connection]);
+    expect(mapTikTokLike({
+      common: { msgId: 'v3-like-1' }, user: { id: '7123', nickname: 'Rồng Lửa' }, count: '15', total: '5300',
+    }, scheduler.now())).toEqual({
+      playerId: hashTikTokUserId('7123'), displayName: 'Rồng Lửa', likeCount: 15, receivedAtMs: scheduler.now(), eventId: 'v3-like-1',
+    });
     expect(mapTikTokLike({ user: { id: '7123', nickname: 'Rồng Lửa' }, likeCount: 4, totalLikeCount: 999 }, scheduler.now()))
       .toEqual({ playerId: hashTikTokUserId('7123'), displayName: 'Rồng Lửa', likeCount: 4, receivedAtMs: scheduler.now() });
+    expect(mapTikTokLike({ user: { id: '7123' }, count: 0, total: '5300' }, scheduler.now())).toBeNull();
+    expect(mapTikTokLike({ user: { id: '7123' }, total: '5300' }, scheduler.now())).toBeNull();
     expect(mapTikTokLike({ user: { id: '7123' }, likeCount: 0 }, scheduler.now())).toBeNull();
     expect(mapTikTokLike({ user: { id: '0' }, likeCount: 4 }, scheduler.now())).toBeNull();
     await adapter.connect();
+    connection.emit('like', { common: { msgId: 'v3-like-2' }, user: { id: '7123', nickname: 'Rồng Lửa' }, count: '15', total: '5300' });
     connection.emit('like', { user: { id: '7123', nickname: 'Rồng Lửa' }, likeCount: 3, totalLikeCount: 1_002 });
-    expect(likes).toHaveLength(1);
-    expect(likes[0]).toMatchObject({ playerId: hashTikTokUserId('7123'), displayName: 'Rồng Lửa', likeCount: 3 });
+    expect(likes).toHaveLength(2);
+    expect(likes[0]).toMatchObject({ playerId: hashTikTokUserId('7123'), displayName: 'Rồng Lửa', likeCount: 15, eventId: 'v3-like-2' });
+    expect(likes[1]).toMatchObject({ playerId: hashTikTokUserId('7123'), displayName: 'Rồng Lửa', likeCount: 3 });
     expect(JSON.stringify(likes)).not.toContain('7123');
     await adapter.disconnect();
   });
@@ -105,13 +114,14 @@ describe('TikTokLiveAdapter (không chính thức, chỉ đọc)', () => {
       likeCount: 2,
     });
     connection.emit('like', { user: { id: 'private-user-6' }, likeCount: 1 });
+    connection.emit('roomUser', { common: {}, ranks: [], total: '282', totalUser: 654 });
     connection.emit('roomUser', { viewerCount: 321, ranksList: [] });
     connection.emit('roomUser', { viewerCount: -1, ranksList: [] });
     connection.emit('roomUser', { viewerCount: 2.5, ranksList: [] });
 
     expect(likes.map((like) => like.eventId ?? null)).toEqual(['like-msg-1', null]);
     expect(JSON.stringify(likes)).not.toContain('private-user-5');
-    expect(viewerCounts).toEqual([321]);
+    expect(viewerCounts).toEqual([282, 321]);
     await adapter.disconnect();
   });
 

@@ -783,7 +783,8 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
         if (lastAck === null || lastAck.stateVersion < stateVersion) ackPendingSinceMs = scheduler.now();
       }
       for (const o of batch) {
-        if (cinema.mode === 'CINEMA' && o.audience === 'public') continue;
+        if (cinema.mode === 'CINEMA' && o.audience === 'public' &&
+          !(o.message.type === 'STATE_SNAPSHOT' && o.message.payload.mcVoiceCue != null)) continue;
         const data = JSON.stringify(withHudVersionOnMessage(o.message));
         for (const ws of o.audience === 'public' ? overlayClients : adminClients) if (ws.readyState === 1) ws.send(data);
       }
