@@ -1337,6 +1337,28 @@ export const CinemaBackgroundSchema = z.object({
 }).strict();
 export type CinemaBackground = z.infer<typeof CinemaBackgroundSchema>;
 
+export const CinemaHypeActionSchema = z.object({
+  playerId: z.string().trim().min(1).max(128),
+  kind: z.enum(['QUAY', 'DEN']),
+  untilMs: z.number().int().nonnegative(),
+}).strict();
+export type CinemaHypeAction = z.infer<typeof CinemaHypeActionSchema>;
+
+export const CinemaHypeStateSchema = z.object({
+  enabled: z.boolean().default(false),
+  energy: z.number().int().min(0).max(100).default(0),
+  partyUntilMs: z.number().int().nonnegative().nullable().default(null),
+  actions: z.array(CinemaHypeActionSchema).max(24).default([]),
+}).strict();
+export type CinemaHypeState = z.infer<typeof CinemaHypeStateSchema>;
+
+export const CinemaHypeCommandSchema = z.object({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+  enabled: z.boolean(),
+}).strict();
+export type CinemaHypeCommand = z.infer<typeof CinemaHypeCommandSchema>;
+
 export const CinemaSnapshotSchema = z.object({
   revision: z.number().int().nonnegative(),
   background: CinemaBackgroundSchema.default({ mediaId: null }),
@@ -1364,6 +1386,7 @@ export const CinemaSnapshotSchema = z.object({
     }).strict()),
   }).strict(),
   likeRules: z.object({ audienceThreshold: z.number().int().min(50).max(1000) }).strict().default({ audienceThreshold: 100 }),
+  hype: CinemaHypeStateSchema.default({ enabled: false, energy: 0, partyUntilMs: null, actions: [] }),
   mc: McDirectorStateSchema,
   lighting: CinemaLightingSchema,
   fx: CinemaFxSettingsSchema,
