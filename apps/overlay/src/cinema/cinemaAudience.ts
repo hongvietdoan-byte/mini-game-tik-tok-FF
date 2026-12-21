@@ -146,9 +146,11 @@ function normalizedSpriteId(slot: CinemaAudienceSlot, seat: SeatSlot) {
   return id && safeSpriteId.test(id) ? id : null;
 }
 
-function cinemaSpriteSource(spriteId: string) {
-  const root = spriteId.startsWith('front-') ? CINEMA_FRONT_ROW_ASSET_ROOT : CINEMA_CHARACTER_ASSET_ROOT;
-  return `${root}/${encodeURIComponent(spriteId)}.png`;
+export function cinemaSpriteSource(spriteId: string) {
+  const isFrontRowSprite = spriteId.startsWith('front-');
+  const root = isFrontRowSprite ? CINEMA_FRONT_ROW_ASSET_ROOT : CINEMA_CHARACTER_ASSET_ROOT;
+  const fileId = !isFrontRowSprite && spriteId.endsWith('-back') ? spriteId.slice(0, -'-back'.length) : spriteId;
+  return `${root}/${encodeURIComponent(fileId)}.png`;
 }
 
 function rounded(value: number) {
