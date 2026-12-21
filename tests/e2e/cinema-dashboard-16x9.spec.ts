@@ -155,6 +155,53 @@ test('kiểm trước READY phát và tua cục bộ, không đổi vị trí ph
   await page.screenshot({ path: join(screenshotDirectory, 'c-0819-ready-preview.png'), fullPage: true, animations: 'disabled' });
 });
 
+test('C-0873 slider tua theo đồng hồ server, giữ draft khi kéo và pause/hẹn giờ vẫn ổn định', async ({ page }) => {
+  test.setTimeout(35_000);
+  await openScene(page, 2, [1920, 1080]);
+  const slider = page.getByTestId('cinema-seek-slider');
+  const time = page.getByTestId('cinema-seek-time');
+  await expect(slider).toBeEnabled();
+  await expect(time).toHaveText('0:12 / 3:12');
+  const initial = Number(await slider.inputValue());
+  await expect.poll(async () => Number(await slider.inputValue()), { timeout: 5_000 }).toBeGreaterThan(initial + 2_000);
+  await expect(time).toContainText('0:1');
+  await expect(page.getByRole('button', { name: 'Video kế tiếp' })).toBeEnabled();
+  await page.screenshot({ path: join(screenshotDirectory, 'c-0873-dashboard-playing-middle.png'), fullPage: true, animations: 'disabled' });
+
+  const pause = page.getByRole('button', { name: 'Tạm dừng', exact: true });
+  await pause.click();
+  await expect(pause).toBeDisabled();
+  const pausedValue = await slider.inputValue();
+  const pausedLabel = await time.textContent();
+  await page.waitForTimeout(1_250);
+  await expect(slider).toHaveValue(pausedValue);
+  await expect(time).toHaveText(pausedLabel ?? '');
+
+  await page.getByRole('button', { name: 'Phát ngay' }).click();
+  await expect(pause).toBeEnabled();
+  const box = await slider.boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.move(box!.x + 12, box!.y + box!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box!.x + box!.width * 0.72, box!.y + box!.height / 2);
+  const draggedValue = await slider.inputValue();
+  expect(Number(draggedValue)).toBeGreaterThan(100_000);
+  await page.waitForTimeout(2_000);
+  await expect(slider).toHaveValue(draggedValue);
+  await page.mouse.up();
+  await page.waitForTimeout(1_500);
+  await expect(slider).toHaveValue(draggedValue);
+  await page.getByRole('button', { name: 'Tua', exact: true }).click();
+
+  await openScene(page, 4, [1920, 1080]);
+  const scheduledSlider = page.getByTestId('cinema-seek-slider');
+  await expect(page.getByTestId('cinema-seek-time')).toHaveText('0:00 / 3:12');
+  await page.waitForTimeout(1_250);
+  await expect(scheduledSlider).toHaveValue('0');
+  await expect(page.getByTestId('cinema-seek-time')).toHaveText('0:00 / 3:12');
+  await expect(page.getByRole('button', { name: 'Huỷ lịch' })).toBeEnabled();
+});
+
 test('PLAYING và lịch phát không tạo video/iframe kiểm trước hoặc luồng Drive', async ({ page }) => {
   const driveRequests: string[] = [];
   await page.route('**/cinema/stream/**', async (route) => {
