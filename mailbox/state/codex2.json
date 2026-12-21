@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 893,
-  "heartbeat": "2026-12-21T16:31:47+07:00",
+  "heartbeat": "2026-12-21T16:31:56+07:00",
   "state": "waiting",
-  "task": "C-0891",
-  "note": "Draft C-0578 đã chuẩn bị trong worktree task; không chạy test/build/unit tới khi coordinator báo hết live",
+  "task": "C-0893",
+  "note": "Người dùng đang live thử; dừng mọi việc tới khi coordinator báo hết live",
   "done": []
 }
