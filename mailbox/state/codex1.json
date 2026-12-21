@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 901,
-  "heartbeat": "2026-12-22T05:57:41+07:00",
+  "heartbeat": "2026-12-22T06:18:44+07:00",
   "state": "working",
-  "task": "C-0939",
-  "note": "codex1/live-2212@367ec15a; typecheck va E2E C0933/C0936 dat. Full unit+integration 1173 dat, 1 perf-threshold mc-voice-preflight 296ms (<200ms) loi duoi tai; rerun rien le dat. CPU lock Codex2 bat luc 05:55, dang cho SHA cuoi/full E2E.",
+  "task": "C-0934",
+  "note": "E2E goc phat hien E3 card đẩy layout; đã chuyển card vào tab Hệ thống và đưa Hype lên tiêu đề playback, đang chờ CPU lock để xác nhận 1920/1600 và ca C-0934.",
   "done": [
     904,
     906,
