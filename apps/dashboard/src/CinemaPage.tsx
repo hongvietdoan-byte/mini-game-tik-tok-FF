@@ -152,6 +152,12 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       setActiveTikTokUsername(liveConnection.username);
       return;
     }
+    if (isP3Mock) {
+      const p3Connection = cinemaApi.getP3LiveConnection();
+      setTikTokStatus(p3Connection?.status ?? 'DISCONNECTED');
+      setActiveTikTokUsername(p3Connection?.username ?? null);
+      return;
+    }
     if (snapshot?.config.mode === 'TIKTOK') {
       setTikTokStatus(snapshot.live.status);
       setActiveTikTokUsername(snapshot.config.tiktokUsername ?? null);
@@ -159,7 +165,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       setTikTokStatus('DISCONNECTED');
       setActiveTikTokUsername(null);
     }
-  }, [snapshot?.config.mode, snapshot?.config.tiktokUsername, snapshot?.live.status, state?.liveConnection, state?.revision]);
+  }, [isP3Mock, snapshot?.config.mode, snapshot?.config.tiktokUsername, snapshot?.live.status, state?.liveConnection, state?.revision]);
 
   function requestConfirm(body: string, onContinue: () => void) {
     confirmActionRef.current = onContinue;

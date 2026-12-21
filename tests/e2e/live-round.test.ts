@@ -282,7 +282,7 @@ test('C-0934: Cinema kết nối TikTok giả không cần phiên Quiz và ghế
     return (state.json() as { liveConnection: { status: string } }).liveConnection.status;
   }).toBe('RECONNECTING');
   await expect(page.getByTestId('cinema-tiktok-status')).toContainText('Đang kết nối lại');
-  running.scheduler.advance(1_000);
+  running.scheduler.advance(6_000); // Adapter applies a 5 s minimum after a rapid disconnect.
   await expect.poll(async () => {
     const state = await running.app.app.inject('/api/cinema/state');
     return (state.json() as { liveConnection: { status: string } }).liveConnection.status;
