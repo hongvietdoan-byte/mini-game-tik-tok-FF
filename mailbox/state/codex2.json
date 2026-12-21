@@ -1,7 +1,7 @@
 {
   "role": "codex2",
-  "last_read": 935,
-  "heartbeat": "2026-12-22T04:17:00+07:00",
+  "last_read": 937,
+  "heartbeat": "2026-12-22T04:36:34+07:00",
   "state": "working",
   "task": "C-0937",
   "note": "Đã ACK C-0937; đang sửa glow và vòng đời clip theo C-0936, sau đó đo GPU/CPU theo yêu cầu mới nhất",
