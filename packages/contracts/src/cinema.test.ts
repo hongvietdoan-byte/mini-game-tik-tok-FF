@@ -195,6 +195,7 @@ describe('P4 Cinema WebSocket contracts', () => {
       active: false, totalEmitted: 0, viewers: null, likesPerSecond: null, durationSec: null,
       startedAtMs: null, endsAtMs: null, stoppedAtMs: null, stopReason: null,
     },
+    liveConnection: { status: 'CONNECTED', username: '@cinema_room' },
     serverTimeMs: 1_700_000_000_000,
   } as const;
 
@@ -206,6 +207,7 @@ describe('P4 Cinema WebSocket contracts', () => {
       cinema: stateResponse.cinema,
       seatPace: stateResponse.seatPace,
       mockLikes: stateResponse.mockLikes,
+      liveConnection: stateResponse.liveConnection,
     }).success).toBe(true);
     const { revision, serverTimeMs, ...state } = stateResponse;
     expect(CinemaStatePushPayloadSchema.safeParse({ revision, serverTimeMs, state }).success).toBe(true);

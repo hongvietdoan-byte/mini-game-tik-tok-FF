@@ -619,7 +619,7 @@ function App() {
       onConnectToken={connectWizardToken}
       onFinish={completeSetupWizard}
       onDismiss={() => setWizardOpen(false)}
-    /> : page === 'cinema' && cinemaEnabled && snapshot ? <CinemaPage token={token.trim()} client={client} snapshot={snapshot} isMock={isMock} /> : page === 'winners' ? <WinnersPage client={client} token={token.trim()} /> : snapshot && sessionId ? <>
+    /> : page === 'cinema' && cinemaEnabled ? <CinemaPage token={token.trim()} client={client} snapshot={snapshot} isMock={isMock} /> : page === 'winners' ? <WinnersPage client={client} token={token.trim()} /> : snapshot && sessionId ? <>
       <section className="session-heading">
         <div><span className="eyebrow">ĐIỀU KHIỂN PHIÊN</span><h1>{snapshot.config.mode === 'MOCK' ? 'Phiên MOCK' : 'Phiên LIVE'}</h1></div>
         <div className="session-meta"><span>ID <b>{sessionId}</b></span><span>Phiên bản <b>{snapshot.public.stateVersion}</b></span><span>Round <b>{snapshot.public.round?.roundNumber ?? '—'}</b></span><span>Điểm tối đa/vòng <b>{maxRoundScore(snapshot.config.questionsPerRound, snapshot.config.speedBonusMax, snapshot.config.scoringMode).toLocaleString('vi-VN')}</b></span></div>

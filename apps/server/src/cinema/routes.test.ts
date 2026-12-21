@@ -10,7 +10,7 @@ import { ManualScheduler } from '@quiz/live-adapters';
 import { CinemaRuntime } from './cinema-runtime';
 import { CinemaMediaLibrary } from './media-library';
 import { DriveMediaProxy } from './drive-media-proxy';
-import type { CinemaMediaJob } from '@quiz/contracts';
+import type { CinemaLiveConnection, CinemaMediaJob } from '@quiz/contracts';
 import type { CinemaMediaLinkJobs } from './media-link-jobs';
 import type { CinemaMockLikesStartResult, CinemaMockLikesState } from './mock-like-load';
 import { registerCinemaRoutes } from './routes';
@@ -32,8 +32,10 @@ describe('Cinema routes', () => {
     const runtime = new CinemaRuntime(store, library, () => 1_000, () => null);
     const app = Fastify();
     const broadcast = vi.fn();
+    let liveConnection: CinemaLiveConnection = { status: 'DISCONNECTED', username: null };
     await registerCinemaRoutes({
       app, runtime, library, sameOrigin: () => true, now: () => 1_000, broadcast, mockLikes: noMockLikes(),
+      liveConnection: () => liveConnection,
       guard: (request, reply, mutating) => {
         if (!mutating || request.headers.authorization === 'Bearer test-token') return true;
         reply.code(401).send({ ok: false, code: 'UNAUTHORIZED' });
@@ -45,6 +47,9 @@ describe('Cinema routes', () => {
       expect((await app.inject({ method: 'PATCH', url: '/api/cinema/loop', payload: { commandId: 'loop-unauth', expectedRevision: 0, loop: true } })).statusCode).toBe(401);
       expect((await app.inject({ method: 'PATCH', url: '/api/cinema/loop', headers, payload: { commandId: 'loop-invalid', expectedRevision: 0, loop: true, extra: true } })).statusCode).toBe(422);
       expect((await app.inject('/api/cinema/state')).json().cinema.loop).toBe(false);
+      expect((await app.inject('/api/cinema/state')).json().liveConnection).toEqual({ status: 'DISCONNECTED', username: null });
+      liveConnection = { status: 'RECONNECTING', username: '@room' };
+      expect((await app.inject('/api/cinema/state')).json().liveConnection).toEqual({ status: 'RECONNECTING', username: '@room' });
 
       const command = { commandId: 'loop-enable', expectedRevision: 0, loop: true };
       const enabled = await app.inject({ method: 'PATCH', url: '/api/cinema/loop', headers, payload: command });

@@ -1586,6 +1586,12 @@ export const CinemaMockLikesStateSchema = z.object({
 }).strict();
 export type CinemaMockLikesState = z.infer<typeof CinemaMockLikesStateSchema>;
 
+export const CinemaLiveConnectionSchema = z.object({
+  status: z.enum(['DISCONNECTED', 'CONNECTING', 'CONNECTED', 'RECONNECTING', 'BLOCKED']),
+  username: z.string().nullable(),
+}).strict();
+export type CinemaLiveConnection = z.infer<typeof CinemaLiveConnectionSchema>;
+
 /** Phần dữ liệu công khai của GET /api/cinema/state; revision và serverTimeMs ở payload WS bên ngoài. */
 export const CinemaStateViewSchema = z.object({
   appMode: AppModeSchema,
@@ -1594,6 +1600,7 @@ export const CinemaStateViewSchema = z.object({
   cinema: CinemaSnapshotSchema,
   seatPace: CinemaSeatPaceSchema,
   mockLikes: CinemaMockLikesStateSchema,
+  liveConnection: CinemaLiveConnectionSchema.optional(),
 }).strict();
 export type CinemaStateView = z.infer<typeof CinemaStateViewSchema>;
 

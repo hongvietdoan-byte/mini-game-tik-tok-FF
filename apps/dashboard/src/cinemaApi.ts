@@ -1,4 +1,4 @@
-import { DEFAULT_CINEMA_FX, type AppMode, type CinemaAudioCommand, type CinemaBackgroundCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaHypeState, type CinemaLoopCommand, type CinemaMediaDeleteResponse, type CinemaMediaJob, type CinemaMediaRecord, type CinemaMediaUsage, type CinemaPollOpenRequest, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot, type McDirectorState } from '@quiz/contracts';
+import { DEFAULT_CINEMA_FX, type AppMode, type CinemaAudioCommand, type CinemaBackgroundCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaHypeState, type CinemaLiveConnection, type CinemaLoopCommand, type CinemaMediaDeleteResponse, type CinemaMediaJob, type CinemaMediaRecord, type CinemaMediaUsage, type CinemaPollOpenRequest, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot, type McDirectorState } from '@quiz/contracts';
 import { ApiError } from './api/client';
 import { p3CinemaFixture, type P3CinemaFixture, type P3CinemaJobView } from './mock/p3Fixtures';
 
@@ -9,6 +9,7 @@ export type CinemaStateResponse = {
   modeSwitchDisabledReason: string | null;
   cinema: Omit<CinemaSnapshot, 'hype'> & { hype?: CinemaHypeState };
   seatPace?: CinemaSeatPaceSettings;
+  liveConnection?: CinemaLiveConnection;
   serverTimeMs: number;
 };
 export type CinemaMediaListResponse = { media: CinemaMediaRecord[]; jobs?: P3CinemaJobView[] };

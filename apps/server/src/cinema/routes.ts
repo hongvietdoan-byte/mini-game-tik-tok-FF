@@ -3,7 +3,7 @@ import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaBackgroundCommandSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaHypeCommandSchema, CinemaLikeResetSchema, CinemaLoopCommandSchema, CinemaMediaCommandSchema, CinemaMediaLinkRequestSchema, CinemaMediaUsageSchema, CinemaMockLikesSchema, CinemaPollDisplayRequestSchema, CinemaPollOpenRequestSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaRemotePlayerErrorRequestSchema, CinemaSeatPaceCommandSchema, McVisibilityRequestSchema } from '@quiz/contracts';
-import type { CinemaSnapshot } from '@quiz/contracts';
+import type { CinemaLiveConnection, CinemaSnapshot } from '@quiz/contracts';
 import type { CinemaRuntime } from './cinema-runtime';
 import type { CinemaMockLikeLoad } from './mock-like-load';
 
@@ -35,9 +35,10 @@ export async function registerCinemaRoutes(options: {
   now: () => number;
   broadcast: (change?: CinemaWsChange) => void;
   mockLikes: CinemaMockLikesController;
+  liveConnection?: () => CinemaLiveConnection;
   decorateSnapshot?: (snapshot: CinemaSnapshot, nowMs: number) => CinemaSnapshot;
 }) {
-  const { app, runtime, library, mediaJobs, driveMedia, guard, sameOrigin, now, broadcast, decorateSnapshot } = options;
+  const { app, runtime, library, mediaJobs, driveMedia, guard, sameOrigin, now, broadcast, liveConnection, decorateSnapshot } = options;
   const { mockLikes } = options;
   if (mediaJobs) app.addHook('onClose', async () => mediaJobs.dispose());
   app.addContentTypeParser('application/x-cinema-video', (_request, payload, done) => done(null, payload));
@@ -55,6 +56,7 @@ export async function registerCinemaRoutes(options: {
       cinema: decorateSnapshot ? decorateSnapshot(snapshot, serverTimeMs) : snapshot,
       seatPace: runtime.getSeatPace(),
       mockLikes: mockLikes.snapshot(),
+      liveConnection: liveConnection?.() ?? { status: 'DISCONNECTED', username: null },
       serverTimeMs,
     };
   });

@@ -107,6 +107,9 @@ describe('app-owned LiveSession without a Quiz runtime', () => {
         config: { mode: 'TIKTOK', tiktokUsername: '@fake_v3_hype_room', packId: 'cinema-hype-v3' },
       } });
       expect(connected.statusCode, connected.body).toBe(200);
+      expect((await quiz.app.inject('/api/cinema/state')).json().liveConnection).toEqual({
+        status: 'CONNECTED', username: '@fake_v3_hype_room',
+      });
       const initial = await quiz.app.inject('/api/cinema/state');
       const mode = await quiz.app.inject({ method: 'PATCH', url: '/api/cinema/mode', headers: AUTH, payload: {
         commandId: 'hype-v3-mode', expectedRevision: initial.json().modeEpoch, appMode: 'CINEMA',
@@ -166,10 +169,16 @@ describe('app-owned LiveSession without a Quiz runtime', () => {
 
       activeConnection().emit('disconnected', { exception: new Error('websocket closed') });
       expect(adapter.status()).toBe('RECONNECTING');
+      expect((await quiz.app.inject('/api/cinema/state')).json().liveConnection).toEqual({
+        status: 'RECONNECTING', username: '@fake_v3_hype_room',
+      });
       scheduler.advance(1_000);
       await vi.waitFor(() => {
         expect(connections).toHaveLength(2);
         expect(adapter.status()).toBe('CONNECTED');
+      });
+      expect((await quiz.app.inject('/api/cinema/state')).json().liveConnection).toEqual({
+        status: 'CONNECTED', username: '@fake_v3_hype_room',
       });
       chat('A', 'hype-v3-chat-A-den-first', 'đèn'); // Replayed proto-v3 msgId after reconnect.
       await waitForImmediateTurns();
