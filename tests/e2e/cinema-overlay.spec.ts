@@ -900,7 +900,7 @@ test('C-0896 saves 1080x1920 and three-times compact poll references on E:', asy
   const savedPoll = activeCinemaPoll;
   const savedMode = currentMode;
   await page.setViewportSize({ width: 1080, height: 1920 });
-  const outputDirectory = resolve(process.env.C0896_OUTPUT_DIR?.trim() || 'E:/temp/c-0896');
+  const outputDirectory = 'E:/temp/c-0896';
   mkdirSync(outputDirectory, { recursive: true });
   try {
     await openC0896LocalPoll(page, 'COMPACT', { closesInMs: 30_000 });
