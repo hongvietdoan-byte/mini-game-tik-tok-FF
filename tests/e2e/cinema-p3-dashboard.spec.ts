@@ -88,6 +88,33 @@ async function openScene(page: Page, scene: number, viewport: [number, number] =
   await expect(page.getByTestId('cinema-dashboard')).toBeVisible();
 }
 
+test('loop switch and explicit status stay visible at 1920 and 1360 dashboard widths', async ({ page }) => {
+  const output = 'E:/temp/c-0902-loop-switch';
+  mkdirSync(output, { recursive: true });
+  for (const [width, height] of [[1920, 1080], [1360, 900]] as const) {
+    await openScene(page, 1, [width, height]);
+    await page.getByRole('tab', { name: 'Video' }).click();
+    const loop = page.getByRole('switch', { name: 'Lặp video' });
+    await expect(loop).toBeVisible();
+    await expect(loop).not.toBeChecked();
+    const status = loop.locator('xpath=..').locator('strong');
+    await expect(status).toHaveText('TẮT');
+    const box = await loop.boundingBox();
+    const statusBox = await status.boundingBox();
+    expect(box).not.toBeNull();
+    expect(statusBox).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+    expect(statusBox!.width).toBeGreaterThan(0);
+    await page.screenshot({ path: join(output, `loop-off-${width}x${height}.png`), fullPage: true, animations: 'disabled' });
+
+    await loop.check();
+    await expect(loop).toBeChecked();
+    await expect(status).toHaveText('BẬT');
+    await page.screenshot({ path: join(output, `loop-on-${width}x${height}.png`), fullPage: true, animations: 'disabled' });
+  }
+});
+
 test('1440×900 dùng bố cục linh hoạt dưới breakpoint Cinema 16:9', async ({ page }) => {
   for (const scene of [1, 2, 3, 4, 5, 6, 7]) {
     await openScene(page, scene);

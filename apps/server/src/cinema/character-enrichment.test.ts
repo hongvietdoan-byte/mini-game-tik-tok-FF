@@ -11,6 +11,7 @@ const backIds = ['chibi-002-a124-back', 'chibi-004-alvaro-back', 'chibi-005-andr
 function snapshot(playerIds: string[]): CinemaSnapshot {
   return {
     revision: 1,
+    loop: false,
     background: { mediaId: null },
     media: { state: 'EMPTY', mediaId: null, kind: null, remoteId: null, positionMs: 0, durationMs: null, paused: false, startsAtServerMs: null, error: null },
     poll: { state: 'IDLE' },

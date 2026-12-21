@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChangeAppModeSchema, CinemaAdminPushPayloadSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaBackgroundCommandSchema, CinemaBackgroundSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaLinkRequestSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaRemoteMediaErrorCodeSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaSnapshotSchema, CinemaStatePushPayloadSchema, CinemaStateViewSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, LoadBoardSnapshotSchema, LoadLevelOverrideRequestSchema, McEventKeySchema, McVisibilityRequestSchema, WS_MESSAGE_TYPES } from './index';
+import { ChangeAppModeSchema, CinemaAdminPushPayloadSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaBackgroundCommandSchema, CinemaBackgroundSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaLoopCommandSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaLinkRequestSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaRemoteMediaErrorCodeSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaSnapshotSchema, CinemaStatePushPayloadSchema, CinemaStateViewSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, LoadBoardSnapshotSchema, LoadLevelOverrideRequestSchema, McEventKeySchema, McVisibilityRequestSchema, WS_MESSAGE_TYPES } from './index';
 
 const snapshot = {
   revision: 2,
@@ -40,6 +40,7 @@ describe('Cinema P1 contracts', () => {
 
   it('defaults Cinema background for legacy snapshots and validates background commands', () => {
     expect(CinemaSnapshotSchema.parse(snapshot).background).toEqual({ mediaId: null });
+    expect(CinemaSnapshotSchema.parse(snapshot).loop).toBe(false);
     expect(CinemaBackgroundSchema.safeParse({ mediaId: '  clip-1  ' }).data).toEqual({ mediaId: 'clip-1' });
     expect(CinemaBackgroundSchema.safeParse({ mediaId: null }).success).toBe(true);
     expect(CinemaBackgroundSchema.safeParse({ mediaId: ' ' }).success).toBe(false);
@@ -48,6 +49,12 @@ describe('Cinema P1 contracts', () => {
     expect(CinemaBackgroundCommandSchema.safeParse({ commandId: 'background-1', expectedRevision: 3, mediaId: null }).success).toBe(true);
     expect(CinemaBackgroundCommandSchema.safeParse({ commandId: 'background-1', expectedRevision: -1, mediaId: null }).success).toBe(false);
     expect(CinemaBackgroundCommandSchema.safeParse({ commandId: 'background-1', expectedRevision: 3, mediaId: null, extra: true }).success).toBe(false);
+  });
+
+  it('defaults legacy loop settings off and requires a command revision', () => {
+    expect(CinemaLoopCommandSchema.safeParse({ commandId: 'loop-on', expectedRevision: 3, loop: true }).success).toBe(true);
+    expect(CinemaLoopCommandSchema.safeParse({ commandId: 'loop-on', expectedRevision: 3, loop: true, extra: true }).success).toBe(false);
+    expect(CinemaSnapshotSchema.safeParse({ ...snapshot, loop: 'true' }).success).toBe(false);
   });
 
   it('validates Cinema FX defaults, partial commands, and strict dim values', () => {

@@ -8,7 +8,7 @@ import { getE2eTempDirectory } from './assets';
 const driveVideoPath = `${getE2eTempDirectory()}\\c-0804-drive.mp4`;
 let driveVideo = Buffer.alloc(0);
 
-function stateFor(kind: 'YOUTUBE' | 'DRIVE', mediaState: 'LOADING' | 'PLAYING' = 'PLAYING') {
+function stateFor(kind: 'LOCAL' | 'YOUTUBE' | 'DRIVE', mediaState: 'LOADING' | 'PLAYING' | 'ENDED' = 'PLAYING') {
   const now = Date.now();
   return {
     appMode: 'CINEMA', modeEpoch: 1, revision: 1, modeSwitchDisabledReason: null, serverTimeMs: now,
@@ -16,10 +16,11 @@ function stateFor(kind: 'YOUTUBE' | 'DRIVE', mediaState: 'LOADING' | 'PLAYING' =
       revision: 1,
       media: {
         state: mediaState, mediaId: `remote-${kind.toLowerCase()}`, kind,
-        remoteId: kind === 'YOUTUBE' ? 'e2e-video-id' : 'e2e-drive-id',
-        positionMs: 2_000, durationMs: mediaState === 'PLAYING' ? 10_000 : null,
+        remoteId: kind === 'YOUTUBE' ? 'e2e-video-id' : kind === 'DRIVE' ? 'e2e-drive-id' : null,
+        positionMs: 2_000, durationMs: mediaState === 'LOADING' ? null : 10_000,
         paused: mediaState !== 'PLAYING', startsAtServerMs: mediaState === 'PLAYING' ? now - 1_000 : null, error: null,
       },
+      loop: false,
       background: { mediaId: null }, poll: { state: 'IDLE' },
       audience: { variant: 'A', slots: [] }, likeRules: { audienceThreshold: 100 },
       mc: { visible: false, mode: 'AUTO', text: null, pose: 'IDLE', cueId: null, autoHideAfterMs: 4_000 },
@@ -30,9 +31,9 @@ function stateFor(kind: 'YOUTUBE' | 'DRIVE', mediaState: 'LOADING' | 'PLAYING' =
   };
 }
 
-async function installRoutes(page: Page, kind: 'YOUTUBE' | 'DRIVE', mediaState: 'LOADING' | 'PLAYING' = 'PLAYING', youtubeError = false, youtubeClockAdvances = false) {
+async function installRoutes(page: Page, kind: 'LOCAL' | 'YOUTUBE' | 'DRIVE', mediaState: 'LOADING' | 'PLAYING' = 'PLAYING', youtubeError = false, youtubeClockAdvances = false, loopStartsAt?: { current: number }, mediaStateOverride?: { current: 'PLAYING' | 'ENDED' }) {
   await page.route('https://**/*', async (route) => {
-    if (route.request().url() === 'https://www.youtube.com/iframe_api') {
+    if (route.request().url().startsWith('https://www.youtube.com/iframe_api')) {
       return route.fulfill({ status: 200, contentType: 'text/javascript', body: `
         window.__cinemaYoutubeCalls = [];
         window.YT = { Player: function (mount, options) {
@@ -52,6 +53,7 @@ async function installRoutes(page: Page, kind: 'YOUTUBE' | 'DRIVE', mediaState: 
             playVideo() { window.__cinemaYoutubeCalls.push(['play']); },
             pauseVideo() { window.__cinemaYoutubeCalls.push(['pause']); }, destroy() {},
           };
+          window.__cinemaYoutubePlayer = player;
           setTimeout(() => ${youtubeError ? 'options.events.onError()' : 'options.events.onReady({ target: player })'}, 0);
           return player;
         } };
@@ -61,11 +63,19 @@ async function installRoutes(page: Page, kind: 'YOUTUBE' | 'DRIVE', mediaState: 
     return route.abort();
   });
   let startsAtServerMs: number | null = null;
+  const statePolls = { count: 0 };
   await page.route('**/api/cinema/state*', (route) => {
-    const state = stateFor(kind, mediaState);
-    if (mediaState === 'PLAYING') {
+    statePolls.count += 1;
+    const currentMediaState = mediaStateOverride?.current ?? mediaState;
+    const state = stateFor(kind, currentMediaState);
+    if (loopStartsAt) {
+      state.cinema.loop = true;
+      state.cinema.media.positionMs = 0;
+      state.cinema.media.startsAtServerMs = loopStartsAt.current;
+    }
+    if (currentMediaState === 'PLAYING') {
       startsAtServerMs ??= state.cinema.media.startsAtServerMs;
-      state.cinema.media.startsAtServerMs = startsAtServerMs;
+      if (!loopStartsAt) state.cinema.media.startsAtServerMs = startsAtServerMs;
     }
     return route.fulfill({ json: state });
   });
@@ -73,6 +83,7 @@ async function installRoutes(page: Page, kind: 'YOUTUBE' | 'DRIVE', mediaState: 
     id: 'default', name: 'Giao diện mặc định', version: 1, tokens: {}, fonts: [], assets: {}, texts: THEME_DEFAULT_TEXTS,
     cinemaTokens: {}, cinemaAssets: {}, cinemaSprites: [],
   } }));
+  return statePolls;
 }
 
 async function capturePlayerReports(page: Page) {
@@ -204,4 +215,82 @@ test('Drive stream failures notify the selected remote media', async ({ page }) 
     url: '/api/cinema/media/remote-drive/player-error', method: 'POST', body: '{}',
   });
   expect(attempts, 'stream lỗi được tải ban đầu và retry đúng một lần').toBe(2);
+});
+
+test('loop overlay resets LOCAL three times and fake YouTube/Drive twice without showing the waiting screen', async ({ page }) => {
+  for (const { kind, restarts } of [
+    { kind: 'LOCAL' as const, restarts: 3 },
+    { kind: 'YOUTUBE' as const, restarts: 2 },
+    { kind: 'DRIVE' as const, restarts: 2 },
+  ]) {
+    await page.unrouteAll();
+    const loopStartsAt = { current: Date.now() - 2_000 };
+    const statePolls = await installRoutes(page, kind, 'PLAYING', false, kind === 'YOUTUBE', loopStartsAt);
+    if (kind !== 'YOUTUBE') {
+      const url = kind === 'LOCAL' ? '**/cinema/media/remote-local' : '**/cinema/stream/remote-drive';
+      await page.route(url, async (route) => route.fulfill({
+        status: 200, contentType: 'video/mp4', headers: { 'Accept-Ranges': 'bytes' }, body: driveVideo,
+      }));
+    }
+    await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
+
+    const stage = page.getByTestId('cinema-stage');
+    await expect(stage).toHaveAttribute('data-media-state', 'PLAYING');
+    await expect(page.getByTestId('cinema-screen-waiting').locator('img')).toHaveCount(0);
+    const player = kind === 'YOUTUBE' ? page.getByTestId('cinema-youtube-player')
+      : page.getByTestId(kind === 'DRIVE' ? 'cinema-drive-video' : 'cinema-screen-video');
+    await expect(player).toBeVisible();
+
+    for (let cycle = 0; cycle < restarts; cycle += 1) {
+      if (kind === 'YOUTUBE') {
+        const previousZeroSeeks = await page.evaluate(() => {
+          const calls = (window as unknown as { __cinemaYoutubeCalls: unknown[][] }).__cinemaYoutubeCalls;
+          return calls.filter((call) => call[0] === 'seek' && Number(call[1]) < 0.5).length;
+        });
+        await page.evaluate(() => {
+          const player = (window as unknown as { __cinemaYoutubePlayer: { current: number; currentAt: number } }).__cinemaYoutubePlayer;
+          player.current = 9;
+          player.currentAt = Date.now();
+        });
+        const previousPolls = statePolls.count;
+        loopStartsAt.current = Date.now() + 1_000;
+        await expect.poll(() => statePolls.count, { timeout: 5_000 }).toBeGreaterThan(previousPolls);
+        await expect.poll(() => page.evaluate(() => {
+          const calls = (window as unknown as { __cinemaYoutubeCalls: unknown[][] }).__cinemaYoutubeCalls;
+          return calls.filter((call) => call[0] === 'seek' && Number(call[1]) < 0.5).length;
+        }), { timeout: 5_000 }).toBeGreaterThan(previousZeroSeeks);
+        await expect.poll(() => page.evaluate(() => {
+          const player = (window as unknown as { __cinemaYoutubePlayer: { getCurrentTime: () => number } }).__cinemaYoutubePlayer;
+          return player.getCurrentTime();
+        }), { timeout: 5_000 }).toBeLessThan(0.5);
+      } else {
+        const video = player;
+        await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeGreaterThan(0.75);
+        const previousPolls = statePolls.count;
+        loopStartsAt.current = Date.now() + 1_000;
+        await expect.poll(() => statePolls.count, { timeout: 5_000 }).toBeGreaterThan(previousPolls);
+        await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 5_000 }).toBeLessThan(0.5);
+      }
+      await expect(stage).toHaveAttribute('data-media-state', 'PLAYING');
+      await expect(page.getByTestId('cinema-screen-waiting').locator('img')).toHaveCount(0);
+    }
+  }
+});
+
+test('loop disabled keeps the ended state after a local clip finishes', async ({ page }) => {
+  const mediaState = { current: 'PLAYING' as 'PLAYING' | 'ENDED' };
+  await installRoutes(page, 'LOCAL', 'PLAYING', false, false, undefined, mediaState);
+  await page.route('**/cinema/media/remote-local', (route) => route.fulfill({
+    status: 200, contentType: 'video/mp4', headers: { 'Accept-Ranges': 'bytes' }, body: driveVideo,
+  }));
+  await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
+
+  const stage = page.getByTestId('cinema-stage');
+  const video = page.getByTestId('cinema-screen-video');
+  await expect(stage).toHaveAttribute('data-media-state', 'PLAYING');
+  await expect(video).toBeVisible();
+  await expect(page.getByTestId('cinema-screen-waiting').locator('img')).toHaveCount(0);
+  mediaState.current = 'ENDED';
+  await expect(stage).toHaveAttribute('data-media-state', 'ENDED');
+  await expect(page.getByTestId('cinema-screen-ended')).toBeVisible();
 });

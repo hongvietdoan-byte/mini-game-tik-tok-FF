@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CinemaBackgroundSchema, CinemaFxSettingsSchema, CinemaSeatPaceSchema, DEFAULT_CINEMA_FX } from '@quiz/contracts';
-import type { AppMode, ChangeAppMode, CinemaAudioCommandRequest, CinemaAudioPlayback, CinemaAudioSequencedCommand, CinemaAudioStatus, CinemaBackground, CinemaBackgroundCommand, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaLighting, CinemaLikeLeader, CinemaLikeReset, CinemaMediaCommand, CinemaPoll, CinemaPollDisplay, CinemaPollOpenRequest, CinemaPollTally, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot, LoadLevel, McDirectorState, McMode } from '@quiz/contracts';
+import type { AppMode, ChangeAppMode, CinemaAudioCommandRequest, CinemaAudioPlayback, CinemaAudioSequencedCommand, CinemaAudioStatus, CinemaBackground, CinemaBackgroundCommand, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaLighting, CinemaLikeLeader, CinemaLikeReset, CinemaLoopCommand, CinemaMediaCommand, CinemaPoll, CinemaPollDisplay, CinemaPollOpenRequest, CinemaPollTally, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot, LoadLevel, McDirectorState, McMode } from '@quiz/contracts';
 import { applyCinemaLikeEvent, CINEMA_CROWD_VARIANTS, CINEMA_LIKE_RULES, CINEMA_LAYOUT, CINEMA_MIN_SEAT_LIKES, CINEMA_SLOT_PRIORITY, DEFAULT_CINEMA_SEAT_PACE, cinemaLikeScore, emptyCinemaLikeSeatState, emptyMediaState, isMediaEpochCurrent, mediaPositionAt, transitionMedia, updateCinemaLikeSeats, type CinemaLikePlayer, type CinemaLikeSeat, type CinemaLikeSeatState, type MediaState, type ScoredCinemaLikePlayer } from '@quiz/cinema-core';
 import { CommentCounter, type CounterQuestion } from '@quiz/quiz-core';
 import type { LiveLike } from '@quiz/live-adapters';
@@ -90,6 +90,7 @@ export class CinemaRuntime {
   private media: MediaState = emptyMediaState();
   private mediaEndHandle: unknown | null = null;
   private background: CinemaBackground = { mediaId: null };
+  private loop = false;
   private fx: CinemaFxSettings;
   private seatPace: CinemaSeatPaceSettings = DEFAULT_CINEMA_SEAT_PACE;
   private audienceVariant: CinemaCrowdVariant = 'A';
@@ -148,6 +149,9 @@ export class CinemaRuntime {
       ? storedBackground.data : { mediaId: null };
     if (!storedBackground.success || storedBackground.data.mediaId !== this.background.mediaId)
       store.setJsonSetting('cinema_background', this.background, now());
+    const storedLoop = store.getJsonSetting('cinema_loop');
+    this.loop = storedLoop === true;
+    if (typeof storedLoop !== 'boolean') store.setJsonSetting('cinema_loop', this.loop, now());
     const storedFx = CinemaFxSettingsSchema.safeParse(store.getJsonSetting('cinema_fx'));
     this.fx = storedFx.success ? storedFx.data : DEFAULT_CINEMA_FX;
     this.audioCommandSeq = storedAudioCommandSeq(store.getJsonSetting('cinema_audio_command_seq'));
@@ -430,6 +434,15 @@ export class CinemaRuntime {
       if (selected.kind === 'LOCAL') await this.library.size(current.mediaId);
       if (this.media !== current) return false;
       if (current.durationMs !== null && mediaPositionAt(current, this.now()) >= current.durationMs && current.status === 'PLAYING') {
+        if (this.loop) {
+          const ended = transitionMedia(current, { type: 'ENDED' });
+          this.media = transitionMedia(ended, { type: 'PLAY', startsAtServerMs: this.now() });
+          this.resultLightingUntilMs = 0;
+          this.currentRevision += 1;
+          this.cancelMediaEndTimer();
+          this.scheduleMediaEndTimer();
+          return true;
+        }
         this.media = transitionMedia(current, { type: 'ENDED' });
         this.resultLightingUntilMs = this.now() + 8_000;
         this.saveTop100Snapshot();
@@ -477,6 +490,17 @@ export class CinemaRuntime {
     }
     this.background = { mediaId: command.mediaId };
     this.store.setJsonSetting('cinema_background', this.background, this.now());
+    this.currentRevision += 1;
+    return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
+  }
+
+  setLoop(command: CinemaLoopCommand): CinemaAck {
+    const duplicate = this.acknowledgements.get(command.commandId);
+    if (duplicate) return { ...duplicate, duplicate: true };
+    if (command.expectedRevision !== this.currentRevision)
+      return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'STALE_REVISION', message: 'Trạng thái lặp video đã thay đổi. Hãy tải lại trước khi lưu.' });
+    this.loop = command.loop;
+    this.store.setJsonSetting('cinema_loop', this.loop, this.now());
     this.currentRevision += 1;
     return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
   }
@@ -652,6 +676,7 @@ export class CinemaRuntime {
       : this.media.status === 'ENDED' && now < this.resultLightingUntilMs ? 'RESULT' : 'WAITING';
     return {
       revision: this.currentRevision,
+      loop: this.loop,
       background: this.background,
       media: {
         state: this.media.status,
@@ -892,16 +917,30 @@ export class CinemaRuntime {
     }
     if (!question) return;
     const restored: CounterQuestion = { ...question };
-    this.pollCounter = new CommentCounter(restored, this.store.loadCounterBallots(restored.id), this.store.loadCounterEventIds(restored.id));
+    const counter = new CommentCounter(restored, this.store.loadCounterBallots(restored.id), this.store.loadCounterEventIds(restored.id));
+    const now = Math.floor(this.now());
+    if (restored.closesAtMs <= now) {
+      // A zero-delay timer may run synchronously in an injected scheduler while the
+      // server is still constructing its CinemaRuntime. Finalize the expired row
+      // here without broadcasting through callbacks that are not initialized yet.
+      const result = counter.result(restored.closesAtMs);
+      this.store.closeCounterQuestion(restored.id, result.closedAtMs, result);
+      this.poll = {
+        state: 'RESULT', questionId: result.questionId, title: result.title,
+        options: result.options.map((option) => ({ ...option })), validVotes: result.validVotes,
+        otherCount: result.otherCount, otherPercent: result.otherPercent, closedAtMs: result.closedAtMs,
+      };
+      return;
+    }
+    this.pollCounter = counter;
     this.poll = {
       state: 'OPEN', questionId: restored.id, title: restored.title, subtitle: null,
       options: restored.options.map((option) => ({ ...option })), openedAtMs: restored.openedAtMs,
       closesAtMs: restored.closesAtMs, display: 'FULL', tally: this.pollTally(this.now()),
     };
-    this.pollCounter.snapshot(this.now());
-    this.lastPollSnapshotAtMs = this.now();
-    // Không đóng ngay trong constructor: app chưa gán xong runtime, phát trạng thái lúc này làm server không mở được.
-    this.schedulePollClose(Math.max(0, restored.closesAtMs - this.now()));
+    this.pollCounter.snapshot(now);
+    this.lastPollSnapshotAtMs = now;
+    this.schedulePollClose(restored.closesAtMs - now);
   }
 
   private ingestPollComment(event: LiveSessionEnvelope<RawComment>): void {

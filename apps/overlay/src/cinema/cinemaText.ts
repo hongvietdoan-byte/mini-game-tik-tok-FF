@@ -45,7 +45,7 @@ export const CINEMA_COPY = Object.freeze({
   resultOtherVotes: 100,
   pollHeading: 'CÂU HỎI BÌNH CHỌN',
   pollQuestion: 'Bạn là fan của KOL nào?',
-  pollSubheading: 'Bình luận tên KOL bạn yêu thích',
+  pollSubheading: 'Bình luận số thứ tự hoặc tên',
   pollTimer: '01:00',
   endedKicker: 'FFA AWARDS',
   endedHeading: 'BUỔI CHIẾU KHÉP LẠI',

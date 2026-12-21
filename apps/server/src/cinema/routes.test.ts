@@ -26,6 +26,43 @@ afterEach(async () => {
 });
 
 describe('Cinema routes', () => {
+  it('guards, revisions, persists, and exposes the repeat-video setting', async () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused', () => 1_000);
+    const runtime = new CinemaRuntime(store, library, () => 1_000, () => null);
+    const app = Fastify();
+    const broadcast = vi.fn();
+    await registerCinemaRoutes({
+      app, runtime, library, sameOrigin: () => true, now: () => 1_000, broadcast, mockLikes: noMockLikes(),
+      guard: (request, reply, mutating) => {
+        if (!mutating || request.headers.authorization === 'Bearer test-token') return true;
+        reply.code(401).send({ ok: false, code: 'UNAUTHORIZED' });
+        return false;
+      },
+    });
+    const headers = { authorization: 'Bearer test-token' };
+    try {
+      expect((await app.inject({ method: 'PATCH', url: '/api/cinema/loop', payload: { commandId: 'loop-unauth', expectedRevision: 0, loop: true } })).statusCode).toBe(401);
+      expect((await app.inject({ method: 'PATCH', url: '/api/cinema/loop', headers, payload: { commandId: 'loop-invalid', expectedRevision: 0, loop: true, extra: true } })).statusCode).toBe(422);
+      expect((await app.inject('/api/cinema/state')).json().cinema.loop).toBe(false);
+
+      const command = { commandId: 'loop-enable', expectedRevision: 0, loop: true };
+      const enabled = await app.inject({ method: 'PATCH', url: '/api/cinema/loop', headers, payload: command });
+      expect(enabled.statusCode).toBe(200);
+      expect(enabled.json()).toMatchObject({ ok: true, duplicate: false, revision: 1 });
+      expect((await app.inject({ method: 'PATCH', url: '/api/cinema/loop', headers, payload: command })).json())
+        .toMatchObject({ ok: true, duplicate: true, revision: 1 });
+      expect((await app.inject({ method: 'PATCH', url: '/api/cinema/loop', headers, payload: { commandId: 'loop-stale', expectedRevision: 0, loop: false } })).statusCode).toBe(409);
+      expect((await app.inject('/api/cinema/state')).json().cinema.loop).toBe(true);
+      expect(store.getJsonSetting('cinema_loop')).toBe(true);
+
+      expect((await app.inject({ method: 'PATCH', url: '/api/cinema/loop', headers, payload: { commandId: 'loop-disable', expectedRevision: 1, loop: false } })).statusCode).toBe(200);
+      expect((await app.inject('/api/cinema/state')).json().cinema.loop).toBe(false);
+      expect(store.getJsonSetting('cinema_loop')).toBe(false);
+      expect(broadcast).toHaveBeenCalledTimes(2);
+    } finally { await app.close(); runtime.dispose(); store.close(); }
+  });
+
   it('creates remote records behind admin auth and accepts same-origin READY/player-error reports', async () => {
     const store = new Store(':memory:');
     const library = new CinemaMediaLibrary(store, 'unused', () => 1000);

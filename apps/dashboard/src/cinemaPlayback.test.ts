@@ -20,9 +20,18 @@ describe('Cinema dashboard playback clock', () => {
     expect(cinemaMediaPositionAt({ ...playing, startsAtServerMs: 15_000 }, 14_999)).toBe(5_000);
   });
 
+  it('continues the server clock when duration is unknown or zero', () => {
+    expect(cinemaMediaPositionAt({ ...playing, positionMs: 1_500, durationMs: null }, 13_250)).toBe(4_750);
+    expect(cinemaMediaPositionAt({ ...playing, positionMs: 1_500, durationMs: 0 }, 13_250)).toBe(4_750);
+  });
+
+  it('falls back to the saved base position when PLAYING has no server start time', () => {
+    expect(cinemaMediaPositionAt({ ...playing, positionMs: 7_000, startsAtServerMs: null }, 19_000)).toBe(7_000);
+  });
+
   it('formats playback time as minutes and two-digit seconds', () => {
     expect(formatCinemaPlaybackTime(65_999)).toBe('1:05');
     expect(formatCinemaPlaybackTime(278_000)).toBe('4:38');
-    expect(formatCinemaPlaybackTime(null)).toBe('0:00');
+    expect(formatCinemaPlaybackTime(null)).toBe('--:--');
   });
 });

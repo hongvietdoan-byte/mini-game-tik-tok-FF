@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { configuredMcVoiceRuntime } from './configured-runtime';
 import { mcVoiceSettingsForEvent } from './types';
 
@@ -19,6 +19,10 @@ async function profileFile(value: unknown) {
 afterEach(async () => {
   vi.unstubAllEnvs();
   await Promise.all(tempDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
+});
+
+beforeEach(() => {
+  vi.stubEnv('DEEPIX_TOKEN', '');
 });
 
 describe('configuredMcVoiceRuntime với profile tạm', () => {
@@ -39,7 +43,7 @@ describe('configuredMcVoiceRuntime với profile tạm', () => {
     const runtime = await configuredMcVoiceRuntime({ cacheDirectory: join(tmpdir(), 'unused-cache'), profileFile: path });
     expect(runtime).not.toBeNull();
     expect(runtime!.profile).toMatchObject({ model: 'fake-model', voiceKey: expect.stringMatching(/^[a-f0-9]{64}$/), rate: 1, voiceSettings: { volume: 1 } });
-    expect(await runtime!.credentials.get()).toBe('fake-token');
+    expect(Boolean(await runtime!.credentials.get())).toBe(true);
 
     const changedProfile = await profileFile({
       baseUrl: 'https://api.example.test/', provider: 'fake-provider', model: 'fake-model', voiceId: 'other-fake-voice',

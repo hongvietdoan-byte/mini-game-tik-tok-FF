@@ -12,6 +12,73 @@ import { CinemaMediaLibrary } from './media-library';
 import { LiveSession } from '../live/live-session';
 
 describe('Cinema runtime mode epochs and media ACKs', () => {
+  it('persists the loop setting, defaults it off, and checks command revisions', () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const runtime = new CinemaRuntime(store, library, () => 1_000, () => null);
+    try {
+      expect(runtime.snapshot().loop).toBe(false);
+      expect(store.getJsonSetting('cinema_loop')).toBe(false);
+      const command = { commandId: 'loop-on', expectedRevision: runtime.revision, loop: true };
+      expect(runtime.setLoop(command)).toMatchObject({ ok: true, duplicate: false, revision: 1 });
+      expect(runtime.snapshot().loop).toBe(true);
+      expect(store.getJsonSetting('cinema_loop')).toBe(true);
+      expect(runtime.setLoop(command)).toMatchObject({ ok: true, duplicate: true, revision: 1 });
+      expect(runtime.setLoop({ commandId: 'loop-stale', expectedRevision: 0, loop: false }))
+        .toMatchObject({ ok: false, code: 'STALE_REVISION', revision: 1 });
+      const restored = new CinemaRuntime(store, library, () => 1_000, () => null);
+      try { expect(restored.snapshot().loop).toBe(true); }
+      finally { restored.dispose(); }
+    } finally { runtime.dispose(); store.close(); }
+  });
+
+  it('restarts three loops at zero without RESULT, pauses normally, then waits after a disabled end', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-runtime-loop-'));
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(1_000);
+    const library = new CinemaMediaLibrary(store, directory, () => scheduler.now(),
+      async () => ({ durationMs: 2_000, videoCodec: 'h264', audioCodec: 'aac' }));
+    const media = await library.addFromStream('loop.mp4', Readable.from([Buffer.from('video')]));
+    const changes: Array<'likes' | 'state'> = [];
+    const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null, undefined,
+      (change) => changes.push(change), (fn, delayMs) => scheduler.setTimeout(fn, delayMs),
+      (handle) => scheduler.clearTimeout(handle));
+    try {
+      runtime.changeMode({ commandId: 'loop-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      expect(runtime.setLoop({ commandId: 'loop-enable', expectedRevision: runtime.revision, loop: true }).ok).toBe(true);
+      await runtime.changeMedia({ commandId: 'loop-select', expectedRevision: runtime.revision, type: 'SELECT', mediaId: media.id });
+      await runtime.changeMedia({ commandId: 'loop-play', expectedRevision: runtime.revision, type: 'PLAY', startsAtServerMs: scheduler.now() });
+      changes.length = 0;
+
+      for (let cycle = 0; cycle < 3; cycle += 1) {
+        scheduler.advance(2_050);
+        await vi.waitFor(() => expect(runtime.snapshot()).toMatchObject({
+          media: { state: 'PLAYING', positionMs: 0, startsAtServerMs: scheduler.now() }, lighting: 'PLAYING',
+        }));
+      }
+      expect(changes.filter((change) => change === 'state')).toHaveLength(3);
+      expect(runtime.snapshot()).toMatchObject({ poll: { state: 'IDLE' }, mc: { visible: false } });
+
+      scheduler.advance(100);
+      await runtime.changeMedia({ commandId: 'loop-pause', expectedRevision: runtime.revision, type: 'PAUSE', positionMs: 100 });
+      scheduler.advance(10_000);
+      expect(runtime.snapshot().media).toMatchObject({ state: 'PAUSED', positionMs: 100 });
+
+      expect(runtime.setLoop({ commandId: 'loop-disable', expectedRevision: runtime.revision, loop: false }).ok).toBe(true);
+      await runtime.changeMedia({ commandId: 'loop-resume', expectedRevision: runtime.revision, type: 'PLAY' });
+      scheduler.advance(1_950);
+      await vi.waitFor(() => expect(runtime.snapshot()).toMatchObject({ media: { state: 'ENDED' }, lighting: 'RESULT' }));
+
+      expect(runtime.setLoop({ commandId: 'loop-enable-after-ended', expectedRevision: runtime.revision, loop: true }).ok).toBe(true);
+      scheduler.advance(5_000);
+      expect(runtime.snapshot()).toMatchObject({ media: { state: 'ENDED' }, lighting: 'RESULT', loop: true });
+    } finally {
+      runtime.dispose();
+      store.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it('keeps remote playback LOADING until the same-origin player reports READY, then ends from server time', async () => {
     const store = new Store(':memory:');
     let now = 1_000;
@@ -232,6 +299,36 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     } finally {
       runtime.dispose();
       await live.dispose();
+      store.close();
+    }
+  });
+
+  it('restores an expired persisted poll without throwing and closes it exactly once', () => {
+    const store = new Store(':memory:');
+    const now = 30_000;
+    const library = new CinemaMediaLibrary(store, 'unused');
+    store.createCounterQuestion({
+      id: 'expired-cinema-poll', title: 'Chọn đội', options: [{ index: 0, label: 'A' }, { index: 1, label: 'B' }],
+      allowChange: true, openedAtMs: 10_000, closesAtMs: 20_000,
+    }, 'CINEMA');
+    const closeQuestion = vi.spyOn(store, 'closeCounterQuestion');
+    let runtimeReady = false;
+    try {
+      // An injected zero-delay scheduler can run during construction. The server's
+      // callbacks are not ready until after CinemaRuntime is assigned.
+      const runtime = new CinemaRuntime(store, library, () => now, () => null, undefined, () => {
+        if (!runtimeReady) throw new Error('snapshot callback ran before server startup completed');
+      }, (fn, delayMs) => {
+        if (delayMs <= 0) fn();
+        return 1;
+      }, () => undefined);
+      runtimeReady = true;
+      expect(runtime.snapshot().poll).toMatchObject({ state: 'RESULT', questionId: 'expired-cinema-poll', closedAtMs: 20_000 });
+      expect(closeQuestion).toHaveBeenCalledTimes(1);
+      expect(store.listOpenCounterQuestions()).toEqual([]);
+      expect(closeQuestion).toHaveBeenCalledTimes(1);
+      runtime.dispose();
+    } finally {
       store.close();
     }
   });
@@ -801,7 +898,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       expect(scheduled).toBeDefined();
       scheduled?.();
       expect(filterName).toHaveBeenCalledWith('Nguyễn Ánh', 'p1');
-      expect(cinema.topLikes()).toEqual([{ rank: 1, safeDisplayName: 'Nguyễn Ánh', likeCount: 4, score: 2, countedLikes: 4, seatLabel: 'Chờ' }]);
+      expect(cinema.topLikes()).toEqual([{ rank: 1, safeDisplayName: 'Nguyễn Ánh', likeCount: 4, score: 2, countedLikes: 4, seatLabel: 'Khán giả' }]);
 
       const video = await library.addFromStream('next.mp4', Readable.from([Buffer.from('fake-video')]), 'Video mới');
       await cinema.changeMedia({ commandId: 'select-new-video', expectedRevision: cinema.revision, type: 'SELECT', mediaId: video.id });
@@ -863,7 +960,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       expect(cinema.ingestLike({ playerId: 'seated', displayName: 'Seated', likeCount: 40, receivedAtMs: scheduler.now() })).toBe(true);
       scheduler.advance(5_000);
       scheduler.advance(5_000);
-      expect(cinema.snapshot().audience.slots.some((slot) => slot.playerId === 'seated')).toBe(false);
+      expect(cinema.snapshot().audience.slots.some((slot) => slot.playerId === 'seated')).toBe(true);
       expect(cinema.ingestLike({ playerId: 'seated', displayName: 'Seated', likeCount: 60, receivedAtMs: scheduler.now() })).toBe(true);
       scheduler.advance(5_000);
       expect(cinema.snapshot().audience.slots.some((slot) => slot.playerId === 'seated')).toBe(true);

@@ -83,6 +83,24 @@ describe('Cinema API: media library', () => {
     expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer admin-secret');
   });
 
+  it('PATCHes the video loop preference with the expected revision and admin token', async () => {
+    const ack = { ok: true, commandId: 'loop-1', duplicate: false, appMode: 'CINEMA', modeEpoch: 3, revision: 42 };
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(ack), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(cinemaApi.setLoop('admin-secret', true, 41)).resolves.toEqual(ack);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/cinema/loop');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('PATCH');
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({
+      commandId: expect.any(String), expectedRevision: 41, loop: true,
+    });
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer admin-secret');
+  });
+
   it('registers a remote URL through the contract endpoint without changing the legacy link route', async () => {
     const result = { ok: true, media: { id: 'remote-1', kind: 'YOUTUBE', remoteId: 'abc123' } };
     const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(result), {
