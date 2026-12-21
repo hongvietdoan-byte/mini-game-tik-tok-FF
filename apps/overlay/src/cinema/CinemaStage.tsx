@@ -98,14 +98,15 @@ function CinemaTheaterBackground({ imageUrl }: {
   return <div className="cinema-theater-background" data-layer="0" data-testid="cinema-background" style={{ backgroundImage: imageUrl ? `url(${imageUrl})` : undefined }} />;
 }
 
-function CinemaIdleBackgroundVideo({ mediaId, mediaState, pollState }: {
+function CinemaIdleBackgroundVideo({ mediaId, mediaState, pollState, compactPoll = false }: {
   mediaId: string | null;
   mediaState: CinemaSnapshot['media']['state'];
   pollState: CinemaSnapshot['poll']['state'];
+  compactPoll?: boolean;
 }) {
   const [failedMediaId, setFailedMediaId] = useState<string | null>(null);
   useEffect(() => setFailedMediaId(null), [mediaId]);
-  const playBackground = Boolean(mediaId && mediaId !== failedMediaId && shouldPlayCinemaBackgroundVideo(mediaState, pollState));
+  const playBackground = Boolean(mediaId && mediaId !== failedMediaId && shouldPlayCinemaBackgroundVideo(mediaState, pollState, compactPoll));
   return playBackground && mediaId ? <video key={mediaId} className="cinema-idle-background-video" data-layer="1" data-testid="cinema-background-video"
       src={`/cinema/media/${encodeURIComponent(mediaId)}`} autoPlay loop muted playsInline preload="metadata" aria-hidden="true"
       onError={() => setFailedMediaId(mediaId)} /> : null;
@@ -372,6 +373,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
   const retainPausedRemotePlayer = media.state === 'PAUSED' && retainRemotePlayer;
   const retainedPlayerHidden = retainPausedRemotePlayer || (!canShowVideo && media.state !== 'LOADING');
   const showPausedRemoteWaitingScreen = viewState === 'POLLC' && retainPausedRemotePlayer;
+  const showPausedWaitingScreen = viewState === 'POLLC' && media.state === 'PAUSED';
   const retainedPlayerMuted = (isPlaying || showPausedRemoteWaitingScreen) && retainedPlayerHidden;
 
   useEffect(() => {
@@ -596,9 +598,9 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     {retainedPlayer}
     <div className={`cinema-screen-poll ${viewState === 'POLLC' ? 'is-compact' : ''} ${mcVisible ? 'is-mc-visible' : ''}`} data-layer="9" data-testid="cinema-screen-poll">
     {viewState === 'POLL' && <i className="cinema-screen-dim" data-testid="cinema-screen-dim" aria-hidden="true" />}
-    {showPausedRemoteWaitingScreen && <>
+    {showPausedWaitingScreen && <>
       <i className="cinema-idle-screen" data-testid="cinema-idle-screen" aria-hidden="true" />
-      <CinemaIdleBackgroundVideo mediaId={state.cinema.background?.mediaId ?? null} mediaState={media.state} pollState={state.cinema.poll.state} />
+      <CinemaIdleBackgroundVideo mediaId={state.cinema.background?.mediaId ?? null} mediaState={media.state} pollState={state.cinema.poll.state} compactPoll />
       <b className="cinema-idle-title" data-testid="cinema-idle-title">{normalizeCinemaText(measuredCinemaNameplateText(CINEMA_COPY.idleHeading, 900, 48))}</b>
       <i className="cinema-idle-divider" data-testid="cinema-idle-divider" aria-hidden="true" />
       <span className="cinema-idle-subtitle" data-testid="cinema-idle-subtitle">

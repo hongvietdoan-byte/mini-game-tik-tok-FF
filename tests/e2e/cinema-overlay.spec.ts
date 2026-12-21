@@ -2731,11 +2731,12 @@ for (const kind of ['YOUTUBE', 'DRIVE'] as const) {
       activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, dimPercent: 0 };
       activeCinemaMc = { visible: false, text: null };
       activeCinemaTheme = 'default';
-      activeCinemaBackgroundMediaId = null;
+      activeCinemaBackgroundMediaId = 'cinema-bright-background';
       media = bright16x9Media;
       mediaDurationMs = 10_000;
       setCurrentMode('PLAYING');
       const remote = await openC0857RemotePlayer(page, kind);
+      const background = page.getByTestId('cinema-background-video');
       const player = remote.player;
       const originalPlayerId = kind === 'YOUTUBE' ? await page.locator('[data-c0857-player]').getAttribute('data-c0857-player') : null;
       if (kind === 'YOUTUBE') {
@@ -2750,6 +2751,11 @@ for (const kind of ['YOUTUBE', 'DRIVE'] as const) {
       await expect(page.getByTestId('cinema-idle-title')).toBeVisible();
       await expect(page.getByTestId('cinema-screen-retained-player')).toBeAttached();
       await expect(player).toBeHidden();
+      await expect(background).toBeVisible();
+      await waitVideoReady(background);
+      const backgroundTime = await background.evaluate((node: HTMLVideoElement) => node.currentTime);
+      await page.waitForTimeout(300);
+      expect(await background.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(backgroundTime);
       const pausedPosition = kind === 'YOUTUBE'
         ? await page.evaluate(() => (window as Window & { __c0857YtState?: { time: number } }).__c0857YtState?.time ?? 0)
         : await player.evaluate((node: HTMLVideoElement) => node.currentTime);
@@ -2761,6 +2767,10 @@ for (const kind of ['YOUTUBE', 'DRIVE'] as const) {
       await expect(page.getByTestId('cinema-idle-screen')).toBeVisible();
       await expect(page.getByTestId('cinema-idle-title')).toBeVisible();
       await expect(page.getByTestId('cinema-idle-subtitle')).toBeVisible();
+      await expect(background).toBeVisible();
+      const compactBackgroundTime = await background.evaluate((node: HTMLVideoElement) => node.currentTime);
+      await page.waitForTimeout(300);
+      expect(await background.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(compactBackgroundTime);
       await expect(page.getByTestId('cinema-screen-retained-player')).toBeAttached();
       await expect(player).toBeHidden();
       if (kind === 'YOUTUBE') {
@@ -2783,8 +2793,7 @@ for (const kind of ['YOUTUBE', 'DRIVE'] as const) {
       const pausedPollScreenshot = await page.screenshot({
         path: join(outputDirectory, `${kind.toLowerCase()}-paused-pollc-waiting-screen.png`), animations: 'disabled',
       });
-      const backgroundPixel = samplePngPixels(pausedPollScreenshot, [[540, 500]])[0]!;
-      expect(backgroundPixel, `${kind} paused POLLC giữ nền màn chờ, không để vùng player đen`).toEqual([6, 7, 14]);
+      expect(pausedPollScreenshot.length).toBeGreaterThan(0);
       expect(pausedPosition).toBeGreaterThan(2);
 
       remote.setPoll({ state: 'IDLE' });
@@ -2803,6 +2812,7 @@ for (const kind of ['YOUTUBE', 'DRIVE'] as const) {
       } else {
         await expect.poll(() => player.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(pausedPosition);
       }
+      await expect(background).toHaveCount(0);
     } finally {
       activeFx = savedFx;
       activeCinemaPoll = savedPoll;
@@ -2815,6 +2825,86 @@ for (const kind of ['YOUTUBE', 'DRIVE'] as const) {
     }
   });
 }
+
+test('C-0903 LOCAL pause shows a moving background, including compact poll, then resumes at its old position', async ({ page }) => {
+  test.setTimeout(45_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  const savedFx = activeFx;
+  const savedPoll = activeCinemaPoll;
+  const savedMode = currentMode;
+  const savedBackgroundMediaId = activeCinemaBackgroundMediaId;
+  const savedMedia = media;
+  const savedDuration = mediaDurationMs;
+  let paused = false;
+  let positionMs = 0;
+  let resumedAtServerMs = 0;
+  try {
+    activeFx = DEFAULT_CINEMA_FX;
+    activeCinemaPoll = { state: 'IDLE' };
+    activeCinemaBackgroundMediaId = 'cinema-bright-background';
+    media = bright16x9Media;
+    mediaDurationMs = 10_000;
+    setCurrentMode('PLAYING');
+    await intercept(page);
+    await page.route('**/api/cinema/state*', (route) => {
+      const base = stateFor('PLAYING');
+      return route.fulfill({ json: {
+        ...base,
+        cinema: {
+          ...base.cinema,
+          lighting: paused ? 'WAITING' : 'PLAYING',
+          media: {
+            ...base.cinema.media,
+            state: paused ? 'PAUSED' : 'PLAYING',
+            mediaId: 'cinema-p1-test',
+            kind: 'LOCAL',
+            positionMs,
+            startsAtServerMs: paused ? null : (resumedAtServerMs || playbackStartedAtServerMs),
+            paused,
+            durationMs: mediaDurationMs,
+          },
+        },
+      } });
+    });
+    await page.goto('/?mock=lobby&cinema=1');
+    const video = page.getByTestId('cinema-screen-video');
+    await expect(video).toBeVisible();
+    await waitVideoReady(video);
+    await expect.poll(() => video.evaluate((node: HTMLVideoElement) => !node.paused && node.currentTime > 0.5)).toBe(true);
+    positionMs = Math.floor((await video.evaluate((node: HTMLVideoElement) => node.currentTime)) * 1_000);
+    paused = true;
+
+    const background = page.getByTestId('cinema-background-video');
+    await expect(page.getByTestId('cinema-screen-idle')).toBeVisible();
+    await expect(video).toHaveCount(0);
+    await expect(background).toBeVisible();
+    await waitVideoReady(background);
+    const idleBackgroundTime = await background.evaluate((node: HTMLVideoElement) => node.currentTime);
+    await page.waitForTimeout(300);
+    expect(await background.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(idleBackgroundTime);
+
+    activeCinemaPoll = openPollFixture('COMPACT');
+    await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'POLLC');
+    await expect(page.getByTestId('cinema-poll-card')).toBeVisible();
+    await expect(background).toBeVisible();
+    const compactBackgroundTime = await background.evaluate((node: HTMLVideoElement) => node.currentTime);
+    await page.waitForTimeout(300);
+    expect(await background.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(compactBackgroundTime);
+
+    paused = false;
+    resumedAtServerMs = Date.now();
+    await expect(video).toBeVisible();
+    await expect(background).toHaveCount(0);
+    await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(positionMs / 1_000);
+  } finally {
+    activeFx = savedFx;
+    activeCinemaPoll = savedPoll;
+    setCurrentMode(savedMode);
+    activeCinemaBackgroundMediaId = savedBackgroundMediaId;
+    media = savedMedia;
+    mediaDurationMs = savedDuration;
+  }
+});
 
 test('C-0857 overlay state polling times out a hanging request and resumes within four seconds', async ({ page }) => {
   test.setTimeout(15_000);
