@@ -295,7 +295,7 @@ function childEnvironment(
   const env: NodeJS.ProcessEnv = { ...process.env };
   // The benchmark uses no provider credentials or live connector credentials.
   for (const key of Object.keys(env)) {
-    if (/^(CLIPAI_TOKEN|TIKTOK_|.*COOKIE$|.*API_KEY$)/i.test(key)) delete env[key];
+    if (/^(CLIPAI_TOKEN|DEEPIX_TOKEN|TIKTOK_|.*COOKIE$|.*API_KEY$)/i.test(key)) delete env[key];
   }
   env.QUIZ_HOST = '127.0.0.1';
   env.QUIZ_PORT = String(port);

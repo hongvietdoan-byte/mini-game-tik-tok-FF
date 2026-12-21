@@ -95,7 +95,7 @@ export interface McVoiceCredentialStore {
 
 /** Fallback cho tiến trình không chạy trong Electron: env lúc khởi động, sau đó chỉ giữ trong RAM. */
 export class EnvironmentMcVoiceCredentialStore implements McVoiceCredentialStore {
-  private value = process.env.CLIPAI_TOKEN?.trim() || null;
+  private value = process.env.CLIPAI_TOKEN?.trim() || process.env.DEEPIX_TOKEN?.trim() || null;
 
   async get() {
     return this.value;

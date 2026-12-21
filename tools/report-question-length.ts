@@ -351,6 +351,7 @@ async function startServer(port: number, assetDirectory: string): Promise<{ chil
       QUIZ_DATA_DIR: dataDirectory,
       QUIZ_ASSETS_DIR: assetDirectory,
       CLIPAI_TOKEN: '',
+      DEEPIX_TOKEN: '',
     },
     stdio: 'ignore',
     windowsHide: true,
