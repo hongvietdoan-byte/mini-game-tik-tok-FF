@@ -71,7 +71,8 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const [mediaJobs, setMediaJobs] = useState<NonNullable<Awaited<ReturnType<typeof cinemaApi.listMedia>>['jobs']>>([]);
   const [scheduleValue, setScheduleValue] = useState(() => dateTimeLocal(Date.now() + 10_000));
   const [seekValue, setSeekValue] = useState(0);
-  const serverClockOffsetMsRef = useRef(0);
+  const [clockNowServerMs, setClockNowServerMs] = useState(() => Date.now());
+  const serverClockAnchorRef = useRef({ serverTimeMs: clockNowServerMs, monotonicMs: performance.now() });
   const seekDraggingRef = useRef(false);
   const seekHoldUntilRef = useRef(0);
   const [busy, setBusy] = useState(false);
@@ -94,15 +95,19 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const cinemaAdminPushAtRef = useRef(0);
   const cinemaStateRevisionRef = useRef(-1);
   const cinemaAdminRevisionRef = useRef(-1);
+  const refreshSequenceRef = useRef(0);
   const [messageKind, setMessageKind] = useState<'success' | 'error' | 'info'>('success');
   const toastTimer = useRef<number | null>(null);
   const isP3Mock = isMock && new URLSearchParams(location.search).get('p3') !== null;
 
   const acceptCinemaState = useCallback((next: CinemaStateResponse, receivedAtMs = Date.now()) => {
-    serverClockOffsetMsRef.current = next.serverTimeMs - receivedAtMs;
+    const monotonicMs = performance.now();
+    const serverTimeMs = next.serverTimeMs + Math.max(0, Date.now() - receivedAtMs);
+    serverClockAnchorRef.current = { serverTimeMs, monotonicMs };
+    setClockNowServerMs(serverTimeMs);
     setState(next);
-    if (!seekDraggingRef.current && receivedAtMs >= seekHoldUntilRef.current) {
-      setSeekValue(cinemaMediaPositionAt(next.cinema.media, next.serverTimeMs));
+    if (!seekDraggingRef.current && monotonicMs >= seekHoldUntilRef.current) {
+      setSeekValue(cinemaMediaPositionAt(next.cinema.media, serverTimeMs));
     }
   }, []);
   const notify = useCallback((text: string, kind: 'success' | 'error' | 'info' = 'success') => {
@@ -142,11 +147,13 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   }
 
   const refresh = useCallback(async () => {
+    const refreshSequence = ++refreshSequenceRef.current;
     const requestedAt = Date.now();
     try {
       const [next, list, likes] = await Promise.all([
         cinemaApi.getState(), token || isP3Mock ? cinemaApi.listMedia(token) : Promise.resolve({ media: [], jobs: [] }), cinemaApi.getTopLikes(token),
       ]);
+      if (refreshSequence !== refreshSequenceRef.current) return;
       if (cinemaStatePushAtRef.current <= requestedAt) {
         acceptCinemaState(next, Date.now());
       }
@@ -196,14 +203,16 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   useEffect(() => {
     if (!state) return;
     const syncSeekPosition = () => {
-      const nowClientMs = Date.now();
-      if (seekDraggingRef.current || nowClientMs < seekHoldUntilRef.current) return;
-      const nowServerMs = nowClientMs + serverClockOffsetMsRef.current;
+      const monotonicMs = performance.now();
+      const anchor = serverClockAnchorRef.current;
+      const nowServerMs = anchor.serverTimeMs + Math.max(0, monotonicMs - anchor.monotonicMs);
+      setClockNowServerMs(nowServerMs);
+      if (seekDraggingRef.current || monotonicMs < seekHoldUntilRef.current) return;
       const positionMs = cinemaMediaPositionAt(state.cinema.media, nowServerMs);
       setSeekValue((current) => current === positionMs ? current : positionMs);
     };
     syncSeekPosition();
-    const timer = window.setInterval(syncSeekPosition, 500);
+    const timer = window.setInterval(syncSeekPosition, 200);
     return () => window.clearInterval(timer);
   }, [state]);
 
@@ -220,6 +229,10 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
 
   const selected = media.find((item) => item.id === state?.cinema.media.mediaId) ?? null;
   const mediaState = state?.cinema.media;
+  const playbackPositionMs = mediaState ? cinemaMediaPositionAt(mediaState, clockNowServerMs) : 0;
+  const durationLabelMs = mediaState?.durationMs !== null && mediaState?.durationMs !== undefined
+    && Number.isFinite(mediaState.durationMs) && mediaState.durationMs > 0 ? mediaState.durationMs : null;
+  const seekDraftActive = seekDraggingRef.current || performance.now() < seekHoldUntilRef.current;
   const backgroundMediaId = state?.cinema.background?.mediaId ?? null;
   const canControl = Boolean((token || isP3Mock) && state?.appMode === 'CINEMA' && !busy);
   const p3Fixture = cinemaApi.getP3Fixture();
@@ -468,7 +481,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     finally { setBusy(false); }
   }
 
-  const seekDurationMs = Math.max(0, mediaState?.durationMs ?? 0);
+  const seekDurationMs = durationLabelMs ?? 0;
   const displayedSeekValue = Math.min(seekDurationMs, Math.max(0, seekValue));
   function startSeekDrag() {
     seekDraggingRef.current = true;
@@ -476,16 +489,17 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   function finishSeekDrag() {
     if (!seekDraggingRef.current) return;
     seekDraggingRef.current = false;
-    seekHoldUntilRef.current = Date.now() + 5_000;
+    seekHoldUntilRef.current = performance.now() + 800;
   }
   function changeSeekValue(value: number) {
     setSeekValue(value);
-    if (!seekDraggingRef.current) seekHoldUntilRef.current = Date.now() + 5_000;
+    if (!seekDraggingRef.current) seekHoldUntilRef.current = performance.now() + 800;
   }
   function seekToDraft() {
     const positionMs = displayedSeekValue;
     seekDraggingRef.current = false;
     seekHoldUntilRef.current = 0;
+    setSeekValue(positionMs);
     runScheduledAction({ type: 'SEEK', positionMs });
   }
 
@@ -516,7 +530,12 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
             <button type="button" disabled={!canControl || mediaState?.state !== 'PLAYING'} onClick={() => runCommand({ type: 'PAUSE' })}>Tạm dừng</button>
             <button type="button" disabled={!canControl} onClick={() => runScheduledAction({ type: 'NEXT' })}>Video kế tiếp</button>
           </div>
-          <div className="cinema-seek-row"><input aria-label="Vị trí video" data-testid="cinema-seek-slider" type="range" min="0" max={seekDurationMs} step="1000" value={displayedSeekValue} disabled={!canControl || !selected} onPointerDown={startSeekDrag} onPointerUp={finishSeekDrag} onPointerCancel={finishSeekDrag} onKeyDown={startSeekDrag} onKeyUp={finishSeekDrag} onBlur={finishSeekDrag} onChange={(event) => changeSeekValue(Number(event.currentTarget.value))} /><span data-testid="cinema-seek-time">{formatCinemaPlaybackTime(displayedSeekValue)} / {formatCinemaPlaybackTime(seekDurationMs)}</span><button type="button" disabled={!canControl || !selected} onClick={seekToDraft}>Tua</button></div>
+          <div className="cinema-seek-row">
+            <input aria-label="Vị trí video" data-testid="cinema-seek-slider" type="range" min="0" max={seekDurationMs} step="1000" value={displayedSeekValue} disabled={!canControl || !selected || seekDurationMs <= 0} onPointerDown={startSeekDrag} onPointerUp={finishSeekDrag} onPointerCancel={finishSeekDrag} onKeyDown={startSeekDrag} onKeyUp={finishSeekDrag} onBlur={finishSeekDrag} onChange={(event) => changeSeekValue(Number(event.currentTarget.value))} />
+            <span data-testid="cinema-playback-clock">{formatCinemaPlaybackTime(playbackPositionMs)} / {formatCinemaPlaybackTime(durationLabelMs)}</span>
+            <span className="cinema-seek-draft" data-testid="cinema-seek-time" aria-live="polite">{seekDraftActive ? `Tua tới ${formatCinemaPlaybackTime(displayedSeekValue)}` : ''}</span>
+            <button type="button" disabled={!canControl || !selected || seekDurationMs <= 0} onClick={seekToDraft}>Tua</button>
+          </div>
         </section>
         <LoadBoard view={loadView} variant="cinema" />
       </section>
