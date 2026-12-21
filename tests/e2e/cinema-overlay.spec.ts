@@ -1284,7 +1284,7 @@ test('C-0938 records 5-second Chrome traces for party and Quẩy24 with lights',
   mkdirSync(outputDirectory, { recursive: true });
   type TraceEvent = {
     name?: string; cat?: string; ph?: string; dur?: number; ts?: number; pid?: number; tid?: number;
-    args?: { name?: string; data?: { name?: string }; [key: string]: unknown };
+    args?: { name?: string; data?: { name?: string; functionName?: string }; [key: string]: unknown };
   };
   const categories = 'devtools.timeline,disabled-by-default-devtools.timeline,blink,cc,gpu,viz';
   const summarizeTrace = (scenario: string, events: TraceEvent[]) => {
@@ -1332,6 +1332,7 @@ test('C-0938 records 5-second Chrome traces for party and Quẩy24 with lights',
       }
     }
     const paintEvents = durationEvents.filter((event) => event.name === 'Paint').length;
+    const timerRafTickCalls = events.filter((event) => event.name === 'FunctionCall' && event.args?.data?.functionName === 'tick').length;
     const topFive = [...durationEvents].sort((left, right) => (right.dur ?? 0) - (left.dur ?? 0)).slice(0, 5).map((event) => ({
       name: event.name,
       thread: threadNames.get(`${event.pid}:${event.tid}`) ?? `pid:${event.pid} tid:${event.tid}`,
@@ -1345,6 +1346,7 @@ test('C-0938 records 5-second Chrome traces for party and Quẩy24 with lights',
       eventCount: events.length,
       paintEvents,
       paintPerSecond: paintEvents / 5,
+      timerRafTickCalls,
       groups: Object.fromEntries(Object.entries(groups).map(([name, value]) => [name, {
         durationMs: Number(value.durationMs.toFixed(3)), events: value.events,
       }])),
@@ -1405,7 +1407,8 @@ test('C-0938 records 5-second Chrome traces for party and Quẩy24 with lights',
           await traceComplete;
         } finally { await session.detach(); }
         const summary = summarizeTrace(scenario, events);
-        writeFileSync(join(outputDirectory, `c0938-baseline-${scenario}-trace.json`), JSON.stringify({ traceEvents: events }));
+        expect(summary.timerRafTickCalls, `${scenario}: Cinema không nên chạy vòng rAF cập nhật timer`).toBe(0);
+        writeFileSync(join(outputDirectory, `c0938-optimized-${scenario}-trace.json`), JSON.stringify({ traceEvents: events }));
         console.info(`C-0938 trace ${JSON.stringify(summary)}`);
       } finally { await context.close(); }
     }

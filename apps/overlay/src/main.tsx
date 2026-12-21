@@ -37,14 +37,15 @@ function formatTime(ms: number) {
   return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-function useTimer(snapshot: PublicSnapshot, serverTimeMs: number, clockOffsetMs: number) {
+function useTimer(snapshot: PublicSnapshot, serverTimeMs: number, clockOffsetMs: number, enabled = true) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
+    if (!enabled || !snapshot.timer?.running) return;
     let frame = 0;
     const tick = () => { setNow(Date.now()); frame = requestAnimationFrame(tick); };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [snapshot.stateVersion, snapshot.timer?.remainingMs, snapshot.timer?.running, serverTimeMs]);
+  }, [enabled, snapshot.timer?.running]);
   if (!snapshot.timer) return 0;
   return interpolateRemainingMs(snapshot.timer.remainingMs, snapshot.timer.running, now + clockOffsetMs - serverTimeMs);
 }
@@ -270,7 +271,7 @@ function App() {
   const snapshot = networkSnapshot;
   const cinemaMode = networkSnapshot?.features?.cinema === true && cinemaRuntime.state?.appMode === 'CINEMA';
   const debug = query.get('debug') === '1';
-  const remainingMs = useTimer(snapshot ?? ({ timer: null } as PublicSnapshot), serverTimeMs, clockOffsetMs);
+  const remainingMs = useTimer(snapshot ?? ({ timer: null } as PublicSnapshot), serverTimeMs, clockOffsetMs, !cinemaMode);
   const guides = debug && (query.get('guides') === '1' || hud);
   const safeZone = snapshot ? {
     ...snapshot.safeZone,
