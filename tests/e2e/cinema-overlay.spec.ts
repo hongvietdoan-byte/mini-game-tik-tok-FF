@@ -32,6 +32,7 @@ let activeCinemaMc: { visible: boolean; text: string | null } = { visible: false
 let activeCinemaTheme: 'default' | 'winterlands' = 'default';
 let activeCinemaPoll: CinemaPoll = { state: 'IDLE' };
 let activeCinemaBackgroundMediaId: string | null = null;
+let activeModeRevision = 1;
 let useLocalCinemaMcAssetsForScreenshots = false;
 const cinemaMcFixture = (hair: string, jacket: string, detail: string) => `
 <svg xmlns="http://www.w3.org/2000/svg" width="273" height="640" viewBox="0 0 273 640">
@@ -91,6 +92,7 @@ function openPollFixture(
 
 function setCurrentMode(mode: Mode) {
   currentMode = mode;
+  activeModeRevision += 1;
   playbackStartedAtServerMs = mode === 'PLAYING' || mode === 'MISSING' ? Date.now() - 500 : null;
 }
 
@@ -101,7 +103,7 @@ function stateFor(
   drive?: { mediaId: string; revision: number },
 ) {
   const now = Date.now();
-  const revision = drive?.revision ?? 1;
+  const revision = drive?.revision ?? activeModeRevision;
   const isPlaying = mode === 'PLAYING' || mode === 'MISSING';
   const mediaState = isPlaying ? 'PLAYING' : mode === 'ENDED' ? 'ENDED' : mode === 'ERROR' ? 'ERROR' : 'READY';
   return {
