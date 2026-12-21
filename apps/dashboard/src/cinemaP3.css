@@ -114,6 +114,13 @@
 .cinema-confirm-actions .cinema-confirm-cancel { border-color: #555044; color: #e3dfd5; background: #22231e; }
 .cinema-confirm-actions .cinema-confirm-continue { border-color: #e2bd63; color: #1b160b; background: #e2bd63; }
 
+@media (min-width: 901px) and (max-width: 1599px) {
+  .cinema-control-card .cinema-card-title { flex-wrap: wrap; }
+  .cinema-control-card .cinema-card-title > div:first-child { flex: 1 1 100%; }
+  .cinema-control-card .cinema-hype-control { flex: 1 1 100%; min-width: 0; box-sizing: border-box; }
+  .cinema-control-card .cinema-hype-copy { flex: 1 1 auto; }
+}
+
 @media (min-width: 1600px) {
   .app-shell.cinema-app-shell { box-sizing: border-box; width: 100%; height: 100vh; min-height: 0; padding-bottom: 0; overflow: hidden; }
   .cinema-dashboard { box-sizing: border-box; display: flex; flex-direction: column; width: 100%; max-width: none; height: calc(100vh - 72px); min-height: 0; margin: 0; padding: 30px 16px 26px; overflow: hidden; }
