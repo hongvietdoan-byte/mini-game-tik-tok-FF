@@ -14,6 +14,7 @@ import { shouldPlayCinemaBackgroundVideo } from './cinemaBackground';
 import { CinemaFxLayer } from './CinemaFxLayer';
 import { CinemaMc } from './CinemaMc';
 import { CinemaYoutubePlayer } from './CinemaYoutubePlayer';
+import { CINEMA_SCREEN_MEDIA_CSS } from './cinemaMediaBox';
 import { CinemaPushRevisionGate, shouldAcceptCinemaHttpPoll } from './cinemaRevision';
 import { resolveCinemaViewState, shouldRenderCinemaResult, shouldUseCinemaResultPreview, type CinemaScreenViewState } from './cinemaViewState';
 import './cinema.css';
@@ -77,6 +78,8 @@ export function useCinemaState(enabled: boolean, pushed: CinemaStatePushPayload 
 const CINEMA_LOGO_ASSET = '/assets/cinema-ffa/logo-ffa-tach-nen.png';
 const CINEMA_A01_ASSET = '/assets/cinema-ffa/v2-seated50/background/master-hall-fit-2160.png';
 const CINEMA_SILK_ASSET = '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-clean.png';
+const CINEMA_FRAME_SWEEP_MASK_ASSET = '/assets/cinema-ffa/v2-seated50/background/light-frame-sweep-mask.png';
+const CINEMA_SILK_SWEEP_MASK_ASSET = '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-sweep-mask.png';
 const CINEMA_HALL_LIGHT_ASSETS = [
   ['frame', '/assets/cinema-ffa/v2-seated50/background/light-frame.png'],
   ['top-left', '/assets/cinema-ffa/v2-seated50/background/light-top-left.png'],
@@ -93,8 +96,13 @@ function pollTimerText(closesAtMs: number, nowMs: number): string {
   return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-function CinemaTheaterBackground({ imageUrl, mediaId, mediaState, pollState }: {
+function CinemaTheaterBackground({ imageUrl }: {
   imageUrl: string | undefined;
+}) {
+  return <div className="cinema-theater-background" data-layer="0" data-testid="cinema-background" style={{ backgroundImage: imageUrl ? `url(${imageUrl})` : undefined }} />;
+}
+
+function CinemaIdleBackgroundVideo({ mediaId, mediaState, pollState }: {
   mediaId: string | null;
   mediaState: CinemaSnapshot['media']['state'];
   pollState: CinemaSnapshot['poll']['state'];
@@ -102,11 +110,9 @@ function CinemaTheaterBackground({ imageUrl, mediaId, mediaState, pollState }: {
   const [failedMediaId, setFailedMediaId] = useState<string | null>(null);
   useEffect(() => setFailedMediaId(null), [mediaId]);
   const playBackground = Boolean(mediaId && mediaId !== failedMediaId && shouldPlayCinemaBackgroundVideo(mediaState, pollState));
-  return <div className="cinema-theater-background" data-layer="0" data-testid="cinema-background" style={{ backgroundImage: imageUrl ? `url(${imageUrl})` : undefined }}>
-    {playBackground && mediaId && <video key={mediaId} className="cinema-theater-background-video" data-testid="cinema-background-video"
+  return playBackground && mediaId ? <video key={mediaId} className="cinema-idle-background-video" data-layer="1" data-testid="cinema-background-video"
       src={`/cinema/media/${encodeURIComponent(mediaId)}`} autoPlay loop muted playsInline preload="metadata" aria-hidden="true"
-      onError={() => setFailedMediaId(mediaId)} />}
-  </div>;
+      onError={() => setFailedMediaId(mediaId)} /> : null;
 }
 
 function CinemaSilk() {
@@ -120,7 +126,7 @@ function CinemaHallLightBoosts() {
     {CINEMA_HALL_LIGHT_ASSETS.map(([group, src]) => <img key={group} className={`cinema-light-boost cinema-light-boost--${group}`}
       data-testid="cinema-light-boost" data-light-group={group} src={src} alt="" />)}
     <i className="cinema-light-sweep cinema-light-sweep--frame" data-testid="cinema-light-sweep" data-light-group="frame"
-      style={{ '--light-sweep-mask': `url("${CINEMA_HALL_LIGHT_ASSETS[0][1]}")` } as CSSProperties} />
+      style={{ '--light-sweep-mask': `url("${CINEMA_FRAME_SWEEP_MASK_ASSET}")` } as CSSProperties} />
   </div>;
 }
 
@@ -129,7 +135,7 @@ function CinemaSilkLightBoosts() {
     {CINEMA_SILK_LIGHT_ASSETS.map(([side, src]) => <img key={side} className={`cinema-light-boost cinema-light-boost--silk-${side}`}
       data-testid="cinema-light-boost" data-light-group={`silk-${side}`} src={src} alt="" />)}
     <i className="cinema-light-sweep cinema-light-sweep--silk" data-testid="cinema-light-sweep" data-light-group="silk"
-      style={{ '--light-sweep-mask': `url("${CINEMA_SILK_ASSET}")` } as CSSProperties} />
+      style={{ '--light-sweep-mask': `url("${CINEMA_SILK_SWEEP_MASK_ASSET}")` } as CSSProperties} />
   </div>;
 }
 
@@ -358,7 +364,8 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
   const globalVideo = viewState === 'POLLC' && !retainRemotePlayer;
   const retainPausedRemotePlayer = media.state === 'PAUSED' && retainRemotePlayer;
   const retainedPlayerHidden = retainPausedRemotePlayer || (!canShowVideo && media.state !== 'LOADING');
-  const retainedPlayerMuted = isPlaying && retainedPlayerHidden;
+  const showPausedRemoteWaitingScreen = viewState === 'POLLC' && retainPausedRemotePlayer;
+  const retainedPlayerMuted = (isPlaying || showPausedRemoteWaitingScreen) && retainedPlayerHidden;
 
   useEffect(() => {
     setVideoError(false);
@@ -544,6 +551,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
     {retainedPlayer}
     <div className="cinema-screen-idle" data-layer="9" data-testid="cinema-screen-idle">
     <i className="cinema-idle-screen" data-testid="cinema-idle-screen" aria-hidden="true" />
+    <CinemaIdleBackgroundVideo mediaId={state.cinema.background?.mediaId ?? null} mediaState={media.state} pollState={state.cinema.poll.state} />
     <b className="cinema-idle-title" data-testid="cinema-idle-title">{normalizeCinemaText(measuredCinemaNameplateText(CINEMA_COPY.idleHeading, 900, 48))}</b>
     <i className="cinema-idle-divider" aria-hidden="true" />
     <span className="cinema-idle-subtitle" data-testid="cinema-idle-subtitle">
@@ -581,6 +589,16 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
     <div className={`cinema-screen-poll ${viewState === 'POLLC' ? 'is-compact' : ''} ${mcVisible ? 'is-mc-visible' : ''}`} data-layer="9" data-testid="cinema-screen-poll">
     {viewState === 'POLL' && <i className="cinema-screen-dim" data-testid="cinema-screen-dim" aria-hidden="true" />}
     {viewState === 'POLLC' && screenVideoElement}
+    {showPausedRemoteWaitingScreen && <>
+      <i className="cinema-idle-screen" data-testid="cinema-idle-screen" aria-hidden="true" />
+      <CinemaIdleBackgroundVideo mediaId={state.cinema.background?.mediaId ?? null} mediaState={media.state} pollState={state.cinema.poll.state} />
+      <b className="cinema-idle-title" data-testid="cinema-idle-title">{normalizeCinemaText(measuredCinemaNameplateText(CINEMA_COPY.idleHeading, 900, 48))}</b>
+      <i className="cinema-idle-divider" data-testid="cinema-idle-divider" aria-hidden="true" />
+      <span className="cinema-idle-subtitle" data-testid="cinema-idle-subtitle">
+        <span data-testid="cinema-idle-threshold">{normalizeCinemaText(`Thả tim để lên rạp · Từ ${state.cinema.likeRules?.audienceThreshold ?? 100} tim vào hàng chờ`)}</span>
+        <span>{normalizeCinemaText('Thả nhiều nhất ngồi ghế VIP')}</span>
+      </span>
+    </>}
     <div className={`cinema-poll-card ${viewState === 'POLLC' ? 'is-compact' : ''} ${openPoll ? 'has-live-tally' : ''}`} data-testid="cinema-poll-card">
       {viewState === 'POLL' ? <>
         <b className="cinema-poll-heading" data-testid="cinema-poll-heading">{normalizeCinemaText(CINEMA_COPY.pollHeading)}</b>
@@ -659,7 +677,6 @@ export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }:
     && state.cinema.poll.state !== 'OPEN' && state.cinema.poll.state !== 'RESULT';
   const viewState: CinemaViewState = pausedRemoteWithoutPoll ? 'IDLE' : resolvedViewState;
   const houseLights = resolveHouseLights(state.cinema.fx, viewState === 'POLLC' ? 'POLL' : viewState);
-  const backgroundMediaId = state.cinema.background?.mediaId ?? null;
   const floorSweepWaiting = viewState === 'IDLE' && state.cinema.poll.state === 'IDLE'
     && ['EMPTY', 'READY', 'ERROR'].includes(state.cinema.media.state);
   const spillRef = useRef<HTMLDivElement>(null);
@@ -678,10 +695,9 @@ export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }:
     data-spill={state.cinema.fx.videoSpillEnabled && state.cinema.media.kind === 'LOCAL' && !houseLights.lightsOn ? 'on' : 'off'}
     data-sparkle={state.cinema.fx.sparkleEnabled && houseLights.lightsOn ? 'on' : 'off'}
     data-light-fx={lightFxEnabled ? 'on' : 'off'}
-    style={stageFxStyle}
+    style={{ ...stageFxStyle, ...CINEMA_SCREEN_MEDIA_CSS }}
   >
-    <CinemaTheaterBackground imageUrl={CINEMA_A01_ASSET} mediaId={backgroundMediaId}
-      mediaState={state.cinema.media.state} pollState={state.cinema.poll.state} />
+    <CinemaTheaterBackground imageUrl={CINEMA_A01_ASSET} />
     <CinemaHallLightBoosts />
     <i className="cinema-floor-edge-mask" data-layer="4" data-testid="cinema-floor-edge-mask" aria-hidden="true" />
     <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} viewState={viewState} phase={phase} clockOffsetMs={clockOffsetMs} spillRef={spillRef} mcVisible={state.cinema.mc.visible} mcVoiceActive={mcVoiceActive} /></div>

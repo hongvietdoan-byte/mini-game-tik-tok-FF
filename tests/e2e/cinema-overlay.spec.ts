@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { expect, test, type Browser, type Locator, type Page, type Route } from '@playwright/test';
 import { DEFAULT_CINEMA_FX, THEME_DEFAULT_TEXTS, type CinemaPoll } from '@quiz/contracts';
 import { CINEMA_SLOT_PRIORITY, GLINT_ANCHORS } from '@quiz/cinema-core';
@@ -10,6 +10,8 @@ import { getE2eAssetDirectory, getE2eTempDirectory } from './assets';
 
 const mediaPath = `${getE2eTempDirectory()}\\cinema-overlay-p1.mp4`;
 const longFxMediaPath = `${getE2eTempDirectory()}\\cinema-overlay-fx-70s.mp4`;
+const bright16x9Media = readFileSync(new URL('./fixtures/cinema-bright-16x9.mp4', import.meta.url));
+const bright4x3Media = readFileSync(new URL('./fixtures/cinema-bright-4x3.mp4', import.meta.url));
 const cinemaGoldenLayout = JSON.parse(readFileSync(new URL('./fixtures/cinema-layout-v2.json', import.meta.url), 'utf8')) as {
   seats: Array<{ seatId: string; row: number; name: string; plate: [number, number, number, number] }>;
 };
@@ -29,6 +31,8 @@ let activeFx = DEFAULT_CINEMA_FX;
 let activeCinemaMc: { visible: boolean; text: string | null } = { visible: false, text: null };
 let activeCinemaTheme: 'default' | 'winterlands' = 'default';
 let activeCinemaPoll: CinemaPoll = { state: 'IDLE' };
+let activeCinemaBackgroundMediaId: string | null = null;
+let activeModeRevision = 1;
 let useLocalCinemaMcAssetsForScreenshots = false;
 const cinemaMcFixture = (hair: string, jacket: string, detail: string) => `
 <svg xmlns="http://www.w3.org/2000/svg" width="273" height="640" viewBox="0 0 273 640">
@@ -88,6 +92,7 @@ function openPollFixture(
 
 function setCurrentMode(mode: Mode) {
   currentMode = mode;
+  activeModeRevision += 1;
   playbackStartedAtServerMs = mode === 'PLAYING' || mode === 'MISSING' ? Date.now() - 500 : null;
 }
 
@@ -98,7 +103,7 @@ function stateFor(
   drive?: { mediaId: string; revision: number },
 ) {
   const now = Date.now();
-  const revision = drive?.revision ?? 1;
+  const revision = drive?.revision ?? activeModeRevision;
   const isPlaying = mode === 'PLAYING' || mode === 'MISSING';
   const mediaState = isPlaying ? 'PLAYING' : mode === 'ENDED' ? 'ENDED' : mode === 'ERROR' ? 'ERROR' : 'READY';
   return {
@@ -112,6 +117,7 @@ function stateFor(
         positionMs: 0, durationMs: mediaDurationMs, paused: !isPlaying,
         startsAtServerMs: isPlaying ? playbackStartedAtServerMs : null, error: mode === 'ERROR' ? 'Video bị thiếu.' : null,
       },
+      background: { mediaId: activeCinemaBackgroundMediaId },
       poll: activeCinemaPoll,
       audience: { variant: 'A', slots: cinemaGoldenLayout.seats.slice(0, audienceCount).map((goldenSeat, index) => {
         const seatIndex = CINEMA_SLOT_PRIORITY.A[index % 50]!;
@@ -172,6 +178,18 @@ async function intercept(
     return route.fulfill({ status: 206, contentType: 'video/mp4', headers: {
       'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${media.length}`,
     }, body: media.subarray(start, end + 1) });
+  });
+  await page.route('**/cinema/media/cinema-bright-background', async (route) => {
+    const source = bright16x9Media;
+    const range = route.request().headers().range;
+    if (!range) return route.fulfill({ status: 200, contentType: 'video/mp4', headers: { 'Accept-Ranges': 'bytes' }, body: source });
+    const match = /^bytes=(\d*)-(\d*)$/u.exec(range);
+    if (!match) return route.fulfill({ status: 416, headers: { 'Content-Range': `bytes */${source.length}` } });
+    const start = match[1] ? Number(match[1]) : Math.max(0, source.length - Number(match[2]));
+    const end = match[1] && match[2] ? Math.min(source.length - 1, Number(match[2])) : source.length - 1;
+    return route.fulfill({ status: 206, contentType: 'video/mp4', headers: {
+      'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${source.length}`,
+    }, body: source.subarray(start, end + 1) });
   });
   return { stateRequestCount: () => stateRequestCount };
 }
@@ -255,10 +273,12 @@ async function routeCinemaReviewAssets(page: Page) {
   const root = join(getE2eAssetDirectory(), 'cinema-ffa', 'v2-seated50');
   const assets = [
     ['**/assets/cinema-ffa/v2-seated50/background/master-hall-fit-2160.png', join(root, 'background', 'master-hall-fit-2160.png')],
+    ['**/assets/cinema-ffa/v2-seated50/background/light-frame-sweep-mask.png', resolve(process.cwd(), 'assets-local/cinema-ffa/v2-seated50/background/light-frame-sweep-mask.png')],
     ...['light-frame', 'light-top-left', 'light-top-right', 'light-floor'].map((name) => [
       `**/assets/cinema-ffa/v2-seated50/background/${name}.png`, join(root, 'background', `${name}.png`),
     ]),
     ['**/assets/cinema-ffa/v2-seated50/fx/silk-bottom-clean.png', join(root, 'fx', 'silk-bottom-clean.png')],
+    ['**/assets/cinema-ffa/v2-seated50/fx/silk-bottom-sweep-mask.png', resolve(process.cwd(), 'assets-local/cinema-ffa/v2-seated50/fx/silk-bottom-sweep-mask.png')],
     ...['silk-bottom-light-left', 'silk-bottom-light-right'].map((name) => [
       `**/assets/cinema-ffa/v2-seated50/fx/${name}.png`, join(root, 'fx', `${name}.png`),
     ]),
@@ -272,6 +292,7 @@ async function openMode(page: Page, mode: Mode) {
   activeCinemaMc = { visible: false, text: null };
   activeCinemaTheme = 'default';
   activeCinemaPoll = { state: 'IDLE' };
+  activeCinemaBackgroundMediaId = null;
   setCurrentMode(mode);
   const phase = mode === 'WAITING' ? 'IDLE' : mode === 'RESULT' ? 'RESULT' : 'PLAYING';
   await page.goto(`/?mock=lobby&cinema=1&phase=${phase}`);
@@ -783,6 +804,68 @@ async function waitVideoReady(video: Locator, timeoutMs = 15_000) {
   }, timeoutMs);
 }
 
+function samplePngPixels(png: Buffer, points: Array<[number, number]>) {
+  const rgb = execFileSync('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1',
+  ], { input: png, maxBuffer: 1080 * 1920 * 3 + 1024 });
+  return points.map(([x, y]) => {
+    const offset = (y * 1080 + x) * 3;
+    return [rgb[offset]!, rgb[offset + 1]!, rgb[offset + 2]!] as const;
+  });
+}
+
+function samplePngRegionMeans(png: Buffer, points: Array<[number, number]>, radius = 2) {
+  const rgb = execFileSync('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1',
+  ], { input: png, maxBuffer: 1080 * 1920 * 3 + 1024 });
+  return points.map(([centerX, centerY]) => {
+    let total = 0;
+    let count = 0;
+    for (let y = centerY - radius; y <= centerY + radius; y += 1) {
+      for (let x = centerX - radius; x <= centerX + radius; x += 1) {
+        const offset = (y * 1080 + x) * 3;
+        total += (rgb[offset]! + rgb[offset + 1]! + rgb[offset + 2]!) / 3;
+        count += 1;
+      }
+    }
+    return total / count;
+  });
+}
+
+function samplePngRectMeans(png: Buffer, rects: Array<{ name: string; x: number; y: number; width: number; height: number }>) {
+  const rgb = execFileSync('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1',
+  ], { input: png, maxBuffer: 1080 * 1920 * 3 + 1024 });
+  return rects.map(({ name, x, y, width, height }) => {
+    let total = 0;
+    let count = 0;
+    for (let row = y; row < y + height; row += 1) {
+      for (let column = x; column < x + width; column += 1) {
+        const offset = (row * 1080 + column) * 3;
+        total += (rgb[offset]! + rgb[offset + 1]! + rgb[offset + 2]!) / 3;
+        count += 1;
+      }
+    }
+    return { name, mean: total / count };
+  });
+}
+
+function expectC0879UniformAperture(png: Buffer, label: string, centerY = 640) {
+  const means = samplePngRectMeans(png, [
+    { name: 'top-3-to-8px', x: 55, y: 341, width: 970, height: 6 },
+    { name: 'bottom-3-to-8px', x: 55, y: 935, width: 970, height: 6 },
+    { name: 'left-3-to-8px', x: 26, y: 370, width: 6, height: 541 },
+    { name: 'right-3-to-8px', x: 1047, y: 370, width: 6, height: 541 },
+    { name: 'video-center-reference', x: 530, y: centerY - 10, width: 20, height: 20 },
+  ]);
+  const center = means[4]?.mean ?? 0;
+  console.log(`C-0879 ${label}: ${JSON.stringify(means.map(({ name, mean }) => ({ name, mean: Number(mean.toFixed(2)) })))}`);
+  for (const { name, mean } of means.slice(0, 4)) {
+    const delta = Math.abs(mean - center) / Math.max(center, 1);
+    expect(delta, `${label} ${name}: lệch ${(delta * 100).toFixed(2)}% so với vùng tham chiếu video`).toBeLessThanOrEqual(0.05);
+  }
+}
+
 // Playwright waits for this async hook to finish before starting any test or navigating to the overlay.
 test.beforeAll(async () => {
   mkdirSync(getE2eTempDirectory(), { recursive: true });
@@ -890,7 +973,7 @@ test('keeps P1 local video behavior and renders the seated audience without geom
   await openMode(page, 'PLAYING');
   const video = page.getByTestId('cinema-screen-video');
   const videoBox = await video.boundingBox();
-  expect(videoBox).toMatchObject({ x: 28, y: 352, width: 1024, height: 576 });
+  expect(videoBox).toMatchObject({ x: 23, y: 338, width: 1032, height: 605 });
   await waitVideoReady(video);
   await video.evaluate(async (node: HTMLVideoElement) => { await node.play().catch(() => undefined); });
   await expect.poll(() => video.evaluate((node: HTMLVideoElement) => !node.paused && node.currentTime > 0), { timeout: 5_000 }).toBe(true);
@@ -2217,7 +2300,7 @@ test('C-0870 Drive retained player stays aligned in compact poll', async ({ page
   await expect(video).toBeVisible();
   await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.paused)).toBe(false);
   await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.muted)).toBe(false);
-  await expectCinemaBox(video, [28, 352, 1024, 576], 1);
+  await expectCinemaBox(video, [23, 338, 1032, 605], 1);
   await page.screenshot({ path: join(outputDirectory, 'drive-poll-compact.png'), animations: 'disabled' });
 });
 
@@ -2234,7 +2317,7 @@ test('C-0870 YouTube retained player stays aligned in compact poll', async ({ pa
   await expect(player).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { playing: boolean; muted: boolean } }).__c0857YtState?.playing ?? false)).toBe(true);
   await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { muted: boolean } }).__c0857YtState?.muted ?? true)).toBe(false);
-  await expectCinemaBox(player, [28, 352, 1024, 576], 1);
+  await expectCinemaBox(player, [23, 338, 1032, 605], 1);
   await page.screenshot({ path: join(outputDirectory, 'youtube-poll-compact.png'), animations: 'disabled' });
 });
 
@@ -2247,8 +2330,236 @@ test('C-0870 LOCAL poll compact keeps the legacy global video position', async (
   const video = page.getByTestId('cinema-screen-video');
   await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
   await expect(video).toBeVisible();
-  await expectCinemaBox(video, [28, 352, 1024, 576], 1);
+  await expectCinemaBox(video, [23, 338, 1032, 605], 1);
 });
+
+test('C-0871/C-0872: video nền nằm dưới chữ, media phủ kín lòng khung và mask sweep không loé', async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  const outputDirectory = resolve(process.env.CINEMA_C0871_OUTPUT_DIR?.trim() || 'E:/temp/c-0871');
+  mkdirSync(outputDirectory, { recursive: true });
+  const savedFx = activeFx;
+  const savedPoll = activeCinemaPoll;
+  const savedBackgroundMediaId = activeCinemaBackgroundMediaId;
+  const savedMode = currentMode;
+  const savedMc = activeCinemaMc;
+  const savedTheme = activeCinemaTheme;
+  const savedMedia = media;
+  const savedDuration = mediaDurationMs;
+  const outsideChamfer = [[25, 340], [1052, 340], [25, 940], [1052, 940]] as Array<[number, number]>;
+  try {
+    activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, dimPercent: 60 };
+    activeCinemaPoll = { state: 'IDLE' };
+    mediaDurationMs = 10_000;
+    media = bright16x9Media;
+    await intercept(page);
+    await routeCinemaReviewAssets(page);
+    await openMode(page, 'WAITING');
+    await expect.poll(() => page.locator('.cinema-house-dim').evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)))
+      .toBeCloseTo(0.6, 2);
+
+    const idleFallback = await page.screenshot({ path: join(outputDirectory, 'idle-black-fallback.png'), animations: 'disabled' });
+    const fallbackPixel = samplePngPixels(idleFallback, [[540, 500]])[0]!;
+    expect(fallbackPixel).toEqual([6, 7, 14]);
+
+    activeCinemaBackgroundMediaId = 'cinema-bright-background';
+    const background = page.getByTestId('cinema-background-video');
+    await expect(background).toBeVisible();
+    await waitVideoReady(background);
+    await expectCinemaBox(background, [23, 338, 1032, 605], 1);
+    await expect.poll(() => background.evaluate((node: HTMLVideoElement) => !node.paused && node.currentTime > 0)).toBe(true);
+    const firstTime = await background.evaluate((node: HTMLVideoElement) => node.currentTime);
+    await page.waitForTimeout(350);
+    expect(await background.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(firstTime);
+    const hitTargets = await page.evaluate(() => {
+      const title = document.querySelector<HTMLElement>('[data-testid="cinema-idle-title"]');
+      if (!title) throw new Error('Không thấy chữ màn chờ Cinema.');
+      const titleBox = title.getBoundingClientRect();
+      const titleHit = document.elementFromPoint(titleBox.left + titleBox.width / 2, titleBox.top + titleBox.height / 2);
+      const blankHit = document.elementFromPoint(180, 500);
+      return {
+        title: titleHit?.closest('[data-testid]')?.getAttribute('data-testid') ?? titleHit?.className,
+        blank: blankHit?.getAttribute('data-testid'),
+      };
+    });
+    expect(hitTargets).toEqual({ title: 'cinema-idle-title', blank: 'cinema-background-video' });
+    const idleVideoScreenshot = await page.screenshot({ path: join(outputDirectory, 'idle-background-video.png'), animations: 'disabled' });
+    expectC0879UniformAperture(idleVideoScreenshot, 'video nền khi tắt đèn');
+    for (const brightness of samplePngRegionMeans(idleVideoScreenshot, [[540, 341], [540, 940], [25, 640], [1052, 640]])) {
+      expect(brightness, 'video nền phải phủ pixel sáng sát cạnh, không có dải đen').toBeGreaterThan(80);
+    }
+
+    setCurrentMode('PLAYING');
+    await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
+    await expect(page.getByTestId('cinema-screen-video')).toBeVisible();
+    await expect(background).toHaveCount(0);
+    const video16x9 = page.getByTestId('cinema-screen-video');
+    await waitVideoReady(video16x9);
+    await expectCinemaBox(video16x9, [23, 338, 1032, 605], 1);
+    const videoFit = await video16x9.evaluate((node: HTMLVideoElement) => ({ fit: getComputedStyle(node).objectFit, width: node.videoWidth, height: node.videoHeight }));
+    expect(videoFit).toEqual({ fit: 'cover', width: 640, height: 360 });
+    await video16x9.evaluate(async (node: HTMLVideoElement) => { await node.play(); });
+    await expect.poll(() => video16x9.evaluate((node: HTMLVideoElement) => !node.paused && node.currentTime > 0)).toBe(true);
+    const video16x9Screenshot = await page.screenshot({ path: join(outputDirectory, 'local-video-16x9.png'), animations: 'disabled' });
+    expect(samplePngPixels(video16x9Screenshot, outsideChamfer)).toEqual(samplePngPixels(idleFallback, outsideChamfer));
+    expectC0879UniformAperture(video16x9Screenshot, 'video 16:9 khi tắt đèn');
+    for (const brightness of samplePngRegionMeans(video16x9Screenshot, [[540, 341], [540, 940], [25, 640], [1052, 640]])) {
+      expect(brightness, 'video 16:9 không được hở đen ở sát cạnh').toBeGreaterThan(80);
+    }
+
+    media = bright4x3Media;
+    await openMode(page, 'PLAYING');
+    const video4x3 = page.getByTestId('cinema-screen-video');
+    await waitVideoReady(video4x3);
+    await expectCinemaBox(video4x3, [23, 338, 1032, 605], 1);
+    const video4x3Fit = await video4x3.evaluate((node: HTMLVideoElement) => ({ fit: getComputedStyle(node).objectFit, width: node.videoWidth, height: node.videoHeight }));
+    expect(video4x3Fit).toEqual({ fit: 'cover', width: 320, height: 240 });
+    await video4x3.evaluate(async (node: HTMLVideoElement) => { await node.play(); });
+    await expect.poll(() => video4x3.evaluate((node: HTMLVideoElement) => !node.paused && node.currentTime > 0)).toBe(true);
+    const video4x3Screenshot = await page.screenshot({ path: join(outputDirectory, 'local-video-4x3-cover.png'), animations: 'disabled' });
+    expectC0879UniformAperture(video4x3Screenshot, 'video 4:3 khi tắt đèn');
+    for (const brightness of samplePngRegionMeans(video4x3Screenshot, [[540, 341], [540, 940], [25, 640], [1052, 640]])) {
+      expect(brightness, 'video 4:3 phải cover hết khung ở sát cạnh').toBeGreaterThan(80);
+    }
+
+    activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, dimPercent: 0 };
+    const drive = await openC0857RemotePlayer(page, 'DRIVE');
+    drive.setPoll(openPollFixture('FULL'));
+    await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+    await expect(page.getByTestId('cinema-screen-dim')).toBeVisible();
+    await expect(page.getByTestId('cinema-poll-card')).toBeVisible();
+    await page.addStyleTag({ content: '.cinema-screen-retained-player { visibility: visible !important; }' });
+    await expect(drive.player).toBeVisible();
+    await expect.poll(() => drive.player.evaluate((node: HTMLVideoElement) => !node.paused && node.currentTime > 0)).toBe(true);
+    const pollVideoScreenshot = await page.screenshot({ path: join(outputDirectory, 'poll-full-video-dim.png'), animations: 'disabled' });
+    // Keep the live POLL/dim layer active while sampling its full media aperture, without card text or the separate floor reflection tint.
+    await page.addStyleTag({ content: '.cinema-poll-card, .cinema-under-screen { visibility: hidden !important; }' });
+    const pollMeasurementScreenshot = await page.screenshot({ animations: 'disabled' });
+    expectC0879UniformAperture(pollMeasurementScreenshot, 'video Drive dưới poll FULL');
+    expect(pollVideoScreenshot.length).toBeGreaterThan(0);
+
+    await openMode(page, 'WAITING');
+    await page.addStyleTag({ content: `
+      .cinema-light-sweep--frame, .cinema-light-sweep--frame::before { animation-delay: -1.96s !important; animation-play-state: paused !important; }
+      .cinema-light-sweep--silk, .cinema-light-sweep--silk::before { animation-delay: -2.24s !important; animation-play-state: paused !important; }
+    ` });
+    await expect(page.locator('.cinema-light-sweep--frame')).toHaveCSS('mask-image', /light-frame-sweep-mask\.png/u);
+    await expect(page.locator('.cinema-light-sweep--silk')).toHaveCSS('mask-image', /silk-bottom-sweep-mask\.png/u);
+    await page.screenshot({ path: join(outputDirectory, 'sweeps-frame-and-silk-paused-14pct.png') });
+  } finally {
+    activeFx = savedFx;
+    activeCinemaPoll = savedPoll;
+    activeCinemaBackgroundMediaId = savedBackgroundMediaId;
+    setCurrentMode(savedMode);
+    activeCinemaMc = savedMc;
+    activeCinemaTheme = savedTheme;
+    media = savedMedia;
+    mediaDurationMs = savedDuration;
+  }
+});
+
+for (const kind of ['YOUTUBE', 'DRIVE'] as const) {
+  test(`C-0883 ${kind}: video remote pause vẫn có nền màn chờ dưới poll POLLC`, async ({ page }) => {
+    test.setTimeout(30_000);
+    await page.setViewportSize({ width: 1080, height: 1920 });
+    const outputDirectory = resolve(process.env.CINEMA_C0871_OUTPUT_DIR?.trim() || 'E:/temp/c-0871');
+    mkdirSync(outputDirectory, { recursive: true });
+    const savedFx = activeFx;
+    const savedPoll = activeCinemaPoll;
+    const savedMode = currentMode;
+    const savedMc = activeCinemaMc;
+    const savedTheme = activeCinemaTheme;
+    const savedBackgroundMediaId = activeCinemaBackgroundMediaId;
+    const savedMedia = media;
+    const savedDuration = mediaDurationMs;
+    try {
+      activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, dimPercent: 0 };
+      activeCinemaMc = { visible: false, text: null };
+      activeCinemaTheme = 'default';
+      activeCinemaBackgroundMediaId = null;
+      media = bright16x9Media;
+      mediaDurationMs = 10_000;
+      setCurrentMode('PLAYING');
+      const remote = await openC0857RemotePlayer(page, kind);
+      const player = remote.player;
+      const originalPlayerId = kind === 'YOUTUBE' ? await page.locator('[data-c0857-player]').getAttribute('data-c0857-player') : null;
+      if (kind === 'YOUTUBE') {
+        await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { time: number } }).__c0857YtState?.time ?? 0))
+          .toBeGreaterThan(2);
+      } else {
+        await expect.poll(() => player.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(2);
+      }
+
+      remote.setPaused(true);
+      await expect(page.getByTestId('cinema-screen-idle')).toBeVisible();
+      await expect(page.getByTestId('cinema-idle-title')).toBeVisible();
+      await expect(page.getByTestId('cinema-screen-retained-player')).toBeAttached();
+      await expect(player).toBeHidden();
+      const pausedPosition = kind === 'YOUTUBE'
+        ? await page.evaluate(() => (window as Window & { __c0857YtState?: { time: number } }).__c0857YtState?.time ?? 0)
+        : await player.evaluate((node: HTMLVideoElement) => node.currentTime);
+
+      remote.setPoll(openPollFixture('COMPACT'));
+      await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'POLLC');
+      await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+      await expect(page.getByTestId('cinema-poll-card')).toBeVisible();
+      await expect(page.getByTestId('cinema-idle-screen')).toBeVisible();
+      await expect(page.getByTestId('cinema-idle-title')).toBeVisible();
+      await expect(page.getByTestId('cinema-idle-subtitle')).toBeVisible();
+      await expect(page.getByTestId('cinema-screen-retained-player')).toBeAttached();
+      await expect(player).toBeHidden();
+      if (kind === 'YOUTUBE') {
+        await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { muted: boolean } }).__c0857YtState?.muted ?? false)).toBe(true);
+        await expect(page.locator('[data-c0857-player]')).toHaveAttribute('data-c0857-player', originalPlayerId ?? '');
+      } else {
+        await expect.poll(() => player.evaluate((node: HTMLVideoElement) => node.muted)).toBe(true);
+      }
+      const textBoxes = await Promise.all([
+        page.getByTestId('cinema-idle-title').boundingBox(),
+        page.getByTestId('cinema-idle-divider').boundingBox(),
+        page.getByTestId('cinema-idle-subtitle').boundingBox(),
+      ]);
+      const pollBox = await page.getByTestId('cinema-poll-card').boundingBox();
+      expect(pollBox).not.toBeNull();
+      expect(textBoxes.every((box) => box && pollBox
+        && (box.x + box.width <= pollBox.x || pollBox.x + pollBox.width <= box.x
+          || box.y + box.height <= pollBox.y || pollBox.y + pollBox.height <= box.y)))
+        .toBe(true);
+      const pausedPollScreenshot = await page.screenshot({
+        path: join(outputDirectory, `${kind.toLowerCase()}-paused-pollc-waiting-screen.png`), animations: 'disabled',
+      });
+      const backgroundPixel = samplePngPixels(pausedPollScreenshot, [[540, 500]])[0]!;
+      expect(backgroundPixel, `${kind} paused POLLC giữ nền màn chờ, không để vùng player đen`).toEqual([6, 7, 14]);
+      expect(pausedPosition).toBeGreaterThan(2);
+
+      remote.setPoll({ state: 'IDLE' });
+      await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'IDLE');
+      await expect(page.getByTestId('cinema-poll-card')).toHaveCount(0);
+      await expect(page.getByTestId('cinema-idle-title')).toBeVisible();
+      remote.setPaused(false);
+      await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'PLAYING');
+      await expect(player).toBeVisible();
+      if (kind === 'YOUTUBE') {
+        await expect(page.locator('[data-c0857-player]')).toHaveAttribute('data-c0857-player', originalPlayerId ?? '');
+        await expect.poll(() => page.evaluate((position) => {
+          const state = (window as Window & { __c0857YtState?: { time: number; playing: boolean } }).__c0857YtState;
+          return Boolean(state?.playing && state.time > position);
+        }, pausedPosition)).toBe(true);
+      } else {
+        await expect.poll(() => player.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(pausedPosition);
+      }
+    } finally {
+      activeFx = savedFx;
+      activeCinemaPoll = savedPoll;
+      setCurrentMode(savedMode);
+      activeCinemaMc = savedMc;
+      activeCinemaTheme = savedTheme;
+      activeCinemaBackgroundMediaId = savedBackgroundMediaId;
+      media = savedMedia;
+      mediaDurationMs = savedDuration;
+    }
+  });
+}
 
 test('C-0857 overlay state polling times out a hanging request and resumes within four seconds', async ({ page }) => {
   test.setTimeout(15_000);

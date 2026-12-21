@@ -35,6 +35,8 @@ const layouts: Record<CinemaView, GoldenLayout> = {
   RESULT: loadLayout('layout-result.json'),
 };
 const fixtureSeats = layouts.PLAYING.seats;
+// Golden value for the measured inner Cinema frame (kept in sync with CINEMA_SCREEN_MEDIA_BOX).
+const cinemaMediaGoldenBox = [23, 338, 1032, 605];
 const maxBboxDeviation: Record<'chair' | 'chibi' | 'nameplate' | 'video' | 'logo' | 'ui', number> = {
   chair: 0, chibi: 0, nameplate: 0, video: 0, logo: 0, ui: 0,
 };
@@ -280,7 +282,7 @@ test('matches the approved 50-seat golden boxes in every state and captures five
   expect(baseline.heads).toHaveLength(50);
   expect(baseline.labels).toHaveLength(50);
   expectGoldenBox(baseline.logo, layouts.PLAYING.logo, 'logo');
-  expectGoldenBox(baseline.video, layouts.PLAYING.video, 'video');
+  expectGoldenBox(baseline.video, cinemaMediaGoldenBox, 'video');
 
   for (const [index, reference] of fixtureSeats.entries()) {
     const seat = baseline.seats.find((item) => item.id === reference.seatId);
@@ -316,7 +318,7 @@ test('matches the approved 50-seat golden boxes in every state and captures five
   }
   for (const label of baseline.labels) {
     const box = label.box!;
-    const video = layouts.PLAYING.video;
+    const video = cinemaMediaGoldenBox;
     const intersects = box.x < video[0]! + video[2]! && box.x + box.width > video[0]!
       && box.y < video[1]! + video[3]! && box.y + box.height > video[1]!;
     expect(intersects, 'bảng tên ' + label.id + ' không chạm video').toBe(false);
@@ -341,7 +343,7 @@ test('matches the approved 50-seat golden boxes in every state and captures five
     expect(current.labels).toEqual(baseline.labels);
     expect(await page.evaluate(() => Array.from(document.querySelectorAll('[data-c0500-node]'), (node) => (node as HTMLElement).dataset.c0500Node)))
       .toEqual(nodeIdentity);
-    if (view === 'PLAYING' || view === 'POLLC') expectGoldenBox(current.video, layouts.PLAYING.video, view + ' video');
+    if (view === 'PLAYING' || view === 'POLLC') expectGoldenBox(current.video, cinemaMediaGoldenBox, view + ' video');
     await page.waitForTimeout(650);
     await page.screenshot({ path: join(evidenceDirectory, 'cmp-' + captureNames[view] + '.png') });
   }
@@ -364,7 +366,7 @@ test('keeps 50 chairs while empty and partial crowds use only their occupied lab
   await expect(page.getByTestId('cinema-nameplate')).toHaveCount(0);
 });
 
-test('contains a 4:3 source inside the fixed 16:9 screen without stretching', async ({ page }) => {
+test('covers the measured Cinema aperture with a 4:3 source without stretching', async ({ page }) => {
   await page.setViewportSize({ width: 1080, height: 1920 });
   await setup(page);
   await enterView(page, 'PLAYING', 0, '4x3');
@@ -381,6 +383,6 @@ test('contains a 4:3 source inside the fixed 16:9 screen without stretching', as
     })(),
   }));
   expect(details.width / details.height).toBeCloseTo(4 / 3, 2);
-  expect(details.objectFit).toBe('contain');
-  expect(details.box).toEqual([28, 352, 1024, 576]);
+  expect(details.objectFit).toBe('cover');
+  expect(details.box).toEqual([23, 338, 1032, 605]);
 });
