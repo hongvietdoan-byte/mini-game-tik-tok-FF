@@ -280,14 +280,16 @@ export async function registerCinemaRoutes(options: {
       return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: parsed.error.issues.map((item) => item.message).join('; ') });
     }
     const command = parsed.data;
-    const positionMs = command.type === 'SEEK' || command.type === 'PAUSE' ? command.positionMs : undefined;
+    const requestedPositionMs = command.type === 'SEEK' || command.type === 'PAUSE' ? command.positionMs : undefined;
     let ack: Awaited<ReturnType<typeof runtime.changeMedia>>;
     try {
       ack = await runtime.changeMedia(command);
     } catch (error) {
-      logCinemaAction(command.type, false, typeof error === 'object' && error !== null && 'code' in error ? error.code : 'UNKNOWN', positionMs);
+      logCinemaAction(command.type, false, typeof error === 'object' && error !== null && 'code' in error ? error.code : 'UNKNOWN', requestedPositionMs);
       throw error;
     }
+    const positionMs = ack.ok && (command.type === 'PLAY' || command.type === 'PAUSE' || command.type === 'SEEK')
+      ? runtime.snapshot(undefined, false).media.positionMs : requestedPositionMs;
     logCinemaAction(command.type, ack.ok, ack.ok ? undefined : ack.code, positionMs);
     if (ack.ok) broadcast();
     return reply.code(ack.ok ? 200 : 409).send(ack);
