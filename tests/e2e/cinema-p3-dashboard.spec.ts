@@ -218,13 +218,52 @@ test('hàng tua và âm lượng không cắt chữ, giữ đủ bề rộng sli
           seek: measure(element.querySelector('[data-testid="cinema-seek-slider"]')),
           volume: measure(element.querySelector('[data-testid="cinema-main-video-volume-slider"]')),
           visibleText,
+          outputOcclusion: (() => {
+            const target = element.querySelector<HTMLElement>('[data-testid="cinema-main-video-volume-value"]');
+            if (!target) return null;
+            const rect = target.getBoundingClientRect();
+            const points: Array<[number, number]> = [
+              [rect.left + rect.width / 2, rect.top + rect.height / 2],
+              [rect.left + rect.width * 0.8, rect.top + rect.height / 2],
+              [rect.left + rect.width / 2, rect.top + rect.height * 0.8],
+            ];
+            const box = (selector: string) => {
+              const boxElement = document.querySelector<HTMLElement>(selector);
+              if (!boxElement) return null;
+              const bounds = boxElement.getBoundingClientRect();
+              return { left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom };
+            };
+            return {
+              output: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom },
+              row: box('.cinema-seek-row'),
+              card: box('[data-testid="cinema-playback-card"]'),
+              poll: box('[data-testid="cinema-poll-panel"]'),
+              hits: points.map(([x, y]) => {
+                const top = document.elementFromPoint(x, y);
+                return top instanceof HTMLElement
+                  ? { tag: top.tagName, className: top.className, testId: top.dataset.testid }
+                  : null;
+              }),
+            };
+          })(),
         };
       });
       expect(layout.seek?.width, `${width}px seek range width: ${JSON.stringify(layout)}`).toBeGreaterThanOrEqual(80);
       expect(layout.volume?.width, `${width}px volume range width: ${JSON.stringify(layout)}`).toBeGreaterThanOrEqual(80);
       expect(layout.row!.scrollWidth, `${width}px row overflow: ${JSON.stringify(layout)}`).toBeLessThanOrEqual(layout.row!.clientWidth + 1);
       expect(layout.visibleText.filter((item) => (item.scrollWidth ?? 0) > (item.clientWidth ?? 0) + 1), `${width}px clipped text: ${JSON.stringify(layout.visibleText)}`).toEqual([]);
+      expect(layout.outputOcclusion, `${width}px volume output hit test`).not.toBeNull();
+      expect(layout.outputOcclusion!.hits.every((hit) => hit?.testId === 'cinema-main-video-volume-value'), `${width}px volume output is covered: ${JSON.stringify(layout.outputOcclusion)}`).toBe(true);
       if (width === 1920 || width === 1360) {
+        const card = page.getByTestId('cinema-playback-card');
+        const volumeOutput = page.getByTestId('cinema-main-video-volume-value');
+        const cardBox = await card.boundingBox();
+        const outputBox = await volumeOutput.boundingBox();
+        expect(cardBox, `${width}px playback card`).not.toBeNull();
+        expect(outputBox, `${width}px volume output`).not.toBeNull();
+        expect(outputBox!.x, `${width}px volume output left edge`).toBeGreaterThanOrEqual(cardBox!.x + 8);
+        expect(outputBox!.x + outputBox!.width, `${width}px volume output right edge`).toBeLessThanOrEqual(cardBox!.x + cardBox!.width - 8);
+        await page.screenshot({ path: join(output, `playback-card-${width}x${height}-2x.png`), clip: cardBox!, animations: 'disabled' });
         const rowBox = await row.boundingBox();
         expect(rowBox).not.toBeNull();
         await page.screenshot({ path: join(output, `seek-volume-row-${width}x${height}-2x.png`), clip: rowBox!, animations: 'disabled' });

@@ -209,7 +209,7 @@
   .cinema-system-status { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 16px 0 0; }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1399px) {
   .cinema-dashboard-grid { grid-template-columns: 1fr; }
   .cinema-col-live, .cinema-dashboard-grid > [data-testid="cinema-poll-panel"], .cinema-tab-column { grid-column: 1; grid-row: auto; }
   .cinema-tab-list { flex-wrap: wrap; }
