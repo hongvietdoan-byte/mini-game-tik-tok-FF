@@ -1507,6 +1507,19 @@ test('READING shows the question and four answers without starting the answer co
   expect(errors).toEqual([]);
 });
 
+test('running Quiz timer keeps counting down and paused timer remains frozen', async ({ page }) => {
+  let stage = (await openScene(page, 'question', 'QUESTION')).stage;
+  const runningTimer = stage.getByTestId('timer');
+  const initialLabel = await runningTimer.innerText();
+  await expect.poll(() => runningTimer.innerText(), { interval: 100, timeout: 3_000 }).not.toBe(initialLabel);
+
+  stage = (await openScene(page, 'paused', 'QUESTION')).stage;
+  const pausedTimer = stage.getByTestId('timer');
+  const pausedLabel = await pausedTimer.innerText();
+  await page.waitForTimeout(1_200);
+  await expect(pausedTimer).toHaveText(pausedLabel);
+});
+
 test('C-0279 keeps the approved fixed question frame and readable answer grid for short, longest and clamped text', async ({ page }) => {
   await page.setViewportSize({ width: 1080, height: 1920 });
   const reviewDirectory = join(process.cwd(), 'test-results', 'c0279');

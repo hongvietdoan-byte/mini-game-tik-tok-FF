@@ -40,11 +40,12 @@ function formatTime(ms: number) {
 function useTimer(snapshot: PublicSnapshot, serverTimeMs: number, clockOffsetMs: number) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
+    if (!snapshot.timer?.running) return;
     let frame = 0;
     const tick = () => { setNow(Date.now()); frame = requestAnimationFrame(tick); };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [snapshot.stateVersion, snapshot.timer?.remainingMs, snapshot.timer?.running, serverTimeMs]);
+  }, [snapshot.timer?.running]);
   if (!snapshot.timer) return 0;
   return interpolateRemainingMs(snapshot.timer.remainingMs, snapshot.timer.running, now + clockOffsetMs - serverTimeMs);
 }
