@@ -345,10 +345,12 @@ async function openC0896LocalPoll(
   });
   await page.goto('/?mock=lobby&cinema=1');
   const video = page.getByTestId('cinema-screen-video');
-  await expect(video).toBeVisible();
+  await expect(video).toHaveCount(1);
   await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
   await waitVideoReady(video);
   await expect.poll(() => video.evaluate((node: HTMLVideoElement) => !node.paused && node.currentTime > 0)).toBe(true);
+  if (display === 'COMPACT') await expect(video).toBeVisible();
+  else await expect(video).not.toBeVisible();
   return {
     poll,
     video,
