@@ -3,11 +3,11 @@ import type { CinemaHypeState } from '@quiz/contracts';
 export type CinemaHypeMemory = {
   /** Event IDs are kept in insertion order and capped so a reconnect cannot grow RAM forever. */
   seenEventIds: Map<string, true>;
-  /** Last accepted hype comment per opaque player ID, for the five-second limit. */
+  /** Last accepted Hype comment per kind/player pair, for the per-action five-second limit. */
   lastAcceptedAtMs: Map<string, number>;
   /** Last accepted comment per person inside the rolling 30-second energy window. */
   recentPeople: Map<string, number>;
-  /** Most recent movement time, used to choose which of 24 visible actions to keep. */
+  /** Most recent movement time, used to choose which of 24 visible people to keep. */
   lastActionAtMs: Map<string, number>;
   partyCooldownUntilMs: number;
   /** Last event time at which time-based maps/actions were pruned. */
@@ -28,7 +28,8 @@ export const CINEMA_HYPE_RULES = Object.freeze({
   actionDurationMs: 6_000,
   partyDurationMs: 10_000,
   partyRestMs: 60_000,
-  maxActions: 24,
+  maxActingPeople: 24,
+  maxActions: 48,
   maxRememberedPeople: 5_000,
   maxRememberedEventIds: 5_000,
 });
@@ -140,49 +141,44 @@ export function ingestCinemaHypeComment(
   if (comment.eventId) {
     if (memory.seenEventIds.has(comment.eventId)) return state;
   }
-  const lastAccepted = memory.lastAcceptedAtMs.get(comment.playerId);
-  if (lastAccepted !== undefined && nowMs - lastAccepted < CINEMA_HYPE_RULES.commentCooldownMs) {
-    // Remember cooldowned IDs too, so a reconnect replay cannot become a new action later.
-    if (comment.eventId) {
-      memory.seenEventIds.set(comment.eventId, true);
-      trimOldest(memory.seenEventIds, CINEMA_HYPE_RULES.maxRememberedEventIds);
-    }
-    return state;
-  }
   const kind = comment.kind ?? cinemaHypeCommentKind(comment.text);
   if (!kind) return state;
   if (comment.eventId) {
     memory.seenEventIds.set(comment.eventId, true);
     trimOldest(memory.seenEventIds, CINEMA_HYPE_RULES.maxRememberedEventIds);
   }
-  memory.lastAcceptedAtMs.delete(comment.playerId);
-  memory.lastAcceptedAtMs.set(comment.playerId, nowMs);
+  // Each action kind has its own cooldown, so a second kind can start immediately.
+  const cooldownKey = `${kind}:${comment.playerId}`;
+  const lastAccepted = memory.lastAcceptedAtMs.get(cooldownKey);
+  if (lastAccepted !== undefined && nowMs - lastAccepted < CINEMA_HYPE_RULES.commentCooldownMs) return state;
+  memory.lastAcceptedAtMs.delete(cooldownKey);
+  memory.lastAcceptedAtMs.set(cooldownKey, nowMs);
   memory.recentPeople.delete(comment.playerId);
   memory.recentPeople.set(comment.playerId, nowMs);
-  trimOldest(memory.lastAcceptedAtMs, CINEMA_HYPE_RULES.maxRememberedPeople);
+  trimOldest(memory.lastAcceptedAtMs, CINEMA_HYPE_RULES.maxRememberedPeople * 2);
   trimOldest(memory.recentPeople, CINEMA_HYPE_RULES.maxRememberedPeople);
 
   if (seatedPlayerIds.has(comment.playerId)) {
-    const existing = state.actions.findIndex((action) => action.playerId === comment.playerId);
-    const action = { playerId: comment.playerId, kind, untilMs: nowMs + CINEMA_HYPE_RULES.actionDurationMs } as const;
-    if (existing >= 0) {
-      const actions = state.actions.slice();
-      actions[existing] = action;
-      state = { ...state, actions };
-    } else {
-      let actions = [...state.actions];
-      if (actions.length >= CINEMA_HYPE_RULES.maxActions) {
-        const leastRecentIndex = actions.reduce((leastIndex, candidate, index) => {
-          const candidateAt = memory.lastActionAtMs.get(candidate.playerId) ?? Number.NEGATIVE_INFINITY;
-          const leastAt = memory.lastActionAtMs.get(actions[leastIndex]!.playerId) ?? Number.NEGATIVE_INFINITY;
-          return candidateAt < leastAt ? index : leastIndex;
-        }, 0);
-        memory.lastActionAtMs.delete(actions[leastRecentIndex]!.playerId);
-        actions.splice(leastRecentIndex, 1);
-      }
-      actions.push(action);
-      state = { ...state, actions };
+    const wasActing = state.actions.some((action) => action.playerId === comment.playerId);
+    let otherPeopleActions = state.actions.filter((action) => action.playerId !== comment.playerId);
+    const activePeople = new Set(state.actions.map((action) => action.playerId));
+    if (!wasActing && activePeople.size >= CINEMA_HYPE_RULES.maxActingPeople) {
+      const oldestPlayerId = [...activePeople].reduce((oldestId, playerId) => {
+        const actionAt = (id: string) => memory.lastActionAtMs.get(id) ?? Number.NEGATIVE_INFINITY;
+        return actionAt(playerId) < actionAt(oldestId) ? playerId : oldestId;
+      });
+      memory.lastActionAtMs.delete(oldestPlayerId);
+      otherPeopleActions = otherPeopleActions.filter((action) => action.playerId !== oldestPlayerId);
     }
+    const untilMs = nowMs + CINEMA_HYPE_RULES.actionDurationMs;
+    // Starting either action refreshes the other one too, keeping both effects in sync.
+    const otherOwnActions = state.actions
+      .filter((action) => action.playerId === comment.playerId && action.kind !== kind)
+      .map((action) => ({ ...action, untilMs }));
+    state = {
+      ...state,
+      actions: [...otherPeopleActions, ...otherOwnActions, { playerId: comment.playerId, kind, untilMs }],
+    };
     memory.lastActionAtMs.delete(comment.playerId);
     memory.lastActionAtMs.set(comment.playerId, nowMs);
     trimOldest(memory.lastActionAtMs, CINEMA_HYPE_RULES.maxRememberedPeople);

@@ -1350,7 +1350,7 @@ export const CinemaHypeStateSchema = z.object({
   enabled: z.boolean().default(false),
   energy: z.number().int().min(0).max(100).default(0),
   partyUntilMs: z.number().int().nonnegative().nullable().default(null),
-  actions: z.array(CinemaHypeActionSchema).max(24).default([]),
+  actions: z.array(CinemaHypeActionSchema).max(48).default([]),
 }).strict();
 export type CinemaHypeState = z.infer<typeof CinemaHypeStateSchema>;
 

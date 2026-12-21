@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CinemaHypeStateSchema } from '@quiz/contracts';
 import {
   CINEMA_HYPE_RULES,
   EMPTY_CINEMA_HYPE_STATE,
@@ -23,17 +24,39 @@ describe('Cinema Hype', () => {
     expect(cinemaHypeCommentKind('x'.repeat(17))).toBeNull();
   });
 
-  it('keeps a movement for six seconds and the per-person cooldown at five seconds', () => {
+  it('classifies every exact keyword in a 5,000-comment correctness burst', () => {
+    const counts = { QUAY: 0, DEN: 0, rejected: 0 };
+    for (let index = 0; index < 5_000; index += 1) {
+      const text = index % 2 === 0 ? 'Quẩy' : 'ĐÈN';
+      const kind = cinemaHypeCommentKind(text);
+      if (kind) counts[kind] += 1;
+      else counts.rejected += 1;
+    }
+    expect(counts).toEqual({ QUAY: 2_500, DEN: 2_500, rejected: 0 });
+  });
+
+  it('allows both kinds, keeps their expiry in sync, and gates cooldown per kind for five seconds', () => {
     expect(CINEMA_HYPE_RULES.actionDurationMs).toBe(6_000);
     expect(CINEMA_HYPE_RULES.commentCooldownMs).toBe(5_000);
     const memory = emptyCinemaHypeMemory();
     let state = setCinemaHypeEnabled(EMPTY_CINEMA_HYPE_STATE, memory, true);
     state = ingestCinemaHypeComment(state, memory, { playerId: 'seat-1', text: 'quẩy', eventId: 'first' }, new Set(['seat-1']), 80, 1_000);
     expect(state.actions).toEqual([{ playerId: 'seat-1', kind: 'QUAY', untilMs: 7_000 }]);
-    const duringCooldown = ingestCinemaHypeComment(state, memory, { playerId: 'seat-1', text: 'đèn', eventId: 'cooldown' }, new Set(['seat-1']), 80, 5_999);
+    state = ingestCinemaHypeComment(state, memory, { playerId: 'seat-1', text: 'đèn', eventId: 'other-kind' }, new Set(['seat-1']), 80, 2_000);
+    expect(state.actions).toEqual([
+      { playerId: 'seat-1', kind: 'QUAY', untilMs: 8_000 },
+      { playerId: 'seat-1', kind: 'DEN', untilMs: 8_000 },
+    ]);
+    const duringCooldown = ingestCinemaHypeComment(state, memory, { playerId: 'seat-1', text: 'quẩy', eventId: 'quay-cooldown' }, new Set(['seat-1']), 80, 5_999);
     expect(duringCooldown.actions).toEqual(state.actions);
-    const afterCooldown = ingestCinemaHypeComment(state, memory, { playerId: 'seat-1', text: 'đèn', eventId: 'accepted' }, new Set(['seat-1']), 80, 6_000);
-    expect(afterCooldown.actions).toEqual([{ playerId: 'seat-1', kind: 'DEN', untilMs: 12_000 }]);
+    state = ingestCinemaHypeComment(state, memory, { playerId: 'seat-1', text: 'quẩy', eventId: 'quay-accepted' }, new Set(['seat-1']), 80, 6_000);
+    expect(state.actions).toEqual([
+      { playerId: 'seat-1', kind: 'QUAY', untilMs: 12_000 },
+      { playerId: 'seat-1', kind: 'DEN', untilMs: 12_000 },
+    ].sort((a, b) => a.kind.localeCompare(b.kind)));
+    expect(tickCinemaHype(state, memory, 80, 12_000).actions).toEqual([]);
+    expect(memory.recentPeople.size).toBe(1);
+    expect(state.energy).toBe(13);
   });
 
   it('stays off until enabled, counts people once, and enforces event and five-second cooldowns', () => {
@@ -79,18 +102,29 @@ describe('Cinema Hype', () => {
     expect(state.energy).toBe(0);
   });
 
-  it('caps active actions at 24 and replaces the person who moved least recently', () => {
+  it('caps at 24 people/48 actions and replaces every action from the least-recent person', () => {
     const memory = emptyCinemaHypeMemory();
     let state = setCinemaHypeEnabled(EMPTY_CINEMA_HYPE_STATE, memory, true);
     for (let index = 0; index < 25; index += 1) {
       state = ingestCinemaHypeComment(state, memory, {
-        playerId: `seat-${index}`, text: 'quẩy', eventId: `seat-event-${index}`,
-      }, new Set(Array.from({ length: 25 }, (_, seat) => `seat-${seat}`)), 1_000, index);
+        playerId: `seat-${index}`, text: 'quẩy', eventId: `seat-quay-${index}`,
+      }, new Set(Array.from({ length: 25 }, (_, seat) => `seat-${seat}`)), 1_000, index * 2);
+      state = ingestCinemaHypeComment(state, memory, {
+        playerId: `seat-${index}`, text: 'đèn', eventId: `seat-den-${index}`,
+      }, new Set(Array.from({ length: 25 }, (_, seat) => `seat-${seat}`)), 1_000, index * 2 + 1);
     }
-    expect(state.actions).toHaveLength(24);
+    expect(state.actions).toHaveLength(48);
     expect(state.actions.some((action) => action.playerId === 'seat-0')).toBe(false);
     expect(state.actions.some((action) => action.playerId === 'seat-24')).toBe(true);
     expect(new Set(state.actions.map((action) => action.playerId)).size).toBe(24);
+    expect(CinemaHypeStateSchema.safeParse(state).success).toBe(true);
+    expect(CINEMA_HYPE_RULES.maxActions).toBe(48);
+    expect(CinemaHypeStateSchema.safeParse({ ...state, actions: [...state.actions, { playerId: 'seat-extra', kind: 'QUAY', untilMs: 10_000 }] }).success).toBe(false);
+    for (const playerId of new Set(state.actions.map((action) => action.playerId))) {
+      const own = state.actions.filter((action) => action.playerId === playerId);
+      expect(own.map((action) => action.kind).sort()).toEqual(['DEN', 'QUAY']);
+      expect(new Set(own.map((action) => action.untilMs)).size).toBe(1);
+    }
   });
 
   it('clears state and cooldown when the operator turns Hype off', () => {
@@ -110,9 +144,12 @@ describe('Cinema Hype', () => {
       state = ingestCinemaHypeComment(state, memory, {
         playerId: `burst-viewer-${index}`, text: 'quẩy', eventId: `burst-event-${index}`,
       }, new Set(), 100, 10_000);
+      state = ingestCinemaHypeComment(state, memory, {
+        playerId: `burst-viewer-${index}`, text: 'đèn', eventId: `burst-den-event-${index}`,
+      }, new Set(), 100, 10_000);
     }
     expect(memory.seenEventIds.size).toBe(CINEMA_HYPE_RULES.maxRememberedEventIds);
-    expect(memory.lastAcceptedAtMs.size).toBe(CINEMA_HYPE_RULES.maxRememberedPeople);
+    expect(memory.lastAcceptedAtMs.size).toBe(CINEMA_HYPE_RULES.maxRememberedPeople * 2);
     expect(memory.recentPeople.size).toBe(CINEMA_HYPE_RULES.maxRememberedPeople);
     expect(state.energy).toBe(100);
   });

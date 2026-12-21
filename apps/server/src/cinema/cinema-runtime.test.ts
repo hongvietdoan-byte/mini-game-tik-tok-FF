@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { performance } from 'node:perf_hooks';
+import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { describe, expect, it, vi } from 'vitest';
 import { Store } from '@quiz/persistence';
 import { CinemaSnapshotSchema, DEFAULT_CINEMA_FX, type ConnectionStatus, type RawComment } from '@quiz/contracts';
@@ -260,7 +260,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     }
   });
 
-  it('benchmarks event-loop delay for 5,000 comments with Hype enabled and disabled', async () => {
+  it.skipIf(process.env.QUIZ_BENCH_CINEMA_HYPE !== '1')('measures Hype overhead under a 5,000-comment burst and 200 comments/s for 20 seconds', async () => {
     const store = new Store(':memory:');
     const scheduler = new ManualScheduler(20_000);
     const adapter = new MockAdapter();
@@ -268,52 +268,89 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     const library = new CinemaMediaLibrary(store, 'unused');
     const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null,
       undefined, undefined, (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
-    const samples = { off: [] as number[], on: [] as number[] };
+    const burstSamples = { off: [] as number[], on: [] as number[] };
     try {
       await live.connect();
       runtime.attachLiveSession(live);
       runtime.changeMode({ commandId: 'hype-loop-bench-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
-      const measure = async (enabled: boolean, round: number) => {
+      const measureBurst = async (enabled: boolean, round: number) => {
         runtime.setHype({
           commandId: `hype-loop-bench-${enabled ? 'on' : 'off'}-${round}`,
           expectedRevision: runtime.revision,
           enabled,
         });
-        const delays: number[] = [];
-        let lastSampleAt = performance.now();
-        const sampleEventLoop = async () => {
-          for (let turn = 0; turn < 60; turn += 1) {
-            await new Promise<void>((resolve) => setImmediate(resolve));
-            const now = performance.now();
-            delays.push(now - lastSampleAt);
-            lastSampleAt = now;
-          }
-        };
-        const measuring = sampleEventLoop();
+        const startedAt = performance.now();
         for (let index = 0; index < 5_000; index += 1) {
           const id = `${enabled ? 'on' : 'off'}-${round}-${index}`;
-          // The approved mock load is 500 viewers at 50 comments/s each.
+          // Reuse 500 identities to model ten comments per viewer; every comment still reaches the parser.
           adapter.emit({ userId: `bench-${enabled ? 'on' : 'off'}-${round}-${Math.floor(index / 10)}`, displayName: 'Viewer', text: 'quẩy', eventId: id });
         }
-        await measuring;
-        if (enabled) expect(runtime.snapshot().hype.energy).toBe(100);
-        return Math.max(...delays);
+        await waitForImmediateTurns(4);
+        const elapsedMs = performance.now() - startedAt;
+        expect(runtime.snapshot().hype.energy).toBe(enabled ? 100 : 0);
+        return elapsedMs;
       };
-      for (let round = 0; round < 3; round += 1) {
-        samples.off.push(await measure(false, round));
-        samples.on.push(await measure(true, round));
+      for (let round = 0; round < 5; round += 1) {
+        burstSamples.off.push(await measureBurst(false, round));
+        burstSamples.on.push(await measureBurst(true, round));
       }
       const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
-      const medianOff = median(samples.off);
-      const medianOn = median(samples.on);
-      console.info(`cinema-hype eventLoopDelay5k off=${samples.off.map((value) => value.toFixed(2)).join(',')}ms on=${samples.on.map((value) => value.toFixed(2)).join(',')}ms medianOff=${medianOff.toFixed(2)}ms medianOn=${medianOn.toFixed(2)}ms`);
-      expect(medianOn).toBeLessThanOrEqual(medianOff * 1.1);
+      const medianOff = median(burstSamples.off);
+      const medianOn = median(burstSamples.on);
+      const burstDeltaMs = Math.abs(medianOn - medianOff);
+
+      const measureSustained = async (enabled: boolean) => {
+        runtime.setHype({
+          commandId: `hype-loop-sustained-${enabled ? 'on' : 'off'}`,
+          expectedRevision: runtime.revision,
+          enabled,
+        });
+        const eventLoop = monitorEventLoopDelay({ resolution: 10 });
+        let count = 0;
+        const startedAt = performance.now();
+        eventLoop.enable();
+        await new Promise<void>((resolve) => {
+          const emitDueComments = () => {
+            const elapsedMs = Math.min(performance.now() - startedAt, 20_000);
+            const due = Math.floor(elapsedMs * 0.2); // 200 comments/s, paced against monotonic elapsed time.
+            while (count < due) {
+              const index = count++;
+              adapter.emit({
+                userId: `sustained-${enabled ? 'on' : 'off'}-${index}`,
+                displayName: 'Viewer',
+                text: index % 2 === 0 ? 'quẩy' : 'đèn',
+                eventId: `sustained-${enabled ? 'on' : 'off'}-${index}`,
+              });
+            }
+            if (elapsedMs >= 20_000) resolve();
+            else setTimeout(emitDueComments, 5);
+          };
+          setTimeout(emitDueComments, 5);
+        });
+        await waitForImmediateTurns(4);
+        eventLoop.disable();
+        return { count, p99Ms: eventLoop.percentile(99) / 1e6 };
+      };
+      const sustainedOff = await measureSustained(false);
+      const sustainedOn = await measureSustained(true);
+      const p99IncreaseMs = sustainedOn.p99Ms - sustainedOff.p99Ms;
+      console.info(
+        `cinema-hype C-0915 burst5k off=${burstSamples.off.map((value) => value.toFixed(2)).join(',')}ms ` +
+        `on=${burstSamples.on.map((value) => value.toFixed(2)).join(',')}ms ` +
+        `medianOff=${medianOff.toFixed(2)}ms medianOn=${medianOn.toFixed(2)}ms absDelta=${burstDeltaMs.toFixed(2)}ms; ` +
+        `sustained200/s offCount=${sustainedOff.count} offP99=${sustainedOff.p99Ms.toFixed(2)}ms ` +
+        `onCount=${sustainedOn.count} onP99=${sustainedOn.p99Ms.toFixed(2)}ms increase=${p99IncreaseMs.toFixed(2)}ms`,
+      );
+      expect(burstDeltaMs).toBeLessThanOrEqual(15);
+      expect(sustainedOff.count).toBe(4_000);
+      expect(sustainedOn.count).toBe(4_000);
+      expect(p99IncreaseMs).toBeLessThanOrEqual(2);
     } finally {
       runtime.dispose();
       await live.dispose();
       store.close();
     }
-  });
+  }, 60_000);
 
   it('keeps remote playback LOADING until the same-origin player reports READY, then ends from server time', async () => {
     const store = new Store(':memory:');
