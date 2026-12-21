@@ -902,7 +902,13 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
         const originalStyle = node.getAttribute('style');
         const stickRow = node.closest('.cinema-seat-row');
         if (stickRow?.getAttribute('data-row') !== node.getAttribute('data-row')) failures.push(`${seatId}:wrong-row`);
-        if (Number(node.getAttribute('data-hype-glow-alpha')) > 0.55) failures.push(`${seatId}:glow-too-bright`);
+        const computedShadow = getComputedStyle(node).boxShadow;
+        const shadowParts = computedShadow.match(/rgba\([^)]*,\s*([\d.]+)\)\s+0px\s+0px\s+[\d.]+px(?:\s+([-\d.]+)px)?/iu);
+        if (!shadowParts || Number(shadowParts[1]) > 0.55 || Number(shadowParts[2] ?? 0) !== 0)
+          failures.push(`${seatId}:invalid-glow-alpha-or-spread`);
+        const head = stickRow?.querySelector<HTMLElement>(`.cinema-occupant[data-seat-id="${seatId}"]`);
+        const blur = Number.parseFloat(node.style.getPropertyValue('--hype-stick-blur')) || 0;
+        if (!head || blur > head.getBoundingClientRect().width * 0.1 + 0.5) failures.push(`${seatId}:glow-too-wide`);
         for (const angle of [-13, 13]) {
           for (const animation of node.getAnimations()) animation.cancel();
           node.style.animation = 'none';
