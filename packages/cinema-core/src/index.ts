@@ -12,6 +12,8 @@ export type MediaState = {
   revision: number;
 };
 
+export * from './hype';
+
 export type MediaEvent =
   | { type: 'LOAD'; mediaId: string }
   | { type: 'READY'; durationMs: number }

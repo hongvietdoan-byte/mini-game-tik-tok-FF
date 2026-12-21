@@ -4,14 +4,160 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import { Store } from '@quiz/persistence';
-import { CinemaSnapshotSchema, DEFAULT_CINEMA_FX } from '@quiz/contracts';
+import { CinemaSnapshotSchema, DEFAULT_CINEMA_FX, type ConnectionStatus, type RawComment } from '@quiz/contracts';
 import { CINEMA_LAYOUT, DEFAULT_CINEMA_SEAT_PACE, type CinemaLikePlayer, type CinemaLikeSeat } from '@quiz/cinema-core';
-import { ManualScheduler, MockAdapter } from '@quiz/live-adapters';
+import { hashTikTokUserId, mapTikTokChat, mapTikTokLike, ManualScheduler, MockAdapter, type LiveAdapter, type LiveLike } from '@quiz/live-adapters';
 import { CinemaRuntime, updateCinemaTopTiers } from './cinema-runtime';
 import { CinemaMediaLibrary } from './media-library';
 import { LiveSession } from '../live/live-session';
 
+function createTikTokTestAdapter() {
+  const comments = new Set<(comment: RawComment) => void>();
+  const likes = new Set<(like: LiveLike) => void>();
+  const statuses = new Set<(status: ConnectionStatus) => void>();
+  let currentStatus: ConnectionStatus = 'DISCONNECTED';
+  const adapter: LiveAdapter = {
+    source: 'TIKTOK',
+    async connect() { currentStatus = 'CONNECTED'; for (const listener of statuses) listener(currentStatus); },
+    async disconnect() { currentStatus = 'DISCONNECTED'; for (const listener of statuses) listener(currentStatus); },
+    status() { return currentStatus; },
+    onComment(listener) { comments.add(listener); return () => comments.delete(listener); },
+    onLike(listener) { likes.add(listener); return () => likes.delete(listener); },
+    onStatus(listener) { statuses.add(listener); return () => statuses.delete(listener); },
+    async healthCheck() { return { ok: currentStatus === 'CONNECTED', detail: currentStatus }; },
+  };
+  return {
+    adapter,
+    emitComment(comment: RawComment) { for (const listener of comments) listener(comment); },
+    emitLike(like: LiveLike) { for (const listener of likes) listener(like); },
+  };
+}
+
 describe('Cinema runtime mode epochs and media ACKs', () => {
+  it('gates Hype with command revisions and turns it off when leaving Cinema or rebuilding the runtime', () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const runtime = new CinemaRuntime(store, library, () => 1_000, () => null);
+    try {
+      expect(runtime.setHype({ commandId: 'hype-before-cinema', expectedRevision: 0, enabled: true }))
+        .toMatchObject({ ok: false, code: 'APP_MODE_NOT_CINEMA' });
+      runtime.changeMode({ commandId: 'hype-mode-on', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      const enabled = runtime.setHype({ commandId: 'hype-enable', expectedRevision: runtime.revision, enabled: true });
+      expect(enabled).toMatchObject({ ok: true, revision: 1 });
+      expect(runtime.setHype({ commandId: 'hype-enable', expectedRevision: 0, enabled: true }))
+        .toMatchObject({ ok: true, duplicate: true, revision: 1 });
+      expect(runtime.snapshot().hype).toEqual({ enabled: true, energy: 0, partyUntilMs: null, actions: [] });
+      runtime.changeMode({ commandId: 'hype-mode-off', expectedRevision: runtime.modeEpoch, appMode: 'QUIZ' });
+      expect(runtime.snapshot().hype.enabled).toBe(false);
+
+      const restarted = new CinemaRuntime(store, library, () => 1_000, () => null);
+      expect(restarted.snapshot().hype).toEqual({ enabled: false, energy: 0, partyUntilMs: null, actions: [] });
+      restarted.dispose();
+    } finally { runtime.dispose(); store.close(); }
+  });
+
+  it('uses the same opaque TikTok player ID for mapped likes, seat slots, and Hype comments', async () => {
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(1_000);
+    const adapter = createTikTokTestAdapter();
+    const live = new LiveSession(adapter.adapter, { now: () => scheduler.now() });
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null,
+      undefined, undefined, (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+    const rawUserId = 'provider-user-private-0908';
+    try {
+      await live.connect();
+      runtime.attachLiveSession(live);
+      runtime.changeMode({ commandId: 'hype-tiktok-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      const mappedLike = mapTikTokLike({ user: { id: rawUserId, nickname: 'Người xem' }, likeCount: 100 }, scheduler.now());
+      if (!mappedLike) throw new Error('TikTok like mapping failed.');
+      adapter.emitLike(mappedLike);
+      scheduler.advance(5_000);
+      const playerId = hashTikTokUserId(rawUserId);
+      expect(runtime.snapshot().audience.slots.some((slot) => slot.playerId === playerId)).toBe(true);
+
+      runtime.setHype({ commandId: 'hype-tiktok-enable', expectedRevision: runtime.revision, enabled: true });
+      const mapped = mapTikTokChat({
+        common: { msgId: 'hype-tiktok-comment' },
+        user: { id: rawUserId, nickname: 'Người xem' }, content: 'quẩy',
+      });
+      if (!mapped) throw new Error('TikTok comment mapping failed.');
+      const { createTimeMs: _createTimeMs, ...comment } = mapped;
+      adapter.emitComment({ source: 'TIKTOK', ...comment });
+      const hype = runtime.snapshot().hype;
+      expect(hype.actions).toMatchObject([{ playerId, kind: 'QUAY' }]);
+      expect(JSON.stringify(hype)).not.toContain(rawUserId);
+    } finally {
+      runtime.dispose();
+      await live.dispose();
+      store.close();
+    }
+  });
+
+  it('keeps Hype-only words out of an open poll while Hype is on and preserves Other voting when off', async () => {
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(10_000);
+    const adapter = new MockAdapter();
+    const live = new LiveSession(adapter, { now: () => scheduler.now() });
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null,
+      undefined, undefined, (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+    try {
+      await live.connect();
+      runtime.attachLiveSession(live);
+      runtime.changeMode({ commandId: 'hype-poll-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      const opened = runtime.openPoll({ title: 'Chọn đội', options: ['A', 'B'], durationSec: 60, allowChange: true, display: 'FULL' });
+      if (!opened.ok || opened.poll.state !== 'OPEN') throw new Error('poll did not open');
+      runtime.setHype({ commandId: 'hype-poll-enable', expectedRevision: runtime.revision, enabled: true });
+
+      adapter.emit({ userId: 'mock-viewer-1', displayName: 'Viewer 1', text: 'quẩy nha', eventId: 'hype-poll-on' });
+      expect(runtime.snapshot().hype.energy).toBe(10);
+      expect(store.loadCounterBallots(opened.poll.questionId)).toHaveLength(0);
+
+      runtime.setHype({ commandId: 'hype-poll-disable', expectedRevision: runtime.revision, enabled: false });
+      adapter.emit({ userId: 'mock-viewer-2', displayName: 'Viewer 2', text: 'đèn nha', eventId: 'hype-poll-off' });
+      const ballots = store.loadCounterBallots(opened.poll.questionId);
+      expect(ballots).toHaveLength(1);
+      expect(ballots[0]?.optionIndex).toBeNull();
+    } finally {
+      runtime.dispose();
+      await live.dispose();
+      store.close();
+    }
+  });
+
+  it('coalesces a burst of 5,000 Hype comments to one like-channel snapshot per second', async () => {
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(10_000);
+    const adapter = new MockAdapter();
+    const live = new LiveSession(adapter, { now: () => scheduler.now() });
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const publish = vi.fn();
+    const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null,
+      undefined, publish, (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+    try {
+      await live.connect();
+      runtime.attachLiveSession(live);
+      runtime.changeMode({ commandId: 'hype-burst-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      runtime.setHype({ commandId: 'hype-burst-enable', expectedRevision: runtime.revision, enabled: true });
+      publish.mockClear();
+      for (let index = 0; index < 5_000; index += 1) {
+        adapter.emit({ userId: `mock-viewer-${index}`, displayName: 'Viewer', text: 'quẩy', eventId: `burst-${index}` });
+      }
+      expect(publish).not.toHaveBeenCalled();
+      scheduler.advance(0);
+      expect(runtime.snapshot().hype.energy).toBe(100);
+      expect(publish).toHaveBeenCalledTimes(1);
+      expect(publish).toHaveBeenCalledWith('likes');
+      scheduler.advance(1_000);
+      expect(publish).toHaveBeenCalledTimes(1);
+    } finally {
+      runtime.dispose();
+      await live.dispose();
+      store.close();
+    }
+  });
+
   it('keeps remote playback LOADING until the same-origin player reports READY, then ends from server time', async () => {
     const store = new Store(':memory:');
     let now = 1_000;
@@ -51,6 +197,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       (handle) => scheduler.clearTimeout(handle));
     try {
       runtime.changeMode({ commandId: 'scheduled-end-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      runtime.setHype({ commandId: 'scheduled-end-hype', expectedRevision: runtime.revision, enabled: true });
       await runtime.changeMedia({ commandId: 'scheduled-end-select', expectedRevision: runtime.revision, type: 'SELECT', mediaId: media.id });
       await runtime.changeMedia({ commandId: 'scheduled-end-play', expectedRevision: runtime.revision, type: 'PLAY', startsAtServerMs: scheduler.now() });
       changes.length = 0;
@@ -62,6 +209,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
 
       expect(changes).toEqual(['state']);
       expect(runtime.snapshot().media.positionMs).toBe(2_000);
+      expect(runtime.snapshot().hype.enabled).toBe(false);
     } finally {
       runtime.dispose();
       store.close();

@@ -30,6 +30,7 @@ function makeCinemaState(): { appMode: 'CINEMA' | 'QUIZ'; modeEpoch: number; rev
       background: { mediaId: null },
       media: { state: 'READY', mediaId: null, kind: null, remoteId: null, positionMs: 0, durationMs: null, paused: false, startsAtServerMs: null, error: null },
       poll: { state: 'IDLE' }, audience: { variant: 'A', slots: [] },
+      hype: { enabled: false, energy: 0, partyUntilMs: null, actions: [] },
       likeRules: { audienceThreshold: 100 }, mc: { visible: false, mode: 'AUTO', text: null, pose: 'IDLE', cueId: null, autoHideAfterMs: 4_000 }, lighting: 'WAITING',
       fx: { ...DEFAULT_CINEMA_FX }, audio: { seq: 0, command: null as CinemaAudioSequencedCommand | null, playback: null as CinemaAudioPlayback | null },
     },
