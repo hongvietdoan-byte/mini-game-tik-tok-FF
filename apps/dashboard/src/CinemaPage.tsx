@@ -83,6 +83,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const mainVideoVolumeDraggingRef = useRef(false);
   const mainVideoVolumeCommitTimerRef = useRef<number | null>(null);
   const mainVideoVolumeLastSentAtRef = useRef(0);
+  const mainVideoVolumeRequestInFlightRef = useRef(false);
   const [likeLeaders, setLikeLeaders] = useState<CinemaLikeLeader[]>([]);
   const [seatPaceDraft, setSeatPaceDraft] = useState<CinemaSeatPaceSettings | null>(null);
   const [likeCountsApproximate, setLikeCountsApproximate] = useState(true);
@@ -461,6 +462,8 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const seekDurationMs = Math.max(0, mediaState?.durationMs ?? 0);
   const displayedSeekValue = Math.min(seekDurationMs, Math.max(0, seekValue));
   const mainVideoVolumePercent = mainVideoVolumeDraft ?? audioSettings?.mainVideoVolumePercent ?? 100;
+  const mainVideoVolumeServerValueRef = useRef(audioSettings?.mainVideoVolumePercent ?? 100);
+  mainVideoVolumeServerValueRef.current = audioSettings?.mainVideoVolumePercent ?? 100;
   const mainVideoVolumeDisabled = !canControl || !selected || selected.kind === 'DRIVE';
   function startSeekDrag() {
     seekDraggingRef.current = true;
@@ -477,24 +480,51 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   function scheduleMainVideoVolumeUpdate(value: number) {
     if (!audioSettings || !selected || selected.kind === 'DRIVE') return;
     mainVideoVolumeDraftRef.current = value;
-    if (mainVideoVolumeCommitTimerRef.current !== null) window.clearTimeout(mainVideoVolumeCommitTimerRef.current);
-    const waitMs = Math.max(0, 200 - (Date.now() - mainVideoVolumeLastSentAtRef.current));
-    mainVideoVolumeCommitTimerRef.current = window.setTimeout(() => {
+    if (mainVideoVolumeCommitTimerRef.current !== null) return;
+    const flush = () => {
       mainVideoVolumeCommitTimerRef.current = null;
       const next = mainVideoVolumeDraftRef.current;
-      mainVideoVolumeDraftRef.current = null;
-      if (next === null || next === audioSettings.mainVideoVolumePercent) {
+      if (next === null) return;
+      if (mainVideoVolumeRequestInFlightRef.current) {
+        mainVideoVolumeCommitTimerRef.current = window.setTimeout(flush, 50);
+        return;
+      }
+      const waitMs = Math.max(0, 200 - (Date.now() - mainVideoVolumeLastSentAtRef.current));
+      if (waitMs > 0) {
+        mainVideoVolumeCommitTimerRef.current = window.setTimeout(flush, waitMs);
+        return;
+      }
+      if (next === mainVideoVolumeServerValueRef.current) {
+        mainVideoVolumeDraftRef.current = null;
         setMainVideoVolumeDraft(null);
         return;
       }
       mainVideoVolumeLastSentAtRef.current = Date.now();
-      void updateFx({ mainVideoVolumePercent: next }).then(() => setMainVideoVolumeDraft(null));
-    }, waitMs);
+      mainVideoVolumeRequestInFlightRef.current = true;
+      void updateFx({ mainVideoVolumePercent: next }).then(async (success) => {
+        if (!success) {
+          try { await refresh(); } catch { /* Keep the last server snapshot as the rollback value. */ }
+          mainVideoVolumeDraftRef.current = null;
+          setMainVideoVolumeDraft(null);
+          return;
+        }
+        if (mainVideoVolumeDraftRef.current === next) {
+          mainVideoVolumeDraftRef.current = null;
+          setMainVideoVolumeDraft(null);
+        }
+      }).finally(() => {
+        mainVideoVolumeRequestInFlightRef.current = false;
+        const pending = mainVideoVolumeDraftRef.current;
+        if (pending !== null) scheduleMainVideoVolumeUpdate(pending);
+      });
+    };
+    const waitMs = Math.max(0, 200 - (Date.now() - mainVideoVolumeLastSentAtRef.current));
+    mainVideoVolumeCommitTimerRef.current = window.setTimeout(flush, waitMs);
   }
   function changeMainVideoVolume(value: number) {
     mainVideoVolumeDraftRef.current = value;
     setMainVideoVolumeDraft(value);
-    if (!mainVideoVolumeDraggingRef.current) scheduleMainVideoVolumeUpdate(value);
+    scheduleMainVideoVolumeUpdate(value);
   }
   function finishMainVideoVolumeDrag() {
     mainVideoVolumeDraggingRef.current = false;
