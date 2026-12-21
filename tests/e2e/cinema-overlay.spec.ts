@@ -2347,7 +2347,7 @@ test('C-0871/C-0872: video nền nằm dưới chữ, media phủ kín lòng khu
     }
 
     setCurrentMode('PLAYING');
-    await page.reload();
+    await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
     await expect(page.getByTestId('cinema-screen-video')).toBeVisible();
     await expect(background).toHaveCount(0);
     const video16x9 = page.getByTestId('cinema-screen-video');
