@@ -299,8 +299,16 @@ function HypePerson({ item, person, partyActive, motionEnabled, serverNowMs, sta
   const hopHeight = rendered?.height ?? item.headHeight ?? item.headWidth ?? item.chairWidth * 0.72;
   const hop = Math.max(1, hopHeight * 0.13);
   const stickVisible = stickPhase !== 'off';
-  // Sample the server clock only as the stick attaches; re-renders must not restart its swing/wave phase.
-  const stickPhaseMs = useMemo(() => stickVisible ? serverNowMs % 1_200 : 0, [stickVisible]);
+  const stickWasVisibleRef = useRef(false);
+  useLayoutEffect(() => {
+    if (stickVisible && !stickWasVisibleRef.current) {
+      const phaseMs = serverNowMs % 1_200;
+      const stick = frameRef.current?.querySelector<HTMLElement>('.cinema-hype-light-stick');
+      stick?.style.setProperty('--hype-swing-delay', `${-phaseMs}ms`);
+      stick?.style.setProperty('--hype-stick-wave-phase', `${phaseMs}ms`);
+    }
+    stickWasVisibleRef.current = stickVisible;
+  }, [serverNowMs, settled, stickVisible]);
   useLayoutEffect(() => {
     const reconcile = () => {
       const frame = frameRef.current;
@@ -438,7 +446,7 @@ function HypePerson({ item, person, partyActive, motionEnabled, serverNowMs, sta
       style={{ left: `${stickPivotX - frameLeft - stickWidth / 2}px`, top: `${stickTop - frameTop}px`, width: `${stickWidth}px`, height: `${stickHeight}px`,
         '--hype-stick-color': '#ff2f9a', '--hype-stick-blur': `${blur}px`,
         '--hype-column-delay': `${120 * item.seat.column}ms`, '--hype-stick-angle': `${side * 10}deg`,
-        '--hype-swing-delay': `${-stickPhaseMs}ms`, '--hype-stick-wave-phase': `${stickPhaseMs}ms` } as CSSProperties}><b aria-hidden="true" /></i>}
+      } as CSSProperties}><b aria-hidden="true" /></i>}
     {rendered ? <img className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId} src={rendered.dataUrl} alt=""
       style={{ left: 0, top: 0, width: '100%', height: '100%', clipPath: bodyClipPath }} />
       : <div className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId} style={{ left: 0, top: 0, width: '100%', height: '100%', clipPath: bodyClipPath }}>
@@ -631,8 +639,8 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const clockOffsetRef = useRef(clockOffsetMs);
   clockOffsetRef.current = clockOffsetMs;
-  const serverNowMs = Math.max(hypeNowMs, Date.now() + clockOffsetMs);
-  const resolvedMotion = resolveCinemaHypeMotion(hype, serverNowMs);
+  const serverNowMs = hypeNowMs;
+  const resolvedMotion = useMemo(() => resolveCinemaHypeMotion(hype, serverNowMs), [hype, serverNowMs]);
   const nextExpiryMs = hype?.enabled ? resolvedMotion.nextExpiryMs : null;
   const partyActive = resolvedMotion.partyActive;
   const personByKey = useMemo(() => {
@@ -643,7 +651,7 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
       people.set(cinemaPersonKey(item), resolvePersonHype(actions, partyActive, item.seat, serverNowMs));
     }
     return people;
-  }, [partyActive, resolvedMotion.byPlayer, serverNowMs, snapshot.audience.slots]);
+  }, [hypeNowMs, partyActive, resolvedMotion.byPlayer, snapshot.audience.slots]);
   const hasLight = [...personByKey.values()].some((person) => person.light);
   const motionEnabled = lightFxEnabled && !prefersReducedMotion;
   const motionKey = `${hype?.enabled ? resolvedMotion.key : 'off'}:${motionEnabled ? 'motion' : 'static'}`;

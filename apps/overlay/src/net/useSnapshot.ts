@@ -122,7 +122,11 @@ export function useSnapshot(mockScene: string | null, overlayRole: OverlayRole, 
       const referenceMock = mockScene.endsWith('-ref');
       const transitioningThrone = mockScene === 'throne-change';
       const mock = makeMockSnapshot(transitioningThrone ? 'throne-held' : referenceMock ? mockScene.slice(0, -4) : mockScene, mockMcState);
-      const mockWithFeatures = mock ? { ...mock, features: { ...(mock.features ?? {}), cinema: mockCinemaEnabled } } : null;
+      const mockWithFeatures = mock ? {
+        ...mock,
+        ...(mockCinemaEnabled ? { timer: null } : {}),
+        features: { ...(mock.features ?? {}), cinema: mockCinemaEnabled },
+      } : null;
       const referenceSnapshot = referenceMock && mockWithFeatures?.timer
         ? { ...mockWithFeatures, timer: { ...mockWithFeatures.timer, remainingMs: 12_000, running: false } }
         : mockWithFeatures;
