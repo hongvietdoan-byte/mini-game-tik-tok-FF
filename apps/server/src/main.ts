@@ -12,6 +12,13 @@ import { buildApp, loadOrCreateAdminToken } from './app';
 import { configuredMcVoiceRuntime } from './voice/configured-runtime';
 import { recordBenchSpan, traceBenchScheduler } from './bench-profiler';
 import { commentPersistenceModeFromEnv } from './persistence-mode';
+import { installRunLogging, RunLogger } from './run-log';
+
+const ROOT = resolve(fileURLToPath(import.meta.url), '..', '..', '..', '..');
+const DATA = process.env.QUIZ_DATA_DIR ?? join(ROOT, 'data');
+const HOST = process.env.QUIZ_HOST ?? '127.0.0.1';
+const PORT = Number(process.env.QUIZ_PORT ?? 8787);
+process.env.QUIZ_MIGRATIONS_DIR ??= join(ROOT, 'packages', 'persistence', 'migrations');
 
 const MINIMAL_BENCH_LOGS = process.env.QUIZ_BENCH_LOG_MODE === 'minimal';
 if (MINIMAL_BENCH_LOGS) {
@@ -27,11 +34,15 @@ if (MINIMAL_BENCH_LOGS) {
   });
 }
 
-const ROOT = resolve(fileURLToPath(import.meta.url), '..', '..', '..', '..');
-const DATA = process.env.QUIZ_DATA_DIR ?? join(ROOT, 'data');
-const HOST = process.env.QUIZ_HOST ?? '127.0.0.1';
-const PORT = Number(process.env.QUIZ_PORT ?? 8787);
-process.env.QUIZ_MIGRATIONS_DIR ??= join(ROOT, 'packages', 'persistence', 'migrations');
+const runLogger = new RunLogger({
+  dataDir: DATA,
+  enabled: process.env.QUIZ_RUN_LOG !== '0',
+  warn: (message) => process.stderr.write(`${message}\n`),
+});
+await runLogger.readyForLogging();
+runLogger.addSecret(process.env.CLIPAI_TOKEN ?? '');
+installRunLogging(runLogger);
+console.log('SERVER_PROCESS_STARTED host=%s port=%d', HOST, PORT);
 
 if (HOST !== '127.0.0.1' && HOST !== 'localhost' && process.env.QUIZ_ALLOW_REMOTE !== '1') {
   console.error(`Từ chối bind ${HOST}: server chỉ chạy localhost (đặt QUIZ_ALLOW_REMOTE=1 nếu thật sự cần).`);
@@ -67,6 +78,7 @@ if (!mcVoice && process.env.CLIPAI_TOKEN?.trim())
   console.warn('[quiz] MC Voice chưa sẵn sàng; cần cấu hình runtime cục bộ đã duyệt. Không có chi tiết provider nào được ghi log.');
 const tokenPath = join(DATA, 'admin-token.txt');
 const adminToken = loadOrCreateAdminToken(tokenPath);
+runLogger.addSecret(adminToken);
 
 // Nạp bộ câu hỏi DEMO (hư cấu) — không ghi đè câu đã tồn tại.
 try {
@@ -104,6 +116,7 @@ if (recovered)
   console.log(`[quiz] khôi phục phiên ${recovered.id} → ${recovered.engine.state} (chờ operator chọn Tiếp tục / Huỷ câu / Dừng)`);
 
 await quiz.app.listen({ host: HOST, port: PORT });
+runLogger.log('INFO', 'SERVER_READY port=%d', PORT);
 console.log(`[quiz] server http://${HOST}:${PORT}  — mã quản trị lưu tại ${tokenPath}`);
 const health = (await quiz.app.inject({ method: 'GET', url: '/health' })).json() as { web: { dashboard: boolean; overlay: boolean } };
 if (health.web.dashboard) console.log(`[quiz] Dashboard: http://${HOST}:${PORT}/dashboard/`);
@@ -119,6 +132,7 @@ const shutdown = () => {
     finally {
       await store.closeAsync();
       reportMainConnectionSqlCounts();
+      await runLogger.flush();
       process.exit(0);
     }
   })();

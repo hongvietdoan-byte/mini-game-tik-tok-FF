@@ -17,6 +17,13 @@ import type { CinemaWsChange } from './cinema-ws-publisher';
 type CinemaGuard = (request: FastifyRequest, reply: FastifyReply, mutating: boolean) => boolean;
 type CinemaOriginGuard = (request: FastifyRequest) => boolean;
 
+function logCinemaAction(type: string, ok: boolean, code?: unknown, positionMs?: number): void {
+  const safeType = /^[A-Z_]{1,32}$/u.test(type) ? type : 'UNKNOWN';
+  const safeCode = typeof code === 'string' && /^[A-Z0-9_]{1,64}$/u.test(code) ? code : 'UNKNOWN';
+  const position = Number.isSafeInteger(positionMs) && positionMs! >= 0 ? positionMs! : 'na';
+  console.log('[cinema-action] type=%s positionMs=%s result=%s', safeType, position, ok ? 'ok' : `error:${safeCode}`);
+}
+
 export async function registerCinemaRoutes(options: {
   app: FastifyInstance;
   runtime: CinemaRuntime;
@@ -55,8 +62,12 @@ export async function registerCinemaRoutes(options: {
   app.post('/api/cinema/poll/open', async (request, reply) => {
     if (!guard(request, reply, true)) return reply;
     const parsed = CinemaPollOpenRequestSchema.safeParse(request.body ?? {});
-    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Thông tin bình chọn không hợp lệ.' });
+    if (!parsed.success) {
+      logCinemaAction('POLL_OPEN', false, 'VALIDATION_FAILED');
+      return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Thông tin bình chọn không hợp lệ.' });
+    }
     const result = runtime.openPoll(parsed.data);
+    logCinemaAction('POLL_OPEN', result.ok, result.ok ? undefined : result.code);
     if (!result.ok) return reply.code(409).send(result);
     broadcast();
     return reply.code(200).send(result);
@@ -64,9 +75,12 @@ export async function registerCinemaRoutes(options: {
 
   app.post('/api/cinema/poll/close', async (request, reply) => {
     if (!guard(request, reply, true)) return reply;
-    if (!z.object({}).strict().safeParse(request.body ?? {}).success)
+    if (!z.object({}).strict().safeParse(request.body ?? {}).success) {
+      logCinemaAction('POLL_CLOSE', false, 'VALIDATION_FAILED');
       return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Lệnh đóng bình chọn không hợp lệ.' });
+    }
     const result = runtime.closePoll();
+    logCinemaAction('POLL_CLOSE', result.ok, result.ok ? undefined : result.code);
     if (!result.ok) return reply.code(409).send(result);
     broadcast();
     return reply.code(200).send(result);
@@ -231,8 +245,12 @@ export async function registerCinemaRoutes(options: {
   app.patch('/api/cinema/mode', async (request, reply) => {
     if (!guard(request, reply, true)) return reply;
     const parsed = ChangeAppModeSchema.safeParse(request.body ?? {});
-    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: parsed.error.issues.map((item) => item.message).join('; ') });
+    if (!parsed.success) {
+      logCinemaAction('MODE', false, 'VALIDATION_FAILED');
+      return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: parsed.error.issues.map((item) => item.message).join('; ') });
+    }
     const ack = runtime.changeMode(parsed.data);
+    logCinemaAction('MODE', ack.ok, ack.ok ? undefined : ack.code);
     if (ack.ok) {
       if (parsed.data.appMode === 'QUIZ') mockLikes.stop('mode-switch');
       broadcast();
@@ -257,8 +275,22 @@ export async function registerCinemaRoutes(options: {
   app.post('/api/cinema/commands', async (request, reply) => {
     if (!guard(request, reply, true)) return reply;
     const parsed = CinemaMediaCommandSchema.safeParse(request.body ?? {});
-    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: parsed.error.issues.map((item) => item.message).join('; ') });
-    const ack = await runtime.changeMedia(parsed.data);
+    if (!parsed.success) {
+      logCinemaAction('UNKNOWN', false, 'VALIDATION_FAILED');
+      return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: parsed.error.issues.map((item) => item.message).join('; ') });
+    }
+    const command = parsed.data;
+    const requestedPositionMs = command.type === 'SEEK' || command.type === 'PAUSE' ? command.positionMs : undefined;
+    let ack: Awaited<ReturnType<typeof runtime.changeMedia>>;
+    try {
+      ack = await runtime.changeMedia(command);
+    } catch (error) {
+      logCinemaAction(command.type, false, typeof error === 'object' && error !== null && 'code' in error ? error.code : 'UNKNOWN', requestedPositionMs);
+      throw error;
+    }
+    const positionMs = ack.ok && (command.type === 'PLAY' || command.type === 'PAUSE' || command.type === 'SEEK')
+      ? runtime.snapshot(undefined, false).media.positionMs : requestedPositionMs;
+    logCinemaAction(command.type, ack.ok, ack.ok ? undefined : ack.code, positionMs);
     if (ack.ok) broadcast();
     return reply.code(ack.ok ? 200 : 409).send(ack);
   });

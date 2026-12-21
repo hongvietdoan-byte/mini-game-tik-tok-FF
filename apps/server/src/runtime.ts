@@ -3508,6 +3508,8 @@ export class SessionRuntime {
     const now = this.scheduler.now();
     this.store.recordConnectionEvent(this.id, this.liveSession.source, status, null, now);
     const prev = this.health.status;
+    if (this.liveSession.source === 'TIKTOK' && prev !== status)
+      console.log('[tiktok-connection] from=%s to=%s', prev, status);
     if ((status === 'RECONNECTING' || status === 'DISCONNECTED' || status === 'BLOCKED') &&
       prev === 'CONNECTED' && this.outageStartedAtMs === null) {
       this.outageStartedAtMs = now;
