@@ -15,6 +15,7 @@ function snapshot(playerIds: string[]): CinemaSnapshot {
     background: { mediaId: null },
     media: { state: 'EMPTY', mediaId: null, kind: null, remoteId: null, positionMs: 0, durationMs: null, paused: false, startsAtServerMs: null, error: null },
     poll: { state: 'IDLE' },
+    hype: { enabled: false, energy: 0, partyUntilMs: null, actions: [] },
     audience: {
       variant: 'A',
       slots: playerIds.map((playerId, index) => ({

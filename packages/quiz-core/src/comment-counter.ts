@@ -283,6 +283,12 @@ export class CommentCounter {
     return { accepted: true, event, ballot, countsChanged, revision: this.revision };
   }
 
+  /** Check a comment against the active poll options without recording a ballot or an "other" vote. */
+  matchesOption(text: string): boolean {
+    return typeof text === 'string'
+      && matchOption(normalizeCounterText(text), this.question.options, this.normalizedLabels) !== null;
+  }
+
   ballotFor(userId: string): CounterBallot | null {
     return this.ballots.get(userId) ?? null;
   }

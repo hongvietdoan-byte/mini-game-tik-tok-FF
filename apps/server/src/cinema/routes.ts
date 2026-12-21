@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaBackgroundCommandSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaLoopCommandSchema, CinemaMediaCommandSchema, CinemaMediaLinkRequestSchema, CinemaMediaUsageSchema, CinemaMockLikesSchema, CinemaPollDisplayRequestSchema, CinemaPollOpenRequestSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaRemotePlayerErrorRequestSchema, CinemaSeatPaceCommandSchema, McVisibilityRequestSchema } from '@quiz/contracts';
+import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaBackgroundCommandSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaHypeCommandSchema, CinemaLikeResetSchema, CinemaLoopCommandSchema, CinemaMediaCommandSchema, CinemaMediaLinkRequestSchema, CinemaMediaUsageSchema, CinemaMockLikesSchema, CinemaPollDisplayRequestSchema, CinemaPollOpenRequestSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaRemotePlayerErrorRequestSchema, CinemaSeatPaceCommandSchema, McVisibilityRequestSchema } from '@quiz/contracts';
 import type { CinemaSnapshot } from '@quiz/contracts';
 import type { CinemaRuntime } from './cinema-runtime';
 import type { CinemaMockLikeLoad } from './mock-like-load';
@@ -312,6 +312,15 @@ export async function registerCinemaRoutes(options: {
     if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Thiết lập lặp video không hợp lệ.' });
     const ack = runtime.setLoop(parsed.data);
     if (ack.ok && !ack.duplicate) broadcast();
+    return reply.code(ack.ok ? 200 : 409).send(ack);
+  });
+
+  app.post('/api/cinema/hype', async (request, reply) => {
+    if (!guard(request, reply, true)) return reply;
+    const parsed = CinemaHypeCommandSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Thiết lập Quẩy cùng MV không hợp lệ.' });
+    const ack = runtime.setHype(parsed.data);
+    if (ack.ok && !ack.duplicate) broadcast('state');
     return reply.code(ack.ok ? 200 : 409).send(ack);
   });
 

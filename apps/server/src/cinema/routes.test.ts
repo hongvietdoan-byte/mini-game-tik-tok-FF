@@ -543,6 +543,45 @@ describe('Cinema routes', () => {
     } finally { await app.close(); runtime.dispose(); store.close(); }
   });
 
+  it('guards and revision-checks the Hype admin command and exposes its state', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-hype-routes-'));
+    directories.push(directory);
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory);
+    const runtime = new CinemaRuntime(store, library, () => 1000, () => null);
+    const app = Fastify();
+    const broadcast = vi.fn();
+    const guard = vi.fn(() => true);
+    await registerCinemaRoutes({ app, runtime, library, sameOrigin: () => true, now: () => 1000, guard, broadcast, mockLikes: noMockLikes() });
+    try {
+      await app.inject({ method: 'PATCH', url: '/api/cinema/mode', payload: {
+        commandId: 'hype-route-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA',
+      } });
+      const invalid = await app.inject({ method: 'POST', url: '/api/cinema/hype', payload: {
+        commandId: 'hype-invalid', expectedRevision: -1, enabled: true,
+      } });
+      expect(invalid.statusCode).toBe(422);
+      const enabled = await app.inject({ method: 'POST', url: '/api/cinema/hype', payload: {
+        commandId: 'hype-enable-route', expectedRevision: runtime.revision, enabled: true,
+      } });
+      expect(enabled.statusCode).toBe(200);
+      expect((await app.inject({ url: '/api/cinema/state' })).json().cinema.hype).toEqual({
+        enabled: true, energy: 0, partyUntilMs: null, actions: [],
+      });
+      const duplicate = await app.inject({ method: 'POST', url: '/api/cinema/hype', payload: {
+        commandId: 'hype-enable-route', expectedRevision: 0, enabled: true,
+      } });
+      expect(duplicate.statusCode).toBe(200);
+      expect(duplicate.json().duplicate).toBe(true);
+      const stale = await app.inject({ method: 'POST', url: '/api/cinema/hype', payload: {
+        commandId: 'hype-stale-route', expectedRevision: 0, enabled: false,
+      } });
+      expect(stale.statusCode).toBe(409);
+      expect(guard).toHaveBeenCalledWith(expect.anything(), expect.anything(), true);
+      expect(broadcast).toHaveBeenCalledTimes(2);
+    } finally { await app.close(); runtime.dispose(); store.close(); }
+  });
+
   it('serves full and partial bytes, rejects ranges beyond EOF, and ACKs mode changes idempotently', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-routes-'));
     directories.push(directory);

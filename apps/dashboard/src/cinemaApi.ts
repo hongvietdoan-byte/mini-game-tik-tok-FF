@@ -77,6 +77,7 @@ function p3State(): CinemaStateResponse {
     poll: p3Fixture.poll,
     audience: { variant: p3CrowdVariant, slots: [] },
     likeRules: { audienceThreshold: 100 },
+    hype: { enabled: false, energy: 0, partyUntilMs: null, actions: [] },
     mc: p3Fixture.mc,
     lighting: 'WAITING',
     fx: p3Fx,

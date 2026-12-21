@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChangeAppModeSchema, CinemaAdminPushPayloadSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaBackgroundCommandSchema, CinemaBackgroundSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaLoopCommandSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaLinkRequestSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaRemoteMediaErrorCodeSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaRemotePlayerErrorRequestSchema, CinemaSnapshotSchema, CinemaStatePushPayloadSchema, CinemaStateViewSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, LoadBoardSnapshotSchema, LoadLevelOverrideRequestSchema, McEventKeySchema, McVisibilityRequestSchema, WS_MESSAGE_TYPES } from './index';
+import { ChangeAppModeSchema, CinemaAdminPushPayloadSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaBackgroundCommandSchema, CinemaBackgroundSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaHypeCommandSchema, CinemaHypeStateSchema, CinemaLoopCommandSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaLinkRequestSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaRemoteMediaErrorCodeSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaRemotePlayerErrorRequestSchema, CinemaSnapshotSchema, CinemaStatePushPayloadSchema, CinemaStateViewSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, LoadBoardSnapshotSchema, LoadLevelOverrideRequestSchema, McEventKeySchema, McVisibilityRequestSchema, WS_MESSAGE_TYPES } from './index';
 
 const snapshot = {
   revision: 2,
@@ -55,6 +55,32 @@ describe('Cinema P1 contracts', () => {
     expect(CinemaLoopCommandSchema.safeParse({ commandId: 'loop-on', expectedRevision: 3, loop: true }).success).toBe(true);
     expect(CinemaLoopCommandSchema.safeParse({ commandId: 'loop-on', expectedRevision: 3, loop: true, extra: true }).success).toBe(false);
     expect(CinemaSnapshotSchema.safeParse({ ...snapshot, loop: 'true' }).success).toBe(false);
+  });
+
+  it('defaults legacy hype state off and validates bounded Hype payloads and admin commands', () => {
+    expect(CinemaSnapshotSchema.parse(snapshot).hype).toEqual({
+      enabled: false, energy: 0, partyUntilMs: null, actions: [],
+    });
+    expect(CinemaHypeStateSchema.safeParse({
+      enabled: true, energy: 100, partyUntilMs: 1234,
+      actions: [{ playerId: 'opaque-player-1', kind: 'QUAY', untilMs: 5678 }],
+    }).success).toBe(true);
+    expect(CinemaHypeStateSchema.safeParse({
+      enabled: true, energy: 101, partyUntilMs: null, actions: [],
+    }).success).toBe(false);
+    expect(CinemaHypeStateSchema.safeParse({
+      enabled: true, energy: 50, partyUntilMs: null,
+      actions: Array.from({ length: 25 }, (_, index) => ({ playerId: `p${index}`, kind: 'DEN', untilMs: 1000 })),
+    }).success).toBe(false);
+    expect(CinemaHypeStateSchema.safeParse({
+      enabled: true, energy: 50, partyUntilMs: null, actions: [], userId: 'provider-id',
+    }).success).toBe(false);
+    expect(CinemaHypeCommandSchema.safeParse({
+      commandId: 'hype-1', expectedRevision: 3, enabled: true,
+    }).success).toBe(true);
+    expect(CinemaHypeCommandSchema.safeParse({
+      commandId: 'hype-1', expectedRevision: -1, enabled: true,
+    }).success).toBe(false);
   });
 
   it('validates Cinema FX defaults, partial commands, and strict dim values', () => {
