@@ -264,6 +264,7 @@ test('C-0934: Cinema kết nối TikTok giả không cần phiên Quiz và ghế
   await expect(modeSwitch).toBeVisible();
   await modeSwitch.click();
   await expect(modeSwitch).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('tab', { name: 'Hệ thống' }).click();
   const connection = page.getByTestId('cinema-tiktok-connection');
   await expect(connection).toBeVisible();
   const currentBeforeConnect = (await running.app.app.inject('/api/sessions/current')).json() as { sessionId: string | null };

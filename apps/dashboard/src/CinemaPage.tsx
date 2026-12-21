@@ -740,28 +740,20 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       <span>{message}</span><button type="button" aria-label="Đóng thông báo" onClick={() => setMessage('')}>×</button>
     </div>}
     {state?.appMode !== 'CINEMA' && <div className="cinema-toast cinema-toast-info" role="note">Đổi sang Cinema bằng nút trên cùng để phát và điều khiển video.</div>}
-    <section className="cinema-card cinema-tiktok-connection" data-testid="cinema-tiktok-connection" aria-labelledby="cinema-tiktok-title">
-      <div className="cinema-tiktok-heading">
-        <span className="eyebrow">NGUỒN BÌNH LUẬN</span>
-        <h2 id="cinema-tiktok-title">TikTok LIVE</h2>
-        <p>Quản lý nguồn ngay tại Cinema. Video đang chọn không bị thay đổi.</p>
-      </div>
-      <form className="cinema-tiktok-form" onSubmit={(event) => void connectTikTok(event)}>
-        <label htmlFor="cinema-tiktok-username">Username TikTok</label>
-        <input id="cinema-tiktok-username" data-testid="cinema-tiktok-username" value={tiktokUsername}
-          onChange={(event) => saveTikTokUsername(event.currentTarget.value)} placeholder="@ten_tai_khoan" autoComplete="off" />
-        <button className="primary-button" type="submit" disabled={busy || !tiktokUsername.trim()}>Kết nối</button>
-        <button className="secondary-button" type="button" disabled={busy || tiktokStatus === 'DISCONNECTED'} onClick={requestTikTokDisconnect}>Ngắt</button>
-      </form>
-      <p className={'cinema-tiktok-status' + (tiktokStatus === 'CONNECTED' ? ' is-connected' : '')} data-testid="cinema-tiktok-status" role="status">
-        <b>{tiktokStatus === 'CONNECTED' ? 'Đang kết nối' : tiktokStatus === 'CONNECTING' ? 'Đang kết nối…' : tiktokStatus === 'RECONNECTING' ? 'Đang kết nối lại…' : tiktokStatus === 'BLOCKED' ? 'Bị chặn' : tiktokStatus === 'IN_USE' ? 'Đang được phiên khác sử dụng' : 'Chưa kết nối'}</b>
-        {activeTikTokUsername && <span>{displayTikTokUsername(activeTikTokUsername)}</span>}
-      </p>
-    </section>
     <div className="cinema-dashboard-grid" data-p3-mock={isP3Mock ? 'true' : undefined}>
       <section className="cinema-col-live" data-testid="cinema-col-live">
         <section className="cinema-card cinema-control-card" data-testid="cinema-playback-card">
-          <div className="cinema-card-title"><div><span className="eyebrow">ĐIỀU KHIỂN PHÁT</span><h2>{selected?.label ?? 'Chưa chọn video'}</h2></div></div>
+          <div className="cinema-card-title">
+            <div><span className="eyebrow">ĐIỀU KHIỂN PHÁT</span><h2>{selected?.label ?? 'Chưa chọn video'}</h2></div>
+            <div className="cinema-hype-control" data-testid="cinema-hype-control">
+              <div className="cinema-hype-copy"><b>Quẩy cùng MV</b><small data-testid="cinema-hype-help">Người xem gõ đúng "quẩy" hoặc "đèn" · tự tắt khi hết video</small></div>
+              <button className="cinema-hype-toggle" type="button" role="switch" aria-label="Quẩy cùng MV"
+                aria-checked={hype.enabled} data-testid="cinema-hype-toggle" disabled={!canControl}
+                title="Người xem gõ đúng quẩy hoặc đèn để thay đổi hiệu ứng; tự tắt khi hết video."
+                onClick={() => void updateHype(!hype.enabled)}>{hype.enabled ? 'ĐANG BẬT' : 'ĐANG TẮT'}</button>
+              <span className="cinema-hype-energy" data-testid="cinema-hype-energy">Độ cháy <b>{hype.energy} %</b></span>
+            </div>
+          </div>
           <MutedPreview state={state} media={selected} />
           {selected?.warning && <p className="cinema-warning cinema-warning-panel">{selected.warning}</p>}
           {mediaState?.error && <p className="cinema-warning cinema-warning-panel" role="alert">{mediaState.error}. Overlay sẽ giữ nền chờ.</p>}
@@ -775,13 +767,6 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
             {scheduledAt !== null && <button type="button" disabled={!canControl} onClick={cancelSchedule}>Huỷ lịch</button>}
             <button type="button" disabled={!canControl || mediaState?.state !== 'PLAYING'} onClick={() => runCommand({ type: 'PAUSE' })}>Tạm dừng</button>
             <button type="button" disabled={!canControl} onClick={() => runScheduledAction({ type: 'NEXT' })}>Video kế tiếp</button>
-            <div className="cinema-hype-control" data-testid="cinema-hype-control">
-              <div className="cinema-hype-copy"><b>Quẩy cùng MV</b><small data-testid="cinema-hype-help">Người xem gõ đúng "quẩy" hoặc "đèn" · tự tắt khi hết video</small></div>
-              <button className="cinema-hype-toggle" type="button" role="switch" aria-label="Quẩy cùng MV"
-                aria-checked={hype.enabled} data-testid="cinema-hype-toggle" disabled={!canControl}
-                onClick={() => void updateHype(!hype.enabled)}>{hype.enabled ? 'ĐANG BẬT' : 'ĐANG TẮT'}</button>
-              <span className="cinema-hype-energy" data-testid="cinema-hype-energy">Độ cháy <b>{hype.energy} %</b></span>
-            </div>
           </div>
           <div className="cinema-seek-row">
             <input aria-label="Vị trí video" data-testid="cinema-seek-slider" type="range" min="0" max={seekDurationMs} step="1000" value={displayedSeekValue} disabled={!canControl || !selected || seekDurationMs <= 0} onPointerDown={startSeekDrag} onPointerUp={finishSeekDrag} onPointerCancel={finishSeekDrag} onKeyDown={startSeekDrag} onKeyUp={finishSeekDrag} onBlur={finishSeekDrag} onChange={(event) => changeSeekValue(Number(event.currentTarget.value))} />
@@ -939,6 +924,24 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
           </section>
 
           <section className="cinema-tab-panel" role="tabpanel" tabIndex={0} id="cinema-panel-system" aria-labelledby="cinema-tab-system" data-testid="cinema-system-panel" hidden={activeTab !== 'system'}>
+            <section className="cinema-card cinema-tiktok-connection" data-testid="cinema-tiktok-connection" aria-labelledby="cinema-tiktok-title">
+              <div className="cinema-tiktok-heading">
+                <span className="eyebrow">NGUỒN BÌNH LUẬN</span>
+                <h2 id="cinema-tiktok-title">TikTok LIVE</h2>
+                <p>Quản lý nguồn ngay tại Cinema. Video đang chọn không bị thay đổi.</p>
+              </div>
+              <form className="cinema-tiktok-form" onSubmit={(event) => void connectTikTok(event)}>
+                <label htmlFor="cinema-tiktok-username">Username TikTok</label>
+                <input id="cinema-tiktok-username" data-testid="cinema-tiktok-username" value={tiktokUsername}
+                  onChange={(event) => saveTikTokUsername(event.currentTarget.value)} placeholder="@ten_tai_khoan" autoComplete="off" />
+                <button className="primary-button" type="submit" disabled={busy || !tiktokUsername.trim()}>Kết nối</button>
+                <button className="secondary-button" type="button" disabled={busy || tiktokStatus === 'DISCONNECTED'} onClick={requestTikTokDisconnect}>Ngắt</button>
+              </form>
+              <p className={'cinema-tiktok-status' + (tiktokStatus === 'CONNECTED' ? ' is-connected' : '')} data-testid="cinema-tiktok-status" role="status">
+                <b>{tiktokStatus === 'CONNECTED' ? 'Đang kết nối' : tiktokStatus === 'CONNECTING' ? 'Đang kết nối…' : tiktokStatus === 'RECONNECTING' ? 'Đang kết nối lại…' : tiktokStatus === 'BLOCKED' ? 'Bị chặn' : tiktokStatus === 'IN_USE' ? 'Đang được phiên khác sử dụng' : 'Chưa kết nối'}</b>
+                {activeTikTokUsername && <span>{displayTikTokUsername(activeTikTokUsername)}</span>}
+              </p>
+            </section>
             <section className="cinema-card">
               <div className="cinema-card-title"><div><span className="eyebrow">KẾT NỐI</span><h2>Trạng thái hệ thống</h2></div></div>
               <dl className="cinema-system-status">

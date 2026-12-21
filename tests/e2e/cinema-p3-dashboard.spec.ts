@@ -277,6 +277,7 @@ test('hàng tua và âm lượng không cắt chữ, giữ đủ bề rộng sli
 
 test('đổi nguồn TikTok ngay ở Cinema sau khi xác nhận dừng phiên, giữ video đang chọn', async ({ page }) => {
   await openScene(page, 1, [1920, 1080], 'p3LiveSource=former_account');
+  await page.getByRole('tab', { name: 'Hệ thống' }).click();
   const connection = page.getByTestId('cinema-tiktok-connection');
   await expect(connection).toContainText('@former_account');
   const selectedVideo = await page.locator('[data-testid="cinema-playback-card"] h2').textContent();

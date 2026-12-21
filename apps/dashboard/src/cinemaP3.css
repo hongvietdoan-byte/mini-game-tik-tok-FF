@@ -126,6 +126,10 @@
   .cinema-control-card .cinema-controls { flex: 0 0 auto; align-items: center; }
   .cinema-control-card .cinema-controls button { min-height: 39px; }
   .cinema-control-card .cinema-seek-row { flex: 0 0 40px; min-height: 40px; }
+  .cinema-control-card .cinema-hype-control { flex: 0 0 260px; min-width: 260px; min-height: 39px; gap: 6px; padding: 4px 8px; }
+  .cinema-control-card .cinema-hype-copy small { display: none; }
+  .cinema-control-card .cinema-hype-energy { display: flex; gap: 3px; font-size: 9px; }
+  .cinema-control-card .cinema-hype-energy b { font-size: 12px; }
   .cinema-poll-fixed { min-width: 0; min-height: 0; height: 100%; overflow: auto; box-sizing: border-box; }
   .cinema-tab-column { display: grid; grid-template-rows: 54px minmax(0, 1fr); gap: 14px; min-width: 0; min-height: 0; height: 100%; }
   .cinema-tab-list { display: flex; gap: 4px; min-width: 0; min-height: 54px; box-sizing: border-box; padding: 5px; border: 1px solid #3e3a2f; border-radius: 10px; background: #12130f; }
