@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 900,
-  "heartbeat": "2026-12-22T01:55:36+07:00",
-  "state": "blocked",
-  "task": "C-0922",
-  "note": "Đang áp dụng C-0922/C-0921; E2E/build gate tạm chặn vì Blender PID 35312 và 65096 đang chạy.",
+  "heartbeat": "2026-12-22T02:06:38+07:00",
+  "state": "working",
+  "task": "C-0924",
+  "note": "Đang gộp C-0923/C-0924 vào C-0916; Blender đang chạy nên chưa được phép build/test.",
   "done": [
     905,
     907,
