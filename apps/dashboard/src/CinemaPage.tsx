@@ -79,6 +79,12 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const [message, setMessage] = useState('');
   const [dimDraft, setDimDraft] = useState<number | null>(null);
   const lastSentDim = useRef<number | null>(null);
+  const [mainVideoVolumeDraft, setMainVideoVolumeDraft] = useState<number | null>(null);
+  const mainVideoVolumeDraftRef = useRef<number | null>(null);
+  const mainVideoVolumeDraggingRef = useRef(false);
+  const mainVideoVolumeCommitTimerRef = useRef<number | null>(null);
+  const mainVideoVolumeLastSentAtRef = useRef(0);
+  const mainVideoVolumeRequestInFlightRef = useRef(false);
   const [likeLeaders, setLikeLeaders] = useState<CinemaLikeLeader[]>([]);
   const [seatPaceDraft, setSeatPaceDraft] = useState<CinemaSeatPaceSettings | null>(null);
   const [likeCountsApproximate, setLikeCountsApproximate] = useState(true);
@@ -116,7 +122,10 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
     toastTimer.current = kind === 'error' ? null : window.setTimeout(() => setMessage(''), 4_000);
   }, []);
-  useEffect(() => () => { if (toastTimer.current !== null) window.clearTimeout(toastTimer.current); }, []);
+  useEffect(() => () => {
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    if (mainVideoVolumeCommitTimerRef.current !== null) window.clearTimeout(mainVideoVolumeCommitTimerRef.current);
+  }, []);
   useEffect(() => {
     try { localStorage.setItem('quiz.cinemaTab', activeTab); } catch { /* Storage may be disabled in an embedded browser. */ }
   }, [activeTab]);
@@ -315,8 +324,8 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     finally { setBusy(false); }
   }
 
-  async function updateFx(patch: Partial<CinemaFxSettings>) {
-    if (!state || !token) return;
+  async function updateFx(patch: Partial<CinemaFxSettings>): Promise<boolean> {
+    if (!state || !token) return false;
     setBusy(true);
     setMessage('');
     const send = async (revision: number, retried: boolean): Promise<void> => {
@@ -345,7 +354,8 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       await send(state.revision, false);
       notify('Đã cập nhật cài đặt Cinema.');
       await refresh();
-    } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được đèn và hiệu ứng Cinema.', 'error'); }
+      return true;
+    } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được đèn và hiệu ứng Cinema.', 'error'); return false; }
     finally { setBusy(false); }
   }
 
@@ -483,6 +493,10 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
 
   const seekDurationMs = durationLabelMs ?? 0;
   const displayedSeekValue = Math.min(seekDurationMs, Math.max(0, seekValue));
+  const mainVideoVolumePercent = mainVideoVolumeDraft ?? audioSettings?.mainVideoVolumePercent ?? 100;
+  const mainVideoVolumeServerValueRef = useRef(audioSettings?.mainVideoVolumePercent ?? 100);
+  mainVideoVolumeServerValueRef.current = audioSettings?.mainVideoVolumePercent ?? 100;
+  const mainVideoVolumeDisabled = !canControl || !selected || selected.kind === 'DRIVE';
   function startSeekDrag() {
     seekDraggingRef.current = true;
   }
@@ -494,6 +508,59 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   function changeSeekValue(value: number) {
     setSeekValue(value);
     if (!seekDraggingRef.current) seekHoldUntilRef.current = performance.now() + 800;
+  }
+  function scheduleMainVideoVolumeUpdate(value: number) {
+    if (!audioSettings || !selected || selected.kind === 'DRIVE') return;
+    mainVideoVolumeDraftRef.current = value;
+    if (mainVideoVolumeCommitTimerRef.current !== null) return;
+    const flush = () => {
+      mainVideoVolumeCommitTimerRef.current = null;
+      const next = mainVideoVolumeDraftRef.current;
+      if (next === null) return;
+      if (mainVideoVolumeRequestInFlightRef.current) {
+        mainVideoVolumeCommitTimerRef.current = window.setTimeout(flush, 50);
+        return;
+      }
+      const waitMs = Math.max(0, 200 - (Date.now() - mainVideoVolumeLastSentAtRef.current));
+      if (waitMs > 0) {
+        mainVideoVolumeCommitTimerRef.current = window.setTimeout(flush, waitMs);
+        return;
+      }
+      if (next === mainVideoVolumeServerValueRef.current) {
+        mainVideoVolumeDraftRef.current = null;
+        setMainVideoVolumeDraft(null);
+        return;
+      }
+      mainVideoVolumeLastSentAtRef.current = Date.now();
+      mainVideoVolumeRequestInFlightRef.current = true;
+      void updateFx({ mainVideoVolumePercent: next }).then(async (success) => {
+        if (!success) {
+          try { await refresh(); } catch { /* Keep the last server snapshot as the rollback value. */ }
+          mainVideoVolumeDraftRef.current = null;
+          setMainVideoVolumeDraft(null);
+          return;
+        }
+        if (mainVideoVolumeDraftRef.current === next) {
+          mainVideoVolumeDraftRef.current = null;
+          setMainVideoVolumeDraft(null);
+        }
+      }).finally(() => {
+        mainVideoVolumeRequestInFlightRef.current = false;
+        const pending = mainVideoVolumeDraftRef.current;
+        if (pending !== null) scheduleMainVideoVolumeUpdate(pending);
+      });
+    };
+    const waitMs = Math.max(0, 200 - (Date.now() - mainVideoVolumeLastSentAtRef.current));
+    mainVideoVolumeCommitTimerRef.current = window.setTimeout(flush, waitMs);
+  }
+  function changeMainVideoVolume(value: number) {
+    mainVideoVolumeDraftRef.current = value;
+    setMainVideoVolumeDraft(value);
+    scheduleMainVideoVolumeUpdate(value);
+  }
+  function finishMainVideoVolumeDrag() {
+    mainVideoVolumeDraggingRef.current = false;
+    if (mainVideoVolumeDraftRef.current !== null) scheduleMainVideoVolumeUpdate(mainVideoVolumeDraftRef.current);
   }
   function seekToDraft() {
     const positionMs = displayedSeekValue;
@@ -535,6 +602,17 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
             <span data-testid="cinema-playback-clock">{formatCinemaPlaybackTime(playbackPositionMs)} / {formatCinemaPlaybackTime(durationLabelMs)}</span>
             <span className="cinema-seek-draft" data-testid="cinema-seek-time" aria-live="polite">{seekDraftActive ? `Tua tới ${formatCinemaPlaybackTime(displayedSeekValue)}` : ''}</span>
             <button type="button" disabled={!canControl || !selected || seekDurationMs <= 0} onClick={seekToDraft}>Tua</button>
+          </div>
+          <div className="cinema-main-video-volume" data-testid="cinema-main-video-volume">
+            <label htmlFor="cinema-main-video-volume-slider">Âm lượng video</label>
+            <input id="cinema-main-video-volume-slider" aria-label="Âm lượng video" data-testid="cinema-main-video-volume-slider" type="range" min="0" max="100" step="1"
+              value={mainVideoVolumePercent} disabled={mainVideoVolumeDisabled}
+              onPointerDown={() => { mainVideoVolumeDraggingRef.current = true; }}
+              onPointerUp={finishMainVideoVolumeDrag} onPointerCancel={finishMainVideoVolumeDrag}
+              onKeyDown={() => { mainVideoVolumeDraggingRef.current = true; }} onKeyUp={finishMainVideoVolumeDrag} onBlur={finishMainVideoVolumeDrag}
+              onChange={(event) => changeMainVideoVolume(Number(event.currentTarget.value))} />
+            <output data-testid="cinema-main-video-volume-value" htmlFor="cinema-main-video-volume-slider">{mainVideoVolumePercent}%</output>
+            {selected?.kind === 'DRIVE' && <small>Video Drive không chỉnh được âm lượng.</small>}
           </div>
         </section>
         <LoadBoard view={loadView} variant="cinema" />

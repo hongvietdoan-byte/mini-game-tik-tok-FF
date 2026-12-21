@@ -6,6 +6,7 @@ type YoutubePlayer = {
   seekTo(seconds: number, allowSeekAhead: boolean): void;
   playVideo(): void;
   pauseVideo(): void;
+  setVolume?(volume: number): void;
   mute?(): void;
   unMute?(): void;
   destroy(): void;
@@ -87,7 +88,8 @@ function reportError(mediaId: string) {
 }
 
 export function CinemaYoutubePlayer({
-  mediaId, remoteId, state, positionMs, durationMs, startsAtServerMs, clockOffsetMs, muted, isGlobal = false, onFailure,
+  mediaId, remoteId, state, positionMs, durationMs, startsAtServerMs, clockOffsetMs, muted, volumePercent = 100,
+  mcVoiceActive = false, isGlobal = false, onFailure,
 }: {
   mediaId: string;
   remoteId: string;
@@ -97,6 +99,8 @@ export function CinemaYoutubePlayer({
   startsAtServerMs: number | null;
   clockOffsetMs: number;
   muted: boolean;
+  volumePercent?: number;
+  mcVoiceActive?: boolean;
   isGlobal?: boolean;
   onFailure: () => void;
 }) {
@@ -110,13 +114,38 @@ export function CinemaYoutubePlayer({
   const playbackCommand = useRef<boolean | null>(null);
   const lastPlaybackStart = useRef<number | null>(null);
   const muteCommand = useRef<boolean | null>(null);
-  const playbackState = useRef({ state, positionMs, durationMs, startsAtServerMs, clockOffsetMs, muted });
-  playbackState.current = { state, positionMs, durationMs, startsAtServerMs, clockOffsetMs, muted };
+  const volumeTarget = useRef<number | null>(null);
+  const volumeValue = useRef(100);
+  const volumeTimer = useRef(0);
+  const playbackState = useRef({ state, positionMs, durationMs, startsAtServerMs, clockOffsetMs, muted, volumePercent, mcVoiceActive });
+  playbackState.current = { state, positionMs, durationMs, startsAtServerMs, clockOffsetMs, muted, volumePercent, mcVoiceActive };
   const applyMuteState = (instance: YoutubePlayer, nextMuted: boolean) => {
     if (muteCommand.current === nextMuted) return;
     muteCommand.current = nextMuted;
     if (nextMuted) instance.mute?.();
     else instance.unMute?.();
+  };
+  const applyVolumeState = (instance: YoutubePlayer, nextPercent: number, voiceActive: boolean) => {
+    const base = Math.max(0, Math.min(100, Number.isFinite(nextPercent) ? nextPercent : 100));
+    const target = Math.round(base * (voiceActive ? 0.3 : 1));
+    if (volumeTarget.current === target) return;
+    volumeTarget.current = target;
+    if (volumeTimer.current) window.clearInterval(volumeTimer.current);
+    const initial = volumeValue.current;
+    const startedAt = Date.now();
+    const durationMs = voiceActive ? 80 : 450;
+    const sync = () => {
+      const progress = Math.min(1, (Date.now() - startedAt) / durationMs);
+      const next = Math.round(initial + (target - initial) * progress);
+      instance.setVolume?.(next);
+      volumeValue.current = next;
+      if (progress >= 1) {
+        window.clearInterval(volumeTimer.current);
+        volumeTimer.current = 0;
+      }
+    };
+    sync();
+    if (initial !== target) volumeTimer.current = window.setInterval(sync, 20);
   };
 
   useEffect(() => {
@@ -126,6 +155,10 @@ export function CinemaYoutubePlayer({
     reportedReady.current = false;
     reportedError.current = false;
     muteCommand.current = null;
+    volumeTarget.current = null;
+    volumeValue.current = 100;
+    if (volumeTimer.current) window.clearInterval(volumeTimer.current);
+    volumeTimer.current = 0;
     const fail = () => {
       if (!active || reportedError.current) return;
       reportedError.current = true;
@@ -141,6 +174,8 @@ export function CinemaYoutubePlayer({
           onReady: (event) => {
             if (!active) return;
             playerReady.current = true;
+            applyMuteState(event.target, playbackState.current.muted);
+            applyVolumeState(event.target, playbackState.current.volumePercent, playbackState.current.mcVoiceActive);
             const seconds = event.target.getDuration();
             if (!reportedReady.current && Number.isFinite(seconds) && seconds > 0)
               reportedReady.current = reportReady(mediaId, seconds);
@@ -157,6 +192,7 @@ export function CinemaYoutubePlayer({
         }
         const current = playbackState.current;
         applyMuteState(instance, current.muted);
+        applyVolumeState(instance, current.volumePercent, current.mcVoiceActive);
         const serverNow = Date.now() + current.clockOffsetMs;
         const shouldPlay = current.state === 'PLAYING' && (current.startsAtServerMs ?? serverNow) <= serverNow;
         const elapsed = shouldPlay ? Math.max(0, serverNow - (current.startsAtServerMs ?? serverNow)) : 0;
@@ -187,6 +223,9 @@ export function CinemaYoutubePlayer({
       playbackCommand.current = null;
       lastPlaybackStart.current = null;
       muteCommand.current = null;
+      if (volumeTimer.current) window.clearInterval(volumeTimer.current);
+      volumeTimer.current = 0;
+      volumeTarget.current = null;
     };
   }, [mediaId, remoteId]);
 
@@ -210,7 +249,7 @@ export function CinemaYoutubePlayer({
       }
       else instance.pauseVideo();
     }
-  }, [clockOffsetMs, durationMs, muted, positionMs, startsAtServerMs, state]);
+  }, [clockOffsetMs, durationMs, mcVoiceActive, muted, positionMs, startsAtServerMs, state, volumePercent]);
 
   return <div className={`cinema-screen-youtube ${isGlobal ? 'is-global' : ''}`} data-testid="cinema-youtube-player" data-media-id={mediaId}>
     <div ref={mount} data-video-id={remoteId} />

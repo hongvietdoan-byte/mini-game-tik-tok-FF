@@ -50,6 +50,7 @@ let p3Playback: CinemaSnapshot['media'] | null = null;
 let p3PlaybackStartedAtServerMs: number | null = null;
 let p3CrowdVariant: CinemaCrowdVariant = 'A';
 let p3Loop = false;
+let p3Fx = { ...DEFAULT_CINEMA_FX };
 
 function p3Ack(): CinemaAck {
   return { ok: true, commandId: `p3-${crypto.randomUUID()}`, duplicate: false, appMode: 'CINEMA', modeEpoch: 1, revision: p3Revision };
@@ -78,7 +79,7 @@ function p3State(): CinemaStateResponse {
     likeRules: { audienceThreshold: 100 },
     mc: p3Fixture.mc,
     lighting: 'WAITING',
-    fx: DEFAULT_CINEMA_FX,
+    fx: p3Fx,
     audio: { seq: 0, command: null, playback: null },
     background: { mediaId: p3BackgroundMediaId },
   };
@@ -285,6 +286,12 @@ export const cinemaApi = {
     });
   },
   setFx(token: string, patch: Partial<CinemaFxSettings>, revision: number) {
+    if (p3Mock && p3Fixture) {
+      if (revision !== p3Revision) throw new ApiError('Trạng thái Cinema vừa thay đổi. Hãy thử lại.', 409, 'STALE_REVISION');
+      p3Fx = { ...p3Fx, ...patch };
+      p3Revision += 1;
+      return Promise.resolve(p3Ack());
+    }
     return request<CinemaAck>('/api/cinema/fx', token, {
       method: 'PATCH', body: JSON.stringify({ ...patch, commandId: crypto.randomUUID(), expectedRevision: revision }),
     });

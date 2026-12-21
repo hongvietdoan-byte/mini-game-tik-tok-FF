@@ -43,6 +43,12 @@
 .cinema-seek-row input { flex:1; accent-color:#d4af58; }
 .cinema-seek-row span { min-width:100px; color:#c7c0b0; font-variant-numeric:tabular-nums; }
 .cinema-seek-row .cinema-seek-draft { min-width:0; color:#e2bd63; font-size:12px; white-space:nowrap; }
+.cinema-main-video-volume { display:grid; grid-template-columns:auto minmax(80px,1fr) auto; align-items:center; gap:8px 12px; margin-top:10px; padding:9px 11px; border:1px solid #3d392d; border-radius:8px; background:#171813; }
+.cinema-main-video-volume label { color:#d7d1c5; font-size:11px; font-weight:800; white-space:nowrap; }
+.cinema-main-video-volume input { width:100%; min-width:0; accent-color:#d4af58; }
+.cinema-main-video-volume output { min-width:42px; color:#f2d995; font-size:12px; font-weight:900; font-variant-numeric:tabular-nums; text-align:right; }
+.cinema-main-video-volume small { grid-column:1/-1; color:#aaa69b; font-size:10px; line-height:1.4; }
+.cinema-main-video-volume input:disabled { opacity:.55; cursor:not-allowed; }
 .cinema-schedule { display:grid; grid-template-columns:1fr auto; align-items:end; gap:10px; margin-top:16px; padding-top:16px; border-top:1px solid #36342c; }
 .cinema-schedule label,.cinema-audience-control label { display:grid; gap:6px; color:#c8c2b6; font-size:12px; font-weight:700; }
 .cinema-schedule input { min-height:36px; padding:7px 9px; border:1px solid #494337; border-radius:7px; color:#f1eee7; background:#11120f; }

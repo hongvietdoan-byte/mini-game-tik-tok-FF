@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CINEMA_LAYOUT, CINEMA_SLOT_PRIORITY } from '@quiz/cinema-core';
-import { CINEMA_NAMEPLATE_FONT_SIZES, CINEMA_NAMEPLATE_HEIGHTS, cinemaAudienceLayout, measuredCinemaNameplateText, truncateCinemaName } from './cinemaAudience';
+import { CINEMA_NAMEPLATE_FONT_SIZES, CINEMA_NAMEPLATE_HEIGHTS, cinemaAudienceLayout, cinemaSpriteSource, measuredCinemaNameplateText, truncateCinemaName } from './cinemaAudience';
 
 function slots(count: number, name = 'Nguyễn Thị Minh Anh vô địch giải đấu Free Fire') {
   return Array.from({ length: count }, (_, index) => ({
@@ -15,6 +15,16 @@ function slots(count: number, name = 'Nguyễn Thị Minh Anh vô địch giải
 }
 
 describe('Cinema Seated 50 audience geometry', () => {
+  it('maps manifest ids to the matching back/front image filenames without local assets', () => {
+    const manifestSample = [
+      { id: 'chibi-002-a124-back', file: 'chibi-clean-back/chibi-002-a124.png' },
+      { id: 'front-10', file: 'cinema-ffa/front-row/front-10.png' },
+    ];
+    for (const item of manifestSample) {
+      expect(cinemaSpriteSource(item.id)).toBe(`/assets/${item.file}`);
+    }
+  });
+
   it('uses the exact 50-seat map and maps each server seat ID to its saved geometry', () => {
     const layout = cinemaAudienceLayout(slots(50));
     expect(layout).toHaveLength(50);
