@@ -640,7 +640,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
             <span className="cinema-poll-compact-leader-votes" data-testid="cinema-poll-compact-leader-votes">{`\u00a0·\u00a0${(pollResult ? compactResultLeader?.votes ?? 0 : pollLeader?.votes ?? 0).toLocaleString('vi-VN')} phiếu`}</span>
           </>}
         </span>}
-        {openPoll && <span className="cinema-poll-timer" data-testid="cinema-poll-timer">{normalizeCinemaText(pollTimer)}</span>}
+        {!pollResult && <span className="cinema-poll-timer" data-testid="cinema-poll-timer">{normalizeCinemaText(pollTimer)}</span>}
       </>}
     </div>
     {audioButton}
