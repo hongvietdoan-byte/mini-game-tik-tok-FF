@@ -900,8 +900,8 @@ export class CinemaRuntime {
     };
     this.pollCounter.snapshot(this.now());
     this.lastPollSnapshotAtMs = this.now();
-    if (restored.closesAtMs <= this.now()) this.closePoll();
-    else this.schedulePollClose(restored.closesAtMs - this.now());
+    // Không đóng ngay trong constructor: app chưa gán xong runtime, phát trạng thái lúc này làm server không mở được.
+    this.schedulePollClose(Math.max(0, restored.closesAtMs - this.now()));
   }
 
   private ingestPollComment(event: LiveSessionEnvelope<RawComment>): void {
