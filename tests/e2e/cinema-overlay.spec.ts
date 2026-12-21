@@ -1360,8 +1360,8 @@ test('C-0927 keeps QUAY and DEN independent on one person through opposite actio
   }
 });
 
-test('C-0927 LED show visits all modes on one shared clock and clears when hype is disabled', async ({ page }) => {
-  test.setTimeout(25_000);
+test('C-0927 LED show visits all modes on one shared clock and clears when hype is disabled', async ({ page, browser }) => {
+  test.setTimeout(process.env.C0933_VIDEO_OUTPUT_DIR?.trim() ? 60_000 : 25_000);
   const previousAudienceCount = audienceCount;
   const previousHype = activeCinemaHype;
   try {
@@ -1423,6 +1423,55 @@ test('C-0927 LED show visits all modes on one shared clock and clears when hype 
       await page.waitForTimeout(600);
     }
     expect([...modes].sort()).toEqual(['alt', 'same', 'wave']);
+
+    const videoOutputDirectory = process.env.C0933_VIDEO_OUTPUT_DIR?.trim();
+    if (videoOutputDirectory) {
+      mkdirSync(videoOutputDirectory, { recursive: true });
+      const savedHype = activeCinemaHype;
+      const recordContext = await browser.newContext({
+        viewport: { width: 1_080, height: 1_920 }, deviceScaleFactor: 1,
+        recordVideo: { dir: videoOutputDirectory, size: { width: 1_080, height: 1_920 } },
+      });
+      let recordContextClosed = false;
+      try {
+        const recordPage = await recordContext.newPage();
+        await intercept(recordPage);
+        setCurrentMode('WAITING');
+        activeCinemaHype = { enabled: true, energy: 0, partyUntilMs: null, actions: [
+          { playerId: 'opaque-2', kind: 'DEN', untilMs: Date.now() + 60_000 },
+        ] };
+        await recordPage.goto(new URL('/?mock=lobby&cinema=1&phase=WAITING', page.url()).toString());
+        await expect(recordPage.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(1);
+        await recordPage.waitForTimeout(1_200);
+        activeCinemaHype = { ...activeCinemaHype, actions: [
+          ...activeCinemaHype.actions,
+          { playerId: 'opaque-1', kind: 'QUAY', untilMs: Date.now() + 60_000 },
+        ] };
+        await expect(recordPage.locator('[data-testid="cinema-audience-slot"][data-player-id="opaque-1"]'))
+          .toHaveClass(/cinema-hype-dancer/u);
+        await recordPage.waitForTimeout(1_200);
+        activeCinemaHype = { ...activeCinemaHype, partyUntilMs: Date.now() + 60_000 };
+        await expect(recordPage.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(50);
+        const recordedModes = new Set<string>();
+        const modeDeadline = Date.now() + 17_000;
+        while (recordedModes.size < 3 && Date.now() < modeDeadline) {
+          const mode = await recordPage.getByTestId('cinema-stage').getAttribute('data-hype-led-mode');
+          if (mode) recordedModes.add(mode);
+          await recordPage.waitForTimeout(250);
+        }
+        expect([...recordedModes].sort()).toEqual(['alt', 'same', 'wave']);
+        activeCinemaHype = { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
+        await expect(recordPage.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(0, { timeout: 2_000 });
+        const recording = recordPage.video();
+        await recordContext.close();
+        recordContextClosed = true;
+        if (!recording) throw new Error('Playwright không tạo được video Quẩy + ba kiểu LED.');
+        await recording.saveAs(join(videoOutputDirectory, 'c0933-led-show.webm'));
+      } finally {
+        activeCinemaHype = savedHype;
+        if (!recordContextClosed) await recordContext.close().catch(() => undefined);
+      }
+    }
 
     activeCinemaHype = { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
     await expect(page.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(0, { timeout: 2_000 });
