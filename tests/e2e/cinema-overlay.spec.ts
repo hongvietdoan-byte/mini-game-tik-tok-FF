@@ -341,7 +341,7 @@ async function openC0896LocalPoll(
     if (options.closeOnExpiry && activeCinemaPoll.state === 'OPEN' && Date.now() >= poll.closesAtMs) {
       activeCinemaPoll = resultForC0896Poll(activeCinemaPoll);
     }
-    return route.fulfill({ json: stateFor('PLAYING') });
+    return route.fulfill({ json: stateFor(currentMode) });
   });
   await page.goto('/?mock=lobby&cinema=1');
   const video = page.getByTestId('cinema-screen-video');
