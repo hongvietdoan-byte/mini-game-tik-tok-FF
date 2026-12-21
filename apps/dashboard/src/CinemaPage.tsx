@@ -602,17 +602,18 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
             <span data-testid="cinema-playback-clock">{formatCinemaPlaybackTime(playbackPositionMs)} / {formatCinemaPlaybackTime(durationLabelMs)}</span>
             <span className="cinema-seek-draft" data-testid="cinema-seek-time" aria-live="polite">{seekDraftActive ? `Tua tới ${formatCinemaPlaybackTime(displayedSeekValue)}` : ''}</span>
             <button type="button" disabled={!canControl || !selected || seekDurationMs <= 0} onClick={seekToDraft}>Tua</button>
-          </div>
-          <div className="cinema-main-video-volume" data-testid="cinema-main-video-volume">
-            <label htmlFor="cinema-main-video-volume-slider">Âm lượng video</label>
-            <input id="cinema-main-video-volume-slider" aria-label="Âm lượng video" data-testid="cinema-main-video-volume-slider" type="range" min="0" max="100" step="1"
-              value={mainVideoVolumePercent} disabled={mainVideoVolumeDisabled}
-              onPointerDown={() => { mainVideoVolumeDraggingRef.current = true; }}
-              onPointerUp={finishMainVideoVolumeDrag} onPointerCancel={finishMainVideoVolumeDrag}
-              onKeyDown={() => { mainVideoVolumeDraggingRef.current = true; }} onKeyUp={finishMainVideoVolumeDrag} onBlur={finishMainVideoVolumeDrag}
-              onChange={(event) => changeMainVideoVolume(Number(event.currentTarget.value))} />
-            <output data-testid="cinema-main-video-volume-value" htmlFor="cinema-main-video-volume-slider">{mainVideoVolumePercent}%</output>
-            {selected?.kind === 'DRIVE' && <small>Video Drive không chỉnh được âm lượng.</small>}
+            <div className="cinema-main-video-volume" data-testid="cinema-main-video-volume"
+              title={selected?.kind === 'DRIVE' ? 'Video Drive không chỉnh được âm lượng.' : undefined}>
+              <label htmlFor="cinema-main-video-volume-slider">Âm lượng video</label>
+              <input id="cinema-main-video-volume-slider" aria-label="Âm lượng video" data-testid="cinema-main-video-volume-slider" type="range" min="0" max="100" step="1"
+                value={mainVideoVolumePercent} disabled={mainVideoVolumeDisabled}
+                onPointerDown={() => { mainVideoVolumeDraggingRef.current = true; }}
+                onPointerUp={finishMainVideoVolumeDrag} onPointerCancel={finishMainVideoVolumeDrag}
+                onKeyDown={() => { mainVideoVolumeDraggingRef.current = true; }} onKeyUp={finishMainVideoVolumeDrag} onBlur={finishMainVideoVolumeDrag}
+                onChange={(event) => changeMainVideoVolume(Number(event.currentTarget.value))} />
+              <output data-testid="cinema-main-video-volume-value" htmlFor="cinema-main-video-volume-slider">{mainVideoVolumePercent}%</output>
+              {selected?.kind === 'DRIVE' && <span className="sr-only">Video Drive không chỉnh được âm lượng.</span>}
+            </div>
           </div>
         </section>
         <LoadBoard view={loadView} variant="cinema" />

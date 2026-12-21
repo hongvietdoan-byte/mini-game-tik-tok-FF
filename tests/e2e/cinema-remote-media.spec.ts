@@ -240,12 +240,25 @@ test('loop overlay resets LOCAL three times and fake YouTube/Drive twice without
     const player = kind === 'YOUTUBE' ? page.getByTestId('cinema-youtube-player')
       : page.getByTestId(kind === 'DRIVE' ? 'cinema-drive-video' : 'cinema-screen-video');
     await expect(player).toBeVisible();
+    if (kind === 'YOUTUBE') {
+      await expect.poll(() => page.evaluate(() => {
+        const youtube = window as unknown as {
+          __cinemaYoutubeCalls?: unknown[][];
+          __cinemaYoutubePlayer?: unknown;
+        };
+        return Array.isArray(youtube.__cinemaYoutubeCalls) && youtube.__cinemaYoutubePlayer !== undefined;
+      })).toBe(true);
+    }
 
     for (let cycle = 0; cycle < restarts; cycle += 1) {
       if (kind === 'YOUTUBE') {
         const previousZeroSeeks = await page.evaluate(() => {
           const calls = (window as unknown as { __cinemaYoutubeCalls: unknown[][] }).__cinemaYoutubeCalls;
           return calls.filter((call) => call[0] === 'seek' && Number(call[1]) < 0.5).length;
+        });
+        const previousPlays = await page.evaluate(() => {
+          const calls = (window as unknown as { __cinemaYoutubeCalls: unknown[][] }).__cinemaYoutubeCalls;
+          return calls.filter((call) => call[0] === 'play').length;
         });
         await page.evaluate(() => {
           const player = (window as unknown as { __cinemaYoutubePlayer: { current: number; currentAt: number } }).__cinemaYoutubePlayer;
@@ -260,9 +273,9 @@ test('loop overlay resets LOCAL three times and fake YouTube/Drive twice without
           return calls.filter((call) => call[0] === 'seek' && Number(call[1]) < 0.5).length;
         }), { timeout: 5_000 }).toBeGreaterThan(previousZeroSeeks);
         await expect.poll(() => page.evaluate(() => {
-          const player = (window as unknown as { __cinemaYoutubePlayer: { getCurrentTime: () => number } }).__cinemaYoutubePlayer;
-          return player.getCurrentTime();
-        }), { timeout: 5_000 }).toBeLessThan(0.5);
+          const calls = (window as unknown as { __cinemaYoutubeCalls: unknown[][] }).__cinemaYoutubeCalls;
+          return calls.filter((call) => call[0] === 'play').length;
+        }), { timeout: 5_000 }).toBeGreaterThan(previousPlays);
       } else {
         const video = player;
         await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeGreaterThan(0.75);

@@ -88,10 +88,10 @@ function reportReady(mediaId: string, durationSeconds: number) {
   return true;
 }
 
-function reportError(mediaId: string, code: number | undefined, positionMs: number) {
+function reportError(mediaId: string, code?: number, positionMs?: number) {
+  const body = code === undefined ? {} : { code, positionMs };
   void fetch(`/api/cinema/media/${encodeURIComponent(mediaId)}/player-error`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...(code === undefined ? {} : { code }), positionMs }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   }).catch(() => undefined);
 }
 
@@ -187,8 +187,9 @@ export function CinemaYoutubePlayer({
       reportError(mediaId, errorCode, positionMs);
       failureCallback.current();
     };
-    const handleError = (event: YoutubePlayerErrorEvent) => {
+    const handleError = (event?: YoutubePlayerErrorEvent) => {
       if (!active) return;
+      if (!event) { fail(); return; }
       const errorPositionMs = serverPositionMs(playbackState.current);
       if (event.data !== 5 || retryCount >= 3) {
         fail(event.data, errorPositionMs);
