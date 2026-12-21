@@ -832,6 +832,40 @@ function samplePngRegionMeans(png: Buffer, points: Array<[number, number]>, radi
   });
 }
 
+function samplePngRectMeans(png: Buffer, rects: Array<{ name: string; x: number; y: number; width: number; height: number }>) {
+  const rgb = execFileSync('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1',
+  ], { input: png, maxBuffer: 1080 * 1920 * 3 + 1024 });
+  return rects.map(({ name, x, y, width, height }) => {
+    let total = 0;
+    let count = 0;
+    for (let row = y; row < y + height; row += 1) {
+      for (let column = x; column < x + width; column += 1) {
+        const offset = (row * 1080 + column) * 3;
+        total += (rgb[offset]! + rgb[offset + 1]! + rgb[offset + 2]!) / 3;
+        count += 1;
+      }
+    }
+    return { name, mean: total / count };
+  });
+}
+
+function expectC0879UniformAperture(png: Buffer, label: string, centerY = 640) {
+  const means = samplePngRectMeans(png, [
+    { name: 'top-3-to-8px', x: 55, y: 341, width: 970, height: 6 },
+    { name: 'bottom-3-to-8px', x: 55, y: 935, width: 970, height: 6 },
+    { name: 'left-3-to-8px', x: 26, y: 370, width: 6, height: 541 },
+    { name: 'right-3-to-8px', x: 1047, y: 370, width: 6, height: 541 },
+    { name: 'video-center-reference', x: 530, y: centerY - 10, width: 20, height: 20 },
+  ]);
+  const center = means[4]?.mean ?? 0;
+  console.log(`C-0879 ${label}: ${JSON.stringify(means.map(({ name, mean }) => ({ name, mean: Number(mean.toFixed(2)) })))}`);
+  for (const { name, mean } of means.slice(0, 4)) {
+    const delta = Math.abs(mean - center) / Math.max(center, 1);
+    expect(delta, `${label} ${name}: lệch ${(delta * 100).toFixed(2)}% so với vùng tham chiếu video`).toBeLessThanOrEqual(0.05);
+  }
+}
+
 // Playwright waits for this async hook to finish before starting any test or navigating to the overlay.
 test.beforeAll(async () => {
   mkdirSync(getE2eTempDirectory(), { recursive: true });
@@ -2304,17 +2338,25 @@ test('C-0871/C-0872: video nền nằm dưới chữ, media phủ kín lòng khu
   await page.setViewportSize({ width: 1080, height: 1920 });
   const outputDirectory = resolve(process.env.CINEMA_C0871_OUTPUT_DIR?.trim() || 'E:/temp/c-0871');
   mkdirSync(outputDirectory, { recursive: true });
+  const savedFx = activeFx;
+  const savedPoll = activeCinemaPoll;
+  const savedBackgroundMediaId = activeCinemaBackgroundMediaId;
+  const savedMode = currentMode;
+  const savedMc = activeCinemaMc;
+  const savedTheme = activeCinemaTheme;
   const savedMedia = media;
   const savedDuration = mediaDurationMs;
   const outsideChamfer = [[25, 340], [1052, 340], [25, 940], [1052, 940]] as Array<[number, number]>;
   try {
-    activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false };
+    activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, dimPercent: 60 };
     activeCinemaPoll = { state: 'IDLE' };
     mediaDurationMs = 10_000;
     media = bright16x9Media;
     await intercept(page);
     await routeCinemaReviewAssets(page);
     await openMode(page, 'WAITING');
+    await expect.poll(() => page.locator('.cinema-house-dim').evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)))
+      .toBeCloseTo(0.6, 2);
 
     const idleFallback = await page.screenshot({ path: join(outputDirectory, 'idle-black-fallback.png'), animations: 'disabled' });
     const fallbackPixel = samplePngPixels(idleFallback, [[540, 500]])[0]!;
@@ -2342,6 +2384,7 @@ test('C-0871/C-0872: video nền nằm dưới chữ, media phủ kín lòng khu
     });
     expect(hitTargets).toEqual({ title: 'cinema-idle-title', blank: 'cinema-background-video' });
     const idleVideoScreenshot = await page.screenshot({ path: join(outputDirectory, 'idle-background-video.png'), animations: 'disabled' });
+    expectC0879UniformAperture(idleVideoScreenshot, 'video nền khi tắt đèn');
     for (const brightness of samplePngRegionMeans(idleVideoScreenshot, [[540, 341], [540, 940], [25, 640], [1052, 640]])) {
       expect(brightness, 'video nền phải phủ pixel sáng sát cạnh, không có dải đen').toBeGreaterThan(80);
     }
@@ -2359,6 +2402,7 @@ test('C-0871/C-0872: video nền nằm dưới chữ, media phủ kín lòng khu
     await expect.poll(() => video16x9.evaluate((node: HTMLVideoElement) => !node.paused && node.currentTime > 0)).toBe(true);
     const video16x9Screenshot = await page.screenshot({ path: join(outputDirectory, 'local-video-16x9.png'), animations: 'disabled' });
     expect(samplePngPixels(video16x9Screenshot, outsideChamfer)).toEqual(samplePngPixels(idleFallback, outsideChamfer));
+    expectC0879UniformAperture(video16x9Screenshot, 'video 16:9 khi tắt đèn');
     for (const brightness of samplePngRegionMeans(video16x9Screenshot, [[540, 341], [540, 940], [25, 640], [1052, 640]])) {
       expect(brightness, 'video 16:9 không được hở đen ở sát cạnh').toBeGreaterThan(80);
     }
@@ -2373,9 +2417,26 @@ test('C-0871/C-0872: video nền nằm dưới chữ, media phủ kín lòng khu
     await video4x3.evaluate(async (node: HTMLVideoElement) => { await node.play(); });
     await expect.poll(() => video4x3.evaluate((node: HTMLVideoElement) => !node.paused && node.currentTime > 0)).toBe(true);
     const video4x3Screenshot = await page.screenshot({ path: join(outputDirectory, 'local-video-4x3-cover.png'), animations: 'disabled' });
+    expectC0879UniformAperture(video4x3Screenshot, 'video 4:3 khi tắt đèn');
     for (const brightness of samplePngRegionMeans(video4x3Screenshot, [[540, 341], [540, 940], [25, 640], [1052, 640]])) {
       expect(brightness, 'video 4:3 phải cover hết khung ở sát cạnh').toBeGreaterThan(80);
     }
+
+    activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, dimPercent: 0 };
+    const drive = await openC0857RemotePlayer(page, 'DRIVE');
+    drive.setPoll(openPollFixture('FULL'));
+    await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+    await expect(page.getByTestId('cinema-screen-dim')).toBeVisible();
+    await expect(page.getByTestId('cinema-poll-card')).toBeVisible();
+    await page.addStyleTag({ content: '.cinema-screen-retained-player { visibility: visible !important; }' });
+    await expect(drive.player).toBeVisible();
+    await expect.poll(() => drive.player.evaluate((node: HTMLVideoElement) => !node.paused && node.currentTime > 0)).toBe(true);
+    const pollVideoScreenshot = await page.screenshot({ path: join(outputDirectory, 'poll-full-video-dim.png'), animations: 'disabled' });
+    // Keep the live POLL/dim layer active while sampling its full media aperture, without card text or the separate floor reflection tint.
+    await page.addStyleTag({ content: '.cinema-poll-card, .cinema-under-screen { visibility: hidden !important; }' });
+    const pollMeasurementScreenshot = await page.screenshot({ animations: 'disabled' });
+    expectC0879UniformAperture(pollMeasurementScreenshot, 'video Drive dưới poll FULL');
+    expect(pollVideoScreenshot.length).toBeGreaterThan(0);
 
     await openMode(page, 'WAITING');
     await page.addStyleTag({ content: `
@@ -2386,11 +2447,119 @@ test('C-0871/C-0872: video nền nằm dưới chữ, media phủ kín lòng khu
     await expect(page.locator('.cinema-light-sweep--silk')).toHaveCSS('mask-image', /silk-bottom-sweep-mask\.png/u);
     await page.screenshot({ path: join(outputDirectory, 'sweeps-frame-and-silk-paused-14pct.png') });
   } finally {
-    activeCinemaBackgroundMediaId = null;
+    activeFx = savedFx;
+    activeCinemaPoll = savedPoll;
+    activeCinemaBackgroundMediaId = savedBackgroundMediaId;
+    setCurrentMode(savedMode);
+    activeCinemaMc = savedMc;
+    activeCinemaTheme = savedTheme;
     media = savedMedia;
     mediaDurationMs = savedDuration;
   }
 });
+
+for (const kind of ['YOUTUBE', 'DRIVE'] as const) {
+  test(`C-0883 ${kind}: video remote pause vẫn có nền màn chờ dưới poll POLLC`, async ({ page }) => {
+    test.setTimeout(30_000);
+    await page.setViewportSize({ width: 1080, height: 1920 });
+    const outputDirectory = resolve(process.env.CINEMA_C0871_OUTPUT_DIR?.trim() || 'E:/temp/c-0871');
+    mkdirSync(outputDirectory, { recursive: true });
+    const savedFx = activeFx;
+    const savedPoll = activeCinemaPoll;
+    const savedMode = currentMode;
+    const savedMc = activeCinemaMc;
+    const savedTheme = activeCinemaTheme;
+    const savedBackgroundMediaId = activeCinemaBackgroundMediaId;
+    const savedMedia = media;
+    const savedDuration = mediaDurationMs;
+    try {
+      activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, dimPercent: 0 };
+      activeCinemaMc = { visible: false, text: null };
+      activeCinemaTheme = 'default';
+      activeCinemaBackgroundMediaId = null;
+      media = bright16x9Media;
+      mediaDurationMs = 10_000;
+      setCurrentMode('PLAYING');
+      const remote = await openC0857RemotePlayer(page, kind);
+      const player = remote.player;
+      const originalPlayerId = kind === 'YOUTUBE' ? await page.locator('[data-c0857-player]').getAttribute('data-c0857-player') : null;
+      if (kind === 'YOUTUBE') {
+        await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { time: number } }).__c0857YtState?.time ?? 0))
+          .toBeGreaterThan(2);
+      } else {
+        await expect.poll(() => player.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(2);
+      }
+
+      remote.setPaused(true);
+      await expect(page.getByTestId('cinema-screen-idle')).toBeVisible();
+      await expect(page.getByTestId('cinema-idle-title')).toBeVisible();
+      await expect(page.getByTestId('cinema-screen-retained-player')).toBeAttached();
+      await expect(player).toBeHidden();
+      const pausedPosition = kind === 'YOUTUBE'
+        ? await page.evaluate(() => (window as Window & { __c0857YtState?: { time: number } }).__c0857YtState?.time ?? 0)
+        : await player.evaluate((node: HTMLVideoElement) => node.currentTime);
+
+      remote.setPoll(openPollFixture('COMPACT'));
+      await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'POLLC');
+      await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+      await expect(page.getByTestId('cinema-poll-card')).toBeVisible();
+      await expect(page.getByTestId('cinema-idle-screen')).toBeVisible();
+      await expect(page.getByTestId('cinema-idle-title')).toBeVisible();
+      await expect(page.getByTestId('cinema-idle-subtitle')).toBeVisible();
+      await expect(page.getByTestId('cinema-screen-retained-player')).toBeAttached();
+      await expect(player).toBeHidden();
+      if (kind === 'YOUTUBE') {
+        await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { muted: boolean } }).__c0857YtState?.muted ?? false)).toBe(true);
+        await expect(page.locator('[data-c0857-player]')).toHaveAttribute('data-c0857-player', originalPlayerId ?? '');
+      } else {
+        await expect.poll(() => player.evaluate((node: HTMLVideoElement) => node.muted)).toBe(true);
+      }
+      const textBoxes = await Promise.all([
+        page.getByTestId('cinema-idle-title').boundingBox(),
+        page.getByTestId('cinema-idle-divider').boundingBox(),
+        page.getByTestId('cinema-idle-subtitle').boundingBox(),
+      ]);
+      const pollBox = await page.getByTestId('cinema-poll-card').boundingBox();
+      expect(pollBox).not.toBeNull();
+      expect(textBoxes.every((box) => box && pollBox
+        && (box.x + box.width <= pollBox.x || pollBox.x + pollBox.width <= box.x
+          || box.y + box.height <= pollBox.y || pollBox.y + pollBox.height <= box.y)))
+        .toBe(true);
+      const pausedPollScreenshot = await page.screenshot({
+        path: join(outputDirectory, `${kind.toLowerCase()}-paused-pollc-waiting-screen.png`), animations: 'disabled',
+      });
+      const backgroundPixel = samplePngPixels(pausedPollScreenshot, [[540, 500]])[0]!;
+      expect(backgroundPixel, `${kind} paused POLLC giữ nền màn chờ, không để vùng player đen`).toEqual([6, 7, 14]);
+      expect(pausedPosition).toBeGreaterThan(2);
+
+      remote.setPoll({ state: 'IDLE' });
+      await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'IDLE');
+      await expect(page.getByTestId('cinema-poll-card')).toHaveCount(0);
+      await expect(page.getByTestId('cinema-idle-title')).toBeVisible();
+      remote.setPaused(false);
+      await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'PLAYING');
+      await expect(player).toBeVisible();
+      if (kind === 'YOUTUBE') {
+        await expect(page.locator('[data-c0857-player]')).toHaveAttribute('data-c0857-player', originalPlayerId ?? '');
+        await expect.poll(() => page.evaluate((position) => {
+          const state = (window as Window & { __c0857YtState?: { time: number; playing: boolean } }).__c0857YtState;
+          return Boolean(state?.playing && state.time > position);
+        }, pausedPosition)).toBe(true);
+      } else {
+        await expect.poll(() => player.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(pausedPosition);
+      }
+    } finally {
+      activeFx = savedFx;
+      activeCinemaPoll = savedPoll;
+      setCurrentMode(savedMode);
+      activeCinemaMc = savedMc;
+      activeCinemaTheme = savedTheme;
+      activeCinemaBackgroundMediaId = savedBackgroundMediaId;
+      media = savedMedia;
+      mediaDurationMs = savedDuration;
+    }
+  });
+}
 
 test('C-0857 overlay state polling times out a hanging request and resumes within four seconds', async ({ page }) => {
   test.setTimeout(15_000);
