@@ -271,12 +271,12 @@ async function routeCinemaReviewAssets(page: Page) {
   const root = join(getE2eAssetDirectory(), 'cinema-ffa', 'v2-seated50');
   const assets = [
     ['**/assets/cinema-ffa/v2-seated50/background/master-hall-fit-2160.png', join(root, 'background', 'master-hall-fit-2160.png')],
-    ['**/assets/cinema-ffa/v2-seated50/background/light-frame-sweep-mask.png', join(root, 'background', 'light-frame-sweep-mask.png')],
+    ['**/assets/cinema-ffa/v2-seated50/background/light-frame-sweep-mask.png', resolve(process.cwd(), 'assets-local/cinema-ffa/v2-seated50/background/light-frame-sweep-mask.png')],
     ...['light-frame', 'light-top-left', 'light-top-right', 'light-floor'].map((name) => [
       `**/assets/cinema-ffa/v2-seated50/background/${name}.png`, join(root, 'background', `${name}.png`),
     ]),
     ['**/assets/cinema-ffa/v2-seated50/fx/silk-bottom-clean.png', join(root, 'fx', 'silk-bottom-clean.png')],
-    ['**/assets/cinema-ffa/v2-seated50/fx/silk-bottom-sweep-mask.png', join(root, 'fx', 'silk-bottom-sweep-mask.png')],
+    ['**/assets/cinema-ffa/v2-seated50/fx/silk-bottom-sweep-mask.png', resolve(process.cwd(), 'assets-local/cinema-ffa/v2-seated50/fx/silk-bottom-sweep-mask.png')],
     ...['silk-bottom-light-left', 'silk-bottom-light-right'].map((name) => [
       `**/assets/cinema-ffa/v2-seated50/fx/${name}.png`, join(root, 'fx', `${name}.png`),
     ]),
@@ -2367,7 +2367,7 @@ test('C-0871/C-0872: video nền nằm dưới chữ, media phủ kín lòng khu
     ` });
     await expect(page.locator('.cinema-light-sweep--frame')).toHaveCSS('mask-image', /light-frame-sweep-mask\.png/u);
     await expect(page.locator('.cinema-light-sweep--silk')).toHaveCSS('mask-image', /silk-bottom-sweep-mask\.png/u);
-    await page.screenshot({ path: join(outputDirectory, 'sweeps-frame-and-silk-paused-14pct.png'), animations: 'disabled' });
+    await page.screenshot({ path: join(outputDirectory, 'sweeps-frame-and-silk-paused-14pct.png') });
   } finally {
     activeCinemaBackgroundMediaId = null;
     media = savedMedia;
