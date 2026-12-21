@@ -468,12 +468,12 @@
 .cinema-hype-light-stick[data-hype-stick-state="enter"][data-hype-animated="false"],
 .cinema-hype-light-stick[data-hype-stick-state="shown"][data-hype-animated="false"] { animation:none; opacity:.8; scale:1 1; }
 .cinema-hype-light-stick[data-hype-stick-state="exit"] { opacity:0; scale:.2 .35; animation:none; }
-.cinema-hype-light-stick > b { position:absolute; inset:0; display:block; border-radius:inherit; opacity:1; background:linear-gradient(90deg,var(--hype-stick-color,#ff2f9a) 12%,#fff 44%,#fff 56%,var(--hype-stick-color,#ff2f9a) 88%); box-shadow:0 0 var(--hype-stick-blur) var(--hype-stick-glow); }
+.cinema-hype-light-stick > b { position:absolute; inset:0; display:block; border-radius:inherit; opacity:1; background:linear-gradient(90deg,var(--hype-stick-color,#ff2f9a) 12%,#fff 44%,#fff 56%,var(--hype-stick-color,#ff2f9a) 88%); box-shadow:0 0 var(--hype-stick-blur) color-mix(in srgb,var(--hype-stick-color,#ff2f9a) 60%,transparent); }
 .cinema-stage[data-hype-led-mode="same"] .cinema-hype-light-stick > b { --hype-stick-color:var(--hype-led-a,#ff2f9a); }
 .cinema-stage[data-hype-led-mode="alt"] .cinema-hype-light-stick[data-led-group="a"] > b { --hype-stick-color:var(--hype-led-a,#ff2f9a); }
 .cinema-stage[data-hype-led-mode="alt"] .cinema-hype-light-stick[data-led-group="b"] > b { --hype-stick-color:var(--hype-led-b,#12b8ff); }
 .cinema-stage[data-hype-led-mode="wave"] .cinema-hype-light-stick > b { --hype-stick-color:var(--hype-led-a,#ff2f9a); animation:cinema-hype-led-wave 1200ms ease-in-out infinite; animation-delay:calc(0ms - var(--hype-stick-wave-phase,var(--hype-wave-phase,0ms)) - var(--hype-column-delay,0ms)); }
-.cinema-stage[data-hype-led-bright="low"]:not([data-hype-led-mode="wave"]) .cinema-hype-light-stick[data-hype-animated="true"]:not([data-hype-stick-state="exit"]) > b { opacity:.6; }
+.cinema-stage[data-hype-led-bright="low"]:not([data-hype-led-mode="wave"]) .cinema-hype-light-stick[data-hype-animated="true"]:not([data-hype-stick-state="exit"]) > b { opacity:.75; }
 .cinema-hype-light-stick[data-hype-animated="false"] > b { opacity:.8; }
 .cinema-hype-light-stick[data-hype-stick-state="exit"][data-hype-animated="false"] { transition:none; }
 .cinema-hype-bar { position:absolute; z-index:13; left:40px; top:951px; box-sizing:border-box; width:1000px; height:36px; display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:16px; color:#ffe2a0; font:700 24px/36px "Segoe UI",Arial,sans-serif; text-shadow:0 2px 4px #000; pointer-events:none; }

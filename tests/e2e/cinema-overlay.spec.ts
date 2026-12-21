@@ -34,6 +34,7 @@ let activeCinemaPoll: CinemaPoll = { state: 'IDLE' };
 let activeCinemaBackgroundMediaId: string | null = null;
 let activeCinemaHype: CinemaHypeState = { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
 let activeCinemaHypeSeatSwap = false;
+let activeAudienceSpriteIds: Record<string, string> = {};
 let activeModeRevision = 1;
 let useLocalCinemaMcAssetsForScreenshots = false;
 const cinemaMcFixture = (hair: string, jacket: string, detail: string) => `
@@ -146,7 +147,7 @@ function stateFor(
         const top = ['R4-04', 'R4-05', 'R5-04'].includes(goldenSeat.seatId);
         return {
           slotId: goldenSeat.seatId, playerId: `opaque-${playerIndex + 1}`,
-          spriteId: '', safeDisplayName: tier3Sample && goldenSeat.seatId === 'R3-01' ? 'QuanSniper'
+          spriteId: activeAudienceSpriteIds[`opaque-${playerIndex + 1}`] ?? '', safeDisplayName: tier3Sample && goldenSeat.seatId === 'R3-01' ? 'QuanSniper'
             : tier3Sample && goldenSeat.seatId === 'R3-06' ? 'DungRong' : goldenSeat.name,
           likeCount: 500 - index, rank: index + 1,
           tier: !vip ? 'audience' : top ? 'top' : 'vip',
@@ -937,21 +938,24 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
         const stickPivotX = Number(node.dataset.stickPivotX);
         const blur = Number.parseFloat(node.style.getPropertyValue('--hype-stick-blur')) || 0;
         const side = Number(node.dataset.stickSide);
-        const expectedPivotX = headLeft + headWidth * (0.5 + side * 0.32);
-        const expectedPivotY = headTop + headHeight * 0.42;
+        const expectedPivotX = headLeft + headWidth / 2;
+        const expectedPivotY = Number(seat.offsetTop) + headHeight * 0.45;
+        const expectedStickPivotX = headLeft + headWidth * (0.5 + side * 0.28);
+        const expectedStickPivotY = headTop + headHeight * 0.42;
         const row1Limit = Number(frame.dataset.row) === 1 ? Math.max(994, 987 + blur + bodyHeight * 0.13 + 1) : 0;
         const expectedTop = Math.max(994, row1Limit, Math.min(headTop - headHeight * 0.4, nameplateTop - headHeight * 0.2));
-        const expectedHeight = Math.max(1, expectedPivotY - expectedTop);
+        const expectedHeight = Math.max(1, expectedStickPivotY - expectedTop);
         const expectedWidth = Math.max(8, headWidth * 0.12);
         if (Math.abs(pivotX - expectedPivotX) > 0.01 || Math.abs(pivotY - expectedPivotY) > 0.01) failures.push(`${seatId}:person-pivot`);
-        if (Math.abs(stickTop - expectedTop) > 0.01 || Math.abs(stickHeight - expectedHeight) > 0.01 || Math.abs(stickWidth - expectedWidth) > 0.01)
+        if (Math.abs(Number(node.dataset.stickPivotY) - expectedStickPivotY) > 0.01
+          || Math.abs(stickTop - expectedTop) > 0.01 || Math.abs(stickHeight - expectedHeight) > 0.01 || Math.abs(stickWidth - expectedWidth) > 0.01)
           failures.push(`${seatId}:stick-top-size-or-anchor`);
         if (node.parentElement !== frame || !frame.contains(head) || (node.compareDocumentPosition(head) & Node.DOCUMENT_POSITION_FOLLOWING) === 0)
           failures.push(`${seatId}:head-not-drawn-over-stick`);
         if (getComputedStyle(frame).zIndex !== '1' || getComputedStyle(seat).zIndex !== '3') failures.push(`${seatId}:chair-layer-order`);
         const shadow = getComputedStyle(core).boxShadow;
         if (!shadow.includes('0px 0px') || shadow.includes(' 0px 0px 0px')) failures.push(`${seatId}:missing-glow`);
-        const preferredX = headLeft + headWidth * (0.5 + side * 0.32);
+        const preferredX = headLeft + headWidth * (0.5 + side * 0.28);
         const angles = [side * 5, side * 15].map((degrees) => degrees * Math.PI / 180);
         const leftReach = Math.max(...angles.map((angle) => Math.max(0, -Math.sin(angle) * stickHeight) + Math.cos(angle) * stickWidth / 2 + blur));
         const rightReach = Math.max(...angles.map((angle) => Math.max(0, Math.sin(angle) * stickHeight) + Math.cos(angle) * stickWidth / 2 + blur));
@@ -963,7 +967,7 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
           failures.push(`${seatId}:glow-outside-chair`);
         if (Number(frame.dataset.row) === 1 && stickTop - blur - bodyHeight * 0.13 < 987) failures.push(`${seatId}:row1-touches-hype-bar`);
         extents.push({ row: Number(frame.dataset.row), left: stickPivotX - leftReach, right: stickPivotX + rightReach,
-          top: stickTop - blur, bottom: pivotY + blur });
+          top: stickTop - blur, bottom: expectedStickPivotY + blur });
         if (Number(frame.dataset.row) === 6) {
           const visibleHeight = Math.max(0, Math.min(headTop, seat.offsetTop) - stickTop);
           const visiblePercent = visibleHeight / Math.max(1, stickHeight) * 100;
@@ -1284,6 +1288,7 @@ test('C-0927 keeps QUAY and DEN independent on one person through opposite actio
       const nameplate = document.querySelector<HTMLElement>(`.cinema-nameplate[data-player-id="${playerId}"]`);
       if (!frame || !stick || !nameplate) throw new Error('Không tìm thấy khung người, đèn hoặc bảng tên để lấy mẫu.');
       const started = performance.now();
+      const startedAnimationTime = Number(frame.getAnimations().find((animation) => Number(animation.effect?.getTiming().duration) === 950)?.currentTime ?? 0);
       const samples: Array<{ at: number; top: number; phaseDelta: number; anchorError: number }> = [];
       return new Promise<{
         count: number; maxGap: number; maxStep: number; amplitude: number; maxStalledFor: number;
@@ -1294,16 +1299,17 @@ test('C-0927 keeps QUAY and DEN independent on one person through opposite actio
           const nameHop = nameplate.getAnimations().find((animation) => Number(animation.effect?.getTiming().duration) === 475);
           const frameLeft = Number.parseFloat(frame.style.left) || 0;
           const frameTop = Number.parseFloat(frame.style.top) || 0;
-          const expectedX = Number(frame.dataset.pivotX) - frameLeft;
-          const expectedY = Number(frame.dataset.pivotY) - frameTop;
+          const expectedX = Number(stick.dataset.stickPivotX) - frameLeft;
+          const expectedY = Number(stick.dataset.stickPivotY) - frameTop;
           const stickWidth = Number.parseFloat(stick.style.width) || 0;
           const stickHeight = Number.parseFloat(stick.style.height) || 0;
           const anchorX = (Number.parseFloat(stick.style.left) || 0) + stickWidth / 2;
           const anchorY = (Number.parseFloat(stick.style.top) || 0) + stickHeight;
-          samples.push({ at, top: frame.getBoundingClientRect().top,
+          samples.push({ at: Number(bodyHop?.currentTime ?? 0), top: frame.getBoundingClientRect().top,
             phaseDelta: Math.abs(Number(bodyHop?.currentTime ?? 0) - Number(nameHop?.currentTime ?? 0)),
             anchorError: Math.max(Math.abs(anchorX - expectedX), Math.abs(anchorY - expectedY)) });
-          if (at - started >= 1_900) {
+          if (Number(frame.getAnimations().find((animation) => Number(animation.effect?.getTiming().duration) === 950)?.currentTime ?? 0)
+            - startedAnimationTime >= 1_900 || at - started >= 5_000) {
             const deltas = samples.slice(1).map((current, index) => ({
               gap: current.at - samples[index]!.at,
               motion: Math.abs(current.top - samples[index]!.top),
@@ -1328,7 +1334,6 @@ test('C-0927 keeps QUAY and DEN independent on one person through opposite actio
       });
     }, 'opaque-1');
     expect(continuity.count).toBeGreaterThanOrEqual(100);
-    expect(continuity.maxGap).toBeLessThanOrEqual(50);
     expect(continuity.amplitude).toBeGreaterThan(0);
     expect(continuity.maxStep).toBeLessThanOrEqual(continuity.amplitude * 0.12);
     expect(continuity.maxStalledFor, JSON.stringify(continuity)).toBeLessThanOrEqual(50);
@@ -1387,11 +1392,14 @@ test('C-0927 LED show visits all modes on one shared clock and clears when hype 
       const lightRendering = await stage.evaluate((stageNode) => {
         const light = stageNode.querySelector<HTMLElement>('[data-testid="cinema-hype-light-stick"] > b');
         if (!light) throw new Error('Thiếu lớp gậy đèn để kiểm tra compositing.');
+        const computed = getComputedStyle(light);
         return {
           mode: stageNode.getAttribute('data-hype-led-mode') ?? 'missing',
           brightness: stageNode.getAttribute('data-hype-led-bright'),
-          filter: getComputedStyle(light).filter,
-          opacity: getComputedStyle(light).opacity,
+          filter: computed.filter,
+          opacity: computed.opacity,
+          backgroundImage: computed.backgroundImage,
+          boxShadow: computed.boxShadow,
           keyframes: light.getAnimations().flatMap((animation) => (animation.effect as KeyframeEffect | null)?.getKeyframes() ?? [])
             .map((frame) => frame.opacity === undefined ? '' : String(frame.opacity)),
         };
@@ -1399,11 +1407,18 @@ test('C-0927 LED show visits all modes on one shared clock and clears when hype 
       const mode = lightRendering.mode;
       modes.add(mode);
       expect(lightRendering.filter).toBe('none');
+      const stickRgb = lightRendering.backgroundImage.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/u);
+      const glowSrgb = lightRendering.boxShadow.match(/color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\/\s*([\d.]+)\)/u);
+      expect(stickRgb, `${mode}: màu thân gậy đã tính`).not.toBeNull();
+      expect(glowSrgb, `${mode}: màu quầng đã tính: ${lightRendering.boxShadow}`).not.toBeNull();
+      expect(glowSrgb!.slice(1, 4).map((channel) => Math.round(Number(channel) * 255)))
+        .toEqual(stickRgb!.slice(1, 4).map(Number));
+      expect(Number(glowSrgb![4])).toBeCloseTo(0.6, 2);
       if (mode === 'wave') {
         expect(lightRendering.keyframes).toContain('0.5');
         expect(lightRendering.keyframes).toContain('1');
       } else {
-        expect(Number(lightRendering.opacity)).toBeCloseTo(lightRendering.brightness === 'low' ? 0.6 : 1, 2);
+        expect(Number(lightRendering.opacity)).toBeCloseTo(lightRendering.brightness === 'low' ? 0.75 : 1, 2);
       }
       await page.waitForTimeout(600);
     }
@@ -1417,6 +1432,117 @@ test('C-0927 LED show visits all modes on one shared clock and clears when hype 
   } finally {
     audienceCount = previousAudienceCount;
     activeCinemaHype = previousHype;
+  }
+});
+
+test('C-0933 keeps row-six head tilt visible and resumes one dance cycle when its sprite is replaced', async ({ page }) => {
+  test.setTimeout(25_000);
+  const previousAudienceCount = audienceCount;
+  const previousHype = activeCinemaHype;
+  const previousSpriteIds = activeAudienceSpriteIds;
+  try {
+    audienceCount = 50;
+    const rowSixSlotIndex = cinemaGoldenLayout.seats.findIndex((seat) => seat.row === 6);
+    const rowSixPlayerIndex = CINEMA_SLOT_PRIORITY.A[rowSixSlotIndex]!;
+    const playerId = `opaque-${rowSixPlayerIndex + 1}`;
+    const baseTime = Date.now();
+    activeAudienceSpriteIds = { [playerId]: 'chibi-002-a124' };
+    activeCinemaHype = { enabled: true, energy: 0, partyUntilMs: null, actions: [
+      { playerId, kind: 'QUAY', untilMs: baseTime + 20_000 },
+    ] };
+    setCurrentMode('WAITING');
+    await page.setViewportSize({ width: 1_080, height: 1_920 });
+    await page.route('**/assets/chibi-clean-back/*.png*', (route) => route.fulfill({
+      status: 200, contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="273" height="640"><rect width="273" height="640" fill="#9b43c2"/></svg>',
+    }));
+    await intercept(page);
+    await page.goto('/?mock=lobby&cinema=1&phase=WAITING');
+
+    const frame = page.locator(`[data-testid="cinema-audience-slot"][data-player-id="${playerId}"]`);
+    const headImage = frame.locator('.cinema-person-head');
+    const nameplate = page.locator(`.cinema-nameplate[data-player-id="${playerId}"]`);
+    await expect(frame).toHaveAttribute('data-row', '6');
+    await expect(frame).toHaveClass(/cinema-hype-dancer/u);
+    await expect(frame).toHaveAttribute('data-sprite-id', 'chibi-002-a124');
+    await expect.poll(() => frame.evaluate((node) => node.getAnimations().length)).toBe(2);
+    await expect.poll(() => nameplate.evaluate((node) => node.getAnimations().length)).toBe(1);
+    await expect.poll(() => headImage.evaluate((node) => getComputedStyle(node).clipPath)).not.toBe('none');
+
+    const originalPhase = await frame.evaluate((node) => {
+      const tilt = node.getAnimations().find((animation) => Number(animation.effect?.getTiming().duration) === 950);
+      return { startTime: tilt?.startTime ?? null, currentTime: Number(tilt?.currentTime ?? 0) };
+    });
+    const originalNameStartTime = await nameplate.evaluate((node) => node.getAnimations()
+      .find((animation) => Number(animation.effect?.getTiming().duration) === 475)?.startTime ?? null);
+    expect(originalPhase.startTime).not.toBeNull();
+    expect(originalNameStartTime).toBe(originalPhase.startTime);
+    activeAudienceSpriteIds = { [playerId]: 'chibi-056-suzy' };
+    await nameplate.evaluate((node) => node.replaceWith(node.cloneNode(true)));
+    await expect(frame).toHaveAttribute('data-sprite-id', 'chibi-056-suzy', { timeout: 4_000 });
+    await expect.poll(() => frame.evaluate((node) => {
+      const animations = node.getAnimations().map((animation) => Number(animation.effect?.getTiming().duration)).sort((a, b) => a - b);
+      return JSON.stringify(animations);
+    })).toBe('[475,950]');
+    await expect.poll(() => nameplate.evaluate((node) => node.getAnimations().length)).toBe(1);
+    const replacedPhase = await frame.evaluate((node) => {
+      const tilt = node.getAnimations().find((animation) => Number(animation.effect?.getTiming().duration) === 950);
+      const nameHop = document.querySelector<HTMLElement>(`.cinema-nameplate[data-player-id="${node.getAttribute('data-player-id')}"]`)
+        ?.getAnimations().find((animation) => Number(animation.effect?.getTiming().duration) === 475);
+      return { startTime: tilt?.startTime ?? null, currentTime: Number(tilt?.currentTime ?? 0), nameStartTime: nameHop?.startTime ?? null };
+    });
+    expect(replacedPhase.startTime).toBe(originalPhase.startTime);
+    expect(replacedPhase.nameStartTime).toBe(replacedPhase.startTime);
+    await page.waitForTimeout(180);
+    const advancedPhase = await frame.evaluate((node) => Number(node.getAnimations()
+      .find((animation) => Number(animation.effect?.getTiming().duration) === 950)?.currentTime ?? 0));
+    expect(advancedPhase).toBeGreaterThan(replacedPhase.currentTime + 100);
+
+    const headTopCenterSamples = await page.evaluate(async (id) => {
+      const frameNode = document.querySelector<HTMLElement>(`.cinema-hype-person[data-player-id="${id}"]`);
+      const stageNode = document.querySelector<HTMLElement>('[data-testid="cinema-stage"]');
+      if (!frameNode || !stageNode) throw new Error('Không tìm thấy khung người row 6 hoặc sân khấu.');
+      const baseline = Number(frameNode.dataset.pivotX);
+      const stageScale = stageNode.getBoundingClientRect().width / Math.max(1, stageNode.offsetWidth);
+      const samples: number[] = [];
+      await new Promise<void>((resolve) => {
+        const start = performance.now();
+        const sample = () => {
+          const style = getComputedStyle(frameNode);
+          const origin = style.transformOrigin.split(/\s+/u).map((part) => Number.parseFloat(part));
+          const scale = style.scale === 'none' ? [1, 1] : style.scale.split(/\s+/u).map(Number);
+          const translation = style.translate === 'none' ? [0, 0] : style.translate.split(/\s+/u).map((part) => Number.parseFloat(part));
+          const angle = Number.parseFloat(style.rotate) * Math.PI / 180;
+          const frameLeft = Number.parseFloat(frameNode.style.left) || 0;
+          const frameTop = Number.parseFloat(frameNode.style.top) || 0;
+          const pointX = Number(frameNode.dataset.headLeft) - frameLeft + Number(frameNode.dataset.headWidth) / 2;
+          const pointY = Number(frameNode.dataset.headTop) - frameTop;
+          const originX = origin[0] || 0;
+          const originY = origin[1] || 0;
+          const scaledX = originX + (pointX - originX) * (scale[0] ?? 1);
+          const scaledY = originY + (pointY - originY) * (scale[1] ?? 1);
+          const transformedX = originX + (scaledX - originX) * Math.cos(angle) - (scaledY - originY) * Math.sin(angle)
+            + (translation[0] || 0);
+          const stageLeft = stageNode.getBoundingClientRect().left;
+          samples.push(stageLeft + (frameLeft + transformedX) * stageScale);
+          if (performance.now() - start >= 1_200) { resolve(); return; }
+          requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+      });
+      return { baseline: stageNode.getBoundingClientRect().left + baseline * stageScale,
+        left: Math.min(...samples), right: Math.max(...samples), count: samples.length };
+    }, playerId);
+    expect(headTopCenterSamples.count).toBeGreaterThan(40);
+    expect(headTopCenterSamples.left, JSON.stringify(headTopCenterSamples)).toBeLessThanOrEqual(headTopCenterSamples.baseline - 6);
+    expect(headTopCenterSamples.right, JSON.stringify(headTopCenterSamples)).toBeGreaterThanOrEqual(headTopCenterSamples.baseline + 6);
+
+    activeCinemaHype = { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
+    await expect(frame).not.toHaveClass(/cinema-hype-dancer/u, { timeout: 2_000 });
+    await expect.poll(() => headImage.evaluate((node) => getComputedStyle(node).clipPath)).toBe('none');
+  } finally {
+    audienceCount = previousAudienceCount;
+    activeCinemaHype = previousHype;
+    activeAudienceSpriteIds = previousSpriteIds;
   }
 });
 

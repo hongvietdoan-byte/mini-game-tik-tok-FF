@@ -218,7 +218,7 @@ function cinemaPersonKey(item: CinemaAudiencePosition) {
   return `${item.playerId ?? `seat-${item.seat.seatId}`}::${item.seat.seatId}`;
 }
 
-type PersonDanceAnimations = { frame: HTMLElement; hop: Animation; tilt: Animation; nameHop: Animation | null; startTime: number; closing: boolean };
+type PersonDanceAnimations = { frame: HTMLElement; nameplate: HTMLElement | null; hop: Animation; tilt: Animation; nameHop: Animation | null; startTime: number; closing: boolean };
 
 function personHopFrames(hop: number) {
   return [
@@ -301,25 +301,34 @@ function HypePerson({ item, person, partyActive, motionEnabled, serverNowMs, sta
     const reconcile = () => {
       const frame = frameRef.current;
       const desired = desiredRef.current;
-      const existing = danceRef.current;
+      let existing = danceRef.current;
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (!desired.motionEnabled || reduced) {
         cancelPersonDance(existing);
         danceRef.current = null;
         return;
       }
+      const stage = stageRef.current;
+      const nameplate = stage ? [...stage.querySelectorAll<HTMLElement>('.cinema-nameplate[data-person-key]')]
+        .find((node) => node.dataset.personKey === personKey) ?? null : null;
+      const replacementStartTime = desired.dance && frame && existing && existing.frame !== frame
+        ? existing.startTime : null;
+      if (replacementStartTime !== null && existing) {
+        cancelPersonDance(existing);
+        danceRef.current = null;
+        existing = null;
+      }
       if (desired.dance && frame && existing && existing.frame === frame && existing.tilt.playState !== 'finished') {
         existing.closing = false;
         setDanceIterations(existing.hop, Number.POSITIVE_INFINITY);
         setDanceIterations(existing.tilt, Number.POSITIVE_INFINITY);
         setDanceIterations(existing.nameHop, Number.POSITIVE_INFINITY);
-        const stage = stageRef.current;
-        const nameplate = stage ? [...stage.querySelectorAll<HTMLElement>('.cinema-nameplate[data-person-key]')]
-          .find((node) => node.dataset.personKey === personKey) : undefined;
-        if (!existing.nameHop && nameplate) {
-          const animation = nameplate.animate(personHopFrames(hop), { duration: 475, iterations: Number.POSITIVE_INFINITY, fill: 'both' });
-          animation.startTime = existing.startTime;
+        if (existing.nameplate !== nameplate) {
+          existing.nameHop?.cancel();
+          const animation = nameplate?.animate(personHopFrames(hop), { duration: 475, iterations: Number.POSITIVE_INFINITY, fill: 'both' }) ?? null;
+          if (animation) animation.startTime = existing.startTime;
           existing.nameHop = animation;
+          existing.nameplate = nameplate;
         }
         return;
       }
@@ -328,17 +337,14 @@ function HypePerson({ item, person, partyActive, motionEnabled, serverNowMs, sta
         danceRef.current = null;
       }
       if (desired.dance && frame && !danceRef.current) {
-        const stage = stageRef.current;
-        const nameplate = stage ? [...stage.querySelectorAll<HTMLElement>('.cinema-nameplate[data-person-key]')]
-          .find((node) => node.dataset.personKey === personKey) : undefined;
-        const startTime = Number(document.timeline.currentTime ?? performance.now()) + desired.startDelayMs;
+        const startTime = replacementStartTime ?? Number(document.timeline.currentTime ?? performance.now()) + desired.startDelayMs;
         const bodyHop = frame.animate(personHopFrames(hop), { duration: 475, iterations: Number.POSITIVE_INFINITY, fill: 'both' });
         const tilt = frame.animate(personTiltFrames(), { duration: 950, iterations: Number.POSITIVE_INFINITY, fill: 'both' });
         const nameHop = nameplate?.animate(personHopFrames(hop), { duration: 475, iterations: Number.POSITIVE_INFINITY, fill: 'both' }) ?? null;
         bodyHop.startTime = startTime;
         tilt.startTime = startTime;
         if (nameHop) nameHop.startTime = startTime;
-        danceRef.current = { frame, hop: bodyHop, tilt, nameHop, startTime, closing: false };
+        danceRef.current = { frame, nameplate, hop: bodyHop, tilt, nameHop, startTime, closing: false };
         return;
       }
       if (!desired.dance && existing && !existing.closing) {
@@ -375,25 +381,33 @@ function HypePerson({ item, person, partyActive, motionEnabled, serverNowMs, sta
   const headWidth = item.headWidth ?? frameWidth;
   const headHeight = item.headHeight ?? headWidth;
   const side = item.seat.row % 2 === 1 ? -1 : 1;
-  const pivotX = headLeft + headWidth * (0.5 + side * 0.32);
-  const pivotY = headTop + headHeight * 0.42;
+  const pivotX = headLeft + headWidth / 2;
+  const pivotY = item.chairTop + headHeight * 0.45;
+  const stickAnchorX = headLeft + headWidth * (0.5 + side * 0.28);
+  const stickAnchorY = headTop + headHeight * 0.42;
   const blur = headWidth * 0.1;
   const stickWidth = Math.max(8, headWidth * 0.12);
   const hopAllowance = hopHeight * 0.13;
   const stickTop = Math.max(994, item.seat.row === 1 ? 987 + blur + hopAllowance + 1 : 0,
     Math.min(headTop - headHeight * 0.4, item.nameplateTop - headHeight * 0.2));
-  const stickHeight = Math.max(1, pivotY - stickTop);
+  const stickHeight = Math.max(1, stickAnchorY - stickTop);
   const angles = [side * 10 - 5, side * 10 + 5].map((degrees) => degrees * Math.PI / 180);
   const leftReach = Math.max(...angles.map((angle) => Math.max(0, -Math.sin(angle) * stickHeight) + Math.cos(angle) * stickWidth / 2 + blur));
   const rightReach = Math.max(...angles.map((angle) => Math.max(0, Math.sin(angle) * stickHeight) + Math.cos(angle) * stickWidth / 2 + blur));
   const minimumPivotX = item.chairLeft + leftReach;
   const maximumPivotX = item.chairLeft + item.chairWidth - rightReach;
   const stickPivotX = minimumPivotX <= maximumPivotX
-    ? Math.max(minimumPivotX, Math.min(maximumPivotX, pivotX))
+    ? Math.max(minimumPivotX, Math.min(maximumPivotX, stickAnchorX))
     : item.chairLeft + item.chairWidth / 2;
   const stickGroup = (item.seat.row + item.seat.column) % 2 === 0 ? 'a' : 'b';
   const stickVisible = stickPhase !== 'off';
   const frameDance = person.dance && motionEnabled;
+  const clipTop = Math.max(0, Math.min(frameHeight, item.chairTop - frameTop));
+  const clipLeft = Math.max(0, Math.min(frameWidth, item.chairLeft + item.chairWidth * 0.14 - frameLeft));
+  const clipRight = Math.max(clipLeft, Math.min(frameWidth, item.chairLeft + item.chairWidth * 0.86 - frameLeft));
+  const bodyClipPath = frameDance
+    ? `polygon(0 0, 100% 0, 100% ${clipTop}px, ${clipRight}px ${clipTop}px, ${clipRight}px 100%, ${clipLeft}px 100%, ${clipLeft}px ${clipTop}px, 0 ${clipTop}px)`
+    : undefined;
   const style = {
     left: `${frameLeft}px`, top: `${frameTop}px`, width: `${frameWidth}px`, height: `${frameHeight}px`,
     transformOrigin: `${((pivotX - frameLeft) / Math.max(1, frameWidth)) * 100}% ${((pivotY - frameTop) / Math.max(1, frameHeight)) * 100}%`,
@@ -408,14 +422,14 @@ function HypePerson({ item, person, partyActive, motionEnabled, serverNowMs, sta
       data-player-id={item.playerId ?? ''} data-seat-id={item.seat.seatId} data-row={item.seat.row} data-column={item.seat.column}
       data-led-group={stickGroup} data-hype-stick-state={stickPhase} data-hype-animated={motionEnabled ? 'true' : 'false'}
       data-hype-glow-alpha="0.55" data-stick-top={stickTop} data-stick-height={stickHeight} data-stick-pivot-x={stickPivotX}
-      data-stick-pivot-y={pivotY} data-stick-width={stickWidth} data-stick-side={side} aria-hidden="true"
+      data-stick-pivot-y={stickAnchorY} data-stick-width={stickWidth} data-stick-side={side} aria-hidden="true"
       style={{ left: `${stickPivotX - frameLeft - stickWidth / 2}px`, top: `${stickTop - frameTop}px`, width: `${stickWidth}px`, height: `${stickHeight}px`,
-        '--hype-stick-color': '#ff2f9a', '--hype-stick-blur': `${blur}px`, '--hype-stick-glow': 'rgba(255,47,154,.55)',
+        '--hype-stick-color': '#ff2f9a', '--hype-stick-blur': `${blur}px`,
         '--hype-column-delay': `${120 * item.seat.column}ms`, '--hype-stick-angle': `${side * 10}deg`,
         '--hype-swing-delay': `${-(serverNowMs % 1_200)}ms`, '--hype-stick-wave-phase': `${serverNowMs % 1_200}ms` } as CSSProperties}><b aria-hidden="true" /></i>}
     {rendered ? <img className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId} src={rendered.dataUrl} alt=""
-      style={{ left: 0, top: 0, width: '100%', height: '100%' }} />
-      : <div className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId} style={{ left: 0, top: 0, width: '100%', height: '100%' }}>
+      style={{ left: 0, top: 0, width: '100%', height: '100%', clipPath: bodyClipPath }} />
+      : <div className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId} style={{ left: 0, top: 0, width: '100%', height: '100%', clipPath: bodyClipPath }}>
         <i className="cinema-head-fallback" aria-hidden="true" />
       </div>}
   </div>;
