@@ -1,12 +1,9 @@
 {
   "role": "codex2",
-  "last_read": 937,
-  "heartbeat": "2026-12-22T06:14:29+07:00",
+  "last_read": 945,
+  "heartbeat": "2026-12-22T06:22:01+07:00",
   "state": "working",
   "task": "C-0945",
   "note": "C-0943 fix + mock timer null pushed 73f5bc97; 9 E2E pass; A/B glow reverted (6.061pp baseline vs 6.870pp); final CPU gate waiting for C1 E2E window/ports free",
-  "done": [
-    941,
-    944
-  ]
+  "done": []
 }
