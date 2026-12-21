@@ -69,7 +69,130 @@ function nextPositiveCinemaHypeState(socket: WebSocket, timeoutMs: number): Prom
   });
 }
 
+async function waitForImmediateTurns(count = 2): Promise<void> {
+  for (let index = 0; index < count; index += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+}
+
 describe('app-owned LiveSession without a Quiz runtime', () => {
+  it('maps proto v3 likes/chats to seated opaque IDs, rejects ordinary chat, and survives reconnect replay', async () => {
+    const root = await testTempRootAsync('quiz-live-session-hype-v3-');
+    const store = new Store(join(root, 'data', 'quiz.db'));
+    const scheduler = new ManualScheduler(10_000);
+    const connections: FakeTikTokConnection[] = [];
+    const adapter = new TikTokLiveAdapter({
+      username: '@fake_v3_hype_room', scheduler, reconnect: { baseMs: 1_000, maxMs: 5_000 },
+      createConnection: () => {
+        const connection = new FakeTikTokConnection();
+        connections.push(connection);
+        return connection;
+      },
+    });
+    const quiz = await buildApp({ store, scheduler, adminToken: TOKEN, cinemaEnabled: true, adapterFactory: () => adapter });
+    const rawIds = {
+      A: 'private-tiktok-hype-user-A', B: 'private-tiktok-hype-user-B', C: 'private-tiktok-hype-user-C',
+      D: 'private-tiktok-hype-user-D', E: 'private-tiktok-hype-user-E',
+    } as const;
+    const playerIds = Object.fromEntries(Object.entries(rawIds).map(([name, id]) => [name, hashTikTokUserId(id)])) as Record<keyof typeof rawIds, string>;
+    const activeConnection = () => connections.at(-1) ?? (() => { throw new Error('TikTok fake connection was not created.'); })();
+    const like = (name: keyof typeof rawIds, msgId: string, count: number) => activeConnection().emit('like', {
+      common: { msgId, createTime: String(scheduler.now()) },
+      count, total: '5300', user: { id: rawIds[name], nickname: `Viewer ${name}` },
+    });
+    const chat = (name: keyof typeof rawIds, msgId: string, content: string) => activeConnection().emit('chat', {
+      common: { msgId, createTime: String(scheduler.now()) },
+      content, user: { id: rawIds[name], nickname: `Viewer ${name}` },
+    });
+    try {
+      const connected = await quiz.app.inject({ method: 'POST', url: '/api/live/connect', headers: AUTH, payload: {
+        config: { mode: 'TIKTOK', tiktokUsername: '@fake_v3_hype_room', packId: 'cinema-hype-v3' },
+      } });
+      expect(connected.statusCode, connected.body).toBe(200);
+      const initial = await quiz.app.inject('/api/cinema/state');
+      const mode = await quiz.app.inject({ method: 'PATCH', url: '/api/cinema/mode', headers: AUTH, payload: {
+        commandId: 'hype-v3-mode', expectedRevision: initial.json().modeEpoch, appMode: 'CINEMA',
+      } });
+      expect(mode.statusCode, mode.body).toBe(200);
+      const beforeHype = await quiz.app.inject('/api/cinema/state');
+      const enabled = await quiz.app.inject({ method: 'POST', url: '/api/cinema/hype', headers: AUTH, payload: {
+        commandId: 'hype-v3-enable', expectedRevision: beforeHype.json().revision, enabled: true,
+      } });
+      expect(enabled.statusCode, enabled.body).toBe(200);
+
+      like('A', 'hype-v3-like-A', 50);
+      like('B', 'hype-v3-like-B', 60);
+      like('C', 'hype-v3-like-C', 60);
+      for (let index = 0; index < 12; index += 1) {
+        const id = `private-tiktok-hype-filler-${String(index).padStart(2, '0')}`;
+        activeConnection().emit('like', {
+          common: { msgId: `hype-v3-like-filler-${index}`, createTime: String(scheduler.now()) },
+          count: 60, total: '5300', user: { id, nickname: `Filler ${index}` },
+        });
+      }
+      scheduler.advance(5_000);
+      let state = await quiz.app.inject('/api/cinema/state');
+      const initialSlots = state.json().cinema.audience.slots;
+      for (const name of ['A', 'B', 'C'] as const) {
+        expect(initialSlots, name).toContainEqual(expect.objectContaining({ playerId: playerIds[name] }));
+      }
+
+      chat('A', 'hype-v3-chat-A', 'quẩy');
+      chat('B', 'hype-v3-chat-B', 'đèn');
+      chat('C', 'hype-v3-chat-C', 'mới đến');
+      chat('D', 'hype-v3-chat-D', 'quẩy');
+      await waitForImmediateTurns();
+      state = await quiz.app.inject('/api/cinema/state');
+      const initialHype = state.json().cinema.hype;
+      expect(initialHype.actions.map(({ playerId, kind }: { playerId: string; kind: string }) => ({ playerId, kind })).sort((a: { playerId: string }, b: { playerId: string }) => a.playerId.localeCompare(b.playerId)))
+        .toEqual([{ playerId: playerIds.A, kind: 'QUAY' }, { playerId: playerIds.B, kind: 'DEN' }].sort((a, b) => a.playerId.localeCompare(b.playerId)));
+      expect(initialHype.actions.every(({ playerId }: { playerId: string }) => initialSlots.some(({ playerId: seatedId }: { playerId: string }) => seatedId === playerId))).toBe(true);
+      expect(initialHype.energy).toBe(30); // A, B và D; C chỉ gõ câu thường.
+      const originalAAction = initialHype.actions.find(({ playerId }: { playerId: string }) => playerId === playerIds.A);
+      expect(JSON.stringify(state.json())).not.toContain('private-tiktok-hype-user-');
+
+      activeConnection().emit('disconnected', { exception: new Error('websocket closed') });
+      expect(adapter.status()).toBe('RECONNECTING');
+      scheduler.advance(1_000);
+      await vi.waitFor(() => {
+        expect(connections).toHaveLength(2);
+        expect(adapter.status()).toBe('CONNECTED');
+      });
+      chat('A', 'hype-v3-chat-A', 'đèn'); // Replayed proto-v3 msgId after reconnect.
+      await waitForImmediateTurns();
+      state = await quiz.app.inject('/api/cinema/state');
+      expect(state.json().cinema.hype.energy).toBe(30);
+      expect(state.json().cinema.hype.actions.find(({ playerId }: { playerId: string }) => playerId === playerIds.A))
+        .toEqual(originalAAction);
+
+      scheduler.advance(5_000); // Let the original movement expire, then clear A's seat through the operator route.
+      state = await quiz.app.inject('/api/cinema/state');
+      const reset = await quiz.app.inject({ method: 'POST', url: '/api/cinema/likes/reset', headers: AUTH, payload: {
+        commandId: 'hype-v3-seat-reset', expectedRevision: state.json().revision,
+      } });
+      expect(reset.statusCode, reset.body).toBe(200);
+      state = await quiz.app.inject('/api/cinema/state');
+      expect(state.json().cinema.audience.slots).toHaveLength(0);
+      chat('A', 'hype-v3-chat-A-after-seat-loss', 'đèn');
+      await waitForImmediateTurns();
+      expect((await quiz.app.inject('/api/cinema/state')).json().cinema.hype.actions).toEqual([]);
+
+      like('E', 'hype-v3-like-E', 60);
+      scheduler.advance(5_000);
+      state = await quiz.app.inject('/api/cinema/state');
+      const rotatedSlots = state.json().cinema.audience.slots;
+      expect(rotatedSlots).not.toContainEqual(expect.objectContaining({ playerId: playerIds.A }));
+      expect(rotatedSlots).toContainEqual(expect.objectContaining({ playerId: playerIds.E }));
+      chat('E', 'hype-v3-chat-E-after-seat-gain', 'quẩy');
+      await waitForImmediateTurns();
+      state = await quiz.app.inject('/api/cinema/state');
+      expect(state.json().cinema.hype.actions.map(({ playerId, kind }: { playerId: string; kind: string }) => ({ playerId, kind })))
+        .toEqual([{ playerId: playerIds.E, kind: 'QUAY' }]);
+    } finally {
+      await quiz.close();
+      store.close();
+      await removeTestTempRootAsync(root);
+    }
+  }, 10_000);
+
   it('ingests TikTok proto v3 count deltas once in Cinema and reads roomUser.total as viewers', async () => {
     const root = await testTempRootAsync('quiz-live-session-tiktok-v3-');
     const store = new Store(join(root, 'data', 'quiz.db'));

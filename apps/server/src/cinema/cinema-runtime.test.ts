@@ -118,7 +118,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       if (!opened.ok || opened.poll.state !== 'OPEN') throw new Error('poll did not open');
       runtime.setHype({ commandId: 'hype-poll-enable', expectedRevision: runtime.revision, enabled: true });
 
-      adapter.emit({ userId: 'mock-viewer-1', displayName: 'Viewer 1', text: 'quẩy nha', eventId: 'hype-poll-on' });
+      adapter.emit({ userId: 'mock-viewer-1', displayName: 'Viewer 1', text: 'quẩy', eventId: 'hype-poll-on' });
       await waitForImmediateTurns(1);
       expect(runtime.snapshot().hype.energy).toBe(10);
       expect(store.loadCounterBallots(opened.poll.questionId)).toHaveLength(0);
