@@ -463,6 +463,7 @@ export class CinemaRuntime {
         this.media = transitionMedia(current, { type: 'ENDED' });
         if (this.hype.enabled) {
           this.hype = setCinemaHypeEnabled(this.hype, this.hypeMemory, false);
+          this.stopHypeViewerCountTracking();
           this.hypeDirty = false;
           this.cancelHypeRefresh();
           this.clearPendingHypeComments();
@@ -971,14 +972,10 @@ export class CinemaRuntime {
     if (this.currentMode !== 'CINEMA') return;
     const comment = event.value;
     const pollOpen = this.poll.state === 'OPEN' && this.pollCounter !== null;
-    const hypeKind = this.hype.enabled && pollOpen ? cinemaHypeCommentKind(comment.text) : null;
-    if (this.hype.enabled && !event.duplicate) {
-      // Defer state work in bounded chunks so a burst of chat does not monopolize
-      // the event loop. The poll path still classifies synchronously to avoid counting
-      // Hype words as votes, then queues only matching Hype comments.
-      if (!pollOpen) this.enqueueHypeComment({ comment });
-      else if (hypeKind) this.enqueueHypeComment({ comment, kind: hypeKind });
-    }
+    const hypeKind = this.hype.enabled ? cinemaHypeCommentKind(comment.text) : null;
+    // Classify before queueing or hashing. Ordinary chat during a closed poll
+    // must not consume the bounded Hype queue and evict real Hype commands.
+    if (hypeKind && this.hype.enabled && !event.duplicate) this.enqueueHypeComment({ comment, kind: hypeKind });
     if (!pollOpen || !this.pollCounter) return;
     if (hypeKind && !this.pollCounter.matchesOption(comment.text)) return;
     // The poll-scoped counter already restores and tracks source+eventId in RAM.

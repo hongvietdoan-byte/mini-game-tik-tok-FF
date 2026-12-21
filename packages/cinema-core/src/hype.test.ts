@@ -10,15 +10,23 @@ import {
 } from './hype';
 
 describe('Cinema Hype', () => {
-  it('recognizes accented words inside short sentences and limits accentless aliases to the whole comment', () => {
+  it('recognizes only the accented hype words inside sentences and limits accentless aliases to the whole comment', () => {
     expect(cinemaHypeCommentKind('quẩyyy')).toBe('QUAY');
+    expect(cinemaHypeCommentKind('QUẨY')).toBe('QUAY');
+    expect(cinemaHypeCommentKind('quẩy đi anh em')).toBe('QUAY');
     expect(cinemaHypeCommentKind('mọi người quẩy nha')).toBe('QUAY');
     expect(cinemaHypeCommentKind('đènnn!')).toBe('DEN');
+    expect(cinemaHypeCommentKind('đèn 🔥')).toBe('DEN');
     expect(cinemaHypeCommentKind('bật đèn giúp')).toBe('DEN');
     expect(cinemaHypeCommentKind('quay')).toBe('QUAY');
     expect(cinemaHypeCommentKind('den')).toBe('DEN');
     expect(cinemaHypeCommentKind('quay nha')).toBeNull();
     expect(cinemaHypeCommentKind('den nha')).toBeNull();
+    for (const ordinaryText of ['mới đến', 'mình đến rồi', 'đen quá', 'áo đen', 'đền đi', 'quầy hàng', 'đến', 'đen', 'đền', 'quầy']) {
+      expect(cinemaHypeCommentKind(ordinaryText), ordinaryText).toBeNull();
+    }
+    expect(cinemaHypeCommentKind('quẩy'.normalize('NFD'))).toBe('QUAY');
+    expect(cinemaHypeCommentKind('đèn'.normalize('NFD'))).toBe('DEN');
     expect(cinemaHypeCommentKind('một hai ba bốn năm quẩy')).toBeNull();
   });
 

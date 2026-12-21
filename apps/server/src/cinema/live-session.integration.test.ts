@@ -1,8 +1,9 @@
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import WebSocket from 'ws';
 import { describe, expect, it, vi } from 'vitest';
-import { hashTikTokUserId, ManualScheduler, MockAdapter, TikTokLiveAdapter, type TikTokConnectionLike } from '@quiz/live-adapters';
+import { hashTikTokUserId, ManualScheduler, MockAdapter, RealScheduler, TikTokLiveAdapter, type TikTokConnectionLike } from '@quiz/live-adapters';
 import { Store } from '@quiz/persistence';
 import { removeTestTempRootAsync, testTempRootAsync } from '../../../../tests/support/repoTemp';
 import { buildApp } from '../app';
@@ -43,6 +44,28 @@ function nextAppState(socket: WebSocket): Promise<{ type: string; payload: { app
     }
     socket.on('message', onMessage);
     socket.on('error', onError);
+  });
+}
+
+function nextPositiveCinemaHypeState(socket: WebSocket, timeoutMs: number): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { cleanup(); reject(new Error(`Timeout waiting for positive Hype state after ${timeoutMs} ms.`)); }, timeoutMs);
+    const onMessage = (data: WebSocket.RawData) => {
+      let message: unknown;
+      try { message = JSON.parse(String(data)); } catch { return; }
+      if (!message || typeof message !== 'object') return;
+      const value = message as { type?: unknown; payload?: { state?: { cinema?: { hype?: { energy?: unknown } } } } };
+      if (value.type !== 'CINEMA_STATE' || typeof value.payload?.state?.cinema?.hype?.energy !== 'number') return;
+      const energy = value.payload.state.cinema.hype.energy;
+      if (energy <= 0) return;
+      cleanup();
+      resolve(energy);
+    };
+    function cleanup() {
+      clearTimeout(timer);
+      socket.off('message', onMessage);
+    }
+    socket.on('message', onMessage);
   });
 }
 
@@ -187,4 +210,76 @@ describe('app-owned LiveSession without a Quiz runtime', () => {
       await removeTestTempRootAsync(root);
     }
   });
+
+  it('delivers a Hype comment to HTTP-polled and WebSocket-pushed overlay state within 1.5 seconds', async () => {
+    const root = await testTempRootAsync('quiz-cinema-hype-delivery-');
+    try {
+      for (const pushEnabled of [false, true]) {
+        vi.stubEnv('QUIZ_CINEMA_WS_PUSH', pushEnabled ? '1' : '0');
+        const store = new Store(join(root, `quiz-${pushEnabled ? 'push' : 'poll'}.db`));
+        const adapter = new MockAdapter();
+        const quiz = await buildApp({
+          store, scheduler: new RealScheduler(), adminToken: TOKEN, cinemaEnabled: true, adapterFactory: () => adapter,
+        });
+        let socket: WebSocket | null = null;
+        try {
+          if (pushEnabled) {
+            await quiz.app.listen({ host: '127.0.0.1', port: 0 });
+            const port = (quiz.app.server.address() as AddressInfo).port;
+            socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+            await new Promise<void>((resolve, reject) => {
+              socket!.once('open', resolve);
+              socket!.once('error', reject);
+            });
+            const ready = nextAppState(socket);
+            socket.send(JSON.stringify({ type: 'HELLO', role: 'overlay' }));
+            await ready;
+          }
+
+          const connected = await quiz.app.inject({ method: 'POST', url: '/api/live/connect', headers: AUTH, payload: {
+            config: { mode: 'MOCK', packId: `cinema-hype-${pushEnabled ? 'push' : 'poll'}`, allowDemoQuestions: true },
+          } });
+          expect(connected.statusCode, connected.body).toBe(200);
+          const initial = await quiz.app.inject('/api/cinema/state');
+          const switched = await quiz.app.inject({ method: 'PATCH', url: '/api/cinema/mode', headers: AUTH, payload: {
+            commandId: `hype-delivery-mode-${pushEnabled}`, expectedRevision: initial.json().modeEpoch, appMode: 'CINEMA',
+          } });
+          expect(switched.statusCode, switched.body).toBe(200);
+          const beforeHype = await quiz.app.inject('/api/cinema/state');
+          const enabled = await quiz.app.inject({ method: 'POST', url: '/api/cinema/hype', headers: AUTH, payload: {
+            commandId: `hype-delivery-enable-${pushEnabled}`, expectedRevision: beforeHype.json().revision, enabled: true,
+          } });
+          expect(enabled.statusCode, enabled.body).toBe(200);
+
+          const startedAt = performance.now();
+          const pushedState = pushEnabled ? nextPositiveCinemaHypeState(socket!, 1_500) : null;
+          adapter.emit({ userId: 'viewer-hype-delivery', displayName: 'Viewer', text: 'đèn', eventId: `hype-delivery-${pushEnabled}` });
+          if (pushedState) {
+            expect(await pushedState).toBe(10);
+          } else {
+            let energy = 0;
+            while (performance.now() - startedAt <= 1_500) {
+              const polled = await quiz.app.inject('/api/cinema/state');
+              energy = polled.json().cinema.hype.energy;
+              if (energy > 0) break;
+              await new Promise((resolve) => setTimeout(resolve, 25));
+            }
+            expect(energy).toBe(10);
+          }
+          const elapsedMs = performance.now() - startedAt;
+          expect(elapsedMs).toBeLessThanOrEqual(1_500);
+          console.info(`cinema-hype overlay delivery push=${pushEnabled ? 1 : 0} elapsed=${elapsedMs.toFixed(0)}ms`);
+        } finally {
+          if (socket && socket.readyState !== WebSocket.CLOSED) {
+            await new Promise<void>((resolve) => { socket!.once('close', resolve); socket!.close(); });
+          }
+          await quiz.close();
+          store.close();
+        }
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      await removeTestTempRootAsync(root);
+    }
+  }, 10_000);
 });

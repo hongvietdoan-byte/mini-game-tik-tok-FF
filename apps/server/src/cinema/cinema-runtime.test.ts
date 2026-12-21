@@ -135,6 +135,31 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     }
   });
 
+  it('does not let ordinary comments fill the bounded Hype queue while the poll is closed', async () => {
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(10_000);
+    const adapter = new MockAdapter();
+    const live = new LiveSession(adapter, { now: () => scheduler.now() });
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null);
+    try {
+      await live.connect();
+      runtime.attachLiveSession(live);
+      runtime.changeMode({ commandId: 'hype-closed-queue-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      runtime.setHype({ commandId: 'hype-closed-queue-enable', expectedRevision: runtime.revision, enabled: true });
+
+      for (let index = 0; index < 5_000; index += 1) {
+        adapter.emit({ userId: `ordinary-${index}`, displayName: 'Viewer', text: 'bình luận thường', eventId: `ordinary-${index}` });
+      }
+      adapter.emit({ userId: 'hype-after-ordinary', displayName: 'Viewer', text: 'đèn', eventId: 'hype-after-ordinary' });
+      await vi.waitFor(() => expect(runtime.snapshot().hype.energy).toBe(10), { timeout: 1_000 });
+    } finally {
+      runtime.dispose();
+      await live.dispose();
+      store.close();
+    }
+  });
+
   it('coalesces a burst of 5,000 Hype comments to one like-channel snapshot per second', async () => {
     const store = new Store(':memory:');
     const scheduler = new ManualScheduler(10_000);
@@ -260,9 +285,13 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null, undefined,
       (change) => changes.push(change), (fn, delayMs) => scheduler.setTimeout(fn, delayMs),
       (handle) => scheduler.clearTimeout(handle));
+    const stopHypeViewerCountTracking = vi.spyOn(
+      runtime as unknown as { stopHypeViewerCountTracking: () => void }, 'stopHypeViewerCountTracking',
+    );
     try {
       runtime.changeMode({ commandId: 'scheduled-end-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
       runtime.setHype({ commandId: 'scheduled-end-hype', expectedRevision: runtime.revision, enabled: true });
+      stopHypeViewerCountTracking.mockClear();
       await runtime.changeMedia({ commandId: 'scheduled-end-select', expectedRevision: runtime.revision, type: 'SELECT', mediaId: media.id });
       await runtime.changeMedia({ commandId: 'scheduled-end-play', expectedRevision: runtime.revision, type: 'PLAY', startsAtServerMs: scheduler.now() });
       changes.length = 0;
@@ -275,6 +304,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       expect(changes).toEqual(['state']);
       expect(runtime.snapshot().media.positionMs).toBe(2_000);
       expect(runtime.snapshot().hype.enabled).toBe(false);
+      expect(stopHypeViewerCountTracking).toHaveBeenCalledOnce();
     } finally {
       runtime.dispose();
       store.close();

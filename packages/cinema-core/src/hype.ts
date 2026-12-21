@@ -51,10 +51,6 @@ export function emptyCinemaHypeMemory(): CinemaHypeMemory {
   };
 }
 
-function normalizeHypeToken(token: string): string {
-  return token.normalize('NFD').replace(/[\u0300-\u036f]/gu, '').replace(/[đĐ]/gu, (letter) => letter === 'Đ' ? 'D' : 'd').toLocaleLowerCase('vi');
-}
-
 /**
  * Hype words are recognized as whole words in a short sentence. Accentless aliases are
  * intentionally accepted only as the complete comment, which avoids stealing poll text.
@@ -65,22 +61,19 @@ export function cinemaHypeCommentKind(text: string): 'QUAY' | 'DEN' | null {
   // normalized strings or running Unicode regular expressions for every live event.
   if (text === 'quẩy') return 'QUAY';
   if (text === 'đèn') return 'DEN';
-  const normalized = text.normalize('NFKC').toLocaleLowerCase('vi')
+  const normalized = text.normalize('NFC').toLocaleLowerCase('vi')
     .replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().replace(/\s+/gu, ' ');
   if (!normalized) return null;
   const words = normalized.split(' ');
   if (words.length > 5) return null;
-  const compact = words.map(normalizeHypeToken);
-  if (words.length === 1 && compact[0] === 'quay') return 'QUAY';
-  if (words.length === 1 && compact[0] === 'den') return 'DEN';
+  // Accentless aliases are deliberately limited to a whole comment. Comparing
+  // de-accented Vietnamese tokens confuses ordinary words such as "đến"/"đen".
+  if (words.length === 1 && /^quay+$/u.test(words[0]!)) return 'QUAY';
+  if (words.length === 1 && /^den+$/u.test(words[0]!)) return 'DEN';
 
-  for (let index = 0; index < words.length; index += 1) {
-    const original = words[index]!;
-    const token = compact[index]!;
-    const hasVietnameseMark = normalizeHypeToken(original) !== original.toLocaleLowerCase('vi');
-    if (!hasVietnameseMark) continue;
-    if (/^quay+$/u.test(token)) return 'QUAY';
-    if (/^den+$/u.test(token)) return 'DEN';
+  for (const token of words) {
+    if (/^quẩy+$/u.test(token)) return 'QUAY';
+    if (/^đèn+$/u.test(token)) return 'DEN';
   }
   return null;
 }
