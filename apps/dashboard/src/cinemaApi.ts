@@ -47,6 +47,7 @@ let p3Revision = 1;
 let p3SelectedMediaId: string | null = 'p3-file-awards';
 let p3BackgroundMediaId: string | null = null;
 let p3Playback: CinemaSnapshot['media'] | null = null;
+let p3PlaybackStartedAtServerMs: number | null = null;
 let p3CrowdVariant: CinemaCrowdVariant = 'A';
 
 function p3Ack(): CinemaAck {
@@ -63,7 +64,8 @@ function p3State(): CinemaStateResponse {
     positionMs: p3Fixture.scene === 2 ? 12_000 : 0,
     durationMs: p3Fixture.scene === 1 ? null : 192_000,
     paused: p3Fixture.scene !== 2 && p3Fixture.scene !== 4,
-    startsAtServerMs: p3Fixture.scene === 4 ? Date.now() + 5 * 60_000 : null,
+    startsAtServerMs: p3Fixture.scene === 2 ? (p3PlaybackStartedAtServerMs ??= Date.now())
+      : p3Fixture.scene === 4 ? Date.now() + 5 * 60_000 : null,
     error: null,
   };
   const cinema: CinemaSnapshot = {

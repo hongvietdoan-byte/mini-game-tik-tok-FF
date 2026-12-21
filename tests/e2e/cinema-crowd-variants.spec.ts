@@ -364,7 +364,7 @@ test('keeps 50 chairs while empty and partial crowds use only their occupied lab
   await expect(page.getByTestId('cinema-nameplate')).toHaveCount(0);
 });
 
-test('contains a 4:3 source inside the fixed 16:9 screen without stretching', async ({ page }) => {
+test('covers the measured Cinema aperture with a 4:3 source without stretching', async ({ page }) => {
   await page.setViewportSize({ width: 1080, height: 1920 });
   await setup(page);
   await enterView(page, 'PLAYING', 0, '4x3');
@@ -381,6 +381,6 @@ test('contains a 4:3 source inside the fixed 16:9 screen without stretching', as
     })(),
   }));
   expect(details.width / details.height).toBeCloseTo(4 / 3, 2);
-  expect(details.objectFit).toBe('contain');
-  expect(details.box).toEqual([28, 352, 1024, 576]);
+  expect(details.objectFit).toBe('cover');
+  expect(details.box).toEqual([23, 338, 1032, 605]);
 });

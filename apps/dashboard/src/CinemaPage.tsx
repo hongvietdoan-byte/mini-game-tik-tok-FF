@@ -15,6 +15,7 @@ import { LoadBoard } from './load/LoadBoard';
 import { useLoadBoard } from './load/useLoadBoard';
 import { cinemaPageStatus } from './p3Ui';
 import { sendWithSingleStaleRevisionRetry } from './cinemaCommand';
+import { cinemaMediaPositionAt, formatCinemaPlaybackTime } from './cinemaPlayback';
 
 function dateTimeLocal(value: number) {
   const date = new Date(value - new Date().getTimezoneOffset() * 60_000);
@@ -70,6 +71,9 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const [mediaJobs, setMediaJobs] = useState<NonNullable<Awaited<ReturnType<typeof cinemaApi.listMedia>>['jobs']>>([]);
   const [scheduleValue, setScheduleValue] = useState(() => dateTimeLocal(Date.now() + 10_000));
   const [seekValue, setSeekValue] = useState(0);
+  const serverClockOffsetMsRef = useRef(0);
+  const seekDraggingRef = useRef(false);
+  const seekHoldUntilRef = useRef(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [dimDraft, setDimDraft] = useState<number | null>(null);
@@ -93,6 +97,14 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const [messageKind, setMessageKind] = useState<'success' | 'error' | 'info'>('success');
   const toastTimer = useRef<number | null>(null);
   const isP3Mock = isMock && new URLSearchParams(location.search).get('p3') !== null;
+
+  const acceptCinemaState = useCallback((next: CinemaStateResponse, receivedAtMs = Date.now()) => {
+    serverClockOffsetMsRef.current = next.serverTimeMs - receivedAtMs;
+    setState(next);
+    if (!seekDraggingRef.current && receivedAtMs >= seekHoldUntilRef.current) {
+      setSeekValue(cinemaMediaPositionAt(next.cinema.media, next.serverTimeMs));
+    }
+  }, []);
   const notify = useCallback((text: string, kind: 'success' | 'error' | 'info' = 'success') => {
     setMessage(text);
     setMessageKind(kind);
@@ -136,8 +148,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
         cinemaApi.getState(), token || isP3Mock ? cinemaApi.listMedia(token) : Promise.resolve({ media: [], jobs: [] }), cinemaApi.getTopLikes(token),
       ]);
       if (cinemaStatePushAtRef.current <= requestedAt) {
-        setState(next);
-        setSeekValue(next.cinema.media.positionMs);
+        acceptCinemaState(next, Date.now());
       }
       if (cinemaAdminPushAtRef.current <= requestedAt) {
         setMedia(list.media);
@@ -148,7 +159,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Không tải được trạng thái Cinema.', 'error');
     }
-  }, [isP3Mock, notify, token]);
+  }, [acceptCinemaState, isP3Mock, notify, token]);
 
   useEffect(() => client.subscribeCinema?.((update: CinemaWsUpdate) => {
     if (update.kind === 'status') {
@@ -170,8 +181,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       cinemaPushSeenRef.current = true;
       cinemaStateRevisionRef.current = update.payload.revision;
       cinemaStatePushAtRef.current = update.receivedAtMs;
-      setState({ ...update.payload.state, revision: update.payload.revision, serverTimeMs: update.payload.serverTimeMs } as CinemaStateResponse);
-      setSeekValue(update.payload.state.cinema.media.positionMs);
+      acceptCinemaState({ ...update.payload.state, revision: update.payload.revision, serverTimeMs: update.payload.serverTimeMs } as CinemaStateResponse, update.receivedAtMs);
       return;
     }
     if (update.payload.revision < cinemaAdminRevisionRef.current) return;
@@ -181,7 +191,21 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     setMediaJobs(update.payload.jobs);
     setLikeLeaders(update.payload.likes.leaders);
     setLikeCountsApproximate(update.payload.likes.approximate);
-  }), [client]);
+  }), [acceptCinemaState, client]);
+
+  useEffect(() => {
+    if (!state) return;
+    const syncSeekPosition = () => {
+      const nowClientMs = Date.now();
+      if (seekDraggingRef.current || nowClientMs < seekHoldUntilRef.current) return;
+      const nowServerMs = nowClientMs + serverClockOffsetMsRef.current;
+      const positionMs = cinemaMediaPositionAt(state.cinema.media, nowServerMs);
+      setSeekValue((current) => current === positionMs ? current : positionMs);
+    };
+    syncSeekPosition();
+    const timer = window.setInterval(syncSeekPosition, 500);
+    return () => window.clearInterval(timer);
+  }, [state]);
 
   useEffect(() => {
     void refresh();
@@ -228,6 +252,12 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     void runCommand({ type: 'PAUSE', positionMs: mediaState.positionMs });
   }
 
+  function pauseNow() {
+    if (!state || !mediaState) return;
+    const nowServerMs = Date.now() + serverClockOffsetMsRef.current;
+    void runCommand({ type: 'PAUSE', positionMs: cinemaMediaPositionAt(mediaState, nowServerMs) });
+  }
+
   function playNow() {
     if (scheduledAt === null) { void runCommand({ type: 'PLAY' }); return; }
     requestConfirm(`Bỏ lịch ${scheduledTimeLabel(scheduledAt)} và phát ngay?`, () => void runCommand({ type: 'PLAY' }));
@@ -267,8 +297,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
         (revision) => cinemaApi.command(token, command, revision),
         () => cinemaApi.getState(),
         (fresh) => {
-          setState(fresh);
-          setSeekValue(fresh.cinema.media.positionMs);
+          acceptCinemaState(fresh, Date.now());
         },
         (error) => error instanceof ApiError && error.code === 'STALE_REVISION',
       );
@@ -289,7 +318,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
         if (!ack.ok) {
           if (ack.code === 'STALE_REVISION' && !retried) {
             const fresh = await cinemaApi.getState();
-            setState(fresh);
+            acceptCinemaState(fresh, Date.now());
             await send(fresh.revision, true);
             return;
           }
@@ -298,7 +327,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       } catch (error) {
         if (error instanceof ApiError && error.code === 'STALE_REVISION' && !retried) {
           const fresh = await cinemaApi.getState();
-          setState(fresh);
+          acceptCinemaState(fresh, Date.now());
           await send(fresh.revision, true);
           return;
         }
@@ -324,7 +353,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
         if (!ack.ok) {
           if (ack.code === 'STALE_REVISION' && !retried) {
             const fresh = await cinemaApi.getState();
-            setState(fresh);
+            acceptCinemaState(fresh, Date.now());
             await send(fresh.revision, true);
             return;
           }
@@ -333,7 +362,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       } catch (error) {
         if (error instanceof ApiError && error.code === 'STALE_REVISION' && !retried) {
           const fresh = await cinemaApi.getState();
-          setState(fresh);
+          acceptCinemaState(fresh, Date.now());
           await send(fresh.revision, true);
           return;
         }
@@ -364,7 +393,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
         if (ack.ok) return;
         if (ack.code === 'STALE_REVISION' && !retried) {
           const fresh = await cinemaApi.getState();
-          setState(fresh);
+          acceptCinemaState(fresh, Date.now());
           await send(fresh.revision, true);
           return;
         }
@@ -372,7 +401,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       } catch (error) {
         if (error instanceof ApiError && error.code === 'STALE_REVISION' && !retried) {
           const fresh = await cinemaApi.getState();
-          setState(fresh);
+          acceptCinemaState(fresh, Date.now());
           await send(fresh.revision, true);
           return;
         }
@@ -426,6 +455,27 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     finally { setBusy(false); }
   }
 
+  const seekDurationMs = Math.max(0, mediaState?.durationMs ?? 0);
+  const displayedSeekValue = Math.min(seekDurationMs, Math.max(0, seekValue));
+  function startSeekDrag() {
+    seekDraggingRef.current = true;
+  }
+  function finishSeekDrag() {
+    if (!seekDraggingRef.current) return;
+    seekDraggingRef.current = false;
+    seekHoldUntilRef.current = Date.now() + 5_000;
+  }
+  function changeSeekValue(value: number) {
+    setSeekValue(value);
+    if (!seekDraggingRef.current) seekHoldUntilRef.current = Date.now() + 5_000;
+  }
+  function seekToDraft() {
+    const positionMs = displayedSeekValue;
+    seekDraggingRef.current = false;
+    seekHoldUntilRef.current = 0;
+    runScheduledAction({ type: 'SEEK', positionMs });
+  }
+
   return <main className="cinema-dashboard" data-testid="cinema-dashboard">
     <section className="cinema-page-heading">
       <div><span className="eyebrow">CINEMA · FFA AWARDS</span><h1>Điều khiển màn chiếu</h1><p>Video phát trên Overlay chương trình. Preview Dashboard luôn tắt tiếng.</p></div>
@@ -445,10 +495,10 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
           <div className="cinema-controls">
             <button className="primary-button" type="button" disabled={!canControl || !selected || (mediaState?.state === 'PLAYING' && scheduledAt === null)} onClick={playNow}>Phát ngay</button>
             {scheduledAt !== null && <button type="button" disabled={!canControl} onClick={cancelSchedule}>Huỷ lịch</button>}
-            <button type="button" disabled={!canControl || mediaState?.state !== 'PLAYING'} onClick={() => void runCommand({ type: 'PAUSE' })}>Tạm dừng</button>
+            <button type="button" disabled={!canControl || mediaState?.state !== 'PLAYING'} onClick={pauseNow}>Tạm dừng</button>
             <button type="button" disabled={!canControl} onClick={() => runScheduledAction({ type: 'NEXT' })}>Video kế tiếp</button>
           </div>
-          <div className="cinema-seek-row"><input aria-label="Vị trí video" type="range" min="0" max={mediaState?.durationMs ?? 0} step="1000" value={Math.min(seekValue, mediaState?.durationMs ?? 0)} disabled={!canControl || !selected} onChange={(event) => setSeekValue(Number(event.currentTarget.value))} /><span>{Math.floor(seekValue / 1000)}s / {Math.floor((mediaState?.durationMs ?? 0) / 1000)}s</span><button type="button" disabled={!canControl || !selected} onClick={() => runScheduledAction({ type: 'SEEK', positionMs: seekValue })}>Tua</button></div>
+          <div className="cinema-seek-row"><input aria-label="Vị trí video" data-testid="cinema-seek-slider" type="range" min="0" max={seekDurationMs} step="1000" value={displayedSeekValue} disabled={!canControl || !selected} onPointerDown={startSeekDrag} onPointerUp={finishSeekDrag} onPointerCancel={finishSeekDrag} onKeyDown={startSeekDrag} onKeyUp={finishSeekDrag} onBlur={finishSeekDrag} onChange={(event) => changeSeekValue(Number(event.currentTarget.value))} /><span data-testid="cinema-seek-time">{formatCinemaPlaybackTime(displayedSeekValue)} / {formatCinemaPlaybackTime(seekDurationMs)}</span><button type="button" disabled={!canControl || !selected} onClick={seekToDraft}>Tua</button></div>
         </section>
         <LoadBoard view={loadView} variant="cinema" />
       </section>
