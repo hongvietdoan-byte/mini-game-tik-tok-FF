@@ -812,8 +812,13 @@ function samplePngPixels(png: Buffer, points: Array<[number, number]>) {
   });
 }
 
-function meanRgb(pixel: readonly number[]) {
-  return (pixel[0]! + pixel[1]! + pixel[2]!) / 3;
+function expectPixelsMatchReference(png: Buffer, points: Array<[number, number]>, referencePoint: [number, number], label: string) {
+  const samples = samplePngPixels(png, [...points, referencePoint]);
+  const reference = samples.at(-1)!;
+  for (const pixel of samples.slice(0, -1)) {
+    const maxChannelDelta = Math.max(...pixel.map((channel, index) => Math.abs(channel - reference[index]!)));
+    expect(maxChannelDelta, `${label}: RGB=${pixel} differs from in-video RGB=${reference}`).toBeLessThanOrEqual(24);
+  }
 }
 
 // Playwright waits for this async hook to finish before starting any test or navigating to the overlay.
@@ -2326,9 +2331,7 @@ test('C-0871/C-0872: video nền nằm dưới chữ, media phủ kín lòng khu
     });
     expect(hitTargets).toEqual({ title: 'cinema-idle-title', blank: 'cinema-background-video' });
     const idleVideoScreenshot = await page.screenshot({ path: join(outputDirectory, 'idle-background-video.png'), animations: 'disabled' });
-    for (const pixel of samplePngPixels(idleVideoScreenshot, [[540, 341], [540, 940], [25, 640], [1052, 640]])) {
-      expect(meanRgb(pixel), `video nền phải phủ pixel sát cạnh, RGB=${pixel}`).toBeGreaterThan(120);
-    }
+    expectPixelsMatchReference(idleVideoScreenshot, [[540, 341], [540, 940], [25, 640], [1052, 640]], [100, 500], 'video nền phải phủ kín cạnh');
 
     setCurrentMode('PLAYING');
     await expect(page.getByTestId('cinema-screen-video')).toBeVisible();
@@ -2342,9 +2345,7 @@ test('C-0871/C-0872: video nền nằm dưới chữ, media phủ kín lòng khu
     await expect.poll(() => video16x9.evaluate((node: HTMLVideoElement) => !node.paused && node.currentTime > 0)).toBe(true);
     const video16x9Screenshot = await page.screenshot({ path: join(outputDirectory, 'local-video-16x9.png'), animations: 'disabled' });
     expect(samplePngPixels(video16x9Screenshot, outsideChamfer)).toEqual(samplePngPixels(idleFallback, outsideChamfer));
-    for (const pixel of samplePngPixels(video16x9Screenshot, [[540, 341], [540, 940], [25, 640], [1052, 640]])) {
-      expect(meanRgb(pixel), `video 16:9 không được hở đen, RGB=${pixel}`).toBeGreaterThan(120);
-    }
+    expectPixelsMatchReference(video16x9Screenshot, [[540, 341], [540, 940], [25, 640], [1052, 640]], [100, 500], 'video 16:9 không được hở đen');
 
     media = bright4x3Media;
     await openMode(page, 'PLAYING');
@@ -2356,9 +2357,7 @@ test('C-0871/C-0872: video nền nằm dưới chữ, media phủ kín lòng khu
     await video4x3.evaluate(async (node: HTMLVideoElement) => { await node.play(); });
     await expect.poll(() => video4x3.evaluate((node: HTMLVideoElement) => !node.paused && node.currentTime > 0)).toBe(true);
     const video4x3Screenshot = await page.screenshot({ path: join(outputDirectory, 'local-video-4x3-cover.png'), animations: 'disabled' });
-    for (const pixel of samplePngPixels(video4x3Screenshot, [[540, 341], [540, 940], [25, 640], [1052, 640]])) {
-      expect(meanRgb(pixel), `video 4:3 phải cover hết khung, RGB=${pixel}`).toBeGreaterThan(100);
-    }
+    expectPixelsMatchReference(video4x3Screenshot, [[540, 341], [540, 940], [25, 640], [1052, 640]], [100, 500], 'video 4:3 phải cover hết khung');
 
     await openMode(page, 'WAITING');
     await page.addStyleTag({ content: `
