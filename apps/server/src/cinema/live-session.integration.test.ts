@@ -74,6 +74,7 @@ describe('app-owned LiveSession without a Quiz runtime', () => {
         count: 15, total: '5300', user: { id: 'private-tiktok-user-105', nickname: 'Viewer V3', displayId: 'viewer_v3' },
       };
       for (let index = 0; index < 7; index++) {
+        if (index > 0) scheduler.advance(2_500);
         connection.emit('like', { ...repeated, common: { ...repeated.common, msgId: `v3-like-${index}` } });
         if (index === 0) connection.emit('like', { ...repeated, common: { ...repeated.common, msgId: 'v3-like-0' } });
       }
