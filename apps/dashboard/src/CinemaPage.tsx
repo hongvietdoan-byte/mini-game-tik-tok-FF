@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { CINEMA_WAITING_MUSIC_TRACKS } from '@quiz/contracts';
-import type { AdminSnapshot, CinemaAudioCommand, CinemaCrowdVariant, CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceSettings, CinemaWaitingMusicTrackId, McDirectorState } from '@quiz/contracts';
+import type { AdminSnapshot, CinemaAudioCommand, CinemaCrowdVariant, CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceSettings, CinemaWaitingMusicTrackId, ConnectionStatus, McDirectorState } from '@quiz/contracts';
 import { ApiError, shouldMarkCinemaPushSeen } from './api/client';
 import type { CinemaWsUpdate, DashboardClient, SocketStatus } from './api/client';
 import { cinemaApi, type CinemaLikeLeader, type CinemaMediaCommandInput, type CinemaStateResponse } from './cinemaApi';
@@ -16,6 +16,8 @@ import { useLoadBoard } from './load/useLoadBoard';
 import { cinemaPageStatus } from './p3Ui';
 import { sendWithSingleStaleRevisionRetry } from './cinemaCommand';
 import { cinemaMediaPositionAt, formatCinemaPlaybackTime } from './cinemaPlayback';
+import { buildCommandEnvelope } from './logic';
+import { displayTikTokUsername, isValidTikTokUsername } from './tiktokSessionLogic';
 
 function dateTimeLocal(value: number) {
   const date = new Date(value - new Date().getTimezoneOffset() * 60_000);
@@ -36,6 +38,7 @@ const CINEMA_TABS = [
   { id: 'system', label: 'Hệ thống' },
 ] as const;
 type CinemaTabId = typeof CINEMA_TABS[number]['id'];
+type PendingTikTokSwitch = { username: string; sessionId: string | null };
 
 function storedCinemaTab(): CinemaTabId {
   try {
@@ -101,6 +104,19 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const cinemaStateRevisionRef = useRef(-1);
   const cinemaAdminRevisionRef = useRef(-1);
   const [messageKind, setMessageKind] = useState<'success' | 'error' | 'info'>('success');
+  const [tiktokUsername, setTikTokUsername] = useState(() => {
+    if (snapshot.config.mode === 'TIKTOK' && snapshot.config.tiktokUsername) return snapshot.config.tiktokUsername;
+    try { return localStorage.getItem('quiz.tiktokUsername') ?? ''; } catch { return ''; }
+  });
+  const [tiktokStatus, setTikTokStatus] = useState<ConnectionStatus | 'IN_USE'>(() => {
+    const p3Connection = cinemaApi.getP3LiveConnection();
+    return p3Connection?.status ?? (snapshot.config.mode === 'TIKTOK' ? snapshot.live.status : 'DISCONNECTED');
+  });
+  const [activeTikTokUsername, setActiveTikTokUsername] = useState(() => {
+    const p3Connection = cinemaApi.getP3LiveConnection();
+    return p3Connection?.username ?? (snapshot.config.mode === 'TIKTOK' ? snapshot.config.tiktokUsername ?? null : null);
+  });
+  const [pendingTikTokSwitch, setPendingTikTokSwitch] = useState<PendingTikTokSwitch | null>(null);
   const toastTimer = useRef<number | null>(null);
   const isP3Mock = isMock && new URLSearchParams(location.search).get('p3') !== null;
 
@@ -459,6 +475,98 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     finally { setBusy(false); }
   }
 
+  function saveTikTokUsername(value: string) {
+    setTikTokUsername(value);
+    try {
+      if (value.trim()) localStorage.setItem('quiz.tiktokUsername', value.trim());
+      else localStorage.removeItem('quiz.tiktokUsername');
+    } catch { /* Keep the username in component state for this visit. */ }
+  }
+
+  async function connectTikTok(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const username = tiktokUsername.trim();
+    if (!token && !isP3Mock) { notify('Bước kết nối TikTok thất bại: cần mã quản trị.', 'error'); return; }
+    if (!isValidTikTokUsername(username)) { notify('Bước kiểm tra username thất bại: nhập username hoặc URL TikTok LIVE hợp lệ.', 'error'); return; }
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await cinemaApi.connectLive(token, username);
+      setTikTokStatus(result.status);
+      setActiveTikTokUsername(username);
+      notify(`Đã kết nối ${displayTikTokUsername(username)} từ Cinema; video đang chọn được giữ nguyên.`);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'LIVE_SOURCE_IN_USE') {
+        setTikTokStatus('IN_USE');
+        try {
+          const sessionId = await client.currentSession();
+          setPendingTikTokSwitch({ username, sessionId });
+        } catch (sessionError) {
+          notify(`Bước kiểm tra phiên đang chạy thất bại: ${sessionError instanceof Error ? sessionError.message : 'Không đọc được trạng thái phiên.'}`, 'error');
+        }
+      } else {
+        notify(`Bước kết nối TikTok ${displayTikTokUsername(username)} thất bại: ${error instanceof Error ? error.message : 'Không rõ nguyên nhân.'}`, 'error');
+      }
+    } finally { setBusy(false); }
+  }
+
+  async function continueTikTokSwitch() {
+    const pending = pendingTikTokSwitch;
+    if (!pending) return;
+    setPendingTikTokSwitch(null);
+    setBusy(true);
+    setMessage('');
+    let stage = 'kiểm tra lại phiên đang chạy';
+    try {
+      const currentSessionId = await client.currentSession();
+      if (currentSessionId !== pending.sessionId)
+        throw new Error('Phiên đã thay đổi trong lúc xác nhận. Hãy kiểm tra trạng thái rồi thử lại.');
+      if (currentSessionId) {
+        stage = 'dừng phiên Quiz đang chạy';
+        const activeSnapshot = currentSessionId === snapshot.public.sessionId
+          ? snapshot
+          : await client.getState(token, currentSessionId);
+        if (activeSnapshot.sessionStatus === 'OPEN') {
+          const response = await client.sendCommand(token, currentSessionId, buildCommandEnvelope(
+            activeSnapshot,
+            { type: 'STOP', reason: 'Chuyển nguồn LIVE từ Cinema' },
+            'cinema-tiktok',
+          ));
+          if (!response.result.ok) throw new Error(response.result.message ?? 'Máy chủ không dừng phiên Quiz.');
+          if (await client.currentSession() === currentSessionId)
+            throw new Error('Phiên Quiz vẫn đang mở sau khi gửi lệnh dừng.');
+        }
+      }
+      stage = 'ngắt nguồn TikTok hiện tại';
+      const disconnected = await cinemaApi.disconnectLive(token);
+      if (!disconnected.ok) throw new Error('Máy chủ chưa xác nhận đã ngắt nguồn.');
+      setTikTokStatus(disconnected.status);
+      setActiveTikTokUsername(null);
+      stage = `kết nối TikTok ${displayTikTokUsername(pending.username)}`;
+      const connected = await cinemaApi.connectLive(token, pending.username);
+      setTikTokStatus(connected.status);
+      setActiveTikTokUsername(pending.username);
+      notify(`Đã chuyển nguồn sang ${displayTikTokUsername(pending.username)} từ Cinema; video đang chọn được giữ nguyên.`);
+    } catch (error) {
+      notify(`Bước ${stage} thất bại: ${error instanceof Error ? error.message : 'Không rõ nguyên nhân.'}`, 'error');
+    } finally { setBusy(false); }
+  }
+
+  async function disconnectTikTok() {
+    if (!token && !isP3Mock) { notify('Bước ngắt TikTok thất bại: cần mã quản trị.', 'error'); return; }
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await cinemaApi.disconnectLive(token);
+      if (!result.ok) throw new Error('Máy chủ chưa xác nhận đã ngắt nguồn.');
+      setTikTokStatus(result.status);
+      setActiveTikTokUsername(null);
+      notify('Đã ngắt nguồn TikTok từ Cinema. Video đang chọn được giữ nguyên.');
+    } catch (error) {
+      notify(`Bước ngắt TikTok thất bại: ${error instanceof Error ? error.message : 'Không rõ nguyên nhân.'}`, 'error');
+    } finally { setBusy(false); }
+  }
+
   const seekDurationMs = Math.max(0, mediaState?.durationMs ?? 0);
   const displayedSeekValue = Math.min(seekDurationMs, Math.max(0, seekValue));
   const mainVideoVolumePercent = mainVideoVolumeDraft ?? audioSettings?.mainVideoVolumePercent ?? 100;
@@ -546,6 +654,24 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       <span>{message}</span><button type="button" aria-label="Đóng thông báo" onClick={() => setMessage('')}>×</button>
     </div>}
     {state?.appMode !== 'CINEMA' && <div className="cinema-toast cinema-toast-info" role="note">Đổi sang Cinema bằng nút trên cùng để phát và điều khiển video.</div>}
+    <section className="cinema-card cinema-tiktok-connection" data-testid="cinema-tiktok-connection" aria-labelledby="cinema-tiktok-title">
+      <div className="cinema-tiktok-heading">
+        <span className="eyebrow">NGUỒN BÌNH LUẬN</span>
+        <h2 id="cinema-tiktok-title">TikTok LIVE</h2>
+        <p>Quản lý nguồn ngay tại Cinema. Video đang chọn không bị thay đổi.</p>
+      </div>
+      <form className="cinema-tiktok-form" onSubmit={(event) => void connectTikTok(event)}>
+        <label htmlFor="cinema-tiktok-username">Username TikTok</label>
+        <input id="cinema-tiktok-username" data-testid="cinema-tiktok-username" value={tiktokUsername}
+          onChange={(event) => saveTikTokUsername(event.currentTarget.value)} placeholder="@ten_tai_khoan" autoComplete="off" />
+        <button className="primary-button" type="submit" disabled={busy || !tiktokUsername.trim()}>Kết nối</button>
+        <button className="secondary-button" type="button" disabled={busy} onClick={() => void disconnectTikTok()}>Ngắt</button>
+      </form>
+      <p className={'cinema-tiktok-status' + (tiktokStatus === 'CONNECTED' ? ' is-connected' : '')} data-testid="cinema-tiktok-status" role="status">
+        <b>{tiktokStatus === 'CONNECTED' ? 'Đang kết nối' : tiktokStatus === 'CONNECTING' ? 'Đang kết nối…' : tiktokStatus === 'RECONNECTING' ? 'Đang kết nối lại…' : tiktokStatus === 'BLOCKED' ? 'Bị chặn' : tiktokStatus === 'IN_USE' ? 'Đang được phiên khác sử dụng' : 'Chưa kết nối'}</b>
+        {activeTikTokUsername && <span>{displayTikTokUsername(activeTikTokUsername)}</span>}
+      </p>
+    </section>
     <div className="cinema-dashboard-grid" data-p3-mock={isP3Mock ? 'true' : undefined}>
       <section className="cinema-col-live" data-testid="cinema-col-live">
         <section className="cinema-card cinema-control-card" data-testid="cinema-playback-card">
@@ -735,5 +861,10 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       </section>
     </div>
     {confirmBody !== null && <CinemaConfirmDialog body={confirmBody} onCancel={cancelConfirm} onContinue={continueConfirm} />}
+    {pendingTikTokSwitch && <CinemaConfirmDialog
+      body={pendingTikTokSwitch.sessionId
+        ? `Nguồn LIVE đang dùng cấu hình khác. Tiếp tục sẽ dừng phiên Quiz đang chạy, ngắt nguồn hiện tại rồi kết nối ${displayTikTokUsername(pendingTikTokSwitch.username)}. Video đang chọn trong Cinema vẫn được giữ.`
+        : `Nguồn LIVE đang dùng cấu hình khác. Ngắt nguồn hiện tại rồi kết nối ${displayTikTokUsername(pendingTikTokSwitch.username)}? Video đang chọn trong Cinema vẫn được giữ.`}
+      onCancel={() => setPendingTikTokSwitch(null)} onContinue={() => void continueTikTokSwitch()} />}
   </main>;
 }

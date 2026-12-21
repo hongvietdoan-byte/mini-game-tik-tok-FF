@@ -172,7 +172,7 @@ function App() {
     disconnectRef.current = null;
     setSocketStatus('disconnected');
     setNeedsSession(true);
-    setPage('live');
+    setPage((current) => current === 'cinema' ? current : 'live');
     setPendingDanger(null);
     setPendingEnvelope(null);
   }, [sessionEnded]);

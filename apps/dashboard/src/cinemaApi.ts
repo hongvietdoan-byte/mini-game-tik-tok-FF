@@ -1,4 +1,4 @@
-import { DEFAULT_CINEMA_FX, type AppMode, type CinemaAudioCommand, type CinemaBackgroundCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaMediaDeleteResponse, type CinemaMediaJob, type CinemaMediaRecord, type CinemaMediaUsage, type CinemaPollOpenRequest, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot, type McDirectorState } from '@quiz/contracts';
+import { DEFAULT_CINEMA_FX, SessionConfigSchema, type AppMode, type CinemaAudioCommand, type CinemaBackgroundCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaMediaDeleteResponse, type CinemaMediaJob, type CinemaMediaRecord, type CinemaMediaUsage, type CinemaPollOpenRequest, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot, type ConnectionStatus, type LiveSource, type McDirectorState } from '@quiz/contracts';
 import { ApiError } from './api/client';
 import { p3CinemaFixture, type P3CinemaFixture, type P3CinemaJobView } from './mock/p3Fixtures';
 
@@ -32,6 +32,7 @@ export type CinemaAck = {
   code?: string;
   message?: string;
 };
+export type CinemaLiveConnectionResponse = { ok: boolean; source: LiveSource; status: ConnectionStatus };
 export type CinemaMediaCommandInput =
   | { type: 'SELECT'; mediaId: string }
   | { type: 'PLAY'; startsAtServerMs?: number }
@@ -50,6 +51,7 @@ let p3Playback: CinemaSnapshot['media'] | null = null;
 let p3PlaybackStartedAtServerMs: number | null = null;
 let p3CrowdVariant: CinemaCrowdVariant = 'A';
 let p3Fx = { ...DEFAULT_CINEMA_FX };
+let p3LiveUsername: string | null = p3Mock ? p3Params.get('p3LiveSource')?.trim() || null : null;
 
 function p3Ack(): CinemaAck {
   return { ok: true, commandId: `p3-${crypto.randomUUID()}`, duplicate: false, appMode: 'CINEMA', modeEpoch: 1, revision: p3Revision };
@@ -102,6 +104,31 @@ export const cinemaApi = {
   getState() {
     if (p3Mock) return Promise.resolve(p3State());
     return request<CinemaStateResponse>('/api/cinema/state', null);
+  },
+  getP3LiveConnection() {
+    if (!p3Mock) return null;
+    return { username: p3LiveUsername, status: p3LiveUsername ? 'CONNECTED' as const : 'DISCONNECTED' as const };
+  },
+  connectLive(token: string, username: string) {
+    if (p3Mock) {
+      const currentUsername = p3LiveUsername?.replace(/^@/u, '').toLowerCase();
+      const nextUsername = username.trim().replace(/^@/u, '').toLowerCase();
+      if (p3LiveUsername && currentUsername !== nextUsername)
+        throw new ApiError('Nguồn LIVE đang được dùng với cấu hình khác; hãy ngắt nguồn hiện tại trước khi đổi.', 409, 'LIVE_SOURCE_IN_USE');
+      p3LiveUsername = username.trim();
+      return Promise.resolve({ ok: true, source: 'TIKTOK', status: 'CONNECTED' } satisfies CinemaLiveConnectionResponse);
+    }
+    const config = SessionConfigSchema.parse({ mode: 'TIKTOK', tiktokUsername: username.trim() });
+    return request<CinemaLiveConnectionResponse>('/api/live/connect', token, {
+      method: 'POST', body: JSON.stringify({ name: 'Cinema LIVE', config }),
+    });
+  },
+  disconnectLive(token: string) {
+    if (p3Mock) {
+      p3LiveUsername = null;
+      return Promise.resolve({ ok: true, status: 'DISCONNECTED' as const });
+    }
+    return request<{ ok: boolean; status: ConnectionStatus }>('/api/live/disconnect', token, { method: 'POST', body: '{}' });
   },
   listMedia(token: string) {
     if (p3Mock && p3Fixture) return Promise.resolve({ media: p3Fixture.media, jobs: p3Fixture.jobs });
