@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 901,
-  "heartbeat": "2026-12-22T05:39:11+07:00",
+  "heartbeat": "2026-12-22T05:55:37+07:00",
   "state": "working",
-  "task": "C-0934",
-  "note": "E3/Quẩy ghép đã push e1276a8b; typecheck và 47 unit test đạt. Đang chờ CPU lock từ Codex 2 hết hạn để chạy E2E C-0934 và P3; lock hiện có nên chưa chạy Playwright.",
+  "task": "C-0939",
+  "note": "codex1/live-2212@367ec15a da push; C0933/C0936 targeted, typecheck passed; unit+integration 1173 passed, 1 perf-threshold jitter isolated rerun passed. Remote Codex2 is 1540509 (still before 07:30); cho SHA cuoi de ghep va full E2E.",
   "done": [
     904,
     906,
