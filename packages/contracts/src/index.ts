@@ -1339,6 +1339,7 @@ export type CinemaBackground = z.infer<typeof CinemaBackgroundSchema>;
 
 export const CinemaSnapshotSchema = z.object({
   revision: z.number().int().nonnegative(),
+  loop: z.boolean().default(false),
   background: CinemaBackgroundSchema.default({ mediaId: null }),
   media: z.object({
     state: CinemaMediaStateSchema,
@@ -1393,6 +1394,13 @@ export const CinemaBackgroundCommandSchema = z.object({
   mediaId: z.string().trim().min(1).max(128).nullable(),
 }).strict();
 export type CinemaBackgroundCommand = z.infer<typeof CinemaBackgroundCommandSchema>;
+
+export const CinemaLoopCommandSchema = z.object({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+  loop: z.boolean(),
+}).strict();
+export type CinemaLoopCommand = z.infer<typeof CinemaLoopCommandSchema>;
 
 export const CinemaAudienceSettingsSchema = z.object({
   commandId: z.string().trim().min(1).max(128),

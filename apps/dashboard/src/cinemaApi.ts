@@ -1,4 +1,4 @@
-import { DEFAULT_CINEMA_FX, type AppMode, type CinemaAudioCommand, type CinemaBackgroundCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaMediaDeleteResponse, type CinemaMediaJob, type CinemaMediaRecord, type CinemaMediaUsage, type CinemaPollOpenRequest, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot, type McDirectorState } from '@quiz/contracts';
+import { DEFAULT_CINEMA_FX, type AppMode, type CinemaAudioCommand, type CinemaBackgroundCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaLoopCommand, type CinemaMediaDeleteResponse, type CinemaMediaJob, type CinemaMediaRecord, type CinemaMediaUsage, type CinemaPollOpenRequest, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot, type McDirectorState } from '@quiz/contracts';
 import { ApiError } from './api/client';
 import { p3CinemaFixture, type P3CinemaFixture, type P3CinemaJobView } from './mock/p3Fixtures';
 
@@ -49,6 +49,7 @@ let p3BackgroundMediaId: string | null = null;
 let p3Playback: CinemaSnapshot['media'] | null = null;
 let p3PlaybackStartedAtServerMs: number | null = null;
 let p3CrowdVariant: CinemaCrowdVariant = 'A';
+let p3Loop = false;
 
 function p3Ack(): CinemaAck {
   return { ok: true, commandId: `p3-${crypto.randomUUID()}`, duplicate: false, appMode: 'CINEMA', modeEpoch: 1, revision: p3Revision };
@@ -70,6 +71,7 @@ function p3State(): CinemaStateResponse {
   };
   const cinema: CinemaSnapshot = {
     revision: p3Revision,
+    loop: p3Loop,
     media: p3Playback ?? initialPlayback,
     poll: p3Fixture.poll,
     audience: { variant: p3CrowdVariant, slots: [] },
@@ -304,6 +306,16 @@ export const cinemaApi = {
     }
     const command: CinemaBackgroundCommand = { commandId: crypto.randomUUID(), expectedRevision: revision, mediaId };
     return request<CinemaAck>('/api/cinema/background', token, { method: 'POST', body: JSON.stringify(command) });
+  },
+  setLoop(token: string, loop: boolean, revision: number) {
+    if (p3Mock) {
+      if (revision !== p3Revision) throw new ApiError('Trạng thái Cinema vừa thay đổi. Hãy thử lại.', 409, 'STALE_REVISION');
+      p3Loop = loop;
+      p3Revision += 1;
+      return Promise.resolve(p3Ack());
+    }
+    const command: CinemaLoopCommand = { commandId: crypto.randomUUID(), expectedRevision: revision, loop };
+    return request<CinemaAck>('/api/cinema/loop', token, { method: 'PATCH', body: JSON.stringify(command) });
   },
   commandAudio(token: string, command: CinemaAudioCommand, revision: number) {
     return request<CinemaAck>('/api/cinema/audio/command', token, {

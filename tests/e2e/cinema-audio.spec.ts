@@ -27,6 +27,7 @@ function makeCinemaState(): { appMode: 'CINEMA' | 'QUIZ'; modeEpoch: number; rev
     appMode: 'CINEMA', modeEpoch: 2, revision: 3, modeSwitchDisabledReason: null,
     cinema: {
       revision: 3,
+      loop: false,
       background: { mediaId: null },
       media: { state: 'READY', mediaId: null, kind: null, remoteId: null, positionMs: 0, durationMs: null, paused: false, startsAtServerMs: null, error: null },
       poll: { state: 'IDLE' }, audience: { variant: 'A', slots: [] },

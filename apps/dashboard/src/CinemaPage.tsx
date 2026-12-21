@@ -371,6 +371,25 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     finally { setBusy(false); }
   }
 
+  async function setLoop(loop: boolean) {
+    if (!state || (!token && !isP3Mock)) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const ack = await sendWithSingleStaleRevisionRetry(
+        state.revision,
+        (revision) => cinemaApi.setLoop(token ?? '', loop, revision),
+        () => cinemaApi.getState(),
+        (fresh) => acceptCinemaState(fresh, Date.now()),
+        (error) => error instanceof ApiError && error.code === 'STALE_REVISION',
+      );
+      if (!ack.ok) throw new Error(ack.message ?? 'Không cập nhật được chế độ lặp video.');
+      notify(loop ? 'Đã bật lặp video.' : 'Đã tắt lặp video.');
+      await refresh();
+    } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được chế độ lặp video.', 'error'); }
+    finally { setBusy(false); }
+  }
+
   function adjustWaitingMusicVolume(delta: number) {
     if (!audioSettings) return;
     const next = Math.min(100, Math.max(0, audioSettings.waitingMusicVolumePercent + delta));
@@ -488,6 +507,11 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
           {mediaState?.error && <p className="cinema-warning cinema-warning-panel" role="alert">{mediaState.error}. Overlay sẽ giữ nền chờ.</p>}
           <div className="cinema-controls">
             <button className="primary-button" type="button" disabled={!canControl || !selected || (mediaState?.state === 'PLAYING' && scheduledAt === null)} onClick={playNow}>Phát ngay</button>
+            <label className={'cinema-loop-toggle' + (state?.cinema.loop ? ' is-on' : '')}>
+              <input type="checkbox" role="switch" aria-label="Lặp video" checked={state?.cinema.loop ?? false} disabled={!canControl}
+                onChange={(event) => void setLoop(event.currentTarget.checked)} />
+              <span>Lặp video</span><strong>{state?.cinema.loop ? 'BẬT' : 'TẮT'}</strong>
+            </label>
             {scheduledAt !== null && <button type="button" disabled={!canControl} onClick={cancelSchedule}>Huỷ lịch</button>}
             <button type="button" disabled={!canControl || mediaState?.state !== 'PLAYING'} onClick={() => runCommand({ type: 'PAUSE' })}>Tạm dừng</button>
             <button type="button" disabled={!canControl} onClick={() => runScheduledAction({ type: 'NEXT' })}>Video kế tiếp</button>

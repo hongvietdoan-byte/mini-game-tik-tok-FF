@@ -108,6 +108,7 @@ export function CinemaYoutubePlayer({
   const failureCallback = useRef(onFailure);
   failureCallback.current = onFailure;
   const playbackCommand = useRef<boolean | null>(null);
+  const lastPlaybackStart = useRef<number | null>(null);
   const muteCommand = useRef<boolean | null>(null);
   const playbackState = useRef({ state, positionMs, durationMs, startsAtServerMs, clockOffsetMs, muted });
   playbackState.current = { state, positionMs, durationMs, startsAtServerMs, clockOffsetMs, muted };
@@ -163,9 +164,14 @@ export function CinemaYoutubePlayer({
         const currentSeconds = instance.getCurrentTime();
         if (Number.isFinite(currentSeconds) && Math.abs(currentSeconds * 1_000 - targetMs) > 750)
           instance.seekTo(targetMs / 1_000, true);
-        if (playbackCommand.current !== shouldPlay) {
+        const newPlaybackStart = shouldPlay && current.startsAtServerMs !== null
+          && lastPlaybackStart.current !== current.startsAtServerMs;
+        if (playbackCommand.current !== shouldPlay || newPlaybackStart) {
           playbackCommand.current = shouldPlay;
-          if (shouldPlay) instance.playVideo();
+          if (shouldPlay) {
+            lastPlaybackStart.current = current.startsAtServerMs;
+            instance.playVideo();
+          }
           else instance.pauseVideo();
         }
       };
@@ -179,6 +185,7 @@ export function CinemaYoutubePlayer({
       player.current?.destroy();
       player.current = null;
       playbackCommand.current = null;
+      lastPlaybackStart.current = null;
       muteCommand.current = null;
     };
   }, [mediaId, remoteId]);
@@ -194,9 +201,13 @@ export function CinemaYoutubePlayer({
     const currentSeconds = instance.getCurrentTime();
     if (Number.isFinite(currentSeconds) && Math.abs(currentSeconds * 1_000 - targetMs) > 750)
       instance.seekTo(targetMs / 1_000, true);
-    if (playbackCommand.current !== shouldPlay) {
+    const newPlaybackStart = shouldPlay && startsAtServerMs !== null && lastPlaybackStart.current !== startsAtServerMs;
+    if (playbackCommand.current !== shouldPlay || newPlaybackStart) {
       playbackCommand.current = shouldPlay;
-      if (shouldPlay) instance.playVideo();
+      if (shouldPlay) {
+        lastPlaybackStart.current = startsAtServerMs;
+        instance.playVideo();
+      }
       else instance.pauseVideo();
     }
   }, [clockOffsetMs, durationMs, muted, positionMs, startsAtServerMs, state]);

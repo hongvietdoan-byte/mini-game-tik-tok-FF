@@ -177,6 +177,7 @@ function makeCinemaState(mediaState: 'READY' | 'PLAYING'): CinemaStateResponse {
     appMode: 'CINEMA', modeEpoch: 1, revision, modeSwitchDisabledReason: null, serverTimeMs: now,
     cinema: {
       revision,
+      loop: false,
       background: { mediaId: null },
       media: {
         state: mediaState,
