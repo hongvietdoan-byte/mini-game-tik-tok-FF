@@ -4,6 +4,7 @@ type YoutubePlayer = {
   getCurrentTime(): number;
   getDuration(): number;
   seekTo(seconds: number, allowSeekAhead: boolean): void;
+  loadVideoById(videoId: string, startSeconds?: number): void;
   playVideo(): void;
   pauseVideo(): void;
   setVolume?(volume: number): void;
@@ -12,11 +13,17 @@ type YoutubePlayer = {
   destroy(): void;
 };
 type YoutubePlayerEvent = { target: YoutubePlayer };
+type YoutubePlayerErrorEvent = YoutubePlayerEvent & { data: number };
+type YoutubePlayerStateEvent = YoutubePlayerEvent & { data: number };
 type YoutubeApi = {
   Player: new (element: HTMLElement, options: {
     videoId: string;
     playerVars: Record<string, number | string>;
-    events: { onReady: (event: YoutubePlayerEvent) => void; onError: () => void };
+    events: {
+      onReady: (event: YoutubePlayerEvent) => void;
+      onError: (event: YoutubePlayerErrorEvent) => void;
+      onStateChange: (event: YoutubePlayerStateEvent) => void;
+    };
   }) => YoutubePlayer;
 };
 
@@ -81,10 +88,18 @@ function reportReady(mediaId: string, durationSeconds: number) {
   return true;
 }
 
-function reportError(mediaId: string) {
+function reportError(mediaId: string, code: number | undefined, positionMs: number) {
   void fetch(`/api/cinema/media/${encodeURIComponent(mediaId)}/player-error`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...(code === undefined ? {} : { code }), positionMs }),
   }).catch(() => undefined);
+}
+
+function serverPositionMs(current: { state: 'LOADING' | 'PLAYING' | 'PAUSED'; positionMs: number; durationMs: number | null; startsAtServerMs: number | null; clockOffsetMs: number }) {
+  const serverNow = Date.now() + current.clockOffsetMs;
+  const startsAt = current.startsAtServerMs ?? serverNow;
+  const elapsed = current.state === 'PLAYING' && startsAt <= serverNow ? Math.max(0, serverNow - startsAt) : 0;
+  return Math.min(current.durationMs ?? Number.MAX_SAFE_INTEGER, Math.max(0, Math.floor(current.positionMs + elapsed)));
 }
 
 export function CinemaYoutubePlayer({
@@ -150,6 +165,9 @@ export function CinemaYoutubePlayer({
   useEffect(() => {
     let active = true;
     let syncTimer = 0;
+    let retryTimer = 0;
+    let stableTimer = 0;
+    let retryCount = 0;
     playerReady.current = false;
     reportedReady.current = false;
     reportedError.current = false;
@@ -158,11 +176,33 @@ export function CinemaYoutubePlayer({
     volumeValue.current = 100;
     if (volumeTimer.current) window.clearInterval(volumeTimer.current);
     volumeTimer.current = 0;
-    const fail = () => {
+    const fail = (errorCode?: number, positionMs = serverPositionMs(playbackState.current)) => {
       if (!active || reportedError.current) return;
       reportedError.current = true;
-      reportError(mediaId);
+      if (retryTimer) window.clearTimeout(retryTimer);
+      retryTimer = 0;
+      if (stableTimer) window.clearTimeout(stableTimer);
+      stableTimer = 0;
+      reportError(mediaId, errorCode, positionMs);
       failureCallback.current();
+    };
+    const handleError = (event: YoutubePlayerErrorEvent) => {
+      if (!active) return;
+      const errorPositionMs = serverPositionMs(playbackState.current);
+      if (event.data !== 5 || retryCount >= 3) {
+        fail(event.data, errorPositionMs);
+        return;
+      }
+      if (retryTimer) return;
+      retryCount += 1;
+      if (stableTimer) window.clearTimeout(stableTimer);
+      stableTimer = 0;
+      retryTimer = window.setTimeout(() => {
+        retryTimer = 0;
+        if (!active) return;
+        const current = playbackState.current;
+        event.target.loadVideoById(remoteId, serverPositionMs(current) / 1_000);
+      }, 2_000);
     };
     void loadYoutubeApi().then((api) => {
       if (!active || !mount.current) return;
@@ -179,7 +219,19 @@ export function CinemaYoutubePlayer({
             if (!reportedReady.current && Number.isFinite(seconds) && seconds > 0)
               reportedReady.current = reportReady(mediaId, seconds);
           },
-          onError: fail,
+          onError: handleError,
+          onStateChange: (event) => {
+            if (event.data !== 1) {
+              if (stableTimer) window.clearTimeout(stableTimer);
+              stableTimer = 0;
+              return;
+            }
+            if (stableTimer) window.clearTimeout(stableTimer);
+            stableTimer = window.setTimeout(() => {
+              retryCount = 0;
+              stableTimer = 0;
+            }, 15_000);
+          },
         },
       });
       player.current = instance;
@@ -207,11 +259,13 @@ export function CinemaYoutubePlayer({
       };
       sync();
       syncTimer = window.setInterval(sync, 250);
-    }).catch(fail);
+    }).catch(() => fail());
     return () => {
       active = false;
       playerReady.current = false;
       window.clearInterval(syncTimer);
+      if (retryTimer) window.clearTimeout(retryTimer);
+      if (stableTimer) window.clearTimeout(stableTimer);
       player.current?.destroy();
       player.current = null;
       playbackCommand.current = null;

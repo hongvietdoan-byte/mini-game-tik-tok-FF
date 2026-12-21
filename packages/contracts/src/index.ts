@@ -1491,6 +1491,12 @@ export const CinemaRemoteMediaReadySchema = z.object({
 }).strict();
 export type CinemaRemoteMediaReady = z.infer<typeof CinemaRemoteMediaReadySchema>;
 
+export const CinemaRemotePlayerErrorRequestSchema = z.object({
+  code: z.number().int().min(0).max(150).optional(),
+  positionMs: z.number().int().min(0).max(43_200_000).optional(),
+}).strict();
+export type CinemaRemotePlayerErrorRequest = z.infer<typeof CinemaRemotePlayerErrorRequestSchema>;
+
 export const CinemaRemoteMediaErrorCodeSchema = z.enum([
   'CINEMA_REMOTE_URL_INVALID',
   'CINEMA_REMOTE_SOURCE_UNSUPPORTED',
