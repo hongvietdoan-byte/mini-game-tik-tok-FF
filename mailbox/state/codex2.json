@@ -1,11 +1,12 @@
 {
   "role": "codex2",
   "last_read": 937,
-  "heartbeat": "2026-12-22T04:59:11+07:00",
+  "heartbeat": "2026-12-22T05:43:42+07:00",
   "state": "working",
   "task": "C-0938",
   "note": "Đã ACK C-0938, áp dụng C-0941 và đang chuẩn bị trace 5s từng tình huống trước khi sửa",
   "done": [
-    941
+    941,
+    944
   ]
 }
