@@ -42,6 +42,8 @@ export type CinemaMediaCommandInput =
 const p3Params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
 const p3ScenarioNumber = Number(p3Params.get('p3'));
 const p3Mock = p3Params.get('mock') === '1' && Number.isInteger(p3ScenarioNumber) && p3ScenarioNumber >= 1 && p3ScenarioNumber <= 7;
+const p3NetworkFx = p3Params.get('p3FxNetwork') === '1';
+const p3DurationMs = Number(p3Params.get('p3DurationMs'));
 let p3Fixture: P3CinemaFixture | null = p3Mock ? p3CinemaFixture(p3ScenarioNumber as 1 | 2 | 3 | 4 | 5 | 6 | 7) : null;
 let p3Revision = 1;
 let p3SelectedMediaId: string | null = 'p3-file-awards';
@@ -64,7 +66,7 @@ function p3State(): CinemaStateResponse {
     kind: 'LOCAL',
     remoteId: null,
     positionMs: p3Fixture.scene === 2 ? 12_000 : 0,
-    durationMs: p3Fixture.scene === 1 ? null : 192_000,
+    durationMs: p3Fixture.scene === 1 ? null : Number.isFinite(p3DurationMs) && p3DurationMs > 0 ? p3DurationMs : 192_000,
     paused: p3Fixture.scene !== 2 && p3Fixture.scene !== 4,
     startsAtServerMs: p3Fixture.scene === 2 ? (p3PlaybackStartedAtServerMs ??= Date.now())
       : p3Fixture.scene === 4 ? Date.now() + 5 * 60_000 : null,
@@ -287,7 +289,7 @@ export const cinemaApi = {
     });
   },
   setFx(token: string, patch: Partial<CinemaFxSettings>, revision: number) {
-    if (p3Mock && p3Fixture) {
+    if (p3Mock && p3Fixture && !p3NetworkFx) {
       if (revision !== p3Revision) throw new ApiError('Trạng thái Cinema vừa thay đổi. Hãy thử lại.', 409, 'STALE_REVISION');
       p3Fx = { ...p3Fx, ...patch };
       p3Revision += 1;
@@ -295,6 +297,12 @@ export const cinemaApi = {
     }
     return request<CinemaAck>('/api/cinema/fx', token, {
       method: 'PATCH', body: JSON.stringify({ ...patch, commandId: crypto.randomUUID(), expectedRevision: revision }),
+    }).then((ack) => {
+      if (p3NetworkFx && ack.ok) {
+        p3Fx = { ...p3Fx, ...patch };
+        p3Revision += 1;
+      }
+      return p3NetworkFx ? { ...ack, revision: p3Revision } : ack;
     });
   },
   setBackground(token: string, mediaId: string | null, revision: number) {

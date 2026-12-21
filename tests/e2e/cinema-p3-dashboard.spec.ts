@@ -76,14 +76,15 @@ test('upload nền đi vào đúng khối, không lẫn video phát; có thể b
   await page.screenshot({ path: join(backgroundUiScreenshotDirectory, 'video-tab-with-background.png'), fullPage: true, animations: 'disabled' });
 });
 
-async function openScene(page: Page, scene: number, viewport: [number, number] = fixture.viewport) {
+async function openScene(page: Page, scene: number, viewport: [number, number] = fixture.viewport, extraQuery = '', adminToken?: string) {
   await page.setViewportSize({ width: viewport[0], height: viewport[1] });
-  await page.addInitScript(() => {
+  await page.addInitScript((nextAdminToken) => {
     localStorage.clear();
     sessionStorage.clear();
     localStorage.setItem('quiz.setupDone', '1');
-  });
-  await page.goto(`${dashboardUrl}/?mock=1&cinema=1&p3=${scene}`);
+    if (nextAdminToken) sessionStorage.setItem('quiz.adminToken', nextAdminToken);
+  }, adminToken);
+  await page.goto(`${dashboardUrl}/?mock=1&cinema=1&p3=${scene}${extraQuery ? `&${extraQuery}` : ''}`);
   await expect(page.getByTestId('load-board')).toBeVisible();
   await expect(page.getByTestId('cinema-dashboard')).toBeVisible();
 }
@@ -112,6 +113,126 @@ test('loop switch and explicit status stay visible at 1920 and 1360 dashboard wi
     await expect(loop).toBeChecked();
     await expect(status).toHaveText('BẬT');
     await page.screenshot({ path: join(output, `loop-on-${width}x${height}.png`), fullPage: true, animations: 'disabled' });
+  }
+});
+
+test('C-0918 kéo âm lượng không khoá điều khiển và gửi tối đa mỗi 200 ms', async ({ page }) => {
+  test.setTimeout(30_000);
+  const fxRequests: Array<{ at: number; volume: number | null }> = [];
+  await page.route('**/api/cinema/fx', async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    const body = route.request().postDataJSON() as { commandId?: string; mainVideoVolumePercent?: number };
+    fxRequests.push({ at: Date.now(), volume: body.mainVideoVolumePercent ?? null });
+    await new Promise<void>((resolveDelay) => setTimeout(resolveDelay, 400));
+    await route.fulfill({ status: 200, json: {
+      ok: true, commandId: body.commandId ?? 'c-0918-volume', duplicate: false,
+      appMode: 'CINEMA', modeEpoch: 1, revision: fxRequests.length + 1,
+    } });
+  });
+  await openScene(page, 2, [1920, 1080], 'p3FxNetwork=1', 'e2e-token');
+  await page.getByRole('tab', { name: 'Video' }).click();
+  const slider = page.getByTestId('cinema-main-video-volume-slider');
+  const value = page.getByTestId('cinema-main-video-volume-value');
+  const pause = page.getByRole('button', { name: 'Tạm dừng', exact: true });
+  await expect(slider).toHaveValue('100');
+  await expect(slider).toBeEnabled();
+  await expect(pause).toBeEnabled();
+  await page.evaluate(() => {
+    const observed: string[] = [];
+    (window as Window & { __c0918DisabledChanges?: string[] }).__c0918DisabledChanges = observed;
+    const targets: Array<[string, HTMLInputElement | HTMLButtonElement | undefined]> = [
+      ['volume', document.querySelector<HTMLInputElement>('[data-testid="cinema-main-video-volume-slider"]') ?? undefined],
+      ['pause', [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Tạm dừng')],
+    ];
+    for (const [name, element] of targets) {
+      if (!element) throw new Error(`Thiếu điều khiển ${name}.`);
+      new MutationObserver(() => { if (element.disabled) observed.push(name); })
+        .observe(element, { attributes: true, attributeFilter: ['disabled'] });
+    }
+  });
+
+  await slider.scrollIntoViewIfNeeded();
+  const box = await slider.boundingBox();
+  expect(box).not.toBeNull();
+  const y = box!.y + box!.height / 2;
+  const startX = box!.x + box!.width - 5;
+  const endX = box!.x + box!.width * 0.2;
+  const dragValues: number[] = [];
+  await page.mouse.move(startX, y);
+  await page.mouse.down();
+  for (let step = 1; step <= 6; step += 1) {
+    await page.mouse.move(startX + (endX - startX) * step / 6, y);
+    await page.waitForTimeout(250);
+    dragValues.push(Number(await slider.inputValue()));
+    await expect(slider).toBeEnabled();
+    await expect(pause).toBeEnabled();
+  }
+  await page.mouse.up();
+  expect(dragValues, JSON.stringify({ box, dragValues })).toHaveLength(6);
+  expect(dragValues.at(-1), JSON.stringify({ box, dragValues })).toBeLessThan(40);
+  await expect.poll(() => fxRequests.at(-1)?.volume ?? -1, { timeout: 5_000 }).toBe(Number(await slider.inputValue()));
+  const finalVolume = Number(await slider.inputValue());
+  await expect(value).toHaveText(`${finalVolume}%`);
+  expect(fxRequests.length).toBeGreaterThan(0);
+  expect(fxRequests.at(-1)?.volume).toBe(finalVolume);
+  expect(fxRequests.slice(1).every((request, index) => request.at - fxRequests[index]!.at >= 200)).toBe(true);
+  expect(await page.evaluate(() => (window as Window & { __c0918DisabledChanges?: string[] }).__c0918DisabledChanges ?? [])).toEqual([]);
+  await expect(page.getByText('Đã cập nhật cài đặt Cinema.', { exact: true })).toHaveCount(0);
+});
+
+test('hàng tua và âm lượng không cắt chữ, giữ đủ bề rộng slider ở video dài tại mọi viewport', async ({ browser }) => {
+  const output = 'E:/temp/c-0934';
+  mkdirSync(output, { recursive: true });
+  const context = await browser.newContext({ deviceScaleFactor: 2 });
+  const page = await context.newPage();
+  try {
+    for (const [width, height] of [[1920, 1080], [1600, 900], [1440, 900], [1360, 900]] as const) {
+      await openScene(page, 2, [width, height], 'p3DurationMs=7200000');
+      await page.getByRole('tab', { name: 'Video' }).click();
+      const row = page.locator('.cinema-seek-row');
+      const seek = page.getByTestId('cinema-seek-slider');
+      const volume = page.getByTestId('cinema-main-video-volume-slider');
+      const preview = page.getByTestId('cinema-seek-time');
+      await expect(page.getByTestId('cinema-playback-clock')).toContainText('/ 120:00');
+      await expect(seek).toBeEnabled();
+      await expect(volume).toBeEnabled();
+
+      await seek.focus();
+      await page.keyboard.down('ArrowRight');
+      await expect(preview).toContainText('Tua tới');
+
+      const layout = await row.evaluate((element) => {
+        const measure = (target: Element | null) => {
+          if (!(target instanceof HTMLElement)) return null;
+          const rect = target.getBoundingClientRect();
+          return { width: rect.width, clientWidth: target.clientWidth, scrollWidth: target.scrollWidth };
+        };
+        const visibleText = Array.from(element.querySelectorAll<HTMLElement>('span, label, output, button'))
+          .filter((target) => target.getBoundingClientRect().width > 0 && target.textContent?.trim())
+          .map((target) => {
+            const rect = target.getBoundingClientRect();
+            return { text: target.textContent?.trim(), width: rect.width, clientWidth: target.clientWidth, scrollWidth: target.scrollWidth };
+          });
+        return {
+          row: measure(element),
+          seek: measure(element.querySelector('[data-testid="cinema-seek-slider"]')),
+          volume: measure(element.querySelector('[data-testid="cinema-main-video-volume-slider"]')),
+          visibleText,
+        };
+      });
+      expect(layout.seek?.width, `${width}px seek range width: ${JSON.stringify(layout)}`).toBeGreaterThanOrEqual(80);
+      expect(layout.volume?.width, `${width}px volume range width: ${JSON.stringify(layout)}`).toBeGreaterThanOrEqual(80);
+      expect(layout.row!.scrollWidth, `${width}px row overflow: ${JSON.stringify(layout)}`).toBeLessThanOrEqual(layout.row!.clientWidth + 1);
+      expect(layout.visibleText.filter((item) => (item.scrollWidth ?? 0) > (item.clientWidth ?? 0) + 1), `${width}px clipped text: ${JSON.stringify(layout.visibleText)}`).toEqual([]);
+      if (width === 1920 || width === 1360) {
+        const rowBox = await row.boundingBox();
+        expect(rowBox).not.toBeNull();
+        await page.screenshot({ path: join(output, `seek-volume-row-${width}x${height}-2x.png`), clip: rowBox!, animations: 'disabled' });
+      }
+      await page.keyboard.up('ArrowRight');
+    }
+  } finally {
+    await context.close();
   }
 });
 

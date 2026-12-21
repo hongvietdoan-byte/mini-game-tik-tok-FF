@@ -324,10 +324,13 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     finally { setBusy(false); }
   }
 
-  async function updateFx(patch: Partial<CinemaFxSettings>): Promise<boolean> {
+  async function updateFx(patch: Partial<CinemaFxSettings>, options: { quiet?: boolean } = {}): Promise<boolean> {
     if (!state || !token) return false;
-    setBusy(true);
-    setMessage('');
+    const quiet = options.quiet === true;
+    if (!quiet) {
+      setBusy(true);
+      setMessage('');
+    }
     const send = async (revision: number, retried: boolean): Promise<void> => {
       try {
         const ack = await cinemaApi.setFx(token, patch, revision);
@@ -352,11 +355,11 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     };
     try {
       await send(state.revision, false);
-      notify('Đã cập nhật cài đặt Cinema.');
+      if (!quiet) notify('Đã cập nhật cài đặt Cinema.');
       await refresh();
       return true;
     } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được đèn và hiệu ứng Cinema.', 'error'); return false; }
-    finally { setBusy(false); }
+    finally { if (!quiet) setBusy(false); }
   }
 
   async function setBackground(mediaId: string | null) {
@@ -533,7 +536,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       }
       mainVideoVolumeLastSentAtRef.current = Date.now();
       mainVideoVolumeRequestInFlightRef.current = true;
-      void updateFx({ mainVideoVolumePercent: next }).then(async (success) => {
+      void updateFx({ mainVideoVolumePercent: next }, { quiet: true }).then(async (success) => {
         if (!success) {
           try { await refresh(); } catch { /* Keep the last server snapshot as the rollback value. */ }
           mainVideoVolumeDraftRef.current = null;
