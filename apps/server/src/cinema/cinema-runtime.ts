@@ -47,6 +47,10 @@ function isPlayingQuizState(state: string): boolean {
 
 const TOP_TIER_HOLD_MS = 30_000;
 const LIKE_STATE_WRITE_ACK_TIMEOUT_MS = 30_000;
+const NO_CINEMA_SEATED_PLAYER_IDS: ReadonlySet<string> = new Set();
+const HYPE_COMMENT_BATCH_SIZE = 2_000;
+const MAX_PENDING_HYPE_COMMENTS = 5_000;
+type PendingHypeComment = { comment: RawComment; kind?: 'QUAY' | 'DEN' };
 type CinemaLikeStateWrite = { value: unknown; signature: string; atMs: number };
 
 export function updateCinemaTopTiers(
@@ -131,6 +135,9 @@ export class CinemaRuntime {
   private hypeRefreshHandle: unknown | null = null;
   private lastHypeSnapshotAtMs: number | null = null;
   private hypeDirty = false;
+  private readonly pendingHypeComments: PendingHypeComment[] = [];
+  private pendingHypeCommentStart = 0;
+  private hypeCommentDrainHandle: NodeJS.Immediate | null = null;
   private liveViewerCount: number | null = null;
   private attachedLiveSession: LiveSession | null = null;
   private unsubscribeLiveViewerCount: (() => void) | null = null;
@@ -310,6 +317,7 @@ export class CinemaRuntime {
       this.stopHypeViewerCountTracking();
       this.hypeDirty = false;
       this.cancelHypeRefresh();
+      this.clearPendingHypeComments();
     }
     this.store.setJsonSetting('app_mode', this.currentMode, this.now());
     this.store.setJsonSetting('mode_epoch', this.currentEpoch, this.now());
@@ -457,6 +465,7 @@ export class CinemaRuntime {
           this.hype = setCinemaHypeEnabled(this.hype, this.hypeMemory, false);
           this.hypeDirty = false;
           this.cancelHypeRefresh();
+          this.clearPendingHypeComments();
         }
         this.resultLightingUntilMs = this.now() + 8_000;
         this.saveTop100Snapshot();
@@ -521,6 +530,7 @@ export class CinemaRuntime {
       else this.stopHypeViewerCountTracking();
       this.hypeDirty = false;
       if (!command.enabled) this.cancelHypeRefresh();
+      if (!command.enabled) this.clearPendingHypeComments();
       this.currentRevision += 1;
     }
     return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
@@ -638,6 +648,7 @@ export class CinemaRuntime {
   dispose() {
     this.cancelMediaEndTimer();
     this.cancelHypeRefresh();
+    this.clearPendingHypeComments();
     this.stopLikeRefresh();
     this.clearPollTimers();
     this.clearLikeStateWriteTimeout();
@@ -959,10 +970,17 @@ export class CinemaRuntime {
   private ingestPollComment(event: LiveSessionEnvelope<RawComment>): void {
     if (this.currentMode !== 'CINEMA') return;
     const comment = event.value;
-    const isHypeKeyword = this.hype.enabled && cinemaHypeCommentKind(comment.text) !== null;
-    if (isHypeKeyword && !event.duplicate) this.ingestHypeComment(comment);
-    if (this.poll.state !== 'OPEN' || !this.pollCounter) return;
-    if (isHypeKeyword && !this.pollCounter.matchesOption(comment.text)) return;
+    const pollOpen = this.poll.state === 'OPEN' && this.pollCounter !== null;
+    const hypeKind = this.hype.enabled && pollOpen ? cinemaHypeCommentKind(comment.text) : null;
+    if (this.hype.enabled && !event.duplicate) {
+      // Defer state work in bounded chunks so a burst of chat does not monopolize
+      // the event loop. The poll path still classifies synchronously to avoid counting
+      // Hype words as votes, then queues only matching Hype comments.
+      if (!pollOpen) this.enqueueHypeComment({ comment });
+      else if (hypeKind) this.enqueueHypeComment({ comment, kind: hypeKind });
+    }
+    if (!pollOpen || !this.pollCounter) return;
+    if (hypeKind && !this.pollCounter.matchesOption(comment.text)) return;
     // The poll-scoped counter already restores and tracks source+eventId in RAM.
     // Avoid a synchronous SQLite lookup for every comment on this hot path.
     const accepted = this.pollCounter.ingest({
@@ -976,20 +994,61 @@ export class CinemaRuntime {
     }
   }
 
-  private ingestHypeComment(comment: RawComment): void {
+  private ingestHypeComment(comment: RawComment, kind?: 'QUAY' | 'DEN'): void {
     if (!this.hype.enabled) return;
     // Likes already use this opaque hash. Never place the provider's raw ID in the public Hype state.
     const playerId = comment.source === 'TIKTOK' ? hashTikTokUserId(comment.userId) : comment.userId;
+    const seatedPlayerIds = this.loadLevel === 'L3' || this.likeSeats.A.length === 0
+      ? NO_CINEMA_SEATED_PLAYER_IDS : this.seatedPlayerIds();
     const next = ingestCinemaHypeComment(this.hype, this.hypeMemory, {
       playerId,
       text: comment.text,
+      ...(kind ? { kind } : {}),
       ...(comment.eventId ? { eventId: `${comment.source}:${comment.eventId}` } : {}),
-    }, this.loadLevel === 'L3' ? new Set<string>() : this.seatedPlayerIds(), this.liveViewerCount, this.now());
+    }, seatedPlayerIds, this.liveViewerCount, this.now());
     if (next !== this.hype) {
       this.hype = next;
       this.hypeDirty = true;
       this.scheduleHypeRefresh();
     }
+  }
+
+  private enqueueHypeComment(pending: PendingHypeComment): void {
+    if (this.pendingHypeComments.length - this.pendingHypeCommentStart >= MAX_PENDING_HYPE_COMMENTS) return;
+    this.pendingHypeComments.push(pending);
+    if (this.hypeCommentDrainHandle !== null) return;
+    this.hypeCommentDrainHandle = setImmediate(() => this.drainHypeComments());
+  }
+
+  private drainHypeComments(): void {
+    this.hypeCommentDrainHandle = null;
+    if (!this.hype.enabled || this.currentMode !== 'CINEMA') {
+      this.pendingHypeComments.length = 0;
+      this.pendingHypeCommentStart = 0;
+      return;
+    }
+    const end = Math.min(this.pendingHypeComments.length, this.pendingHypeCommentStart + HYPE_COMMENT_BATCH_SIZE);
+    while (this.pendingHypeCommentStart < end) {
+      const pending = this.pendingHypeComments[this.pendingHypeCommentStart++]!;
+      this.ingestHypeComment(pending.comment, pending.kind);
+    }
+    if (this.pendingHypeCommentStart === this.pendingHypeComments.length) {
+      this.pendingHypeComments.length = 0;
+      this.pendingHypeCommentStart = 0;
+      return;
+    }
+    if (this.pendingHypeCommentStart >= HYPE_COMMENT_BATCH_SIZE * 4) {
+      this.pendingHypeComments.splice(0, this.pendingHypeCommentStart);
+      this.pendingHypeCommentStart = 0;
+    }
+    this.hypeCommentDrainHandle = setImmediate(() => this.drainHypeComments());
+  }
+
+  private clearPendingHypeComments(): void {
+    if (this.hypeCommentDrainHandle !== null) clearImmediate(this.hypeCommentDrainHandle);
+    this.hypeCommentDrainHandle = null;
+    this.pendingHypeComments.length = 0;
+    this.pendingHypeCommentStart = 0;
   }
 
   private startHypeViewerCountTracking(): void {

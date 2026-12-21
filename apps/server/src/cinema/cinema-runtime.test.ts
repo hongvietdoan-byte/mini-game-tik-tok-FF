@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { performance } from 'node:perf_hooks';
 import { describe, expect, it, vi } from 'vitest';
 import { Store } from '@quiz/persistence';
 import { CinemaSnapshotSchema, DEFAULT_CINEMA_FX, type ConnectionStatus, type RawComment } from '@quiz/contracts';
@@ -31,6 +32,12 @@ function createTikTokTestAdapter() {
     emitComment(comment: RawComment) { for (const listener of comments) listener(comment); },
     emitLike(like: LiveLike) { for (const listener of likes) listener(like); },
   };
+}
+
+async function waitForImmediateTurns(count: number): Promise<void> {
+  for (let index = 0; index < count; index += 1) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
 }
 
 describe('Cinema runtime mode epochs and media ACKs', () => {
@@ -84,6 +91,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       if (!mapped) throw new Error('TikTok comment mapping failed.');
       const { createTimeMs: _createTimeMs, ...comment } = mapped;
       adapter.emitComment({ source: 'TIKTOK', ...comment });
+      await waitForImmediateTurns(1);
       const hype = runtime.snapshot().hype;
       expect(hype.actions).toMatchObject([{ playerId, kind: 'QUAY' }]);
       expect(JSON.stringify(hype)).not.toContain(rawUserId);
@@ -111,6 +119,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       runtime.setHype({ commandId: 'hype-poll-enable', expectedRevision: runtime.revision, enabled: true });
 
       adapter.emit({ userId: 'mock-viewer-1', displayName: 'Viewer 1', text: 'quẩy nha', eventId: 'hype-poll-on' });
+      await waitForImmediateTurns(1);
       expect(runtime.snapshot().hype.energy).toBe(10);
       expect(store.loadCounterBallots(opened.poll.questionId)).toHaveLength(0);
 
@@ -144,6 +153,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       for (let index = 0; index < 5_000; index += 1) {
         adapter.emit({ userId: `mock-viewer-${index}`, displayName: 'Viewer', text: 'quẩy', eventId: `burst-${index}` });
       }
+      await waitForImmediateTurns(60);
       expect(publish).not.toHaveBeenCalled();
       scheduler.advance(0);
       expect(runtime.snapshot().hype.energy).toBe(100);
@@ -151,6 +161,61 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       expect(publish).toHaveBeenCalledWith('likes');
       scheduler.advance(1_000);
       expect(publish).toHaveBeenCalledTimes(1);
+    } finally {
+      runtime.dispose();
+      await live.dispose();
+      store.close();
+    }
+  });
+
+  it('benchmarks event-loop delay for 5,000 comments with Hype enabled and disabled', async () => {
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(20_000);
+    const adapter = new MockAdapter();
+    const live = new LiveSession(adapter, { now: () => scheduler.now() });
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null,
+      undefined, undefined, (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+    const samples = { off: [] as number[], on: [] as number[] };
+    try {
+      await live.connect();
+      runtime.attachLiveSession(live);
+      runtime.changeMode({ commandId: 'hype-loop-bench-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      const measure = async (enabled: boolean, round: number) => {
+        runtime.setHype({
+          commandId: `hype-loop-bench-${enabled ? 'on' : 'off'}-${round}`,
+          expectedRevision: runtime.revision,
+          enabled,
+        });
+        const delays: number[] = [];
+        let lastSampleAt = performance.now();
+        const sampleEventLoop = async () => {
+          for (let turn = 0; turn < 60; turn += 1) {
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            const now = performance.now();
+            delays.push(now - lastSampleAt);
+            lastSampleAt = now;
+          }
+        };
+        const measuring = sampleEventLoop();
+        for (let index = 0; index < 5_000; index += 1) {
+          const id = `${enabled ? 'on' : 'off'}-${round}-${index}`;
+          // The approved mock load is 500 viewers at 50 comments/s each.
+          adapter.emit({ userId: `bench-${enabled ? 'on' : 'off'}-${round}-${Math.floor(index / 10)}`, displayName: 'Viewer', text: 'quẩy', eventId: id });
+        }
+        await measuring;
+        if (enabled) expect(runtime.snapshot().hype.energy).toBe(100);
+        return Math.max(...delays);
+      };
+      for (let round = 0; round < 3; round += 1) {
+        samples.off.push(await measure(false, round));
+        samples.on.push(await measure(true, round));
+      }
+      const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
+      const medianOff = median(samples.off);
+      const medianOn = median(samples.on);
+      console.info(`cinema-hype eventLoopDelay5k off=${samples.off.map((value) => value.toFixed(2)).join(',')}ms on=${samples.on.map((value) => value.toFixed(2)).join(',')}ms medianOff=${medianOff.toFixed(2)}ms medianOn=${medianOn.toFixed(2)}ms`);
+      expect(medianOn).toBeLessThanOrEqual(medianOff * 1.1);
     } finally {
       runtime.dispose();
       await live.dispose();
