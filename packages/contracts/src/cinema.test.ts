@@ -53,7 +53,7 @@ describe('Cinema P1 contracts', () => {
   it('validates Cinema FX defaults, partial commands, and strict dim values', () => {
     expect(DEFAULT_CINEMA_FX).toEqual({
       lightsMode: 'AUTO', manualLightsOn: true, dimPercent: 35, transition: 'NORMAL',
-      sparkleEnabled: false, videoSpillEnabled: false, waitingMusicEnabled: true,
+      sparkleEnabled: false, videoSpillEnabled: false, mainVideoVolumePercent: 100, waitingMusicEnabled: true,
       waitingMusicVolumePercent: 25, waitingMusicMode: 'ROTATE',
     });
     expect(CinemaFxSettingsSchema.safeParse(DEFAULT_CINEMA_FX).success).toBe(true);
@@ -61,12 +61,15 @@ describe('Cinema P1 contracts', () => {
     for (const dimPercent of [61, -1, 35.5]) {
       expect(CinemaFxSettingsSchema.safeParse({ ...DEFAULT_CINEMA_FX, dimPercent }).success).toBe(false);
     }
+    for (const mainVideoVolumePercent of [-1, 101, 40.5]) {
+      expect(CinemaFxSettingsSchema.safeParse({ ...DEFAULT_CINEMA_FX, mainVideoVolumePercent }).success).toBe(false);
+    }
     expect(CinemaFxSettingsSchema.safeParse({ ...DEFAULT_CINEMA_FX, unexpected: true }).success).toBe(false);
     expect(CinemaSnapshotSchema.parse(snapshot).fx).toEqual(DEFAULT_CINEMA_FX);
     expect(CinemaSnapshotSchema.parse(snapshot).audio).toEqual({ seq: 0, command: null, playback: null });
     expect(CinemaFxSettingsSchema.parse({
       lightsMode: 'AUTO', manualLightsOn: true, dimPercent: 35, transition: 'NORMAL', sparkleEnabled: false, videoSpillEnabled: false,
-    })).toMatchObject({ waitingMusicEnabled: true, waitingMusicVolumePercent: 25, waitingMusicMode: 'ROTATE' });
+    })).toMatchObject({ mainVideoVolumePercent: 100, waitingMusicEnabled: true, waitingMusicVolumePercent: 25, waitingMusicMode: 'ROTATE' });
   });
 
   it('limits Cinema waiting music to the two approved tracks and validates sequenced commands/status', () => {

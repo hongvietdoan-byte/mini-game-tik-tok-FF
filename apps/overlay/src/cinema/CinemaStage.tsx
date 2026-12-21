@@ -339,6 +339,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
       : `Dẫn đầu: ${pollLeader?.label ?? 'Khác'} · ${(pollLeader?.votes ?? 0).toLocaleString('vi-VN')} phiếu`
     : '';
   const videoSpillEnabled = state.cinema.fx.videoSpillEnabled;
+  const mainVideoVolumePercent = media.kind === 'DRIVE' ? 100 : (state.cinema.fx.mainVideoVolumePercent ?? 100);
   const serverNow = Date.now() + clockOffsetMs;
   const isScheduled = media.state === 'PLAYING' && (media.startsAtServerMs ?? 0) > serverNow;
   const isPlaying = media.state === 'PLAYING' && !isScheduled && !videoError;
@@ -392,7 +393,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     const element = video.current;
     if (!element) return;
     const initial = element.volume;
-    const target = mcVoiceActive ? 0.3 : 1;
+    const target = (mainVideoVolumePercent / 100) * (mcVoiceActive ? 0.3 : 1);
     const durationMs = mcVoiceActive ? 80 : 450;
     const startedAt = Date.now();
     const timer = window.setInterval(() => {
@@ -401,7 +402,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
       if (progress >= 1) window.clearInterval(timer);
     }, 20);
     return () => window.clearInterval(timer);
-  }, [isPlaying, mcVoiceActive, media.mediaId]);
+  }, [isPlaying, mcVoiceActive, media.mediaId, media.kind, mainVideoVolumePercent]);
   useEffect(() => {
     const element = video.current;
     if (!element || !source) return;
@@ -486,6 +487,8 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     startsAtServerMs={media.startsAtServerMs}
     clockOffsetMs={clockOffsetMs}
     muted={retainedPlayerMuted}
+    volumePercent={mainVideoVolumePercent}
+    mcVoiceActive={mcVoiceActive}
     isGlobal={globalVideo}
     onFailure={() => setVideoError(true)}
   /> : drivePlayerVisible || (media.kind === 'LOCAL' && (isPlaying || media.state === 'LOADING') && source) ? <video

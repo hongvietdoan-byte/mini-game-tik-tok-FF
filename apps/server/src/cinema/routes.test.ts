@@ -446,17 +446,28 @@ describe('Cinema routes', () => {
       broadcast,
     });
     try {
+      const initialModeEpoch = runtime.modeEpoch;
       const unauthorized = await app.inject({ method: 'PATCH', url: '/api/cinema/fx', payload: { commandId: 'fx-unauth', expectedRevision: 0, sparkleEnabled: true } });
       expect(unauthorized.statusCode).toBe(401);
 
       const headers = { authorization: 'Bearer test-token' };
       const invalid = await app.inject({ method: 'PATCH', url: '/api/cinema/fx', headers, payload: { commandId: 'fx-invalid', expectedRevision: 0, dimPercent: 61 } });
       expect(invalid.statusCode).toBe(422);
+      for (const [index, mainVideoVolumePercent] of [-1, 101, 40.5].entries()) {
+        const invalidVolume = await app.inject({ method: 'PATCH', url: '/api/cinema/fx', headers, payload: {
+          commandId: `fx-volume-invalid-${index}`, expectedRevision: 0, mainVideoVolumePercent,
+        } });
+        expect(invalidVolume.statusCode).toBe(422);
+      }
       expect(broadcast).not.toHaveBeenCalled();
 
-      const valid = await app.inject({ method: 'PATCH', url: '/api/cinema/fx', headers, payload: { commandId: 'fx-valid', expectedRevision: 0, sparkleEnabled: true } });
+      const valid = await app.inject({ method: 'PATCH', url: '/api/cinema/fx', headers, payload: {
+        commandId: 'fx-valid', expectedRevision: 0, sparkleEnabled: true, mainVideoVolumePercent: 40,
+      } });
       expect(valid.statusCode).toBe(200);
       expect(valid.json()).toMatchObject({ ok: true, revision: 1 });
+      expect((await app.inject({ url: '/api/cinema/state' })).json().cinema.fx).toMatchObject({ mainVideoVolumePercent: 40 });
+      expect(runtime.modeEpoch).toBe(initialModeEpoch);
       expect(broadcast).toHaveBeenCalledTimes(1);
     } finally {
       await app.close();

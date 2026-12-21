@@ -526,6 +526,25 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     try {
       expect(cinema.snapshot().fx).toEqual(DEFAULT_CINEMA_FX);
       expect(store.getJsonSetting('cinema_fx')).not.toHaveProperty('waitingMusicEnabled');
+      expect(store.getJsonSetting('cinema_fx')).not.toHaveProperty('mainVideoVolumePercent');
+    } finally { cinema.dispose(); store.close(); }
+  });
+
+  it('persists main video volume across runtime reload without changing the mode epoch', () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const cinema = new CinemaRuntime(store, library, () => 1000, () => null);
+    const initialModeEpoch = cinema.modeEpoch;
+    try {
+      expect(cinema.setFx({ commandId: 'video-volume-40', expectedRevision: 0, mainVideoVolumePercent: 40 }))
+        .toMatchObject({ ok: true, revision: 1 });
+      expect(cinema.snapshot().fx.mainVideoVolumePercent).toBe(40);
+      expect((store.getJsonSetting('cinema_fx') as Record<string, unknown>).mainVideoVolumePercent).toBe(40);
+      const reloaded = new CinemaRuntime(store, library, () => 2000, () => null);
+      try {
+        expect(reloaded.snapshot().fx.mainVideoVolumePercent).toBe(40);
+        expect(reloaded.modeEpoch).toBe(initialModeEpoch);
+      } finally { reloaded.dispose(); }
     } finally { cinema.dispose(); store.close(); }
   });
 

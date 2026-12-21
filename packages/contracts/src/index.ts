@@ -1253,6 +1253,7 @@ export const CinemaFxSettingsSchema = z.object({
   transition: CinemaLightTransitionSchema,
   sparkleEnabled: z.boolean(),
   videoSpillEnabled: z.boolean(),
+  mainVideoVolumePercent: z.number().int().min(0).max(100).default(100),
   waitingMusicEnabled: z.boolean().default(true),
   waitingMusicVolumePercent: z.number().int().min(0).max(100).default(25),
   waitingMusicMode: CinemaWaitingMusicModeSchema.default('ROTATE'),
@@ -1261,6 +1262,7 @@ export type CinemaFxSettings = z.infer<typeof CinemaFxSettingsSchema>;
 export const DEFAULT_CINEMA_FX: CinemaFxSettings = {
   lightsMode: 'AUTO', manualLightsOn: true, dimPercent: 35, transition: 'NORMAL',
   sparkleEnabled: false, videoSpillEnabled: false,
+  mainVideoVolumePercent: 100,
   waitingMusicEnabled: true, waitingMusicVolumePercent: 25, waitingMusicMode: 'ROTATE',
 };
 export const CinemaFxCommandSchema = CinemaFxSettingsSchema.partial().extend({
