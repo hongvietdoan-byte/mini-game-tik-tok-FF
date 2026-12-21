@@ -250,12 +250,12 @@ function cancelPersonDance(entry: PersonDanceAnimations | null) {
   entry.nameHop?.cancel();
 }
 
-function HypePerson({ item, person, partyActive, motionEnabled, serverNowMs, stageRef }: {
+function HypePerson({ item, person, partyActive, motionEnabled, clockOffsetMs, stageRef }: {
   item: CinemaAudiencePosition;
   person: CinemaPersonHype;
   partyActive: boolean;
   motionEnabled: boolean;
-  serverNowMs: number;
+  clockOffsetMs: number;
   stageRef: RefObject<HTMLDivElement | null>;
 }) {
   const [rendered, setRendered] = useState<Awaited<ReturnType<typeof renderCinemaChibi>>>(null);
@@ -302,14 +302,14 @@ function HypePerson({ item, person, partyActive, motionEnabled, serverNowMs, sta
   const stickVisible = stickPhase !== 'off';
   const stickWasVisibleRef = useRef(false);
   useLayoutEffect(() => {
-    if (stickVisible && !stickWasVisibleRef.current) {
-      const phaseMs = serverNowMs % 1_200;
-      const stick = frameRef.current?.querySelector<HTMLElement>('.cinema-hype-light-stick');
-      stick?.style.setProperty('--hype-swing-delay', `${-phaseMs}ms`);
-      stick?.style.setProperty('--hype-stick-wave-phase', `${phaseMs}ms`);
+    const stick = frameRef.current?.querySelector<HTMLElement>('.cinema-hype-light-stick');
+    if (stickVisible && !stickWasVisibleRef.current && stick) {
+      const phaseMs = (Date.now() + clockOffsetMs) % 1_200;
+      stick.style.setProperty('--hype-swing-delay', `${-phaseMs}ms`);
+      stick.style.setProperty('--hype-stick-wave-phase', `${phaseMs}ms`);
     }
-    stickWasVisibleRef.current = stickVisible;
-  }, [serverNowMs, settled, stickVisible]);
+    stickWasVisibleRef.current = stickVisible && Boolean(stick);
+  }, [clockOffsetMs, settled, stickVisible]);
   useLayoutEffect(() => {
     const reconcile = () => {
       const frame = frameRef.current;
@@ -505,13 +505,13 @@ function CinemaHeadShadow({ item, reflection = false }: { item: CinemaAudiencePo
     style={{ left: `${item.chairLeft}px`, top: `${item.chairTop}px`, width: `${item.chairWidth}px`, height: `${Math.round(item.chairHeight * 0.5)}px`, '--cinema-head-shadow-blur': `${Math.max(2, 6 * item.seat.scale)}px` } as CSSProperties} />;
 }
 
-function AudienceView({ snapshot, reflection = false, personByKey, motionEnabled = false, partyActive = false, serverNowMs = 0, stageRef }: {
+function AudienceView({ snapshot, reflection = false, personByKey, motionEnabled = false, partyActive = false, clockOffsetMs = 0, stageRef }: {
   snapshot: Pick<CinemaSnapshot, 'audience'>;
   reflection?: boolean;
   personByKey?: ReadonlyMap<string, CinemaPersonHype>;
   motionEnabled?: boolean;
   partyActive?: boolean;
-  serverNowMs?: number;
+  clockOffsetMs?: number;
   motionKey?: string;
   stageRef?: RefObject<HTMLDivElement | null>;
 }) {
@@ -522,7 +522,7 @@ function AudienceView({ snapshot, reflection = false, personByKey, motionEnabled
       if (reflection) return <SeatHead key={`head-${item.seat.seatId}`} item={item} />;
       const personKey = cinemaPersonKey(item);
       return <HypePerson key={personKey} item={item} person={personByKey?.get(personKey) ?? { dance: false, light: false }}
-        partyActive={partyActive} motionEnabled={motionEnabled} serverNowMs={serverNowMs} stageRef={stageRef!} />;
+        partyActive={partyActive} motionEnabled={motionEnabled} clockOffsetMs={clockOffsetMs} stageRef={stageRef!} />;
     })}
   </>;
   return <section className={`cinema-audience ${reflection ? 'cinema-audience-reflection-source' : ''}`} data-layer="7" data-testid={reflection ? undefined : 'cinema-audience'} aria-label={reflection ? undefined : normalizeCinemaText(CINEMA_COPY.audienceLabel)} aria-hidden={reflection || undefined}>
@@ -720,7 +720,7 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
   return <>
     {hype?.enabled && <div className="cinema-hype-party-glow" data-active={partyActive ? 'true' : 'false'} data-testid="cinema-hype-party-glow" aria-hidden="true" />}
     <Audience snapshot={snapshot} personByKey={personByKey} partyActive={partyActive} motionEnabled={motionEnabled}
-      serverNowMs={serverNowMs} motionKey={motionKey} stageRef={stageRef} />
+      clockOffsetMs={clockOffsetMs} motionKey={motionKey} stageRef={stageRef} />
     <CinemaNameplates snapshot={snapshot} personByKey={personByKey} motionEnabled={motionEnabled} motionKey={motionKey} />
     {hype?.enabled && <CinemaHypeBar energy={hype.energy} partyActive={partyActive} partyUntilMs={hype.partyUntilMs}
       clockOffsetMs={clockOffsetMs} collisionVersion={collisionVersion} />}
