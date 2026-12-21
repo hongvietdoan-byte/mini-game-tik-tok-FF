@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 901,
-  "heartbeat": "2026-12-22T05:55:37+07:00",
+  "heartbeat": "2026-12-22T05:57:41+07:00",
   "state": "working",
   "task": "C-0939",
-  "note": "codex1/live-2212@367ec15a da push; C0933/C0936 targeted, typecheck passed; unit+integration 1173 passed, 1 perf-threshold jitter isolated rerun passed. Remote Codex2 is 1540509 (still before 07:30); cho SHA cuoi de ghep va full E2E.",
+  "note": "codex1/live-2212@367ec15a; typecheck va E2E C0933/C0936 dat. Full unit+integration 1173 dat, 1 perf-threshold mc-voice-preflight 296ms (<200ms) loi duoi tai; rerun rien le dat. CPU lock Codex2 bat luc 05:55, dang cho SHA cuoi/full E2E.",
   "done": [
     904,
     906,
