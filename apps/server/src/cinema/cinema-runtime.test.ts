@@ -303,6 +303,36 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     }
   });
 
+  it('restores an expired persisted poll without throwing and closes it exactly once', () => {
+    const store = new Store(':memory:');
+    const now = 30_000;
+    const library = new CinemaMediaLibrary(store, 'unused');
+    store.createCounterQuestion({
+      id: 'expired-cinema-poll', title: 'Chọn đội', options: [{ index: 0, label: 'A' }, { index: 1, label: 'B' }],
+      allowChange: true, openedAtMs: 10_000, closesAtMs: 20_000,
+    }, 'CINEMA');
+    const closeQuestion = vi.spyOn(store, 'closeCounterQuestion');
+    let runtimeReady = false;
+    try {
+      // An injected zero-delay scheduler can run during construction. The server's
+      // callbacks are not ready until after CinemaRuntime is assigned.
+      const runtime = new CinemaRuntime(store, library, () => now, () => null, undefined, () => {
+        if (!runtimeReady) throw new Error('snapshot callback ran before server startup completed');
+      }, (fn, delayMs) => {
+        if (delayMs <= 0) fn();
+        return 1;
+      }, () => undefined);
+      runtimeReady = true;
+      expect(runtime.snapshot().poll).toMatchObject({ state: 'RESULT', questionId: 'expired-cinema-poll', closedAtMs: 20_000 });
+      expect(closeQuestion).toHaveBeenCalledTimes(1);
+      expect(store.listOpenCounterQuestions()).toEqual([]);
+      expect(closeQuestion).toHaveBeenCalledTimes(1);
+      runtime.dispose();
+    } finally {
+      store.close();
+    }
+  });
+
   it('deduplicates poll event IDs in memory without a per-comment SQLite receipt lookup', async () => {
     const store = new Store(':memory:');
     const scheduler = new ManualScheduler(10_000);

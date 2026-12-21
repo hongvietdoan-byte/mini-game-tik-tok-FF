@@ -917,16 +917,30 @@ export class CinemaRuntime {
     }
     if (!question) return;
     const restored: CounterQuestion = { ...question };
-    this.pollCounter = new CommentCounter(restored, this.store.loadCounterBallots(restored.id), this.store.loadCounterEventIds(restored.id));
+    const counter = new CommentCounter(restored, this.store.loadCounterBallots(restored.id), this.store.loadCounterEventIds(restored.id));
+    const now = Math.floor(this.now());
+    if (restored.closesAtMs <= now) {
+      // A zero-delay timer may run synchronously in an injected scheduler while the
+      // server is still constructing its CinemaRuntime. Finalize the expired row
+      // here without broadcasting through callbacks that are not initialized yet.
+      const result = counter.result(restored.closesAtMs);
+      this.store.closeCounterQuestion(restored.id, result.closedAtMs, result);
+      this.poll = {
+        state: 'RESULT', questionId: result.questionId, title: result.title,
+        options: result.options.map((option) => ({ ...option })), validVotes: result.validVotes,
+        otherCount: result.otherCount, otherPercent: result.otherPercent, closedAtMs: result.closedAtMs,
+      };
+      return;
+    }
+    this.pollCounter = counter;
     this.poll = {
       state: 'OPEN', questionId: restored.id, title: restored.title, subtitle: null,
       options: restored.options.map((option) => ({ ...option })), openedAtMs: restored.openedAtMs,
       closesAtMs: restored.closesAtMs, display: 'FULL', tally: this.pollTally(this.now()),
     };
-    this.pollCounter.snapshot(this.now());
-    this.lastPollSnapshotAtMs = this.now();
-    // Không đóng ngay trong constructor: app chưa gán xong runtime, phát trạng thái lúc này làm server không mở được.
-    this.schedulePollClose(Math.max(0, restored.closesAtMs - this.now()));
+    this.pollCounter.snapshot(now);
+    this.lastPollSnapshotAtMs = now;
+    this.schedulePollClose(restored.closesAtMs - now);
   }
 
   private ingestPollComment(event: LiveSessionEnvelope<RawComment>): void {
