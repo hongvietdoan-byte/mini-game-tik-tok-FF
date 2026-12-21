@@ -21,10 +21,13 @@ from pathlib import Path
 
 STAGE_SIZE = (1080, 1920)
 FRAME_POINTS = (
-    (39.0, 338.0), (1039.0, 338.0),
-    (1055.0, 354.0), (1055.0, 927.0),
-    (1039.0, 943.0), (39.0, 943.0),
-    (23.0, 927.0), (23.0, 354.0), (39.0, 338.0),
+    # Centerline of the gold trim (measured at 1080×1920), rather than the
+    # inner aperture edge: top y=332.5, bottom y=946.5, left x=20, right x=1058.5.
+    # The 15.5 px chamfers follow the four beveled corners of the frame.
+    (36.5, 332.5), (1043.0, 332.5),
+    (1058.5, 348.0), (1058.5, 931.0),
+    (1043.0, 946.5), (35.5, 946.5),
+    (20.0, 931.0), (20.0, 348.0), (36.5, 332.5),
 )
 FRAME_STROKE_RADIUS = 3.0
 
@@ -107,6 +110,36 @@ def make_frame_mask(master: bytes, source_alpha: bytes) -> bytes:
     return bytes(result)
 
 
+def validate_frame_mask_alignment(frame_mask: bytes) -> None:
+    """Keep the sweep centered on the gold trim and away from the aperture."""
+    width, _ = STAGE_SIZE
+
+    def alpha_at(x: int, y: int) -> int:
+        return frame_mask[(y * width + x) * 4 + 3]
+
+    gold_line_peaks = (
+        *((x, 333) for x in (100, 300, 540, 880)),
+        *((x, 946) for x in (100, 300, 540, 880)),
+        (20, 640), (1058, 640),
+        # Midpoints of all four beveled corners.
+        (28, 340), (1051, 340), (1051, 939), (28, 939),
+    )
+    for x, y in gold_line_peaks:
+        if alpha_at(x, y) == 0:
+            raise ValueError(f"Frame sweep misses the measured gold trim at ({x}, {y})")
+
+    # At least 6 px from the centerline on either side, no sweep alpha may
+    # reach the wall or the screen aperture. Pixel centers are used by PNG.
+    clear_points = (
+        *((x, y) for x in (100, 300, 540, 880) for y in (326, 338)),
+        *((x, y) for x in (100, 300, 540, 880) for y in (940, 952)),
+        (14, 640), (26, 640), (1052, 640), (1064, 640),
+    )
+    for x, y in clear_points:
+        if alpha_at(x, y) != 0:
+            raise ValueError(f"Frame sweep reaches 6 px beyond trim at ({x}, {y})")
+
+
 def make_silk_mask(source: bytes, size: tuple[int, int]) -> bytes:
     width, height = size
     result = bytearray(width * height * 4)
@@ -143,7 +176,9 @@ def main() -> None:
     output_assets = args.output_root / asset_dir
     frame_output = output_assets / "background/light-frame-sweep-mask.png"
     silk_output = output_assets / "fx/silk-bottom-sweep-mask.png"
-    write_rgba_png(frame_output, STAGE_SIZE, make_frame_mask(master, frame_alpha))
+    frame_mask = make_frame_mask(master, frame_alpha)
+    validate_frame_mask_alignment(frame_mask)
+    write_rgba_png(frame_output, STAGE_SIZE, frame_mask)
     write_rgba_png(silk_output, silk_size, make_silk_mask(silk, silk_size))
     print(f"generated {frame_output} ({STAGE_SIZE[0]}x{STAGE_SIZE[1]})")
     print(f"generated {silk_output} ({silk_size[0]}x{silk_size[1]})")

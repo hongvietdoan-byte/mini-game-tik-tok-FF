@@ -252,12 +252,6 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     void runCommand({ type: 'PAUSE', positionMs: mediaState.positionMs });
   }
 
-  function pauseNow() {
-    if (!state || !mediaState) return;
-    const nowServerMs = Date.now() + serverClockOffsetMsRef.current;
-    void runCommand({ type: 'PAUSE', positionMs: cinemaMediaPositionAt(mediaState, nowServerMs) });
-  }
-
   function playNow() {
     if (scheduledAt === null) { void runCommand({ type: 'PLAY' }); return; }
     requestConfirm(`Bỏ lịch ${scheduledTimeLabel(scheduledAt)} và phát ngay?`, () => void runCommand({ type: 'PLAY' }));
@@ -495,7 +489,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
           <div className="cinema-controls">
             <button className="primary-button" type="button" disabled={!canControl || !selected || (mediaState?.state === 'PLAYING' && scheduledAt === null)} onClick={playNow}>Phát ngay</button>
             {scheduledAt !== null && <button type="button" disabled={!canControl} onClick={cancelSchedule}>Huỷ lịch</button>}
-            <button type="button" disabled={!canControl || mediaState?.state !== 'PLAYING'} onClick={pauseNow}>Tạm dừng</button>
+            <button type="button" disabled={!canControl || mediaState?.state !== 'PLAYING'} onClick={() => runCommand({ type: 'PAUSE' })}>Tạm dừng</button>
             <button type="button" disabled={!canControl} onClick={() => runScheduledAction({ type: 'NEXT' })}>Video kế tiếp</button>
           </div>
           <div className="cinema-seek-row"><input aria-label="Vị trí video" data-testid="cinema-seek-slider" type="range" min="0" max={seekDurationMs} step="1000" value={displayedSeekValue} disabled={!canControl || !selected} onPointerDown={startSeekDrag} onPointerUp={finishSeekDrag} onPointerCancel={finishSeekDrag} onKeyDown={startSeekDrag} onKeyUp={finishSeekDrag} onBlur={finishSeekDrag} onChange={(event) => changeSeekValue(Number(event.currentTarget.value))} /><span data-testid="cinema-seek-time">{formatCinemaPlaybackTime(displayedSeekValue)} / {formatCinemaPlaybackTime(seekDurationMs)}</span><button type="button" disabled={!canControl || !selected} onClick={seekToDraft}>Tua</button></div>
