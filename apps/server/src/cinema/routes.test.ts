@@ -87,13 +87,13 @@ describe('Cinema routes', () => {
       const id = created.json().media.id as string;
       expect((await app.inject({ method: 'POST', url: `/api/cinema/media/${id}/ready`, payload: { durationMs: 2_000 } })).statusCode).toBe(403);
       await runtime.changeMedia({ commandId: 'remote-route-select', expectedRevision: runtime.revision, type: 'SELECT', mediaId: id });
-      const ready = await app.inject({ method: 'POST', url: `/api/cinema/media/${id}/ready`, headers: { origin: 'http://localhost' }, payload: { durationMs: 2_000 } });
+      const ready = await app.inject({ method: 'POST', url: `/api/cinema/media/${id}/ready`, headers: { origin: 'http://localhost' }, payload: { durationMs: 10_000 } });
       expect(ready.statusCode).toBe(204);
       expect((await app.inject('/api/cinema/state')).json().cinema.media).toMatchObject({ state: 'READY', kind: 'YOUTUBE', remoteId: 'abcdefghijk' });
-      const playerError = await app.inject({ method: 'POST', url: `/api/cinema/media/${id}/player-error`, headers: { origin: 'http://localhost' } });
+      const playerError = await app.inject({ method: 'POST', url: `/api/cinema/media/${id}/player-error`, headers: { origin: 'http://localhost' }, payload: { code: 5, positionMs: 4_321 } });
       expect(playerError.statusCode).toBe(200);
-      expect(playerError.json()).toMatchObject({ code: 'CINEMA_REMOTE_PLAYER_FAILED' });
-      expect((await app.inject('/api/cinema/state')).json().cinema.media).toMatchObject({ state: 'ERROR', error: expect.stringContaining('Trình phát') });
+      expect(playerError.json()).toMatchObject({ code: 'CINEMA_REMOTE_PLAYER_FAILED', message: 'YouTube dừng (mã 5) ở 00:04. Nên tải video về máy rồi thêm từ máy.' });
+      expect((await app.inject('/api/cinema/state')).json().cinema.media).toMatchObject({ state: 'ERROR', positionMs: 4_321, error: 'YouTube dừng (mã 5) ở 00:04. Nên tải video về máy rồi thêm từ máy.' });
       expect(runtime.setBackground({ commandId: 'remote-background', expectedRevision: runtime.revision, mediaId: id }))
         .toMatchObject({ ok: false, code: 'CINEMA_REMOTE_SOURCE_UNSUPPORTED' });
       expect(broadcast).toHaveBeenCalled();

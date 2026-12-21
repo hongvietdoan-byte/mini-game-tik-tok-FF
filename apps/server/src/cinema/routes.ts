@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaBackgroundCommandSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaLoopCommandSchema, CinemaMediaCommandSchema, CinemaMediaLinkRequestSchema, CinemaMediaUsageSchema, CinemaMockLikesSchema, CinemaPollDisplayRequestSchema, CinemaPollOpenRequestSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaSeatPaceCommandSchema, McVisibilityRequestSchema } from '@quiz/contracts';
+import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaBackgroundCommandSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaLikeResetSchema, CinemaLoopCommandSchema, CinemaMediaCommandSchema, CinemaMediaLinkRequestSchema, CinemaMediaUsageSchema, CinemaMockLikesSchema, CinemaPollDisplayRequestSchema, CinemaPollOpenRequestSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaRemotePlayerErrorRequestSchema, CinemaSeatPaceCommandSchema, McVisibilityRequestSchema } from '@quiz/contracts';
 import type { CinemaSnapshot } from '@quiz/contracts';
 import type { CinemaRuntime } from './cinema-runtime';
 import type { CinemaMockLikeLoad } from './mock-like-load';
@@ -176,12 +176,14 @@ export async function registerCinemaRoutes(options: {
   app.post<{ Params: { mediaId: string } }>('/api/cinema/media/:mediaId/player-error', async (request, reply) => {
     if (typeof request.headers.origin !== 'string' || !sameOrigin(request))
       return reply.code(403).send({ ok: false, code: 'FORBIDDEN_ORIGIN', message: 'Origin không được phép.' });
+    const parsed = CinemaRemotePlayerErrorRequestSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED', message: 'Thông tin lỗi trình phát không hợp lệ.' });
     const media = library.get(request.params.mediaId);
     if (!media) return reply.code(404).send({ ok: false, code: 'CINEMA_MEDIA_NOT_FOUND', message: 'Không tìm thấy video.' });
     if (media.kind === 'LOCAL') return reply.code(422).send({ ok: false, code: 'CINEMA_REMOTE_SOURCE_UNSUPPORTED', message: 'Video này không dùng trình phát từ xa.' });
-    if (runtime.reportRemotePlayerError(media.id)) {
+    if (runtime.reportRemotePlayerError(media.id, parsed.data.code, parsed.data.positionMs)) {
       broadcast();
-      return reply.code(200).send({ ok: true, code: 'CINEMA_REMOTE_PLAYER_FAILED', message: 'Trình phát video từ xa không thể phát video.' });
+      return reply.code(200).send({ ok: true, code: 'CINEMA_REMOTE_PLAYER_FAILED', message: runtime.snapshot().media.error ?? 'Trình phát video từ xa không thể phát video.' });
     }
     return reply.code(204).send();
   });

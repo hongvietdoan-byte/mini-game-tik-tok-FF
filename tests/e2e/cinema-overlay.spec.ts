@@ -427,7 +427,7 @@ async function openC0857RemotePlayer(page: Page, kind: 'DRIVE' | 'YOUTUBE') {
       contentType: 'application/javascript',
       body: `(() => {
         let sequence = 0;
-        window.__c0857YtState = { players: 0, time: 0, playing: false, muted: false, muteCalls: 0, unMuteCalls: 0 };
+        window.__c0857YtState = { players: 0, time: 0, playing: false, muted: false, muteCalls: 0, unMuteCalls: 0, loadStarts: [] };
         window.YT = { Player: function(element, options) {
           const state = window.__c0857YtState;
           const id = ++sequence;
@@ -447,12 +447,17 @@ async function openC0857RemotePlayer(page: Page, kind: 'DRIVE' | 'YOUTUBE') {
             getCurrentTime() { const value = current + (playing ? (Date.now() - startedAt) / 1000 : 0); state.time = value; return value; },
             getDuration() { return 10; },
             seekTo(seconds) { current = seconds; startedAt = Date.now(); state.time = seconds; },
+            loadVideoById(videoId, startSeconds = 0) {
+              current = startSeconds; startedAt = Date.now(); playing = true; state.time = current; state.playing = true;
+              state.loadStarts.push(startSeconds); options.events.onStateChange({ target: player, data: 1 });
+            },
             mute() { state.muted = true; state.muteCalls += 1; },
             unMute() { state.muted = false; state.unMuteCalls += 1; },
-            playVideo() { if (!playing) { playing = true; startedAt = Date.now(); } state.playing = true; },
-            pauseVideo() { if (playing) { current += (Date.now() - startedAt) / 1000; playing = false; } state.time = current; state.playing = false; },
+            playVideo() { if (!playing) { playing = true; startedAt = Date.now(); } state.playing = true; options.events.onStateChange({ target: player, data: 1 }); },
+            pauseVideo() { if (playing) { current += (Date.now() - startedAt) / 1000; playing = false; } state.time = current; state.playing = false; options.events.onStateChange({ target: player, data: 2 }); },
             destroy() { window.clearInterval(playbackTimer); iframe.remove(); },
           };
+          window.__c0903TriggerYtError = (code) => options.events.onError({ target: player, data: code });
           options.events.onReady({ target: player });
           return player;
         } };
@@ -2904,6 +2909,60 @@ test('C-0903 LOCAL pause shows a moving background, including compact poll, then
     media = savedMedia;
     mediaDurationMs = savedDuration;
   }
+});
+
+test('C-0903 YouTube code 5 retries at the current server position and resumes', async ({ page }) => {
+  test.setTimeout(30_000);
+  const remote = await openC0857RemotePlayer(page, 'YOUTUBE');
+  const errorReports: Array<{ code?: number; positionMs?: number }> = [];
+  await page.route('**/api/cinema/media/*/player-error', async (route) => {
+    errorReports.push(route.request().postDataJSON() as { code?: number; positionMs?: number });
+    await route.fulfill({ status: 200, json: { ok: true, code: 'CINEMA_REMOTE_PLAYER_FAILED' } });
+  });
+  await page.evaluate(() => (window as Window & { __c0903TriggerYtError?: (code: number) => void }).__c0903TriggerYtError?.(5));
+  await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { loadStarts: number[]; playing: boolean } }).__c0857YtState?.loadStarts.length ?? 0)).toBe(1);
+  const retryStart = await page.evaluate(() => (window as Window & { __c0857YtState?: { loadStarts: number[] } }).__c0857YtState?.loadStarts[0] ?? 0);
+  expect(retryStart).toBeGreaterThan(2);
+  await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { playing: boolean } }).__c0857YtState?.playing ?? false)).toBe(true);
+  await expect(remote.player).toBeVisible();
+  expect(errorReports).toEqual([]);
+});
+
+test('C-0903 YouTube code 5 stops after exactly three retries and reports code plus position', async ({ page }) => {
+  test.setTimeout(45_000);
+  await openC0857RemotePlayer(page, 'YOUTUBE');
+  const errorReports: Array<{ code?: number; positionMs?: number }> = [];
+  await page.route('**/api/cinema/media/*/player-error', async (route) => {
+    errorReports.push(route.request().postDataJSON() as { code?: number; positionMs?: number });
+    await route.fulfill({ status: 200, json: { ok: true, code: 'CINEMA_REMOTE_PLAYER_FAILED' } });
+  });
+  const retryStarts = () => page.evaluate(() => (window as Window & { __c0857YtState?: { loadStarts: number[] } }).__c0857YtState?.loadStarts.length ?? 0);
+  for (let retry = 1; retry <= 3; retry += 1) {
+    await page.evaluate(() => (window as Window & { __c0903TriggerYtError?: (code: number) => void }).__c0903TriggerYtError?.(5));
+    await expect.poll(retryStarts).toBe(retry);
+  }
+  await page.evaluate(() => (window as Window & { __c0903TriggerYtError?: (code: number) => void }).__c0903TriggerYtError?.(5));
+  await expect.poll(() => errorReports.length).toBe(1);
+  expect(errorReports[0]?.code).toBe(5);
+  expect(errorReports[0]?.positionMs).toBeGreaterThan(0);
+  await page.waitForTimeout(2_100);
+  expect(await retryStarts()).toBe(3);
+});
+
+test('C-0903 YouTube code 150 fails immediately without retrying', async ({ page }) => {
+  test.setTimeout(15_000);
+  await openC0857RemotePlayer(page, 'YOUTUBE');
+  const errorReports: Array<{ code?: number; positionMs?: number }> = [];
+  await page.route('**/api/cinema/media/*/player-error', async (route) => {
+    errorReports.push(route.request().postDataJSON() as { code?: number; positionMs?: number });
+    await route.fulfill({ status: 200, json: { ok: true, code: 'CINEMA_REMOTE_PLAYER_FAILED' } });
+  });
+  await page.evaluate(() => (window as Window & { __c0903TriggerYtError?: (code: number) => void }).__c0903TriggerYtError?.(150));
+  await expect.poll(() => errorReports.length).toBe(1);
+  expect(errorReports[0]?.code).toBe(150);
+  expect(errorReports[0]?.positionMs).toBeGreaterThan(0);
+  const retryCount = await page.evaluate(() => (window as Window & { __c0857YtState?: { loadStarts: number[] } }).__c0857YtState?.loadStarts.length ?? 0);
+  expect(retryCount).toBe(0);
 });
 
 test('C-0857 overlay state polling times out a hanging request and resumes within four seconds', async ({ page }) => {

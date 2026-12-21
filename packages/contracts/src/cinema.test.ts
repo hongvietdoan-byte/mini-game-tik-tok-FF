@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChangeAppModeSchema, CinemaAdminPushPayloadSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaBackgroundCommandSchema, CinemaBackgroundSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaLoopCommandSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaLinkRequestSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaRemoteMediaErrorCodeSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaSnapshotSchema, CinemaStatePushPayloadSchema, CinemaStateViewSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, LoadBoardSnapshotSchema, LoadLevelOverrideRequestSchema, McEventKeySchema, McVisibilityRequestSchema, WS_MESSAGE_TYPES } from './index';
+import { ChangeAppModeSchema, CinemaAdminPushPayloadSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaBackgroundCommandSchema, CinemaBackgroundSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaLoopCommandSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaLinkRequestSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaRemoteMediaErrorCodeSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaRemotePlayerErrorRequestSchema, CinemaSnapshotSchema, CinemaStatePushPayloadSchema, CinemaStateViewSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, LoadBoardSnapshotSchema, LoadLevelOverrideRequestSchema, McEventKeySchema, McVisibilityRequestSchema, WS_MESSAGE_TYPES } from './index';
 
 const snapshot = {
   revision: 2,
@@ -226,5 +226,13 @@ describe('P4 Cinema WebSocket contracts', () => {
     expect(LoadBoardSnapshotSchema.safeParse({ ...payload, rssMb: -1 }).success).toBe(false);
     expect(LoadLevelOverrideRequestSchema.safeParse({ forcedLevel: null }).success).toBe(true);
     expect(LoadLevelOverrideRequestSchema.safeParse({ forcedLevel: 'AUTO' }).success).toBe(false);
+  });
+
+  it('validates bounded remote player error reports without URL fields', () => {
+    expect(CinemaRemotePlayerErrorRequestSchema.safeParse({ code: 5, positionMs: 43_200_000 }).success).toBe(true);
+    expect(CinemaRemotePlayerErrorRequestSchema.safeParse({}).success).toBe(true);
+    expect(CinemaRemotePlayerErrorRequestSchema.safeParse({ code: 5, positionMs: 1.5 }).success).toBe(false);
+    expect(CinemaRemotePlayerErrorRequestSchema.safeParse({ code: 5, positionMs: 43_200_001 }).success).toBe(false);
+    expect(CinemaRemotePlayerErrorRequestSchema.safeParse({ code: 5, positionMs: 100, url: 'https://example.invalid/video' }).success).toBe(false);
   });
 });

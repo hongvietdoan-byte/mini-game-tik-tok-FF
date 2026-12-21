@@ -395,11 +395,21 @@ export class CinemaRuntime {
     return true;
   }
 
-  reportRemotePlayerError(mediaId: string): boolean {
+  reportRemotePlayerError(mediaId: string, errorCode?: number, reportedPositionMs?: number): boolean {
     const record = this.library.get(mediaId);
     if (!record || record.kind === 'LOCAL' || this.media.mediaId !== mediaId) return false;
-    if (this.media.status === 'ERROR' && this.media.error === 'Trình phát video từ xa không thể khởi tạo hoặc phát video.') return false;
-    this.media = transitionMedia(this.media, { type: 'ERROR', message: 'Trình phát video từ xa không thể khởi tạo hoặc phát video.' });
+    if (this.media.status === 'ERROR') return false;
+    const positionMs = Math.min(this.media.durationMs ?? Number.MAX_SAFE_INTEGER, Math.max(0,
+      Number.isSafeInteger(reportedPositionMs) ? reportedPositionMs! : mediaPositionAt(this.media, this.now())));
+    const minutes = Math.floor(positionMs / 60_000).toString().padStart(2, '0');
+    const seconds = Math.floor((positionMs % 60_000) / 1_000).toString().padStart(2, '0');
+    const message = errorCode === 5
+      ? `YouTube dừng (mã 5) ở ${minutes}:${seconds}. Nên tải video về máy rồi thêm từ máy.`
+      : Number.isSafeInteger(errorCode)
+        ? `YouTube dừng (mã ${errorCode}) ở ${minutes}:${seconds}.`
+        : 'Trình phát video từ xa không thể khởi tạo hoặc phát video.';
+    this.media = transitionMedia({ ...this.media, positionMs }, { type: 'ERROR', message });
+    console.warn('cinema remote player failed', JSON.stringify({ mediaId, errorCode: errorCode ?? null, positionMs }));
     this.currentRevision += 1;
     return true;
   }
