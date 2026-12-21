@@ -298,6 +298,9 @@ function HypePerson({ item, person, partyActive, motionEnabled, serverNowMs, sta
   const personKey = cinemaPersonKey(item);
   const hopHeight = rendered?.height ?? item.headHeight ?? item.headWidth ?? item.chairWidth * 0.72;
   const hop = Math.max(1, hopHeight * 0.13);
+  const stickVisible = stickPhase !== 'off';
+  // Sample the server clock only as the stick attaches; re-renders must not restart its swing/wave phase.
+  const stickPhaseMs = useMemo(() => stickVisible ? serverNowMs % 1_200 : 0, [stickVisible]);
   useLayoutEffect(() => {
     const reconcile = () => {
       const frame = frameRef.current;
@@ -410,7 +413,6 @@ function HypePerson({ item, person, partyActive, motionEnabled, serverNowMs, sta
     ? Math.max(minimumPivotX, Math.min(maximumPivotX, stickAnchorX))
     : item.chairLeft + item.chairWidth / 2;
   const stickGroup = (item.seat.row + item.seat.column) % 2 === 0 ? 'a' : 'b';
-  const stickVisible = stickPhase !== 'off';
   const frameDance = person.dance && motionEnabled;
   const clipTop = Math.max(0, Math.min(frameHeight, item.chairTop - frameTop));
   const clipLeft = Math.max(0, Math.min(frameWidth, item.chairLeft + item.chairWidth * 0.14 - frameLeft));
@@ -436,7 +438,7 @@ function HypePerson({ item, person, partyActive, motionEnabled, serverNowMs, sta
       style={{ left: `${stickPivotX - frameLeft - stickWidth / 2}px`, top: `${stickTop - frameTop}px`, width: `${stickWidth}px`, height: `${stickHeight}px`,
         '--hype-stick-color': '#ff2f9a', '--hype-stick-blur': `${blur}px`,
         '--hype-column-delay': `${120 * item.seat.column}ms`, '--hype-stick-angle': `${side * 10}deg`,
-        '--hype-swing-delay': `${-(serverNowMs % 1_200)}ms`, '--hype-stick-wave-phase': `${serverNowMs % 1_200}ms` } as CSSProperties}><b aria-hidden="true" /></i>}
+        '--hype-swing-delay': `${-stickPhaseMs}ms`, '--hype-stick-wave-phase': `${stickPhaseMs}ms` } as CSSProperties}><b aria-hidden="true" /></i>}
     {rendered ? <img className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId} src={rendered.dataUrl} alt=""
       style={{ left: 0, top: 0, width: '100%', height: '100%', clipPath: bodyClipPath }} />
       : <div className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId} style={{ left: 0, top: 0, width: '100%', height: '100%', clipPath: bodyClipPath }}>

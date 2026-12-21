@@ -1408,7 +1408,7 @@ test('C-0938 records 5-second Chrome traces for party and Quẩy24 with lights',
         } finally { await session.detach(); }
         const summary = summarizeTrace(scenario, events);
         expect(summary.timerRafTickCalls, `${scenario}: Cinema không nên chạy vòng rAF cập nhật timer`).toBe(0);
-        writeFileSync(join(outputDirectory, `c0938-optimized-${scenario}-trace.json`), JSON.stringify({ traceEvents: events }));
+        writeFileSync(join(outputDirectory, `c0938-phase-on-attach-${scenario}-trace.json`), JSON.stringify({ traceEvents: events }));
         console.info(`C-0938 trace ${JSON.stringify(summary)}`);
       } finally { await context.close(); }
     }
