@@ -88,7 +88,7 @@ export function mapTikTokChat(data: any): (Omit<RawComment, 'source'> & { create
 export function mapTikTokLike(data: any, receivedAtMs = Date.now()): LiveLike | null {
   const user = data?.user ?? {};
   const userId = str(user.id ?? user.userId);
-  const likeCount = Number(data?.likeCount);
+  const likeCount = Number(data?.count ?? data?.likeCount);
   if (!userId || userId === '0' || !Number.isFinite(likeCount) || likeCount <= 0) return null;
   const eventId = str(data?.common?.msgId ?? data?.msgId);
   return {
@@ -298,7 +298,7 @@ export class TikTokLiveAdapter implements LiveAdapter {
   }
 
   private handleViewerCount(data: any) {
-    const count = Number(data?.viewerCount);
+    const count = Number(data?.total ?? data?.viewerCount);
     if (!Number.isSafeInteger(count) || count < 0) return;
     if (this.st === 'CONNECTED') this.markConnectionStable();
     for (const cb of [...this.viewerCountSubs]) cb(count);
