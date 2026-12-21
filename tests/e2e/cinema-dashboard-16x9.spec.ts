@@ -167,6 +167,7 @@ test('C-0873 clock server tiếp tục khi giữ draft tua, thả tự đồng b
   const initial = Number(await slider.inputValue());
   await expect.poll(async () => Number(await slider.inputValue()), { timeout: 5_000 }).toBeGreaterThan(initial + 2_000);
   await expect(clock).toContainText('0:1');
+  await page.screenshot({ path: join(screenshotDirectory, 'c-0902-clock-running-after-load.png'), fullPage: true, animations: 'disabled' });
   await expect(page.getByRole('button', { name: 'Video kế tiếp' })).toBeEnabled();
 
   await page.reload();
@@ -176,6 +177,7 @@ test('C-0873 clock server tiếp tục khi giữ draft tua, thả tự đồng b
   await page.getByRole('button', { name: 'Video kế tiếp' }).click();
   await expect(clock).toHaveText('0:00 / 3:12');
   await expect(slider).toHaveValue('0');
+  await page.screenshot({ path: join(screenshotDirectory, 'c-0902-clock-reset-next-clip.png'), fullPage: true, animations: 'disabled' });
   await page.getByRole('button', { name: 'Phát ngay' }).click();
   await expect(page.getByRole('button', { name: 'Tạm dừng', exact: true })).toBeEnabled();
 
