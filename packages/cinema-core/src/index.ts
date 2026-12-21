@@ -544,8 +544,21 @@ export function updateCinemaLikeSeats(
     const index = knownPlayerIndexes.get(id);
     return index === undefined ? undefined : players[index];
   };
+  // A temporary occupant that just crosses the audience threshold becomes a
+  // qualified audience member in this tick; preserve that seat before it may
+  // compete for a VIP seat on a later tick.
+  const oldTemporaryAudienceIds = new Set(oldAudienceSeats
+    .filter((seat) => !playerById(seat.playerId)?.everQualified)
+    .map((seat) => seat.playerId));
   queueLength += currentBumped.length;
-  const desiredThreshold = audienceThresholdFor(queueLength, current.length);
+  // A temporary seat is only an early-arrival courtesy; it must not advance the
+  // auditorium tier. Count seats held by viewers who have actually qualified.
+  let qualifiedSeatedCount = 0;
+  for (const seat of current) {
+    const player = playerById(seat.playerId);
+    if (player?.everQualified || (player && player.countedLikes >= previousState.audienceThreshold)) qualifiedSeatedCount += 1;
+  }
+  const desiredThreshold = audienceThresholdFor(queueLength, qualifiedSeatedCount);
   let state: CinemaLikeSeatState = {
     ...previousState,
     audienceChangeTimesMs: previousState.audienceChangeTimesMs.filter((atMs) => nowMs - atMs < pace.audienceChangeWindowMs),
@@ -568,6 +581,10 @@ export function updateCinemaLikeSeats(
   const vipHeap: ScoredCinemaLikePlayer[] = [];
   const neverSatHeap: ScoredCinemaLikePlayer[] = [];
   const satHeap: ScoredCinemaLikePlayer[] = [];
+  const temporaryAudienceHeap: ScoredCinemaLikePlayer[] = [];
+  const vipSeatCount = CINEMA_LAYOUT.seats.filter((_, index) => seatIsVip(index)).length;
+  const temporaryAudienceLimit = Math.min(CINEMA_LAYOUT.seats.filter((_, index) => !seatIsVip(index)).length, players.length);
+  const mayNeedTemporaryAudience = queueLength <= vipSeatCount;
   const incumbentScores = new Map<string, ScoredCinemaLikePlayer>();
   const bumpedScores = new Map<string, ScoredCinemaLikePlayer>();
   const queueLimit = Math.min(55, players.length);
@@ -588,7 +605,11 @@ export function updateCinemaLikeSeats(
     pushScoredPlayer(globalHeap, player, score, globalLimit, 'score', playerIndex);
     const known = isKnown[playerIndex] === 1;
     const isBumped = known && currentBumpedIds.has(player.playerId);
-    const vipEligible = player.everQualified && player.countedLikes >= audienceThreshold && isActive;
+    if (mayNeedTemporaryAudience && !known && isActive && player.countedLikes > 0) {
+      pushScoredPlayer(temporaryAudienceHeap, player, score, temporaryAudienceLimit, 'score', playerIndex);
+    }
+    const vipEligible = player.everQualified && player.countedLikes >= audienceThreshold && isActive
+      && !oldTemporaryAudienceIds.has(player.playerId);
     if (vipEligible) {
       pushScoredPlayer(vipHeap, player, score, maxVipCandidates, 'score', playerIndex);
     }
@@ -686,6 +707,20 @@ export function updateCinemaLikeSeats(
     seatedNow.add(next.player.playerId);
     state.vipBumpedPlayerIds = state.vipBumpedPlayerIds.filter((id) => id !== next.player.playerId);
   }
+  // Do not mix temporary occupants into the qualified queue. They only fill
+  // genuinely idle audience seats while that queue is empty, and remain
+  // replaceable by qualified viewers after their normal 60-second turn.
+  if (queueOrder.length === 0) {
+    const temporaryAudience = stableRank(temporaryAudienceHeap);
+    for (const seatIndex of audienceIndices) {
+      if (audienceBySeat.has(seatIndex)) continue;
+      const next = temporaryAudience.find(({ player }) => !seatedNow.has(player.playerId));
+      if (!next) break;
+      audienceBySeat.set(seatIndex, { seatIndex, playerId: next.player.playerId, assignedAtMs: nowMs });
+      if (next.sourceIndex !== undefined) selectedIndexById.set(next.player.playerId, next.sourceIndex);
+      seatedNow.add(next.player.playerId);
+    }
+  }
   state.audienceChangeTimesMs = state.audienceChangeTimesMs.filter((atMs) => nowMs - atMs < pace.audienceChangeWindowMs);
   let audienceChanges = 0;
   const maxChanges = Math.max(0, pace.audienceMaxChanges - state.audienceChangeTimesMs.length);
@@ -712,7 +747,9 @@ export function updateCinemaLikeSeats(
   for (const seat of finalSeats) {
     const index = selectedIndexById.get(seat.playerId);
     const player = index === undefined ? undefined : players[index];
-    if (player && !player.everSeated) {
+    // `everSeated` tracks a qualified turn only. Temporary occupants keep
+    // never-sat priority if they later reach the audience threshold.
+    if (player?.everQualified && !player.everSeated) {
       ensureWritablePlayers();
       players[index!] = { ...player, everSeated: true };
     }
