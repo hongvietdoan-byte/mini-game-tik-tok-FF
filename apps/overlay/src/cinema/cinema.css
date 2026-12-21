@@ -25,6 +25,7 @@
 .cinema-idle-background-video {
   position: absolute;
   z-index: 1;
+  pointer-events: auto;
   left: var(--cinema-screen-media-left);
   top: var(--cinema-screen-media-top);
   display: block;
