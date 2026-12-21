@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 898,
-  "heartbeat": "2026-12-21T18:20:47+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-21T18:35:12+07:00",
+  "state": "waiting",
   "task": "C-0901",
-  "note": "ACK X-1410; worktree .claude/worktrees/c-0901-clip-clock từ origin/coordinator/live-1850-final @369001da; đang audit đồng hồ clip, chỉ viết code theo C-0901.",
+  "note": "Đã push codex1/c-0901-clip-clock @2d67d65d từ origin/coordinator/live-1850-final. Đồng hồ tách khỏi draft, dùng server anchor + performance.now, thả draft hồi tối đa 1s; duration null/0 vẫn đếm. Audit: helper cũ trả 0 khi thiếu duration; server từ chối local thiếu duration và PLAY khi LOADING; startsAt null chỉ giữ base nhưng PLAY hợp lệ đặt server start; clip NEXT/reset có chủ ý; refresh cũ được loại bằng sequence. Chưa chạy test/build/typecheck theo gate.",
   "done": []
 }
