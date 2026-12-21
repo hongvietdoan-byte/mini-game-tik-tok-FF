@@ -84,7 +84,10 @@ function App() {
   const moderationPolicyDataSource = useMemo(() => isMock ? undefined : createApiNameModerationPolicyDataSource(token.trim()), [token]);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<AdminSnapshot | null>(null);
-  const cinemaEnabled = snapshot?.public.features?.cinema === true;
+  const [cinemaEnabled, setCinemaEnabled] = useState(snapshot?.public.features?.cinema === true);
+  useEffect(() => {
+    if (snapshot) setCinemaEnabled(snapshot.public.features?.cinema === true);
+  }, [snapshot?.public.features?.cinema]);
   const loadBoardView = useLoadBoard(snapshot);
   const sessionEnded = snapshot?.sessionStatus !== undefined && snapshot.sessionStatus !== 'OPEN';
   const [timerAnchor, setTimerAnchor] = useState({ serverTimeMs: Date.now(), offsetMs: 0 });
@@ -128,7 +131,9 @@ function App() {
     if (isMock) return;
     let active = true;
     void cinemaApi.getState().then((state) => {
-      if (active) syncDashboardPageToMode(state.appMode);
+      if (!active) return;
+      setCinemaEnabled(true);
+      syncDashboardPageToMode(state.appMode);
     }).catch(() => undefined);
     return () => { active = false; };
   }, [syncDashboardPageToMode]);
@@ -172,7 +177,7 @@ function App() {
     disconnectRef.current = null;
     setSocketStatus('disconnected');
     setNeedsSession(true);
-    setPage('live');
+    setPage((current) => current === 'cinema' ? current : 'live');
     setPendingDanger(null);
     setPendingEnvelope(null);
   }, [sessionEnded]);
@@ -216,7 +221,11 @@ function App() {
     }
     try {
       const openSession = await client.currentSession();
-      try { syncDashboardPageToMode((await cinemaApi.getState()).appMode); }
+      try {
+        const cinemaState = await cinemaApi.getState();
+        setCinemaEnabled(true);
+        syncDashboardPageToMode(cinemaState.appMode);
+      }
       catch { /* A server without Cinema does not expose this optional endpoint. */ }
       if (openSession) {
         const next = await client.getState(cleanToken, openSession);

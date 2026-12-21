@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createServer, type ViteDevServer } from '../../apps/dashboard/node_modules/vite/dist/node/index.js';
 import { removeTestTempRoot, testTempRoot } from '../support/repoTemp';
-import { ManualScheduler, MockAdapter, TikTokLiveAdapter, type TikTokConnectionLike } from '@quiz/live-adapters';
+import { hashTikTokUserId, ManualScheduler, MockAdapter, TikTokLiveAdapter, type TikTokConnectionLike } from '@quiz/live-adapters';
 import { Store } from '@quiz/persistence';
 import { buildApp, type QuizApp } from '@quiz/server';
 import type { CommandBody, PublicSnapshot } from '@quiz/contracts';
@@ -133,7 +133,7 @@ async function closeResources(closers: (() => Promise<void>)[]) {
   return errors;
 }
 
-async function boot(): Promise<RunningQuiz> {
+async function boot(cinemaEnabled = false): Promise<RunningQuiz> {
   const closers: (() => Promise<void>)[] = [];
   let scratchDirectory = '';
   try {
@@ -164,6 +164,7 @@ async function boot(): Promise<RunningQuiz> {
     const app = await buildApp({
       store,
       scheduler,
+      cinemaEnabled,
       adminToken,
       allowedOrigins: [dashboardOrigin, overlayOrigin],
       webRoots: { assets: assetDirectory },
@@ -247,6 +248,82 @@ test('C-0262: dashboard gửi chat MC và overlay hiện đúng chữ khi MC b�
   await expect(page.getByTestId('mc-chat-queue-item').first()).toContainText('Đang phát');
   await expect(overlay.getByTestId('mc-bubble')).toContainText(message);
   await expect(overlay.getByTestId('mc-bubble')).toBeVisible();
+});
+
+test('C-0934: Cinema kết nối TikTok giả không cần phiên Quiz và ghế hiện trên overlay thật', async ({ page }) => {
+  test.setTimeout(90_000);
+  const running = await boot(true);
+  await page.addInitScript((token) => {
+    localStorage.setItem('quiz.setupDone', '1');
+    sessionStorage.setItem('quiz.adminToken', token);
+  }, adminToken);
+  await page.goto(running.dashboardUrl);
+  await page.getByRole('button', { name: 'Kết nối', exact: true }).click();
+
+  const modeSwitch = page.getByRole('switch', { name: 'Đổi giữa Quiz và Cinema' });
+  await expect(modeSwitch).toBeVisible();
+  await modeSwitch.click();
+  await expect(modeSwitch).toHaveAttribute('aria-checked', 'true');
+  const connection = page.getByTestId('cinema-tiktok-connection');
+  await expect(connection).toBeVisible();
+  const currentBeforeConnect = (await running.app.app.inject('/api/sessions/current')).json() as { sessionId: string | null };
+  expect(currentBeforeConnect.sessionId).toBeNull();
+
+  const username = '@c0934_fake_room';
+  await page.getByTestId('cinema-tiktok-username').fill(username);
+  await connection.getByRole('button', { name: 'Kết nối' }).click();
+  await expect.poll(async () => {
+    const state = await running.app.app.inject('/api/cinema/state');
+    return (state.json() as { liveConnection: { status: string; username: string | null } }).liveConnection;
+  }).toEqual({ status: 'CONNECTED', username });
+  running.connection.emit('disconnected', { exception: new Error('C-0934 synthetic disconnect') });
+  await expect.poll(async () => {
+    const state = await running.app.app.inject('/api/cinema/state');
+    return (state.json() as { liveConnection: { status: string } }).liveConnection.status;
+  }).toBe('RECONNECTING');
+  await expect(page.getByTestId('cinema-tiktok-status')).toContainText('Đang kết nối lại');
+  running.scheduler.advance(1_000);
+  await expect.poll(async () => {
+    const state = await running.app.app.inject('/api/cinema/state');
+    return (state.json() as { liveConnection: { status: string } }).liveConnection.status;
+  }).toBe('CONNECTED');
+
+  const overlay = await page.context().newPage();
+  await overlay.setViewportSize({ width: 1080, height: 1920 });
+  await overlay.goto(running.overlayUrl);
+  const stage = overlay.getByTestId('stage');
+  await expect(stage).toHaveAttribute('data-scene', 'CINEMA');
+  const sourceUserId = 'c0934-fake-cinema-viewer';
+  running.connection.emit('like', {
+    common: { msgId: 'c0934-first-source-like', createTime: String(running.scheduler.now()) },
+    count: 100, total: '100', user: { id: sourceUserId, nickname: 'Khán giả C0934' },
+  });
+  running.scheduler.advance(5_000);
+  const viewerPlayerId = hashTikTokUserId(sourceUserId);
+  await expect.poll(async () => {
+    const state = await running.app.app.inject('/api/cinema/state');
+    const slots = (state.json() as { cinema: { audience: { slots: Array<{ playerId: string | null }> } } }).cinema.audience.slots;
+    return slots.some((slot) => slot.playerId === viewerPlayerId);
+  }).toBe(true);
+  await expect(stage.locator(`[data-testid="cinema-audience-slot"][data-player-id="${viewerPlayerId}"]`)).toHaveCount(1);
+
+  const selectedMediaId = (await running.app.app.inject('/api/cinema/state')).json().cinema.media.mediaId;
+  const nextUsername = '@c0934_fake_room_next';
+  await page.getByTestId('cinema-tiktok-username').fill(nextUsername);
+  await connection.getByRole('button', { name: 'Kết nối' }).click();
+  const confirmation = page.getByRole('dialog');
+  await expect(confirmation).toContainText('Ngắt nguồn hiện tại');
+  await confirmation.getByRole('button', { name: 'Tiếp tục' }).click();
+  await expect.poll(async () => {
+    const state = await running.app.app.inject('/api/cinema/state');
+    return (state.json() as { liveConnection: { status: string; username: string | null } }).liveConnection;
+  }).toEqual({ status: 'CONNECTED', username: nextUsername });
+  await expect.poll(async () => {
+    const state = await running.app.app.inject('/api/cinema/state');
+    const slots = (state.json() as { cinema: { audience: { slots: Array<{ playerId: string | null }> } } }).cinema.audience.slots;
+    return slots.some((slot) => slot.playerId === viewerPlayerId);
+  }).toBe(true);
+  expect((await running.app.app.inject('/api/cinema/state')).json().cinema.media.mediaId).toBe(selectedMediaId);
 });
 
 test('C-0203: fastestCorrectAnswer từ server MOCK hiện trên overlay; mcVoiceEnabled không tự phát giọng', async ({ page }) => {

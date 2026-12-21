@@ -275,6 +275,55 @@ test('hàng tua và âm lượng không cắt chữ, giữ đủ bề rộng sli
   }
 });
 
+test('đổi nguồn TikTok ngay ở Cinema sau khi xác nhận dừng phiên, giữ video đang chọn', async ({ page }) => {
+  await openScene(page, 1, [1920, 1080], 'p3LiveSource=former_account');
+  const connection = page.getByTestId('cinema-tiktok-connection');
+  await expect(connection).toContainText('@former_account');
+  const selectedVideo = await page.locator('[data-testid="cinema-playback-card"] h2').textContent();
+
+  await page.getByTestId('cinema-tiktok-username').fill('@next_account');
+  await connection.getByRole('button', { name: 'Kết nối' }).click();
+  const confirmation = page.getByRole('dialog');
+  await expect(confirmation).toContainText('dừng phiên Quiz đang chạy');
+  await expect(connection).toContainText('Đang được phiên khác sử dụng');
+  await expect(connection).toContainText('@former_account');
+  await confirmation.getByRole('button', { name: 'Tiếp tục' }).click();
+
+  await expect(connection).toContainText('@next_account');
+  await expect(connection).toContainText('Đang kết nối');
+  await expect(page.getByRole('switch', { name: 'Đổi giữa Quiz và Cinema' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('[data-testid="cinema-playback-card"] h2')).toHaveText(selectedVideo ?? '');
+  await page.screenshot({ path: join(backgroundUiScreenshotDirectory, 'cinema-tiktok-source-connected.png'), fullPage: true, animations: 'disabled' });
+
+  await connection.getByRole('button', { name: 'Ngắt' }).click();
+  const disconnectConfirmation = page.getByRole('dialog');
+  await expect(disconnectConfirmation).toContainText('Ngắt nguồn TikTok @next_account');
+  await disconnectConfirmation.getByRole('button', { name: 'Tiếp tục' }).click();
+  await expect(connection).toContainText('Chưa kết nối');
+  await expect(page.locator('[data-testid="cinema-playback-card"] h2')).toHaveText(selectedVideo ?? '');
+
+  for (const [width, height] of [[1920, 1080], [1600, 900], [1360, 768]] as const) {
+    await page.setViewportSize({ width, height });
+    const layout = await connection.evaluate((card) => {
+      const form = card.querySelector<HTMLElement>('.cinema-tiktok-form')!;
+      const status = card.querySelector<HTMLElement>('.cinema-tiktok-status')!;
+      const formBox = form.getBoundingClientRect();
+      const statusBox = status.getBoundingClientRect();
+      return {
+        pageWidth: document.documentElement.scrollWidth,
+        cardClientWidth: card.clientWidth,
+        cardScrollWidth: card.scrollWidth,
+        formStatusOverlap: formBox.left < statusBox.right && formBox.right > statusBox.left && formBox.top < statusBox.bottom && formBox.bottom > statusBox.top,
+        clippedText: Array.from(card.querySelectorAll<HTMLElement>('h2,p,label,input,button,b')).filter((element) => element.scrollWidth > element.clientWidth + 1).map((element) => element.textContent?.trim() || element.getAttribute('aria-label') || element.tagName),
+      };
+    });
+    expect(layout.pageWidth, `${width}×${height} page overflow`).toBeLessThanOrEqual(width);
+    expect(layout.cardScrollWidth, `${width}×${height} card overflow`).toBeLessThanOrEqual(layout.cardClientWidth + 1);
+    expect(layout.formStatusOverlap, `${width}×${height} form/status overlap`).toBe(false);
+    expect(layout.clippedText, `${width}×${height} clipped text`).toEqual([]);
+  }
+});
+
 test('1440×900 dùng bố cục linh hoạt dưới breakpoint Cinema 16:9', async ({ page }) => {
   for (const scene of [1, 2, 3, 4, 5, 6, 7]) {
     await openScene(page, scene);

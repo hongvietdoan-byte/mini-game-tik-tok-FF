@@ -44,6 +44,44 @@ describe('Cinema API: top likes', () => {
   });
 });
 
+describe('Cinema API: TikTok LIVE source', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('connects the requested TikTok account through the Cinema live endpoint', async () => {
+    const result = { ok: true, source: 'TIKTOK', status: 'CONNECTED' };
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(result), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(cinemaApi.connectLive('admin-secret', '@next_account')).resolves.toEqual(result);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/live/connect');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({
+      name: 'Cinema LIVE', config: { mode: 'TIKTOK', tiktokUsername: '@next_account' },
+    });
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer admin-secret');
+  });
+
+  it('disconnects through the Cinema live endpoint with the admin token', async () => {
+    const result = { ok: true, status: 'DISCONNECTED' };
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(result), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(cinemaApi.disconnectLive('admin-secret')).resolves.toEqual(result);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/live/disconnect');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe('{}');
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer admin-secret');
+  });
+});
+
 describe('Cinema API: media library', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
