@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { describe, expect, it } from 'vitest';
-import { applyCinemaLikeEvent, cinemaLikeScore, CINEMA_COMMENT_REGION, CINEMA_CROWD_VARIANTS, CINEMA_LAYOUT, CINEMA_LIKE_RULES, DEFAULT_CINEMA_SEAT_PACE, CINEMA_NAMEPLATE_FONT_SIZES, CINEMA_NAMEPLATE_HEIGHTS, CINEMA_ROW_COUNTS, CINEMA_ROW_GEOMETRY, CINEMA_SLOT_PRIORITY, emptyCinemaLikeSeatState, emptyMediaState, isMediaEpochCurrent, mediaPositionAt, topCinemaLikePlayers, transitionMedia, updateCinemaLikeSeats, validateCinemaLayout, type CinemaCrowdVariant, type CinemaLikeEvent, type CinemaLikePlayer, type CinemaLikeSeat, type CinemaLikeSeatState, type CinemaLikeSeatUpdate, type CinemaSeatPace, type ScoredCinemaLikePlayer } from './index';
+import { applyCinemaLikeEvent, cinemaLikeScore, CINEMA_COMMENT_REGION, CINEMA_CROWD_VARIANTS, CINEMA_LAYOUT, CINEMA_LIKE_RULES, CINEMA_MIN_SEAT_LIKES, DEFAULT_CINEMA_SEAT_PACE, CINEMA_NAMEPLATE_FONT_SIZES, CINEMA_NAMEPLATE_HEIGHTS, CINEMA_ROW_COUNTS, CINEMA_ROW_GEOMETRY, CINEMA_SLOT_PRIORITY, emptyCinemaLikeSeatState, emptyMediaState, isMediaEpochCurrent, mediaPositionAt, topCinemaLikePlayers, transitionMedia, updateCinemaLikeSeats, validateCinemaLayout, type CinemaCrowdVariant, type CinemaLikeEvent, type CinemaLikePlayer, type CinemaLikeSeat, type CinemaLikeSeatState, type CinemaLikeSeatUpdate, type CinemaSeatPace, type ScoredCinemaLikePlayer } from './index';
 
 function localGoldenLayoutPath() {
   let folder = dirname(fileURLToPath(import.meta.url));
@@ -294,8 +294,9 @@ export function updateCinemaLikeSeats(
   const satHeap: ScoredCinemaLikePlayer[] = [];
   const temporaryAudienceHeap: ScoredCinemaLikePlayer[] = [];
   const vipSeatCount = CINEMA_LAYOUT.seats.filter((_, index) => seatIsVip(index)).length;
-  const temporaryAudienceLimit = Math.min(CINEMA_LAYOUT.seats.filter((_, index) => !seatIsVip(index)).length, players.length);
-  const mayNeedTemporaryAudience = queueLength <= vipSeatCount;
+  const audienceSeatCount = CINEMA_LAYOUT.seats.filter((_, index) => !seatIsVip(index)).length;
+  const temporaryAudienceLimit = Math.min(audienceSeatCount, Math.max(0, CINEMA_LAYOUT.seats.length - queueLength), players.length);
+  const mayNeedTemporaryAudience = temporaryAudienceLimit > 0;
   const incumbentScores = new Map<string, ScoredCinemaLikePlayer>();
   const bumpedScores = new Map<string, ScoredCinemaLikePlayer>();
   const queueLimit = Math.min(55, players.length);
@@ -318,6 +319,7 @@ export function updateCinemaLikeSeats(
     const score = cinemaLikeScore(player, nowMs);
     pushScoredPlayer(globalHeap, player, score, globalLimit, 'score', playerIndex);
     if (mayNeedTemporaryAudience && !seatedBefore.has(player.playerId) && !currentBumpedIds.has(player.playerId)
+      && !player.everQualified
       && isActive && player.countedLikes > 0) {
       pushScoredPlayer(temporaryAudienceHeap, player, score, temporaryAudienceLimit, 'score', playerIndex);
     }
@@ -442,7 +444,7 @@ export function updateCinemaLikeSeats(
     seatedNow.add(next.player.playerId);
     state.vipBumpedPlayerIds = state.vipBumpedPlayerIds.filter((id) => id !== next.player.playerId);
   }
-  if (queueOrder.length === 0) {
+  if (takeFromQueue() === undefined) {
     const temporaryAudience = stableRank(temporaryAudienceHeap);
     for (const seatIndex of audienceIndices) {
       if (audienceBySeat.has(seatIndex)) continue;
@@ -469,6 +471,7 @@ export function updateCinemaLikeSeats(
     seatedNow.delete(replaceable.playerId);
     recordSeatEnd.add(replaceable.playerId);
     audienceBySeat.set(replaceable.seatIndex, { seatIndex: replaceable.seatIndex, playerId: next.player.playerId, assignedAtMs: nowMs });
+    if (next.sourceIndex !== undefined) selectedIndexById.set(next.player.playerId, next.sourceIndex);
     seatedNow.add(next.player.playerId);
     state.vipBumpedPlayerIds = state.vipBumpedPlayerIds.filter((id) => id !== next.player.playerId);
     state.audienceChangeTimesMs.push(nowMs);
@@ -711,6 +714,24 @@ describe('Cinema 50-seat layout and like ranking', () => {
     expect(stillIdle.state.audienceThreshold).toBe(50);
   });
 
+  it('fills audience vacancies only after the qualified queue, even when the waitlist exceeds the VIP row count', () => {
+    const qualified = Array.from({ length: 20 }, (_, index) => player(`qualified-${index}`, 100 - index, index));
+    const recentLikers = Array.from({ length: 50 }, (_, index) => player(`recent-${index}`, 10 - index / 100, index, {
+      countedLikes: 5, everQualified: false, qualifiedAtMs: null,
+    }));
+
+    const result = updateCinemaLikeSeats([...qualified, ...recentLikers], [], 0, 'A');
+    const vip = result.seats.filter((seat) => [4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row));
+    const audience = result.seats.filter((seat) => ![4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row));
+
+    expect(vip).toHaveLength(15);
+    expect(audience).toHaveLength(35);
+    expect(vip.every((seat) => seat.playerId.startsWith('qualified-'))).toBe(true);
+    expect(audience.filter((seat) => seat.playerId.startsWith('qualified-'))).toHaveLength(5);
+    expect(audience.filter((seat) => seat.playerId.startsWith('recent-'))).toHaveLength(30);
+    expect(result.state.audienceThreshold).toBe(50);
+  });
+
   it('promotes a temporary audience occupant in place and preserves their never-sat priority', () => {
     const temporary = player('temporary', 10, 0, { countedLikes: 49, everQualified: false, qualifiedAtMs: null });
     const first = updateCinemaLikeSeats([temporary], [], 0, 'A');
@@ -724,13 +745,23 @@ describe('Cinema 50-seat layout and like ranking', () => {
   });
 
   it('replaces a temporary audience occupant after 60 seconds when a qualified viewer is waiting', () => {
-    const temporary = player('temporary', 10, 0, { countedLikes: 1, everQualified: false, qualifiedAtMs: null });
-    const first = updateCinemaLikeSeats([temporary], [], 0, 'A');
-    const qualified = player('qualified', 20, 60_000, { lastLikeAtMs: 60_000 });
-    const replaced = updateCinemaLikeSeats([...first.players, qualified], first.seats, 60_000, 'A', first.state);
+    const vipSeatIndices = CINEMA_SLOT_PRIORITY.A.filter((seatIndex) => [4, 5].includes(CINEMA_LAYOUT.seats[seatIndex]!.row));
+    const audienceSeatIndices = CINEMA_SLOT_PRIORITY.A.filter((seatIndex) => ![4, 5].includes(CINEMA_LAYOUT.seats[seatIndex]!.row));
+    const incumbents = vipSeatIndices.map((seatIndex, index) => player(`vip-${index}`, 100, index, {
+      lastLikeAtMs: 60_000, heatAtMs: 60_000,
+    }));
+    const temporary = audienceSeatIndices.map((_, index) => player(`temporary-${index}`, 1, index, {
+      countedLikes: 1, everQualified: false, qualifiedAtMs: null,
+    }));
+    const current = [
+      ...vipSeatIndices.map((seatIndex, index) => ({ seatIndex, playerId: `vip-${index}`, assignedAtMs: 0, vipSinceMs: 0 })),
+      ...audienceSeatIndices.map((seatIndex, index) => ({ seatIndex, playerId: `temporary-${index}`, assignedAtMs: 0 })),
+    ];
+    const qualified = player('qualified', 1, 60_000, { lastLikeAtMs: 60_000 });
+    const replaced = updateCinemaLikeSeats([...incumbents, ...temporary, qualified], current, 60_000, 'A');
     expect(replaced.seats.some((seat) => seat.playerId === 'qualified')).toBe(true);
-    expect(replaced.seats.some((seat) => seat.playerId === 'temporary')).toBe(false);
-    expect(replaced.players.find((item) => item.playerId === 'temporary')?.everSeated).toBe(false);
+    expect(replaced.seats.some((seat) => seat.playerId === 'temporary-0')).toBe(false);
+    expect(replaced.players.find((item) => item.playerId === 'temporary-0')?.everSeated).toBe(false);
     expect(replaced.players.find((item) => item.playerId === 'qualified')?.everSeated).toBe(true);
   });
 

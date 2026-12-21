@@ -583,8 +583,9 @@ export function updateCinemaLikeSeats(
   const satHeap: ScoredCinemaLikePlayer[] = [];
   const temporaryAudienceHeap: ScoredCinemaLikePlayer[] = [];
   const vipSeatCount = CINEMA_LAYOUT.seats.filter((_, index) => seatIsVip(index)).length;
-  const temporaryAudienceLimit = Math.min(CINEMA_LAYOUT.seats.filter((_, index) => !seatIsVip(index)).length, players.length);
-  const mayNeedTemporaryAudience = queueLength <= vipSeatCount;
+  const audienceSeatCount = CINEMA_LAYOUT.seats.filter((_, index) => !seatIsVip(index)).length;
+  const temporaryAudienceLimit = Math.min(audienceSeatCount, Math.max(0, CINEMA_LAYOUT.seats.length - queueLength), players.length);
+  const mayNeedTemporaryAudience = temporaryAudienceLimit > 0;
   const incumbentScores = new Map<string, ScoredCinemaLikePlayer>();
   const bumpedScores = new Map<string, ScoredCinemaLikePlayer>();
   const queueLimit = Math.min(55, players.length);
@@ -605,7 +606,7 @@ export function updateCinemaLikeSeats(
     pushScoredPlayer(globalHeap, player, score, globalLimit, 'score', playerIndex);
     const known = isKnown[playerIndex] === 1;
     const isBumped = known && currentBumpedIds.has(player.playerId);
-    if (mayNeedTemporaryAudience && !known && isActive && player.countedLikes > 0) {
+    if (mayNeedTemporaryAudience && !known && !player.everQualified && isActive && player.countedLikes > 0) {
       pushScoredPlayer(temporaryAudienceHeap, player, score, temporaryAudienceLimit, 'score', playerIndex);
     }
     const vipEligible = player.everQualified && player.countedLikes >= audienceThreshold && isActive
@@ -708,9 +709,9 @@ export function updateCinemaLikeSeats(
     state.vipBumpedPlayerIds = state.vipBumpedPlayerIds.filter((id) => id !== next.player.playerId);
   }
   // Do not mix temporary occupants into the qualified queue. They only fill
-  // genuinely idle audience seats while that queue is empty, and remain
+  // audience seats left after every qualified viewer is assigned, and remain
   // replaceable by qualified viewers after their normal 60-second turn.
-  if (queueOrder.length === 0) {
+  if (takeFromQueue() === undefined) {
     const temporaryAudience = stableRank(temporaryAudienceHeap);
     for (const seatIndex of audienceIndices) {
       if (audienceBySeat.has(seatIndex)) continue;
@@ -737,6 +738,7 @@ export function updateCinemaLikeSeats(
     seatedNow.delete(replaceable.playerId);
     recordSeatEnd.add(replaceable.playerId);
     audienceBySeat.set(replaceable.seatIndex, { seatIndex: replaceable.seatIndex, playerId: next.player.playerId, assignedAtMs: nowMs });
+    if (next.sourceIndex !== undefined) selectedIndexById.set(next.player.playerId, next.sourceIndex);
     seatedNow.add(next.player.playerId);
     state.vipBumpedPlayerIds = state.vipBumpedPlayerIds.filter((id) => id !== next.player.playerId);
     state.audienceChangeTimesMs.push(nowMs);
