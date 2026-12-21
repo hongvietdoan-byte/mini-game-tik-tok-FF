@@ -100,12 +100,45 @@ function isOneDamerauEdit(left: readonly string[], right: readonly string[]): bo
   return edits <= 1 && (left.length !== right.length || !transposed || edits === 1);
 }
 
+const counterFillerWords = new Set(['chon', 'vote', 'bau', 'so', 'cho', 'em', 'minh', 'toi', 'nha', 'nhe', 'ne', 'a', 'di', 'voi']);
+
+function counterWordTokens(text: string): string[] {
+  return text.match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+function withoutCounterFillers(tokens: readonly string[]): string[] {
+  const result: string[] = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index]!;
+    if (token === 'binh' && tokens[index + 1] === 'chon') {
+      index += 1;
+      continue;
+    }
+    if (!counterFillerWords.has(token)) result.push(token);
+  }
+  return result;
+}
+
+function phraseStart(tokens: readonly string[], phrase: readonly string[]): number | null {
+  if (phrase.length === 0 || phrase.length > tokens.length) return null;
+  for (let start = 0; start <= tokens.length - phrase.length; start += 1) {
+    if (phrase.every((token, offset) => tokens[start + offset] === token)) return start;
+  }
+  return null;
+}
+
+function ordinalOption(value: string, options: readonly CounterOption[]): number | null {
+  if (!/^\d+$/u.test(value)) return null;
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number >= 1 && number <= options.length
+    ? options[number - 1]!.index : null;
+}
+
 function matchOption(text: string, options: readonly CounterOption[], normalizedLabels: readonly string[]): number | null {
   const ordinal = /^(?:so\s+)?(\d+)$/u.exec(text);
   if (ordinal) {
-    const number = Number(ordinal[1]);
-    if (Number.isSafeInteger(number) && number >= 1 && number <= options.length)
-      return options[number - 1]!.index;
+    const optionIndex = ordinalOption(ordinal[1]!, options);
+    if (optionIndex !== null) return optionIndex;
   }
 
   const exact = normalizedLabels.flatMap((label, i) => label === text ? [options[i]!.index] : []);
@@ -117,7 +150,42 @@ function matchOption(text: string, options: readonly CounterOption[], normalized
     const label = Array.from(normalizedLabels[i]!);
     return label.length >= 5 && isOneDamerauEdit(candidate, label) ? [option.index] : [];
   });
-  return fuzzy.length === 1 ? fuzzy[0]! : null;
+  if (fuzzy.length === 1) return fuzzy[0]!;
+  if (fuzzy.length > 1) return null;
+
+  const repeatedDigit = /^([1-6])\1+$/u.exec(text);
+  if (repeatedDigit) return ordinalOption(repeatedDigit[1]!, options);
+
+  const tokens = counterWordTokens(text);
+  const labelPhrases = normalizedLabels.map(counterWordTokens);
+  const matchingLabels = labelPhrases.flatMap((phrase, optionPosition) =>
+    phraseStart(tokens, phrase) === null ? [] : [{ phrase, optionIndex: options[optionPosition]!.index }]);
+
+  // A number and a name must agree. Checking the phrase before stripping filler
+  // words prevents labels such as "A" from disappearing as a filler token.
+  if (matchingLabels.length === 1) {
+    const match = matchingLabels[0]!;
+    const start = phraseStart(tokens, match.phrase)!;
+    const rest = withoutCounterFillers([...tokens.slice(0, start), ...tokens.slice(start + match.phrase.length)]);
+    if (rest.length === 1 && /^\d+$/u.test(rest[0]!)) {
+      return ordinalOption(rest[0]!, options) === match.optionIndex ? match.optionIndex : null;
+    }
+  }
+
+  const withoutFillers = withoutCounterFillers(tokens);
+  const remainingNumber = withoutFillers.length === 1 && /^\d+$/u.test(withoutFillers[0]!)
+    ? ordinalOption(withoutFillers[0]!, options) : null;
+  if (remainingNumber !== null) return remainingNumber;
+
+  const sentenceLabels = normalizedLabels.flatMap((label, optionPosition) => {
+    const phrase = labelPhrases[optionPosition]!;
+    const isShortLabel = phrase.length < 3;
+    const start = phraseStart(tokens, phrase);
+    const rest = start === null ? [] : withoutCounterFillers([...tokens.slice(0, start), ...tokens.slice(start + phrase.length)]);
+    const appears = start !== null && (isShortLabel ? rest.length === 0 : true);
+    return appears ? [options[optionPosition]!.index] : [];
+  });
+  return sentenceLabels.length === 1 ? sentenceLabels[0]! : null;
 }
 
 /** Pure per-user vote state. Persistence and event receipts are supplied by the server adapter. */
