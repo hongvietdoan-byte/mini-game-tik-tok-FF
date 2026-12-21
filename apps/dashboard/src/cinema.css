@@ -37,8 +37,8 @@
 .cinema-hype-copy { display:grid; min-width:0; gap:3px; }
 .cinema-hype-copy b { color:#ffe1a1; font-size:12px; white-space:nowrap; }
 .cinema-hype-copy small { color:#aaa69b; font-size:10px; white-space:nowrap; }
-.cinema-controls .cinema-hype-toggle { min-width:52px; padding:7px 9px; border-color:#78602b; color:#f8e5b4; background:#302719; }
-.cinema-hype-toggle[aria-checked="true"] { color:#142013; border-color:#c7c75d; background:#d8d46b; }
+.cinema-controls .cinema-hype-toggle { min-width:94px; padding:7px 9px; border-color:#625d4f; color:#e1ded5; background:#353630; font-size:13px; font-weight:800; }
+.cinema-controls .cinema-hype-toggle[aria-checked="true"] { color:#142013; border-color:#ffe37d; background:#ffe37d; box-shadow:0 0 12px rgba(255,227,125,.45); }
 .cinema-hype-energy { display:grid; margin-left:auto; gap:2px; color:#bdb8aa; font-size:10px; white-space:nowrap; }
 .cinema-hype-energy b { color:#ffe1a1; font-size:14px; font-variant-numeric:tabular-nums; }
 .cinema-seek-row { display:flex; align-items:center; gap:10px; }

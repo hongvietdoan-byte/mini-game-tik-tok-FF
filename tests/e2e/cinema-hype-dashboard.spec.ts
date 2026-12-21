@@ -51,7 +51,8 @@ test('C-0907 exposes the Quẩy cùng MV switch and energy on the Video tab at b
     const control = page.getByTestId('cinema-hype-control');
     const energy = page.getByTestId('cinema-hype-energy');
     await expect(toggle).toHaveAttribute('aria-checked', 'false');
-    await expect(toggle).toHaveText('TẮT');
+    await expect(toggle).toHaveText('ĐANG TẮT');
+    expect(await toggle.evaluate((node) => Number.parseFloat(getComputedStyle(node).fontSize))).toBeGreaterThanOrEqual(13);
     await expect(control).toContainText('Tự tắt khi hết video');
     await expect(energy).toContainText('45 %');
     await control.scrollIntoViewIfNeeded();
@@ -72,7 +73,9 @@ test('C-0907 exposes the Quẩy cùng MV switch and energy on the Video tab at b
 
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-checked', 'true');
-    await expect(toggle).toHaveText('BẬT');
+    await expect(toggle).toHaveText('ĐANG BẬT');
+    const activeColor = await toggle.evaluate((node) => getComputedStyle(node).backgroundColor);
+    expect(activeColor).toBe('rgb(255, 227, 125)');
     await expect(energy).toContainText('45 %');
     await page.screenshot({
       path: join(outputDirectory, `dashboard-hype-${viewport[0]}x${viewport[1]}.png`),
@@ -81,5 +84,11 @@ test('C-0907 exposes the Quẩy cùng MV switch and energy on the Video tab at b
     });
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await expect(toggle).toHaveText('ĐANG TẮT');
+    await page.screenshot({
+      path: join(outputDirectory, `dashboard-hype-off-${viewport[0]}x${viewport[1]}.png`),
+      fullPage: true,
+      animations: 'disabled',
+    });
   }
 });

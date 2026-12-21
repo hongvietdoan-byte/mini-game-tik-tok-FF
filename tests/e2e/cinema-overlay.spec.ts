@@ -720,15 +720,26 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
     activeCinemaPoll = { state: 'IDLE' };
     activeCinemaHype = { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
     activeCinemaHypeSeatSwap = false;
-    setCurrentMode('WAITING');
+    setCurrentMode('PLAYING');
     await page.setViewportSize({ width: 1_080, height: 1_920 });
     await intercept(page);
     await page.goto('/?mock=lobby&cinema=1');
-    await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'IDLE');
+    await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'PLAYING');
+    const playingVideo = page.getByTestId('cinema-screen-video');
+    await expect(playingVideo).toBeVisible();
+    await playingVideo.evaluate((node: HTMLVideoElement) => { node.muted = true; void node.play().catch(() => undefined); });
+    await waitForCinemaVisuals(page);
     await expect(page.getByTestId('cinema-hype-bar')).toHaveCount(0);
     await expect(page.getByTestId('cinema-hype-party-glow')).toHaveCount(0);
     await expect(page.getByTestId('cinema-hype-light-stick')).toHaveCount(0);
     await expect(page.locator('.cinema-hype-party-layer')).toHaveCount(0);
+    const identityCount = await page.evaluate(() => {
+      const win = window as Window & { __c0913Heads?: Element[]; __c0913Names?: Element[] };
+      win.__c0913Heads = [...document.querySelectorAll('[data-testid="cinema-audience-slot"]')];
+      win.__c0913Names = [...document.querySelectorAll('.cinema-nameplates .cinema-nameplate')];
+      return { heads: win.__c0913Heads.length, names: win.__c0913Names.length };
+    });
+    expect(identityCount).toEqual({ heads: 50, names: 50 });
 
     const baseTime = Date.now();
     activeCinemaHype = {
@@ -750,6 +761,23 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
     const stick = page.locator('[data-testid="cinema-hype-light-stick"][data-player-id="opaque-2"]');
     await expect(stick).toHaveCount(1);
     await expect(page.locator('[data-testid="cinema-hype-light-stick"][data-player-id="opaque-3"]')).toHaveCount(0);
+    await expect.poll(() => playingVideo.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(0);
+    const stickColor = await stick.evaluate((node) => {
+      const row = Number(node.getAttribute('data-row'));
+      const column = Number(node.getAttribute('data-column'));
+      return { actual: node.getAttribute('data-hype-color'), expected: ['#ffd34a', '#39d0ff', '#ff5fb0'][(row * 3 + column) % 3] };
+    });
+    expect(stickColor.actual).toBe(stickColor.expected);
+    const stickDomOrder = await stick.evaluate((node) => {
+      const seat = node.closest('.cinema-seat-row');
+      const head = seat?.querySelector(`.cinema-occupant[data-seat-id="${node.getAttribute('data-seat-id')}"]`);
+      const chair = seat?.querySelector(`.cinema-seat[data-seat-id="${node.getAttribute('data-seat-id')}"]`);
+      return { seatRow: seat?.getAttribute('data-row'), row: node.getAttribute('data-row'),
+        headBeforeStick: Boolean(head && (head.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)),
+        stickBeforeChair: Boolean(chair && (node.compareDocumentPosition(chair) & Node.DOCUMENT_POSITION_FOLLOWING)),
+        zIndex: getComputedStyle(node).zIndex };
+    });
+    expect(stickDomOrder).toMatchObject({ row: stickDomOrder.seatRow, headBeforeStick: true, stickBeforeChair: true, zIndex: '1' });
 
     const barBox = await bar.boundingBox();
     expect(barBox).toMatchObject({ x: 40, y: 951, width: 1_000, height: 36 });
@@ -770,6 +798,9 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
     const nameplateLayerZ = await page.locator('.cinema-nameplate[data-player-id="opaque-2"]').evaluate((node) =>
       Number(getComputedStyle(node.closest('.cinema-nameplates')!).zIndex));
     expect(nameplateLayerZ).toBeGreaterThan(Number(await stick.evaluate((node) => getComputedStyle(node).zIndex)));
+    const outputDirectory = process.env.C0907_HYPE_OUTPUT_DIR?.trim() || 'E:\\temp\\c-0907-hype-ui';
+    mkdirSync(outputDirectory, { recursive: true });
+    await page.screenshot({ path: join(outputDirectory, 'hype-single-1080x1920.png'), animations: 'allow' });
 
     activeCinemaMc = { visible: true, text: 'Hãy bình luận để cùng quẩy!' };
     const mcBubble = page.locator('.cinema-mc-layer[data-visible="true"] .cinema-mc-bubble');
@@ -781,6 +812,7 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
       Object.defineProperty(node, 'getBoundingClientRect', { configurable: true, value: () => barRect });
       (node as HTMLElement).style.setProperty('opacity', '1', 'important');
     });
+    activeCinemaPoll = openPollFixture('COMPACT');
     await expect(bar).toHaveAttribute('data-yielded', 'true');
 
     activeCinemaMc = { visible: false, text: null };
@@ -806,26 +838,109 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
     await expect(quay).toHaveAttribute('data-seat-id', secondPlayerSeat!);
     await expect(quay).toHaveClass(/cinema-hype-dancer/u);
     await expect(page.locator('[data-testid="cinema-hype-light-stick"][data-player-id="opaque-2"]')).toHaveAttribute('data-seat-id', firstPlayerSeat!);
+    await waitForCinemaVisuals(page);
+    await page.evaluate(() => {
+      const win = window as Window & { __c0913Heads?: Element[]; __c0913Names?: Element[] };
+      win.__c0913Heads = [...document.querySelectorAll('[data-testid="cinema-audience-slot"]')];
+      win.__c0913Names = [...document.querySelectorAll('.cinema-nameplates .cinema-nameplate')];
+    });
 
     activeCinemaHype = {
       enabled: true,
-      energy: 100,
+      energy: 0,
       partyUntilMs: Date.now() + 10_000,
       actions: Array.from({ length: 12 }, (_, index) => ({
         playerId: `opaque-${index + 1}`, kind: 'DEN' as const, untilMs: Date.now() + 4_000,
       })),
     };
     await expect(page.getByTestId('cinema-hype-party-glow')).toHaveAttribute('data-active', 'true');
-    await expect(bar.locator('[role="progressbar"]')).toHaveAttribute('aria-valuenow', '100');
+    const partyProgress = bar.locator('[role="progressbar"]');
+    await expect.poll(async () => Number(await partyProgress.getAttribute('aria-valuenow'))).toBeGreaterThan(70);
     await expect(bar).toContainText('CẢ RẠP QUẨY!');
-    await expect(page.locator('[data-testid="cinema-audience-slot"][data-hype-dance="on"]')).toHaveCount(50);
-    await expect(page.locator('.cinema-hype-party-layer')).toHaveCount(2);
-    const outputDirectory = process.env.C0907_HYPE_OUTPUT_DIR?.trim() || 'E:\\temp\\c-0907-hype-ui';
-    mkdirSync(outputDirectory, { recursive: true });
-    await page.screenshot({ path: join(outputDirectory, 'hype-party-1080x1920.png'), animations: 'allow' });
+    const partyMotionAudit = await page.evaluate(() => {
+      const heads = [...document.querySelectorAll<HTMLElement>('[data-testid="cinema-audience-slot"]')];
+      const sticks = [...document.querySelectorAll<HTMLElement>('[data-testid="cinema-hype-light-stick"]')];
+      return { total: heads.length, sticks: sticks.length, everyEvenSeatHops: heads.filter((head) => Number(head.dataset.column) % 2 === 0).every((head) => head.dataset.hypeDance === 'on'),
+        everyOddSeatHasStick: heads.filter((head) => Number(head.dataset.column) % 2 === 1).every((head) => sticks.some((stick) => stick.dataset.seatId === head.dataset.seatId)),
+        everySeatMoves: heads.every((head) => head.dataset.column && (Number(head.dataset.column) % 2 === 0
+          ? head.dataset.hypeDance === 'on' : sticks.some((stick) => stick.dataset.seatId === head.dataset.seatId))) };
+    });
+    expect(partyMotionAudit.total).toBe(50);
+    expect(partyMotionAudit.everyEvenSeatHops).toBe(true);
+    expect(partyMotionAudit.everyOddSeatHasStick).toBe(true);
+    expect(partyMotionAudit.everySeatMoves).toBe(true);
+    expect(partyMotionAudit.sticks).toBeGreaterThan(0);
+    await expect(page.locator('.cinema-hype-party-layer, .cinema-nameplate-row')).toHaveCount(0);
+    const firstPartyProgress = Number(await partyProgress.getAttribute('aria-valuenow'));
+    await page.screenshot({ path: join(outputDirectory, 'hype-party-1080x1920-frame-1.png'), animations: 'allow' });
+    await page.waitForTimeout(250);
+    const secondPartyProgress = Number(await partyProgress.getAttribute('aria-valuenow'));
+    expect(secondPartyProgress).toBeLessThan(firstPartyProgress);
+    await page.screenshot({ path: join(outputDirectory, 'hype-party-1080x1920-frame-2.png'), animations: 'allow' });
+    const preservedNodes = await page.evaluate(() => {
+      const win = window as Window & { __c0913Heads?: Element[]; __c0913Names?: Element[] };
+      const currentHeads = [...document.querySelectorAll('[data-testid="cinema-audience-slot"]')];
+      const currentNames = [...document.querySelectorAll('.cinema-nameplates .cinema-nameplate')];
+      return currentHeads.length === 50 && currentNames.length === 50
+        && win.__c0913Heads?.every((node, index) => node.isConnected && node === currentHeads[index]) === true
+        && win.__c0913Names?.every((node, index) => node.isConnected && node === currentNames[index]) === true;
+    });
+    expect(preservedNodes).toBe(true);
+    const partyLabelFit = await bar.locator('.cinema-hype-label, .cinema-hype-hint').evaluateAll((nodes) => nodes.map((node) => ({
+      text: node.textContent, clientWidth: node.clientWidth, scrollWidth: node.scrollWidth,
+    })));
+    expect(partyLabelFit.length).toBe(2);
+    expect(partyLabelFit.every((label) => label.scrollWidth <= label.clientWidth)).toBe(true);
+    const stickGeometry = await page.locator('[data-testid="cinema-hype-light-stick"]').evaluateAll((nodes) => {
+      const failures: string[] = [];
+      const coveredRows = new Set(nodes.map((node) => Number(node.getAttribute('data-row'))));
+      if ([1, 2, 3, 4, 5, 6].some((row) => !coveredRows.has(row))) failures.push('missing-party-row');
+      for (const node of nodes as HTMLElement[]) {
+        const seatId = node.getAttribute('data-seat-id') ?? '';
+        const seat = document.querySelector<HTMLElement>(`.cinema-seat[data-seat-id="${seatId}"]`);
+        if (!seat) { failures.push(`${seatId}:missing-seat`); continue; }
+        const originalStyle = node.getAttribute('style');
+        const stickRow = node.closest('.cinema-seat-row');
+        if (stickRow?.getAttribute('data-row') !== node.getAttribute('data-row')) failures.push(`${seatId}:wrong-row`);
+        if (Number(node.getAttribute('data-hype-glow-alpha')) > 0.55) failures.push(`${seatId}:glow-too-bright`);
+        for (const angle of [-13, 13]) {
+          for (const animation of node.getAnimations()) animation.cancel();
+          node.style.animation = 'none';
+          node.style.transform = `rotate(${angle}deg)`;
+          node.style.pointerEvents = 'auto';
+          seat.style.pointerEvents = 'auto';
+          const box = node.getBoundingClientRect();
+          const chair = seat.getBoundingClientRect();
+          const glowPad = Number.parseFloat(node.style.getPropertyValue('--hype-stick-glow-pad')) || 0;
+          if (box.left - glowPad < chair.left - 0.5 || box.right + glowPad > chair.right + 0.5)
+            failures.push(`${seatId}:${angle}:outside-chair`);
+          const x = Math.max(chair.left + 1, Math.min(chair.right - 1, (Math.max(box.left, chair.left) + Math.min(box.right, chair.right)) / 2));
+          const y = Math.max(chair.top + 1, Math.min(chair.bottom - 1, Math.min(box.bottom - 1, chair.top + chair.height * 0.22)));
+          const elements = document.elementsFromPoint(x, y);
+          const chairIndex = elements.indexOf(seat);
+          const stickIndex = elements.indexOf(node);
+          if (stickIndex >= 0 && (chairIndex < 0 || chairIndex > stickIndex)) failures.push(`${seatId}:${angle}:stick-above-chair`);
+        }
+        if (originalStyle === null) node.removeAttribute('style'); else node.setAttribute('style', originalStyle);
+        node.style.pointerEvents = '';
+        seat.style.pointerEvents = '';
+      }
+      return failures;
+    });
+    expect(stickGeometry).toEqual([]);
     await page.waitForTimeout(10_250);
     await expect(page.getByTestId('cinema-hype-party-glow')).toHaveAttribute('data-active', 'false');
     await expect(page.locator('[data-testid="cinema-audience-slot"].cinema-hype-dancer')).toHaveCount(0);
+    await expect(page.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(0);
+    const restoredNodes = await page.evaluate(() => {
+      const win = window as Window & { __c0913Heads?: Element[]; __c0913Names?: Element[] };
+      const currentHeads = [...document.querySelectorAll('[data-testid="cinema-audience-slot"]')];
+      const currentNames = [...document.querySelectorAll('.cinema-nameplates .cinema-nameplate')];
+      return currentHeads.length === 50 && currentNames.length === 50
+        && win.__c0913Heads?.every((node, index) => node.isConnected && node === currentHeads[index]) === true
+        && win.__c0913Names?.every((node, index) => node.isConnected && node === currentNames[index]) === true;
+    });
+    expect(restoredNodes).toBe(true);
 
     activeCinemaHype = { enabled: true, energy: 25, partyUntilMs: null, actions: [] };
     await expect(bar).toBeVisible();

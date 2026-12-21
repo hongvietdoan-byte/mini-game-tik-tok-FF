@@ -213,7 +213,24 @@ function SeatChair({ item, reflection = false }: { item: CinemaAudiencePosition;
   </div>;
 }
 
-function SeatHead({ item, reflection = false, hypeKind, partyActive = false, partyGrouped = false }: { item: CinemaAudiencePosition; reflection?: boolean; hypeKind?: CinemaHypeActionKind; partyActive?: boolean; partyGrouped?: boolean }) {
+function CinemaHypeLightStick({ item, color, blur, glowPad, glow, left, top, width, height }: {
+  item: CinemaAudiencePosition;
+  color: string;
+  blur: number;
+  glowPad: number;
+  glow: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}) {
+  return <i className="cinema-hype-light-stick" data-testid="cinema-hype-light-stick"
+    data-player-id={item.playerId ?? ''} data-seat-id={item.seat.seatId} data-row={item.seat.row} data-column={item.seat.column}
+    data-hype-color={color} data-hype-glow-alpha="0.55" aria-hidden="true"
+    style={{ left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px`, '--hype-stick-color': color, '--hype-stick-glow': glow, '--hype-stick-blur': `${blur}px`, '--hype-stick-glow-pad': `${glowPad}px`, '--hype-delay': `${-0.055 * item.seat.column}s` } as CSSProperties} />;
+}
+
+function SeatHead({ item, reflection = false, hypeKind, partyActive = false }: { item: CinemaAudiencePosition; reflection?: boolean; hypeKind?: CinemaHypeActionKind; partyActive?: boolean }) {
   const [rendered, setRendered] = useState<Awaited<ReturnType<typeof renderCinemaChibi>>>(null);
   const [settled, setSettled] = useState(false);
   useEffect(() => {
@@ -226,10 +243,14 @@ function SeatHead({ item, reflection = false, hypeKind, partyActive = false, par
       setSettled(true);
     });
     return () => { active = false; };
-  }, [item]);
+  }, [item.chairHeight, item.chairWidth, item.depth, item.headTop, item.headWidth, item.occupant,
+    item.seat.footY, item.seat.scale, item.seat.seatId, item.seat.x, item.spriteSrc]);
   if (!item.occupant) return null;
-  const dances = !reflection && (partyActive || hypeKind === 'QUAY');
-  const animateSelf = dances && (!partyActive || !partyGrouped);
+  const partyHop = item.seat.column % 2 === 0;
+  const dances = !reflection && (partyActive ? partyHop : hypeKind === 'QUAY');
+  const hopHeight = rendered?.height ?? item.headHeight ?? item.headWidth ?? item.chairWidth * 0.72;
+  const hop = Math.max(1, Math.round(hopHeight * 0.13));
+  const hypeStyle = { '--hype-hop': `${hop}px`, '--hype-delay': `${-0.055 * item.seat.column}s` } as CSSProperties;
   const common = {
     'data-testid': reflection ? undefined : 'cinema-audience-slot',
     'data-player-id': reflection ? undefined : item.playerId ?? '',
@@ -241,25 +262,27 @@ function SeatHead({ item, reflection = false, hypeKind, partyActive = false, par
     'data-hype-dance': dances ? 'on' : undefined,
     'aria-hidden': true as const,
   };
-  if (rendered) return <img className={`cinema-occupant${animateSelf ? ' cinema-hype-dancer' : ''}`} {...common}
-    style={{ left: `${rendered.left}px`, top: `${rendered.top}px`, width: `${rendered.width}px`, height: `${rendered.height}px` }}
+  if (rendered) return <img className={`cinema-occupant${dances ? ' cinema-hype-dancer' : ''}`} {...common}
+    style={{ ...hypeStyle, left: `${rendered.left}px`, top: `${rendered.top}px`, width: `${rendered.width}px`, height: `${rendered.height}px` }}
     src={rendered.dataUrl} alt="" />;
   if (!settled) return null;
   const fallbackWidth = item.headWidth ?? item.chairWidth * 0.68;
   const fallbackHeight = Math.round(item.chairWidth * 0.72);
-  return <div className={`cinema-occupant${animateSelf ? ' cinema-hype-dancer' : ''}`} {...common}
-    style={{ left: `${item.seat.x - fallbackWidth / 2}px`, top: `${item.headTop ?? item.chairTop - fallbackHeight}px`, width: `${fallbackWidth}px`, height: `${fallbackHeight}px` }}>
+  return <div className={`cinema-occupant${dances ? ' cinema-hype-dancer' : ''}`} {...common}
+    style={{ ...hypeStyle, left: `${item.seat.x - fallbackWidth / 2}px`, top: `${item.headTop ?? item.chairTop - fallbackHeight}px`, width: `${fallbackWidth}px`, height: `${fallbackHeight}px` }}>
     <i className="cinema-head-fallback" data-testid={reflection ? undefined : 'cinema-head-fallback'} aria-hidden="true" />
   </div>;
 }
 
-function SeatNameplate({ item, reflection = false, hypeKind, partyActive = false, partyGrouped = false }: { item: CinemaAudiencePosition; reflection?: boolean; hypeKind?: CinemaHypeActionKind; partyActive?: boolean; partyGrouped?: boolean }) {
+function SeatNameplate({ item, reflection = false, hypeKind, partyActive = false }: { item: CinemaAudiencePosition; reflection?: boolean; hypeKind?: CinemaHypeActionKind; partyActive?: boolean }) {
+  const animateSelf = !reflection && (partyActive || hypeKind === 'QUAY');
+  const hopHeight = item.headHeight ?? item.headWidth ?? item.nameplateHeight;
+  const hop = Math.max(1, Math.round(hopHeight * 0.117));
   if (!item.occupant || !item.safeName) return null;
-  const animateSelf = !reflection && (!partyActive || !partyGrouped) && (partyActive || hypeKind === 'QUAY');
   return <span className={`cinema-nameplate${animateSelf ? ' cinema-hype-nameplate-dancer' : ''}`} data-testid={reflection ? undefined : 'cinema-nameplate'} data-seat-id={reflection ? undefined : item.seat.seatId}
     data-player-id={reflection ? undefined : item.playerId ?? ''} data-rank={reflection ? undefined : item.rank ?? ''} data-row={reflection ? undefined : item.seat.row} data-column={reflection ? undefined : item.seat.column} data-tier={item.nameplateTier}
     title={item.safeName}
-    style={{ left: `${item.nameplateLeft}px`, top: `${item.nameplateTop}px`, width: `${item.nameplateWidth}px`, height: `${item.nameplateHeight}px`, fontSize: `${item.nameplateFontSize}px`, paddingInline: `${item.nameplatePadding}px`, '--cinema-nameplate-border': item.seat.row >= 5 ? '2px' : '1px' } as CSSProperties}>
+    style={{ left: `${item.nameplateLeft}px`, top: `${item.nameplateTop}px`, width: `${item.nameplateWidth}px`, height: `${item.nameplateHeight}px`, fontSize: `${item.nameplateFontSize}px`, paddingInline: `${item.nameplatePadding}px`, '--cinema-nameplate-border': item.seat.row >= 5 ? '2px' : '1px', '--hype-hop': `${hop}px`, '--hype-delay': `${-0.055 * item.seat.column}s` } as CSSProperties}>
     {item.nameplateTier !== 'audience' && <span className="cinema-nameplate-crown" aria-hidden="true">{item.nameplateTier === 'top' ? '♥' : '♛'}</span>}
     <b>{normalizeCinemaText(item.nameplateText ?? '')}</b>
   </span>;
@@ -281,17 +304,42 @@ function CinemaHeadShadow({ item, reflection = false }: { item: CinemaAudiencePo
 function AudienceView({ snapshot, reflection = false, motionByPlayer, partyActive = false }: { snapshot: Pick<CinemaSnapshot, 'audience'>; reflection?: boolean; motionByPlayer?: ReadonlyMap<string, CinemaHypeActionKind>; partyActive?: boolean; motionKey?: string }) {
   const layout = useMemo(() => cinemaAudienceLayout(snapshot.audience.slots), [snapshot.audience.slots]);
   const rows = [...new Set(layout.map((item) => item.seat.row))];
-  const renderHeads = (items: CinemaAudiencePosition[], partyGrouped: boolean) => <>
+  const renderHeads = (items: CinemaAudiencePosition[]) => <>
     {items.filter((item) => item.occupant).map((item) => {
       const hypeKind = !reflection && item.playerId ? motionByPlayer?.get(item.playerId) : undefined;
       return <SeatHead key={`head-${item.seat.seatId}`} item={item} reflection={reflection} hypeKind={hypeKind}
-        partyActive={!reflection && partyActive} partyGrouped={partyGrouped} />;
+        partyActive={!reflection && partyActive} />;
     })}
-    {items.filter((item) => !reflection && item.occupant && item.playerId && motionByPlayer?.get(item.playerId) === 'DEN'
-      && item.headLeft !== null && item.headTop !== null && item.headWidth !== null).map((item) => <i key={`hype-light-${item.seat.seatId}`}
-      className="cinema-hype-light-stick" data-testid="cinema-hype-light-stick" data-player-id={item.playerId}
-      data-seat-id={item.seat.seatId} aria-hidden="true"
-      style={{ left: `${item.headLeft! + item.headWidth! * 0.78}px`, top: `${item.headTop! + item.headWidth! * 0.1}px`, width: `${Math.max(5, item.headWidth! * 0.13)}px`, height: `${Math.max(18, item.headWidth! * 0.8)}px` }} />)}
+    {items.filter((item) => {
+      if (reflection || !item.occupant || item.headLeft === null || item.headTop === null || item.headWidth === null) return false;
+      if ((item.headHeight ?? item.headWidth) <= 0) return false;
+      if (partyActive) return item.seat.column % 2 === 1;
+      return Boolean(item.playerId && motionByPlayer?.get(item.playerId) === 'DEN');
+    }).map((item) => {
+      const headLeft = item.headLeft!;
+      const headTop = item.headTop!;
+      const headWidth = item.headWidth!;
+      const headHeight = item.headHeight ?? headWidth;
+      const stickWidth = Math.max(6, headWidth * 0.085);
+      const stickHeight = headHeight * 0.8;
+      const blur = headWidth * 0.1;
+      const glowPad = blur * 3;
+      const swingHalfWidth = Math.cos(13 * Math.PI / 180) * stickWidth / 2
+        + Math.sin(13 * Math.PI / 180) * stickHeight;
+      const minimumCenter = item.chairLeft + glowPad + swingHalfWidth;
+      const maximumCenter = item.chairLeft + item.chairWidth - glowPad - swingHalfWidth;
+      const wantedCenter = headLeft + headWidth * 0.86 + stickWidth / 2;
+      const stickCenter = Math.min(maximumCenter, Math.max(minimumCenter, wantedCenter));
+      const colorIndex = (item.seat.row * 3 + item.seat.column) % 3;
+      const colors = ['#ffd34a', '#39d0ff', '#ff5fb0'] as const;
+      const glowColors = ['rgba(255, 211, 74, 0.55)', 'rgba(57, 208, 255, 0.55)', 'rgba(255, 95, 176, 0.55)'] as const;
+      const color = colors[colorIndex]!;
+      const glow = glowColors[colorIndex]!;
+      return <CinemaHypeLightStick key={`hype-light-${item.seat.seatId}`} item={item} color={color} blur={blur} glowPad={glowPad}
+        glow={glow}
+        left={stickCenter - stickWidth / 2} top={headTop + headHeight - headHeight * 0.22 - stickHeight}
+        width={stickWidth} height={stickHeight} />;
+    })}
   </>;
   return <section className={`cinema-audience ${reflection ? 'cinema-audience-reflection-source' : ''}`} data-layer="7" data-testid={reflection ? undefined : 'cinema-audience'} aria-label={reflection ? undefined : normalizeCinemaText(CINEMA_COPY.audienceLabel)} aria-hidden={reflection || undefined}>
     {rows.map((row) => {
@@ -302,20 +350,12 @@ function AudienceView({ snapshot, reflection = false, motionByPlayer, partyActiv
       return <div className={`cinema-seat-row cinema-seat-row-${row}`} key={row} data-row={reflection ? undefined : row} data-testid={reflection ? undefined : 'cinema-seat-row'} style={{ zIndex: row, '--cinema-depth': items[0]!.depth } as CSSProperties}>
         {row === 1 && <i className="cinema-row1-feather" data-testid={reflection ? undefined : 'cinema-row1-feather'} aria-hidden="true" />}
         <i className="cinema-step" data-testid={reflection ? undefined : 'cinema-step'} data-row={reflection ? undefined : row} style={{ top: `${footY}px`, height: `${nextFootY - footY}px`, '--cinema-step-edge-height': `${edgeHeight}px`, '--cinema-step-line-width': `${Math.max(1, Math.round(2 * items[0]!.seat.scale))}px`, '--cinema-step-glow-alpha': `${0.6 + 0.4 * (row / 6)}` } as CSSProperties} aria-hidden="true" />
-        {(!partyActive || reflection) && renderHeads(items, false)}
+        {renderHeads(items)}
         {items.map((item) => <CinemaChairShadow key={`shadow-${item.seat.seatId}`} item={item} reflection={reflection} />)}
         {items.map((item) => <SeatChair key={`seat-${item.seat.seatId}`} item={item} reflection={reflection} />)}
         {items.filter((item) => item.occupant).map((item) => <CinemaHeadShadow key={`head-shadow-${item.seat.seatId}`} item={item} reflection={reflection} />)}
       </div>;
     })}
-    {partyActive && !reflection && <div className="cinema-audience-heads cinema-hype-party-layer" aria-hidden="true">
-      {rows.map((row) => {
-        const items = layout.filter((item) => item.seat.row === row);
-        return <div key={`heads-${row}`} className="cinema-audience-head-row" data-row={reflection ? undefined : row} style={{ zIndex: row }}>
-          {renderHeads(items, true)}
-        </div>;
-      })}
-    </div>}
   </section>;
 }
 
@@ -335,13 +375,9 @@ const Audience = memo(AudienceView, (previous, next) => {
 
 function CinemaNameplatesView({ snapshot, motionByPlayer, partyActive = false, motionKey }: { snapshot: Pick<CinemaSnapshot, 'audience'>; motionByPlayer?: ReadonlyMap<string, CinemaHypeActionKind>; partyActive?: boolean; motionKey: string }) {
   const layout = useMemo(() => cinemaAudienceLayout(snapshot.audience.slots), [snapshot.audience.slots]);
-  const rows = [...new Set(layout.map((item) => item.seat.row))];
-  return <section className={`cinema-nameplates${partyActive ? ' cinema-hype-party-layer' : ''}`} data-layer="10" data-testid="cinema-nameplates" aria-hidden="true">
-    {partyActive ? rows.map((row) => <div key={`name-row-${row}`} className="cinema-nameplate-row" data-row={row} style={{ zIndex: row }}>
-      {layout.filter((item) => item.seat.row === row).map((item) => <SeatNameplate key={`name-${item.seat.seatId}`} item={item}
-        hypeKind={item.playerId ? motionByPlayer?.get(item.playerId) : undefined} partyActive={partyActive} partyGrouped={partyActive} />)}
-    </div>) : layout.map((item) => <SeatNameplate key={`name-${item.seat.seatId}`} item={item}
-      hypeKind={item.playerId ? motionByPlayer?.get(item.playerId) : undefined} />)}
+  return <section className="cinema-nameplates" data-layer="10" data-testid="cinema-nameplates" aria-hidden="true">
+    {layout.map((item) => <SeatNameplate key={`name-${item.seat.seatId}`} item={item}
+      hypeKind={item.playerId ? motionByPlayer?.get(item.playerId) : undefined} partyActive={partyActive} />)}
   </section>;
 }
 
@@ -359,9 +395,10 @@ function rectanglesOverlap(left: DOMRect, right: DOMRect) {
   return left.left < right.right && left.right > right.left && left.top < right.bottom && left.bottom > right.top;
 }
 
-function CinemaHypeBar({ energy, partyActive, collisionVersion }: { energy: number; partyActive: boolean; collisionVersion: string }) {
+function CinemaHypeBar({ energy, partyActive, partyUntilMs, clockOffsetMs, collisionVersion }: { energy: number; partyActive: boolean; partyUntilMs: number | null; clockOffsetMs: number; collisionVersion: string }) {
   const barRef = useRef<HTMLElement>(null);
   const [yielded, setYielded] = useState(false);
+  const [barNowMs, setBarNowMs] = useState(() => Date.now() + clockOffsetMs);
   useLayoutEffect(() => {
     const bar = barRef.current;
     const stage = bar?.closest('.cinema-stage');
@@ -378,14 +415,19 @@ function CinemaHypeBar({ energy, partyActive, collisionVersion }: { energy: numb
       setYielded((current) => current === obstructed ? current : obstructed);
     };
     update();
-    const resizeObserver = new ResizeObserver(update);
-    resizeObserver.observe(bar);
-    resizeObserver.observe(stage);
-    const mutationObserver = new MutationObserver(update);
-    mutationObserver.observe(stage, { attributes: true, childList: true, subtree: true, attributeFilter: ['class', 'data-visible', 'style'] });
-    return () => { resizeObserver.disconnect(); mutationObserver.disconnect(); };
+    const timer = window.setTimeout(update, 400);
+    return () => window.clearTimeout(timer);
   }, [collisionVersion]);
-  const normalizedEnergy = Number.isFinite(energy) ? Math.max(0, Math.min(100, energy)) : 0;
+  useEffect(() => {
+    setBarNowMs(Date.now() + clockOffsetMs);
+    if (!partyActive || energy > 0 || partyUntilMs === null || !Number.isFinite(partyUntilMs)) return;
+    const timer = window.setInterval(() => setBarNowMs(Date.now() + clockOffsetMs), 100);
+    return () => window.clearInterval(timer);
+  }, [clockOffsetMs, energy, partyActive, partyUntilMs]);
+  const serverEnergy = Number.isFinite(energy) ? Math.max(0, Math.min(100, energy)) : 0;
+  const countdownEnergy = partyUntilMs === null ? serverEnergy
+    : Math.ceil(Math.max(0, Math.min(100, (partyUntilMs - barNowMs) / 100)));
+  const normalizedEnergy = partyActive && serverEnergy === 0 ? countdownEnergy : serverEnergy;
   return <section ref={barRef} className="cinema-hype-bar" data-testid="cinema-hype-bar" data-yielded={yielded ? 'true' : 'false'}
     aria-label={`Độ cháy ${normalizedEnergy}%`} aria-hidden={yielded}>
     <b className="cinema-hype-label">{partyActive ? 'CẢ RẠP QUẨY!' : 'ĐỘ CHÁY'}</b>
@@ -419,7 +461,8 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
     {hype?.enabled && <div className="cinema-hype-party-glow" data-active={partyActive ? 'true' : 'false'} data-testid="cinema-hype-party-glow" aria-hidden="true" />}
     <Audience snapshot={snapshot} motionByPlayer={motionByPlayer} partyActive={partyActive} motionKey={motionKey} />
     <CinemaNameplates snapshot={snapshot} motionByPlayer={motionByPlayer} partyActive={partyActive} motionKey={motionKey} />
-    {hype?.enabled && <CinemaHypeBar energy={hype.energy} partyActive={partyActive} collisionVersion={collisionVersion} />}
+    {hype?.enabled && <CinemaHypeBar energy={hype.energy} partyActive={partyActive} partyUntilMs={hype.partyUntilMs}
+      clockOffsetMs={clockOffsetMs} collisionVersion={collisionVersion} />}
   </>;
 }
 

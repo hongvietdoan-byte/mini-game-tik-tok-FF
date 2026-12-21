@@ -515,7 +515,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
               <div className="cinema-hype-copy"><b>Quẩy cùng MV</b><small>Tự tắt khi hết video</small></div>
               <button className="cinema-hype-toggle" type="button" role="switch" aria-label="Quẩy cùng MV"
                 aria-checked={hype.enabled} data-testid="cinema-hype-toggle" disabled={!canControl}
-                onClick={() => void updateHype(!hype.enabled)}>{hype.enabled ? 'BẬT' : 'TẮT'}</button>
+                onClick={() => void updateHype(!hype.enabled)}>{hype.enabled ? 'ĐANG BẬT' : 'ĐANG TẮT'}</button>
               <span className="cinema-hype-energy" data-testid="cinema-hype-energy">Độ cháy <b>{hype.energy} %</b></span>
             </div>
           </div>
