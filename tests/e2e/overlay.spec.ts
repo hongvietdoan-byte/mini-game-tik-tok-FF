@@ -1511,7 +1511,7 @@ test('running Quiz timer keeps counting down and paused timer remains frozen', a
   let stage = (await openScene(page, 'question', 'QUESTION')).stage;
   const runningTimer = stage.getByTestId('timer');
   const initialLabel = await runningTimer.innerText();
-  await expect.poll(() => runningTimer.innerText(), { interval: 100, timeout: 3_000 }).not.toBe(initialLabel);
+  await expect.poll(() => runningTimer.innerText(), { intervals: [100], timeout: 3_000 }).not.toBe(initialLabel);
 
   stage = (await openScene(page, 'paused', 'QUESTION')).stage;
   const pausedTimer = stage.getByTestId('timer');
