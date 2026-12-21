@@ -135,18 +135,33 @@ describe('app-owned LiveSession without a Quiz runtime', () => {
         expect(initialSlots, name).toContainEqual(expect.objectContaining({ playerId: playerIds[name] }));
       }
 
-      chat('A', 'hype-v3-chat-A', 'quẩy');
-      chat('B', 'hype-v3-chat-B', 'đèn');
-      chat('C', 'hype-v3-chat-C', 'mới đến');
-      chat('D', 'hype-v3-chat-D', 'quẩy');
+      chat('A', 'hype-v3-chat-A-den-first', 'đèn');
+      scheduler.advance(1_000);
+      chat('A', 'hype-v3-chat-A-quay-second', 'quẩy');
+      chat('B', 'hype-v3-chat-B-quay-first', 'quẩy');
+      scheduler.advance(1_000);
+      chat('B', 'hype-v3-chat-B-den-second', 'đèn');
+      chat('C', 'hype-v3-chat-C-ordinary', 'mới đến');
+      chat('D', 'hype-v3-chat-D-unseated', 'quẩy');
       await waitForImmediateTurns();
       state = await quiz.app.inject('/api/cinema/state');
       const initialHype = state.json().cinema.hype;
-      expect(initialHype.actions.map(({ playerId, kind }: { playerId: string; kind: string }) => ({ playerId, kind })).sort((a: { playerId: string }, b: { playerId: string }) => a.playerId.localeCompare(b.playerId)))
-        .toEqual([{ playerId: playerIds.A, kind: 'QUAY' }, { playerId: playerIds.B, kind: 'DEN' }].sort((a, b) => a.playerId.localeCompare(b.playerId)));
+      const sortedActions = initialHype.actions
+        .map(({ playerId, kind }: { playerId: string; kind: string }) => ({ playerId, kind }))
+        .sort((a: { playerId: string; kind: string }, b: { playerId: string; kind: string }) => `${a.playerId}:${a.kind}`.localeCompare(`${b.playerId}:${b.kind}`));
+      expect(sortedActions).toEqual([
+        { playerId: playerIds.A, kind: 'DEN' }, { playerId: playerIds.A, kind: 'QUAY' },
+        { playerId: playerIds.B, kind: 'DEN' }, { playerId: playerIds.B, kind: 'QUAY' },
+      ].sort((a, b) => `${a.playerId}:${a.kind}`.localeCompare(`${b.playerId}:${b.kind}`)));
+      const actionsA = initialHype.actions.filter(({ playerId }: { playerId: string }) => playerId === playerIds.A);
+      const actionsB = initialHype.actions.filter(({ playerId }: { playerId: string }) => playerId === playerIds.B);
+      expect(actionsA.map(({ kind }: { kind: string }) => kind).sort()).toEqual(['DEN', 'QUAY']);
+      expect(actionsB.map(({ kind }: { kind: string }) => kind).sort()).toEqual(['DEN', 'QUAY']);
+      expect(new Set(actionsA.map(({ untilMs }: { untilMs: number }) => untilMs)).size).toBe(1);
+      expect(new Set(actionsB.map(({ untilMs }: { untilMs: number }) => untilMs)).size).toBe(1);
       expect(initialHype.actions.every(({ playerId }: { playerId: string }) => initialSlots.some(({ playerId: seatedId }: { playerId: string }) => seatedId === playerId))).toBe(true);
       expect(initialHype.energy).toBe(30); // A, B và D; C chỉ gõ câu thường.
-      const originalAAction = initialHype.actions.find(({ playerId }: { playerId: string }) => playerId === playerIds.A);
+      const originalActions = initialHype.actions.map((action: { playerId: string; kind: string; untilMs: number }) => ({ ...action }));
       expect(JSON.stringify(state.json())).not.toContain('private-tiktok-hype-user-');
 
       activeConnection().emit('disconnected', { exception: new Error('websocket closed') });
@@ -156,12 +171,11 @@ describe('app-owned LiveSession without a Quiz runtime', () => {
         expect(connections).toHaveLength(2);
         expect(adapter.status()).toBe('CONNECTED');
       });
-      chat('A', 'hype-v3-chat-A', 'đèn'); // Replayed proto-v3 msgId after reconnect.
+      chat('A', 'hype-v3-chat-A-den-first', 'đèn'); // Replayed proto-v3 msgId after reconnect.
       await waitForImmediateTurns();
       state = await quiz.app.inject('/api/cinema/state');
       expect(state.json().cinema.hype.energy).toBe(30);
-      expect(state.json().cinema.hype.actions.find(({ playerId }: { playerId: string }) => playerId === playerIds.A))
-        .toEqual(originalAAction);
+      expect(state.json().cinema.hype.actions).toEqual(originalActions);
 
       scheduler.advance(5_000); // Let the original movement expire, then clear A's seat through the operator route.
       state = await quiz.app.inject('/api/cinema/state');
