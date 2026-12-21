@@ -25,7 +25,7 @@ export type CinemaHypeComment = Readonly<{
 export const CINEMA_HYPE_RULES = Object.freeze({
   commentCooldownMs: 5_000,
   activeWindowMs: 30_000,
-  actionDurationMs: 4_000,
+  actionDurationMs: 6_000,
   partyDurationMs: 10_000,
   partyRestMs: 60_000,
   maxActions: 24,
@@ -52,30 +52,12 @@ export function emptyCinemaHypeMemory(): CinemaHypeMemory {
 }
 
 /**
- * Hype words are recognized as whole words in a short sentence. Accentless aliases are
- * intentionally accepted only as the complete comment, which avoids stealing poll text.
+ * Hype accepts only a single, exact Vietnamese keyword after Unicode normalization.
  */
-export function cinemaHypeCommentKind(text: string): 'QUAY' | 'DEN' | null {
-  if (typeof text !== 'string' || text.length > 500) return null;
-  // These are the most common exact comments and can be accepted without allocating
-  // normalized strings or running Unicode regular expressions for every live event.
-  if (text === 'quẩy') return 'QUAY';
-  if (text === 'đèn') return 'DEN';
-  const normalized = text.normalize('NFC').toLocaleLowerCase('vi')
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().replace(/\s+/gu, ' ');
-  if (!normalized) return null;
-  const words = normalized.split(' ');
-  if (words.length > 5) return null;
-  // Accentless aliases are deliberately limited to a whole comment. Comparing
-  // de-accented Vietnamese tokens confuses ordinary words such as "đến"/"đen".
-  if (words.length === 1 && /^quay+$/u.test(words[0]!)) return 'QUAY';
-  if (words.length === 1 && /^den+$/u.test(words[0]!)) return 'DEN';
-
-  for (const token of words) {
-    if (/^quẩy+$/u.test(token)) return 'QUAY';
-    if (/^đèn+$/u.test(token)) return 'DEN';
-  }
-  return null;
+export function cinemaHypeCommentKind(text: unknown): 'QUAY' | 'DEN' | null {
+  if (typeof text !== 'string' || text.length > 16) return null;
+  const word = text.normalize('NFC').trim().toLocaleLowerCase('vi');
+  return word === 'quẩy' ? 'QUAY' : word === 'đèn' ? 'DEN' : null;
 }
 
 function targetPeople(viewerCount: number | null): number {

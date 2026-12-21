@@ -10,24 +10,30 @@ import {
 } from './hype';
 
 describe('Cinema Hype', () => {
-  it('recognizes only the accented hype words inside sentences and limits accentless aliases to the whole comment', () => {
-    expect(cinemaHypeCommentKind('quẩyyy')).toBe('QUAY');
-    expect(cinemaHypeCommentKind('QUẨY')).toBe('QUAY');
-    expect(cinemaHypeCommentKind('quẩy đi anh em')).toBe('QUAY');
-    expect(cinemaHypeCommentKind('mọi người quẩy nha')).toBe('QUAY');
-    expect(cinemaHypeCommentKind('đènnn!')).toBe('DEN');
-    expect(cinemaHypeCommentKind('đèn 🔥')).toBe('DEN');
-    expect(cinemaHypeCommentKind('bật đèn giúp')).toBe('DEN');
-    expect(cinemaHypeCommentKind('quay')).toBe('QUAY');
-    expect(cinemaHypeCommentKind('den')).toBe('DEN');
-    expect(cinemaHypeCommentKind('quay nha')).toBeNull();
-    expect(cinemaHypeCommentKind('den nha')).toBeNull();
-    for (const ordinaryText of ['mới đến', 'mình đến rồi', 'đen quá', 'áo đen', 'đền đi', 'quầy hàng', 'đến', 'đen', 'đền', 'quầy']) {
-      expect(cinemaHypeCommentKind(ordinaryText), ordinaryText).toBeNull();
+  it('accepts only exact quẩy/đèn keywords, ignoring case and canonical Unicode form', () => {
+    for (const accepted of ['quẩy', 'Quẩy', 'QUẨY', ' đèn ', 'Đèn', 'ĐÈN', 'quẩy'.normalize('NFD'), 'đèn'.normalize('NFD')]) {
+      expect(cinemaHypeCommentKind(accepted), accepted).toBe(accepted.normalize('NFC').trim().toLocaleLowerCase('vi') === 'quẩy' ? 'QUAY' : 'DEN');
     }
-    expect(cinemaHypeCommentKind('quẩy'.normalize('NFD'))).toBe('QUAY');
-    expect(cinemaHypeCommentKind('đèn'.normalize('NFD'))).toBe('DEN');
-    expect(cinemaHypeCommentKind('một hai ba bốn năm quẩy')).toBeNull();
+    for (const rejected of [
+      'quay', 'den', 'đen', 'quẩyyy', 'quẩy quẩy', 'quẩy lên', 'đèn đẹp quá', 'không quẩy',
+      'quẩy🔥', 'mới đến', 'quầy', '', 'quẩy!', null, 42,
+    ]) {
+      expect(cinemaHypeCommentKind(rejected), String(rejected)).toBeNull();
+    }
+    expect(cinemaHypeCommentKind('x'.repeat(17))).toBeNull();
+  });
+
+  it('keeps a movement for six seconds and the per-person cooldown at five seconds', () => {
+    expect(CINEMA_HYPE_RULES.actionDurationMs).toBe(6_000);
+    expect(CINEMA_HYPE_RULES.commentCooldownMs).toBe(5_000);
+    const memory = emptyCinemaHypeMemory();
+    let state = setCinemaHypeEnabled(EMPTY_CINEMA_HYPE_STATE, memory, true);
+    state = ingestCinemaHypeComment(state, memory, { playerId: 'seat-1', text: 'quẩy', eventId: 'first' }, new Set(['seat-1']), 80, 1_000);
+    expect(state.actions).toEqual([{ playerId: 'seat-1', kind: 'QUAY', untilMs: 7_000 }]);
+    const duringCooldown = ingestCinemaHypeComment(state, memory, { playerId: 'seat-1', text: 'đèn', eventId: 'cooldown' }, new Set(['seat-1']), 80, 5_999);
+    expect(duringCooldown.actions).toEqual(state.actions);
+    const afterCooldown = ingestCinemaHypeComment(state, memory, { playerId: 'seat-1', text: 'đèn', eventId: 'accepted' }, new Set(['seat-1']), 80, 6_000);
+    expect(afterCooldown.actions).toEqual([{ playerId: 'seat-1', kind: 'DEN', untilMs: 12_000 }]);
   });
 
   it('stays off until enabled, counts people once, and enforces event and five-second cooldowns', () => {
