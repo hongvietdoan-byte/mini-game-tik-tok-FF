@@ -457,7 +457,7 @@
   .cinema-light-sweep { animation: none !important; opacity: 0 !important; }
 }
 
-.cinema-hype-party-glow { position:absolute; z-index:8; left:130px; top:1050px; width:820px; height:560px; pointer-events:none; opacity:0; transition:opacity 350ms ease; background:radial-gradient(ellipse 410px 280px at 50% 50%,rgba(255,189,76,.3) 0%,rgba(255,176,54,.16) 48%,rgba(255,156,40,.06) 76%,transparent 100%); }
+.cinema-hype-party-glow { position:absolute; z-index:8; left:130px; top:1050px; width:820px; height:560px; pointer-events:none; opacity:0; transition:opacity 350ms ease; background:radial-gradient(ellipse 410px 280px at 50% 50%,rgba(255,189,76,.13) 0%,rgba(255,176,54,.07) 48%,rgba(255,156,40,.03) 76%,transparent 100%); }
 .cinema-hype-party-glow[data-active="true"] { opacity:1; }
 .cinema-hype-person { position:absolute; z-index:1; display:block; overflow:visible; }
 .cinema-hype-dancer,.cinema-hype-nameplate-dancer { will-change:translate,rotate,scale; }

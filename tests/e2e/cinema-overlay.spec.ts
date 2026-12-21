@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { expect, test, type Browser, type Locator, type Page, type Route } from '@playwright/test';
+import { chromium, expect, test, type Browser, type Locator, type Page, type Route } from '@playwright/test';
 import { DEFAULT_CINEMA_FX, THEME_DEFAULT_TEXTS, type CinemaHypeState, type CinemaPoll } from '@quiz/contracts';
 import { CINEMA_SLOT_PRIORITY, GLINT_ANCHORS } from '@quiz/cinema-core';
 import { getE2eAssetDirectory, getE2eTempDirectory } from './assets';
@@ -867,6 +867,10 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
       })),
     };
     await expect(page.getByTestId('cinema-hype-party-glow')).toHaveAttribute('data-active', 'true');
+    const partyGlowGradient = await page.getByTestId('cinema-hype-party-glow').evaluate((node) => getComputedStyle(node).backgroundImage);
+    expect(partyGlowGradient).toContain('0.13)');
+    expect(partyGlowGradient).toContain('0.07)');
+    expect(partyGlowGradient).toContain('0.03)');
     const partyProgress = bar.locator('[role="progressbar"]');
     await expect.poll(async () => Number(await partyProgress.getAttribute('aria-valuenow'))).toBeGreaterThan(70);
     await expect(bar).toContainText('CẢ RẠP QUẨY!');
@@ -1050,28 +1054,82 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
   }
 });
 
-test('C-0916 keeps all-party CPU and frame drops within limits during local PLAYING video', async ({ browser }) => {
-  test.setTimeout(240_000);
+test('C-0916 measures hardware-GPU Quẩy CPU and frame drops during local PLAYING video', async () => {
+  test.setTimeout(300_000);
   const previousAudienceCount = audienceCount;
   const previousHype = activeCinemaHype;
   const previousMedia = media;
   const previousMediaDurationMs = mediaDurationMs;
-  const cdp = await browser.newBrowserCDPSession();
-  const readProcessCpu = async () => {
-    const { processInfo } = await cdp.send('SystemInfo.getProcessInfo') as {
-      processInfo: Array<{ id: number; type: string; cpuTime: number }>;
+  const logicalCpuCount = cpus().length;
+  type ProcessCpu = { type: string; cpuTime: number };
+  type GpuDiagnostics = {
+    devices: Array<{ vendorString?: string; deviceString?: string; vendorId?: number; deviceId?: number; driverVersion?: string }>;
+    featureStatus: Record<string, string>;
+    webglVendor: string | null;
+    webglRenderer: string | null;
+  };
+  const diagnoseGpu = async (browser: Browser): Promise<GpuDiagnostics> => {
+    const cdp = await browser.newBrowserCDPSession();
+    let systemInfo: { gpu?: { devices?: GpuDiagnostics['devices']; featureStatus?: GpuDiagnostics['featureStatus'] } } = {};
+    try { systemInfo = await cdp.send('SystemInfo.getInfo') as typeof systemInfo; }
+    finally { await cdp.detach(); }
+    const page = await browser.newPage();
+    let webgl: { vendor: string | null; renderer: string | null };
+    try {
+      webgl = await page.evaluate(() => {
+        const gl = document.createElement('canvas').getContext('webgl');
+        if (!gl) return { vendor: null, renderer: null };
+        const debug = gl.getExtension('WEBGL_debug_renderer_info');
+        return {
+          vendor: debug ? String(gl.getParameter(debug.UNMASKED_VENDOR_WEBGL)) : null,
+          renderer: debug ? String(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : null,
+        };
+      });
+    } finally { await page.close(); }
+    return {
+      devices: systemInfo.gpu?.devices ?? [],
+      featureStatus: systemInfo.gpu?.featureStatus ?? {},
+      webglVendor: webgl.vendor,
+      webglRenderer: webgl.renderer,
     };
-    return new Map(processInfo.map(({ id, type, cpuTime }) => [id, { type, cpuTime }]));
+  };
+  const hasHardwareGpu = (gpu: GpuDiagnostics) => {
+    const softwareRenderer = /swiftshader|llvmpipe|software/i.test(gpu.webglRenderer ?? '');
+    const gpuCompositing = gpu.featureStatus.gpu_compositing?.startsWith('enabled') ?? false;
+    const rasterization = gpu.featureStatus.rasterization?.startsWith('enabled') ?? false;
+    return !softwareRenderer && gpuCompositing && rasterization;
+  };
+  const readProcessCpu = async (browser: Browser) => {
+    const cdp = await browser.newBrowserCDPSession();
+    try {
+      const { processInfo } = await cdp.send('SystemInfo.getProcessInfo') as {
+        processInfo: Array<{ id: number; type: string; cpuTime: number }>;
+      };
+      return new Map<number, ProcessCpu>(processInfo.map(({ id, type, cpuTime }) => [id, { type, cpuTime }]));
+    } finally { await cdp.detach(); }
   };
   const readSystemCpu = () => cpus().reduce((totals, cpu) => ({
     idleMs: totals.idleMs + cpu.times.idle,
     totalMs: totals.totalMs + cpu.times.user + cpu.times.nice + cpu.times.sys + cpu.times.idle + cpu.times.irq,
   }), { idleMs: 0, totalMs: 0 });
-  const measure = async (party: boolean) => {
+  type Scenario = 'off' | 'party' | 'quay24-with-lights';
+  let measurementBrowser: Browser | null = null;
+  const measure = async (browser: Browser, scenario: Scenario) => {
     audienceCount = 50;
-    activeCinemaHype = party
-      ? { enabled: true, energy: 100, partyUntilMs: Date.now() + 40_000, actions: [] }
-      : { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
+    const now = Date.now();
+    const individualActions = scenario === 'quay24-with-lights'
+      ? Array.from({ length: 24 }, (_, index) => {
+        const playerId = `opaque-${index + 1}`;
+        return [
+          { playerId, kind: 'QUAY' as const, untilMs: now + 45_000 },
+          { playerId, kind: 'DEN' as const, untilMs: now + 45_000 },
+        ];
+      }).flat()
+      : [];
+    activeCinemaHype = scenario === 'off'
+      ? { enabled: false, energy: 0, partyUntilMs: null, actions: [] }
+      : { enabled: true, energy: scenario === 'party' ? 100 : 0,
+        partyUntilMs: scenario === 'party' ? now + 45_000 : null, actions: individualActions };
     setCurrentMode('PLAYING');
     media = longFxMedia;
     mediaDurationMs = 70_000;
@@ -1087,13 +1145,21 @@ test('C-0916 keeps all-party CPU and frame drops within limits during local PLAY
       await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
       await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-media-state', 'PLAYING');
       await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(50);
+      if (scenario === 'party') {
+        await expect(page.locator('[data-testid="cinema-audience-slot"].cinema-hype-dancer')).toHaveCount(24);
+        await expect(page.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(50);
+      } else if (scenario === 'quay24-with-lights') {
+        await expect(page.locator('[data-testid="cinema-audience-slot"].cinema-hype-dancer')).toHaveCount(24);
+        await expect(page.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(24);
+        await expect(page.getByTestId('cinema-hype-party-glow')).toHaveAttribute('data-active', 'false');
+      }
       const video = page.getByTestId('cinema-screen-video');
       await expect(video).toBeVisible();
       await waitVideoReady(video);
       await video.evaluate((node: HTMLVideoElement) => { node.muted = true; void node.play().catch(() => undefined); });
       await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(0);
       await page.waitForTimeout(1_500);
-      const beforeCpu = await readProcessCpu();
+      const beforeCpu = await readProcessCpu(browser);
       const beforeSystem = readSystemCpu();
       const beforeVideo = await video.evaluate((node: HTMLVideoElement) => {
         const quality = node.getVideoPlaybackQuality();
@@ -1119,17 +1185,23 @@ test('C-0916 keeps all-party CPU and frame drops within limits during local PLAY
         if (target.__c0916FrameMonitor !== undefined) cancelAnimationFrame(target.__c0916FrameMonitor);
         return target.__c0916FrameTimes ?? [];
       });
-      const afterCpu = await readProcessCpu();
+      const afterCpu = await readProcessCpu(browser);
       const afterSystem = readSystemCpu();
       const afterVideo = await video.evaluate((node: HTMLVideoElement) => {
         const quality = node.getVideoPlaybackQuality();
         return { dropped: quality.droppedVideoFrames, total: quality.totalVideoFrames };
       });
-      const cpuSeconds = [...afterCpu].reduce((sum, [id, current]) => {
+      const cpuSecondsByType = new Map<string, number>([['browser', 0], ['gpu', 0], ['renderer', 0], ['utility', 0]]);
+      for (const [id, current] of afterCpu) {
         const previous = beforeCpu.get(id);
-        return sum + (previous?.type === current.type ? Math.max(0, current.cpuTime - previous.cpuTime) : 0);
-      }, 0);
-      const processCpuPercent = cpuSeconds / (elapsedMs / 1_000) / cpus().length * 100;
+        if (!previous || previous.type !== current.type) continue;
+        const rawType = current.type.toLowerCase();
+        const type = rawType === 'gpu-process' ? 'gpu' : rawType;
+        cpuSecondsByType.set(type, (cpuSecondsByType.get(type) ?? 0) + Math.max(0, current.cpuTime - previous.cpuTime));
+      }
+      const processCpuByType = Object.fromEntries([...cpuSecondsByType].map(([type, seconds]) =>
+        [type, seconds / (elapsedMs / 1_000) / logicalCpuCount * 100]));
+      const processCpuPercent = Object.values(processCpuByType).reduce((sum, value) => sum + value, 0);
       const systemTotalDelta = afterSystem.totalMs - beforeSystem.totalMs;
       const systemIdleDelta = afterSystem.idleMs - beforeSystem.idleMs;
       const systemCpuPercent = systemTotalDelta > 0 ? Math.max(0, (systemTotalDelta - systemIdleDelta) / systemTotalDelta * 100) : 0;
@@ -1138,34 +1210,67 @@ test('C-0916 keeps all-party CPU and frame drops within limits during local PLAY
       const droppedFrames = Math.max(0, afterVideo.dropped - beforeVideo.dropped);
       const decodedFrames = Math.max(0, afterVideo.total - beforeVideo.total);
       const droppedFramePercent = decodedFrames ? droppedFrames / decodedFrames * 100 : 100;
-      return { party, processCpuPercent, systemCpuPercent, lateFrames, frameCount: frameTimes.length, lateFramePercent,
-        droppedFrames, decodedFrames, droppedFramePercent, beforeVideo, afterVideo, elapsedMs };
+      return { scenario, processCpuPercent, processCpuByType, systemCpuPercent, lateFrames, frameCount: frameTimes.length,
+        lateFramePercent, droppedFrames, decodedFrames, droppedFramePercent, elapsedMs };
     } finally {
       await context.close();
     }
   };
   try {
+    measurementBrowser = await chromium.launch({ headless: true });
+    let gpu = await diagnoseGpu(measurementBrowser);
+    let launchMode = 'headless-default';
+    const defaultGpu = gpu;
+    if (!hasHardwareGpu(gpu)) {
+      await measurementBrowser.close();
+      measurementBrowser = await chromium.launch({ headless: true, args: [
+        '--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=d3d11',
+      ] });
+      gpu = await diagnoseGpu(measurementBrowser);
+      launchMode = 'headless-new-d3d11-test-only';
+    }
+    console.info(`C-0937 GPU probe ${JSON.stringify({ defaultGpu, measurementGpu: gpu, launchMode, logicalCpuCount })}`);
+    expect(hasHardwareGpu(gpu), `Chromium GPU chưa được xác nhận phần cứng; không lấy CPU để so cổng 3pp: ${JSON.stringify(gpu)}`).toBe(true);
+    const browser = measurementBrowser;
     const samples: Awaited<ReturnType<typeof measure>>[] = [];
-    for (const party of [false, true, true, false]) samples.push(await measure(party));
+    for (const scenario of ['off', 'party', 'party', 'off'] as const) samples.push(await measure(browser, scenario));
+    samples.push(await measure(browser, 'quay24-with-lights'));
     const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / Math.max(1, values.length);
-    const off = samples.filter((sample) => !sample.party);
-    const party = samples.filter((sample) => sample.party);
+    const off = samples.filter((sample) => sample.scenario === 'off');
+    const party = samples.filter((sample) => sample.scenario === 'party');
+    const quay24 = samples.find((sample) => sample.scenario === 'quay24-with-lights')!;
     const processCpuDelta = mean(party.map((sample) => sample.processCpuPercent)) - mean(off.map((sample) => sample.processCpuPercent));
     const systemCpuDelta = mean(party.map((sample) => sample.systemCpuPercent)) - mean(off.map((sample) => sample.systemCpuPercent));
-    console.info(`C-0916 Chromium process/system CPU (2 alternating rounds x 30s local PLAYING): processDelta=${processCpuDelta.toFixed(2)}pp, systemOff=${mean(off.map((sample) => sample.systemCpuPercent)).toFixed(2)}%, systemParty=${mean(party.map((sample) => sample.systemCpuPercent)).toFixed(2)}%, systemDelta=${systemCpuDelta.toFixed(2)}pp; samples=${JSON.stringify(samples)}`);
+    const types = [...new Set(samples.flatMap((sample) => Object.keys(sample.processCpuByType)))].sort();
+    const processTypeDeltas = Object.fromEntries(types.map((type) => {
+      const offMean = mean(off.map((sample) => sample.processCpuByType[type] ?? 0));
+      const partyMean = mean(party.map((sample) => sample.processCpuByType[type] ?? 0));
+      const quay24Pct = quay24.processCpuByType[type] ?? 0;
+      return [type, { offMeanPct: offMean, partyMeanPct: partyMean, partyDeltaPp: partyMean - offMean,
+        quay24Pct, quay24DeltaPp: quay24Pct - offMean }];
+    }));
+    const quay24ProcessDelta = quay24.processCpuPercent - mean(off.map((sample) => sample.processCpuPercent));
+    const quay24SystemDelta = quay24.systemCpuPercent - mean(off.map((sample) => sample.systemCpuPercent));
+    console.info(`C-0937 hardware GPU Chromium CPU (${logicalCpuCount} logical CPUs; 4 x 30s off/party + 1 x 30s Quẩy24+Đèn no-party): ${JSON.stringify({
+      processDelta: processCpuDelta, systemOffPct: mean(off.map((sample) => sample.systemCpuPercent)),
+      systemPartyPct: mean(party.map((sample) => sample.systemCpuPercent)), systemDelta: systemCpuDelta,
+      quay24ProcessPct: quay24.processCpuPercent, quay24ProcessDeltaPp: quay24ProcessDelta,
+      quay24SystemPct: quay24.systemCpuPercent, quay24SystemDeltaPp: quay24SystemDelta,
+      processTypeDeltas, samples,
+    })}`);
     expect(processCpuDelta, 'Cả rạp quẩy không được tăng Chromium process CPU quá 3 điểm phần trăm').toBeLessThanOrEqual(3);
     expect(systemCpuDelta, 'Cả rạp quẩy không được tăng CPU toàn máy quá 3 điểm phần trăm').toBeLessThanOrEqual(3);
-    for (const sample of party) {
-      expect(sample.lateFramePercent, 'Party rAF frames delayed over 50ms').toBeLessThanOrEqual(1);
-      expect(sample.droppedFramePercent, 'Party dropped frames while local video is PLAYING').toBeLessThanOrEqual(1);
-      expect(sample.decodedFrames, 'Local video must decode frames throughout the CPU sample').toBeGreaterThan(0);
+    for (const sample of [...party, quay24]) {
+      expect(sample.lateFramePercent, `${sample.scenario} rAF frames delayed over 50ms`).toBeLessThanOrEqual(1);
+      expect(sample.droppedFramePercent, `${sample.scenario} dropped frames while local video is PLAYING`).toBeLessThanOrEqual(1);
+      expect(sample.decodedFrames, `${sample.scenario} local video must decode frames throughout the CPU sample`).toBeGreaterThan(0);
     }
   } finally {
     audienceCount = previousAudienceCount;
     activeCinemaHype = previousHype;
     media = previousMedia;
     mediaDurationMs = previousMediaDurationMs;
-    await cdp.detach();
+    await measurementBrowser?.close();
   }
 });
 
@@ -1588,6 +1693,58 @@ test('C-0933 keeps row-six head tilt visible and resumes one dance cycle when it
     activeCinemaHype = { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
     await expect(frame).not.toHaveClass(/cinema-hype-dancer/u, { timeout: 2_000 });
     await expect.poll(() => headImage.evaluate((node) => getComputedStyle(node).clipPath)).toBe('none');
+  } finally {
+    audienceCount = previousAudienceCount;
+    activeCinemaHype = previousHype;
+    activeAudienceSpriteIds = previousSpriteIds;
+  }
+});
+
+test('C-0936 keeps torso clipping 100 ms after QUAY expiry and clears it after the final tilt', async ({ page }) => {
+  test.setTimeout(15_000);
+  const previousAudienceCount = audienceCount;
+  const previousHype = activeCinemaHype;
+  const previousSpriteIds = activeAudienceSpriteIds;
+  try {
+    audienceCount = 50;
+    const rowSixSlotIndex = cinemaGoldenLayout.seats.findIndex((seat) => seat.row === 6);
+    const rowSixPlayerIndex = CINEMA_SLOT_PRIORITY.A[rowSixSlotIndex]!;
+    const playerId = `opaque-${rowSixPlayerIndex + 1}`;
+    activeAudienceSpriteIds = { [playerId]: 'chibi-002-a124' };
+    activeCinemaHype = { enabled: true, energy: 0, partyUntilMs: null, actions: [
+      { playerId, kind: 'QUAY', untilMs: Date.now() + 60_000 },
+    ] };
+    setCurrentMode('WAITING');
+    await page.setViewportSize({ width: 1_080, height: 1_920 });
+    await page.route('**/assets/chibi-clean-back/*.png*', (route) => route.fulfill({
+      status: 200, contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="273" height="640"><rect width="273" height="640" fill="#9b43c2"/></svg>',
+    }));
+    await intercept(page);
+    await page.goto('/?mock=lobby&cinema=1&phase=WAITING');
+
+    const frame = page.locator(`[data-testid="cinema-audience-slot"][data-player-id="${playerId}"]`);
+    const headImage = frame.locator('.cinema-person-head');
+    await expect(frame).toHaveAttribute('data-hype-dance', 'on');
+    await expect.poll(() => headImage.evaluate((node) => getComputedStyle(node).clipPath)).not.toBe('none');
+    const phaseMs = await frame.evaluate((node) => Number(node.getAnimations()
+      .find((animation) => Number(animation.effect?.getTiming().duration) === 950)?.currentTime ?? 0));
+    const phaseInCycleMs = ((phaseMs % 950) + 950) % 950;
+    let delayUntilExpiryMs = 950 - phaseInCycleMs + 250;
+    while (delayUntilExpiryMs < 1_800) delayUntilExpiryMs += 950;
+    const untilMs = Date.now() + delayUntilExpiryMs;
+    const updatedState = page.waitForResponse(async (response) => {
+      if (!response.url().includes('/api/cinema/state')) return false;
+      try {
+        const body = await response.json() as { cinema?: { hype?: CinemaHypeState } };
+        return body.cinema?.hype?.actions.some((action) => action.playerId === playerId && action.untilMs === untilMs) ?? false;
+      } catch { return false; }
+    });
+    activeCinemaHype = { ...activeCinemaHype, actions: [{ playerId, kind: 'QUAY', untilMs }] };
+    await updatedState;
+    await expect(frame).toHaveAttribute('data-hype-dance', 'off', { timeout: delayUntilExpiryMs + 1_000 });
+    await page.waitForTimeout(100);
+    expect(await headImage.evaluate((node) => getComputedStyle(node).clipPath)).not.toBe('none');
+    await expect.poll(() => headImage.evaluate((node) => getComputedStyle(node).clipPath), { timeout: 1_500 }).toBe('none');
   } finally {
     audienceCount = previousAudienceCount;
     activeCinemaHype = previousHype;

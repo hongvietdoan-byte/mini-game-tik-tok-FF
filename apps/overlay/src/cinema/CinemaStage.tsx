@@ -260,6 +260,7 @@ function HypePerson({ item, person, partyActive, motionEnabled, serverNowMs, sta
   const [rendered, setRendered] = useState<Awaited<ReturnType<typeof renderCinemaChibi>>>(null);
   const [settled, setSettled] = useState(false);
   const [stickPhase, setStickPhase] = useState<'off' | 'enter' | 'shown' | 'exit'>(() => person.light ? 'enter' : 'off');
+  const [danceClipActive, setDanceClipActive] = useState(false);
   const frameRef = useRef<HTMLDivElement>(null);
   const danceRef = useRef<PersonDanceAnimations | null>(null);
   const desiredRef = useRef({ dance: person.dance, motionEnabled, startDelayMs: partyActive ? 55 * item.seat.column : 0 });
@@ -306,6 +307,7 @@ function HypePerson({ item, person, partyActive, motionEnabled, serverNowMs, sta
       if (!desired.motionEnabled || reduced) {
         cancelPersonDance(existing);
         danceRef.current = null;
+        setDanceClipActive(false);
         return;
       }
       const stage = stageRef.current;
@@ -344,7 +346,15 @@ function HypePerson({ item, person, partyActive, motionEnabled, serverNowMs, sta
         bodyHop.startTime = startTime;
         tilt.startTime = startTime;
         if (nameHop) nameHop.startTime = startTime;
-        danceRef.current = { frame, nameplate, hop: bodyHop, tilt, nameHop, startTime, closing: false };
+        const entry: PersonDanceAnimations = { frame, nameplate, hop: bodyHop, tilt, nameHop, startTime, closing: false };
+        tilt.onfinish = () => {
+          if (danceRef.current !== entry || !entry.closing || desiredRef.current.dance) return;
+          cancelPersonDance(entry);
+          danceRef.current = null;
+          setDanceClipActive(false);
+        };
+        danceRef.current = entry;
+        setDanceClipActive(true);
         return;
       }
       if (!desired.dance && existing && !existing.closing) {
@@ -405,7 +415,7 @@ function HypePerson({ item, person, partyActive, motionEnabled, serverNowMs, sta
   const clipTop = Math.max(0, Math.min(frameHeight, item.chairTop - frameTop));
   const clipLeft = Math.max(0, Math.min(frameWidth, item.chairLeft + item.chairWidth * 0.14 - frameLeft));
   const clipRight = Math.max(clipLeft, Math.min(frameWidth, item.chairLeft + item.chairWidth * 0.86 - frameLeft));
-  const bodyClipPath = frameDance
+  const bodyClipPath = danceClipActive
     ? `polygon(0 0, 100% 0, 100% ${clipTop}px, ${clipRight}px ${clipTop}px, ${clipRight}px 100%, ${clipLeft}px 100%, ${clipLeft}px ${clipTop}px, 0 ${clipTop}px)`
     : undefined;
   const style = {
