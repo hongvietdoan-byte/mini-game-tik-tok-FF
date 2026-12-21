@@ -63,6 +63,44 @@ describe('Cinema routes', () => {
     } finally { await app.close(); runtime.dispose(); store.close(); }
   });
 
+  it('logs the runtime playback position after successful PLAY, PAUSE, and SEEK commands', async () => {
+    const store = new Store(':memory:');
+    let now = 1_000;
+    const library = new CinemaMediaLibrary(store, 'unused', () => now);
+    const media = library.addRemote('YOUTUBE', 'abcdefghijk');
+    const runtime = new CinemaRuntime(store, library, () => now, () => null);
+    runtime.changeMode({ commandId: 'position-log-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+    const app = Fastify();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    await registerCinemaRoutes({ app, runtime, library, sameOrigin: () => true, now: () => now,
+      guard: () => true, broadcast: () => undefined, mockLikes: noMockLikes() });
+
+    try {
+      const selected = await runtime.changeMedia({ commandId: 'position-log-select', expectedRevision: runtime.revision,
+        type: 'SELECT', mediaId: media.id });
+      expect(selected.ok).toBe(true);
+      expect(runtime.reportRemoteMediaReady(media.id, 10_000)).toBe(true);
+      const command = (type: 'PLAY' | 'PAUSE' | 'SEEK', positionMs?: number) => app.inject({
+        method: 'POST', url: '/api/cinema/commands', payload: {
+          commandId: `position-log-${type.toLowerCase()}-${runtime.revision}`,
+          expectedRevision: runtime.revision, type,
+          ...(positionMs === undefined ? {} : { positionMs }),
+        },
+      });
+
+      expect((await command('SEEK', 3_000)).statusCode).toBe(200);
+      expect((await command('PLAY')).statusCode).toBe(200);
+      now = 2_800;
+      expect((await command('PAUSE')).statusCode).toBe(200);
+      expect((await command('SEEK', 6_200)).statusCode).toBe(200);
+
+      expect(log).toHaveBeenCalledWith('[cinema-action] type=%s positionMs=%s result=%s', 'SEEK', 3_000, 'ok');
+      expect(log).toHaveBeenCalledWith('[cinema-action] type=%s positionMs=%s result=%s', 'PLAY', 3_000, 'ok');
+      expect(log).toHaveBeenCalledWith('[cinema-action] type=%s positionMs=%s result=%s', 'PAUSE', 4_800, 'ok');
+      expect(log).toHaveBeenCalledWith('[cinema-action] type=%s positionMs=%s result=%s', 'SEEK', 6_200, 'ok');
+    } finally { log.mockRestore(); await app.close(); runtime.dispose(); store.close(); }
+  });
+
   it('lists usage, rejects selecting a background as program, and skips it in NEXT', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-media-usage-routes-'));
     directories.push(directory);
