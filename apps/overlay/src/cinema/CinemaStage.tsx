@@ -11,6 +11,7 @@ import {
 } from './cinemaAudience';
 import { calculateCinemaResult, CINEMA_COPY, normalizeCinemaText } from './cinemaText';
 import { shouldPlayCinemaBackgroundVideo } from './cinemaBackground';
+import { cinemaPollTimerText } from './cinemaPollTimer';
 import { CinemaFxLayer } from './CinemaFxLayer';
 import { CinemaMc } from './CinemaMc';
 import { CinemaYoutubePlayer } from './CinemaYoutubePlayer';
@@ -90,11 +91,6 @@ const CINEMA_SILK_LIGHT_ASSETS = [
   ['left', '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-light-left.png'],
   ['right', '/assets/cinema-ffa/v2-seated50/fx/silk-bottom-light-right.png'],
 ] as const;
-
-function pollTimerText(closesAtMs: number, nowMs: number): string {
-  const seconds = Math.max(0, Math.ceil((closesAtMs - nowMs) / 1_000));
-  return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-}
 
 function CinemaTheaterBackground({ imageUrl }: {
   imageUrl: string | undefined;
@@ -314,7 +310,7 @@ function CinemaNameplates({ snapshot }: { snapshot: CinemaSnapshot }) {
   </section>;
 }
 
-function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisible, mcVoiceActive }: { state: CinemaStateResponse; viewState: CinemaViewState; phase: string | null; clockOffsetMs: number; spillRef: RefObject<HTMLDivElement>; mcVisible: boolean; mcVoiceActive: boolean }) {
+function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef, mcVisible, mcVoiceActive }: { state: CinemaStateResponse; viewState: CinemaViewState; phase: string | null; clockOffsetMs: number; nowMs: number; spillRef: RefObject<HTMLDivElement>; mcVisible: boolean; mcVoiceActive: boolean }) {
   const video = useRef<HTMLVideoElement>(null);
   const spillCanvas = useRef<HTMLCanvasElement | null>(null);
   const warnedSpill = useRef(false);
@@ -330,7 +326,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
   const media = state.cinema.media;
   const openPoll = state.cinema.poll.state === 'OPEN' ? state.cinema.poll : null;
   const pollTimer = openPoll
-    ? pollTimerText(openPoll.closesAtMs, Date.now() + clockOffsetMs)
+    ? cinemaPollTimerText(openPoll.closesAtMs, nowMs + clockOffsetMs)
     : CINEMA_COPY.pollTimer;
   const pollOtherVotes = openPoll?.tally?.otherCount ?? 0;
   const pollLeader = openPoll ? [...openPoll.options.map((option) => ({
@@ -352,13 +348,23 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
     ? media.kind === 'DRIVE' ? `/cinema/stream/${encodeURIComponent(media.mediaId)}`
       : media.kind === 'LOCAL' ? `/cinema/media/${encodeURIComponent(media.mediaId)}` : ''
     : '';
-  const pollResult = state.cinema.poll.state === 'RESULT' ? state.cinema.poll : null;
+  const poll = state.cinema.poll;
+  const pollResult = poll.state === 'RESULT' ? poll : null;
   const showResultPreview = shouldUseCinemaResultPreview(phase, Boolean(pollResult));
   const result = pollResult
     ? calculateCinemaResult(pollResult.options.map((option) => ({ name: option.label, votes: option.votes })), pollResult.otherCount)
     : showResultPreview ? calculateCinemaResult(CINEMA_COPY.resultRows, CINEMA_COPY.resultOtherVotes) : null;
   const resultRows = result?.rows ?? [];
   const resultFooter = result?.footer ?? '';
+  const compactResultLeader = pollResult
+    ? [...resultRows.map((row) => ({ name: row.name, votes: row.votes })), { name: 'Khác', votes: pollResult.otherCount }]
+      .reduce((best, next) => next.votes > best.votes ? next : best)
+    : null;
+  const compactResultLeaderText = pollResult
+    ? pollResult.validVotes + pollResult.otherCount === 0
+      ? 'Chưa có phiếu'
+      : `Dẫn đầu: ${compactResultLeader?.name ?? 'Khác'} · ${(compactResultLeader?.votes ?? 0).toLocaleString('vi-VN')} phiếu`
+    : pollLeaderText;
   const canShowVideo = viewState === 'PLAYING' || viewState === 'POLLC';
   const retainRemotePlayer = media.kind === 'YOUTUBE' || media.kind === 'DRIVE';
   const globalVideo = viewState === 'POLLC' && !retainRemotePlayer;
@@ -482,7 +488,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
     muted={retainedPlayerMuted}
     isGlobal={globalVideo}
     onFailure={() => setVideoError(true)}
-  /> : drivePlayerVisible || (media.kind === 'LOCAL' && isPlaying && source && canShowVideo) ? <video
+  /> : drivePlayerVisible || (media.kind === 'LOCAL' && (isPlaying || media.state === 'LOADING') && source) ? <video
     ref={video}
     key={media.mediaId}
     className={`cinema-screen-video ${globalVideo ? 'is-global' : ''}`}
@@ -542,11 +548,10 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
     void element.play().then(() => setNeedsAudioGesture(false)).catch(() => setNeedsAudioGesture(true));
   }}>{normalizeCinemaText(CINEMA_COPY.audioUnlock)}</button>;
 
-  const retainedPlayer = retainRemotePlayer && videoElement
+  const retainedPlayer = videoElement
     ? <div className="cinema-screen-retained-player" data-testid="cinema-screen-retained-player" aria-hidden="true"
         style={{ visibility: retainedPlayerHidden ? 'hidden' : 'visible' }}>{videoElement}</div>
     : null;
-  const screenVideoElement = retainRemotePlayer ? null : videoElement;
   if (viewState === 'IDLE') return <>
     {retainedPlayer}
     <div className="cinema-screen-idle" data-layer="9" data-testid="cinema-screen-idle">
@@ -588,7 +593,6 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
     {retainedPlayer}
     <div className={`cinema-screen-poll ${viewState === 'POLLC' ? 'is-compact' : ''} ${mcVisible ? 'is-mc-visible' : ''}`} data-layer="9" data-testid="cinema-screen-poll">
     {viewState === 'POLL' && <i className="cinema-screen-dim" data-testid="cinema-screen-dim" aria-hidden="true" />}
-    {viewState === 'POLLC' && screenVideoElement}
     {showPausedRemoteWaitingScreen && <>
       <i className="cinema-idle-screen" data-testid="cinema-idle-screen" aria-hidden="true" />
       <CinemaIdleBackgroundVideo mediaId={state.cinema.background?.mediaId ?? null} mediaState={media.state} pollState={state.cinema.poll.state} />
@@ -627,16 +631,16 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
         </footer>}
         <span className="cinema-poll-timer" data-testid="cinema-poll-timer">{normalizeCinemaText(pollTimer)}</span>
       </> : <>
-        <b className="cinema-poll-heading" data-testid="cinema-poll-heading">BÌNH CHỌN</b>
-        <span className="cinema-poll-question" data-testid="cinema-poll-question">{normalizeCinemaText(measuredCinemaNameplateText(openPoll?.title ?? CINEMA_COPY.pollQuestion, 350, 24))}</span>
-        {openPoll && <span className="cinema-poll-compact-leader" data-testid="cinema-poll-compact-leader" title={pollLeaderText}>
-          {pollLeaderText === 'Chưa có phiếu' ? normalizeCinemaText(pollLeaderText) : <>
+        <b className="cinema-poll-heading" data-testid="cinema-poll-heading">{pollResult ? 'KẾT QUẢ' : 'BÌNH CHỌN'}</b>
+        <span className="cinema-poll-question" data-testid="cinema-poll-question">{normalizeCinemaText(measuredCinemaNameplateText(pollResult?.title ?? openPoll?.title ?? CINEMA_COPY.pollQuestion, 350, 24))}</span>
+        {(pollResult || openPoll) && <span className="cinema-poll-compact-leader" data-testid="cinema-poll-compact-leader" title={compactResultLeaderText}>
+          {compactResultLeaderText === 'Chưa có phiếu' ? normalizeCinemaText(compactResultLeaderText) : <>
             <span className="cinema-poll-compact-leader-prefix">{'Dẫn đầu:\u00a0'}</span>
-            <span className="cinema-poll-compact-leader-name">{normalizeCinemaText(pollLeader?.label ?? 'Khác')}</span>
-            <span className="cinema-poll-compact-leader-votes" data-testid="cinema-poll-compact-leader-votes">{`\u00a0·\u00a0${(pollLeader?.votes ?? 0).toLocaleString('vi-VN')} phiếu`}</span>
+            <span className="cinema-poll-compact-leader-name">{normalizeCinemaText(pollResult ? compactResultLeader?.name ?? 'Khác' : pollLeader?.label ?? 'Khác')}</span>
+            <span className="cinema-poll-compact-leader-votes" data-testid="cinema-poll-compact-leader-votes">{`\u00a0·\u00a0${(pollResult ? compactResultLeader?.votes ?? 0 : pollLeader?.votes ?? 0).toLocaleString('vi-VN')} phiếu`}</span>
           </>}
         </span>}
-        <span className="cinema-poll-timer" data-testid="cinema-poll-timer">{normalizeCinemaText(CINEMA_COPY.pollTimer)}</span>
+        {openPoll && <span className="cinema-poll-timer" data-testid="cinema-poll-timer">{normalizeCinemaText(pollTimer)}</span>}
       </>}
     </div>
     {audioButton}
@@ -653,7 +657,6 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
   return <>
     {retainedPlayer}
     <div className={`cinema-screen-waiting ${hasWaitingImage ? 'has-waiting-image' : ''}`} data-layer="9" data-testid="cinema-screen-waiting">
-    {screenVideoElement}
     {hasWaitingImage && !videoElement && <img src={hasWaitingImage} alt="" aria-hidden="true" />}
     <span className="cinema-screen-waiting-status">{normalizeCinemaText(videoError || media.state === 'ERROR' ? CINEMA_COPY.waitingRetry : isScheduled ? CINEMA_COPY.scheduled : CINEMA_COPY.waiting)}</span>
     {audioButton}
@@ -663,21 +666,55 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
 
 export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }: { state: CinemaStateResponse; clockOffsetMs?: number; mcVoiceActive?: boolean }) {
   const lighting = state.cinema.lighting;
+  const poll = state.cinema.poll;
+  const pollResult = poll.state === 'RESULT' ? poll : null;
+  const rememberedVideoPollQuestionId = useRef<string | null>(null);
+  const previousOpenPoll = useRef<{ questionId: string; videoActive: boolean } | null>(null);
+  const mediaState = state.cinema.media.state;
+  const videoActive = mediaState === 'LOADING' || mediaState === 'PLAYING';
+  const videoWasActiveAtClose = pollResult !== null
+    && previousOpenPoll.current?.questionId === pollResult.questionId
+    && previousOpenPoll.current.videoActive;
+  if (poll.state === 'OPEN') {
+    previousOpenPoll.current = { questionId: poll.questionId, videoActive };
+    rememberedVideoPollQuestionId.current = null;
+  } else {
+    previousOpenPoll.current = null;
+    if (poll.state === 'IDLE') rememberedVideoPollQuestionId.current = null;
+  }
+  if (pollResult && (videoActive || videoWasActiveAtClose)) {
+    rememberedVideoPollQuestionId.current = pollResult.questionId;
+  }
+  const pollQuestionId = poll.state === 'OPEN' || poll.state === 'RESULT' ? poll.questionId : null;
+  const pollClockActive = poll.state === 'OPEN' || poll.state === 'RESULT';
+  const [clientNowMs, setClientNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!pollClockActive) return;
+    const updateNow = () => setClientNowMs(Date.now());
+    updateNow();
+    const timer = window.setInterval(updateNow, 1_000);
+    return () => window.clearInterval(timer);
+  }, [pollClockActive, pollQuestionId]);
   const search = new URLSearchParams(window.location.search);
   const phase = search.get('phase');
   const lightFxEnabled = search.get('fx') !== 'static' && search.get('fx') !== 'off' && search.get('effects') !== '0';
   const resolvedViewState = resolveCinemaViewState({
     phase,
-    pollState: state.cinema.poll.state,
-    pollDisplay: state.cinema.poll.state === 'OPEN' ? state.cinema.poll.display : '',
+    pollState: poll.state,
+    pollDisplay: poll.state === 'OPEN' ? poll.display : '',
     lighting,
+    mediaState,
+    pollQuestionId: pollResult?.questionId,
+    pollClosedAtMs: pollResult?.closedAtMs,
+    rememberedVideoPollQuestionId: rememberedVideoPollQuestionId.current,
+    nowMs: clientNowMs + clockOffsetMs,
   });
   const pausedRemoteWithoutPoll = state.cinema.media.state === 'PAUSED'
     && (state.cinema.media.kind === 'YOUTUBE' || state.cinema.media.kind === 'DRIVE')
-    && state.cinema.poll.state !== 'OPEN' && state.cinema.poll.state !== 'RESULT';
+    && poll.state !== 'OPEN' && poll.state !== 'RESULT';
   const viewState: CinemaViewState = pausedRemoteWithoutPoll ? 'IDLE' : resolvedViewState;
   const houseLights = resolveHouseLights(state.cinema.fx, viewState === 'POLLC' ? 'POLL' : viewState);
-  const floorSweepWaiting = viewState === 'IDLE' && state.cinema.poll.state === 'IDLE'
+  const floorSweepWaiting = viewState === 'IDLE' && poll.state === 'IDLE'
     && ['EMPTY', 'READY', 'ERROR'].includes(state.cinema.media.state);
   const spillRef = useRef<HTMLDivElement>(null);
   const stageFxStyle = {
@@ -700,7 +737,7 @@ export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }:
     <CinemaTheaterBackground imageUrl={CINEMA_A01_ASSET} />
     <CinemaHallLightBoosts />
     <i className="cinema-floor-edge-mask" data-layer="4" data-testid="cinema-floor-edge-mask" aria-hidden="true" />
-    <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} viewState={viewState} phase={phase} clockOffsetMs={clockOffsetMs} spillRef={spillRef} mcVisible={state.cinema.mc.visible} mcVoiceActive={mcVoiceActive} /></div>
+    <div className="cinema-screen-surface" data-layer="4" data-testid="cinema-screen-surface"><CinemaScreen state={state} viewState={viewState} phase={phase} clockOffsetMs={clockOffsetMs} nowMs={clientNowMs} spillRef={spillRef} mcVisible={state.cinema.mc.visible} mcVoiceActive={mcVoiceActive} /></div>
     <i className="cinema-under-screen" data-layer="4" data-testid="cinema-under-screen" aria-hidden="true" />
     <div className="cinema-logo" data-layer="3" data-testid="cinema-logo"><img src={CINEMA_LOGO_ASSET} alt="FREE FIRE AWARDS" /></div>
     <CinemaFloor />
