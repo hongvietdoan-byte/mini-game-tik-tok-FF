@@ -512,7 +512,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
             <button type="button" disabled={!canControl || mediaState?.state !== 'PLAYING'} onClick={() => runCommand({ type: 'PAUSE' })}>Tạm dừng</button>
             <button type="button" disabled={!canControl} onClick={() => runScheduledAction({ type: 'NEXT' })}>Video kế tiếp</button>
             <div className="cinema-hype-control" data-testid="cinema-hype-control">
-              <div className="cinema-hype-copy"><b>Quẩy cùng MV</b><small>Tự tắt khi hết video</small></div>
+              <div className="cinema-hype-copy"><b>Quẩy cùng MV</b><small data-testid="cinema-hype-help">Người xem gõ đúng "quẩy" hoặc "đèn" · tự tắt khi hết video</small></div>
               <button className="cinema-hype-toggle" type="button" role="switch" aria-label="Quẩy cùng MV"
                 aria-checked={hype.enabled} data-testid="cinema-hype-toggle" disabled={!canControl}
                 onClick={() => void updateHype(!hype.enabled)}>{hype.enabled ? 'ĐANG BẬT' : 'ĐANG TẮT'}</button>

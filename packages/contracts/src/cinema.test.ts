@@ -63,7 +63,11 @@ describe('Cinema P1 contracts', () => {
     }).success).toBe(false);
     expect(CinemaHypeStateSchema.safeParse({
       enabled: true, energy: 50, partyUntilMs: null,
-      actions: Array.from({ length: 25 }, (_, index) => ({ playerId: `p${index}`, kind: 'DEN', untilMs: 1000 })),
+      actions: Array.from({ length: 48 }, (_, index) => ({ playerId: `p${index}`, kind: 'DEN', untilMs: 1000 })),
+    }).success).toBe(true);
+    expect(CinemaHypeStateSchema.safeParse({
+      enabled: true, energy: 50, partyUntilMs: null,
+      actions: Array.from({ length: 49 }, (_, index) => ({ playerId: `p${index}`, kind: 'DEN', untilMs: 1000 })),
     }).success).toBe(false);
     expect(CinemaHypeStateSchema.safeParse({
       enabled: true, energy: 50, partyUntilMs: null, actions: [], userId: 'provider-id',

@@ -7,7 +7,7 @@ import { getE2eServerUrl } from './server-config';
 let dashboardUrl = '';
 let dashboardServer: ViteDevServer | undefined;
 const e2eServerUrl = getE2eServerUrl();
-const outputDirectory = process.env.C0907_HYPE_OUTPUT_DIR?.trim() || 'E:\\temp\\c-0907-hype-ui';
+const outputDirectory = process.env.C0916_HYPE_OUTPUT_DIR?.trim() || 'E:\\temp\\c-0916-hype';
 
 test.beforeAll(async ({}, workerInfo) => {
   const dashboardRoot = resolve(process.cwd(), 'apps/dashboard');
@@ -50,10 +50,18 @@ test('C-0907 exposes the Quẩy cùng MV switch and energy on the Video tab at b
     const toggle = page.getByTestId('cinema-hype-toggle');
     const control = page.getByTestId('cinema-hype-control');
     const energy = page.getByTestId('cinema-hype-energy');
+    const help = page.getByTestId('cinema-hype-help');
     await expect(toggle).toHaveAttribute('aria-checked', 'false');
     await expect(toggle).toHaveText('ĐANG TẮT');
     expect(await toggle.evaluate((node) => Number.parseFloat(getComputedStyle(node).fontSize))).toBeGreaterThanOrEqual(13);
-    await expect(control).toContainText('Tự tắt khi hết video');
+    await expect(help).toHaveText('Người xem gõ đúng "quẩy" hoặc "đèn" · tự tắt khi hết video');
+    const helpMetrics = await help.evaluate((node) => ({
+      fontSize: Number.parseFloat(getComputedStyle(node).fontSize),
+      lineHeight: Number.parseFloat(getComputedStyle(node).lineHeight),
+      height: node.getBoundingClientRect().height,
+    }));
+    expect(helpMetrics.fontSize).toBeGreaterThanOrEqual(13);
+    if (viewport[0] === 1_360) expect(Math.ceil(helpMetrics.height / helpMetrics.lineHeight)).toBeLessThanOrEqual(2);
     await expect(energy).toContainText('45 %');
     await control.scrollIntoViewIfNeeded();
 

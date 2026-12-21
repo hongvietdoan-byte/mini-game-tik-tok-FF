@@ -18,7 +18,8 @@ import { CinemaYoutubePlayer } from './CinemaYoutubePlayer';
 import { CINEMA_SCREEN_MEDIA_CSS } from './cinemaMediaBox';
 import { CinemaPushRevisionGate, shouldAcceptCinemaHttpPoll } from './cinemaRevision';
 import { resolveCinemaViewState, shouldRenderCinemaResult, shouldUseCinemaResultPreview, type CinemaScreenViewState } from './cinemaViewState';
-import { resolveCinemaHypeMotion, type CinemaHypeActionKind, type CinemaHypeState } from './cinemaHype';
+import { resolveCinemaHypeMotion, resolvePersonHype, type CinemaHypeState, type CinemaPersonHype } from './cinemaHype';
+import { ledFrame, nextCinemaLedBoundary } from './ledShow';
 import './cinema.css';
 
 export type CinemaStateResponse = Omit<CinemaStateView, 'cinema'> & {
@@ -213,26 +214,57 @@ function SeatChair({ item, reflection = false }: { item: CinemaAudiencePosition;
   </div>;
 }
 
-function CinemaHypeLightStick({ item, color, blur, glowPad, glow, left, top, width, height }: {
-  item: CinemaAudiencePosition;
-  color: string;
-  blur: number;
-  glowPad: number;
-  glow: string;
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}) {
-  return <i className="cinema-hype-light-stick" data-testid="cinema-hype-light-stick"
-    data-player-id={item.playerId ?? ''} data-seat-id={item.seat.seatId} data-row={item.seat.row} data-column={item.seat.column}
-    data-hype-color={color} data-hype-glow-alpha="0.55" aria-hidden="true"
-    style={{ left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px`, '--hype-stick-color': color, '--hype-stick-glow': glow, '--hype-stick-blur': `${blur}px`, '--hype-stick-glow-pad': `${glowPad}px`, '--hype-delay': `${-0.055 * item.seat.column}s` } as CSSProperties} />;
+function cinemaPersonKey(item: CinemaAudiencePosition) {
+  return `${item.playerId ?? `seat-${item.seat.seatId}`}::${item.seat.seatId}`;
 }
 
-function SeatHead({ item, reflection = false, hypeKind, partyActive = false }: { item: CinemaAudiencePosition; reflection?: boolean; hypeKind?: CinemaHypeActionKind; partyActive?: boolean }) {
+type PersonDanceAnimations = { frame: HTMLElement; hop: Animation; tilt: Animation; nameHop: Animation | null; startTime: number; closing: boolean };
+
+function personHopFrames(hop: number) {
+  return [
+    { translate: '0px 0px', scale: '1 1', offset: 0, easing: 'cubic-bezier(.39,.575,.565,1)' },
+    { translate: `0px -${hop}px`, scale: '1 1.05', offset: 0.5, easing: 'cubic-bezier(.47,0,.745,.715)' },
+    { translate: '0px 0px', scale: '1 1', offset: 1 },
+  ];
+}
+
+function personTiltFrames() {
+  return [
+    { rotate: '0deg', offset: 0, easing: 'cubic-bezier(.39,.575,.565,1)' },
+    { rotate: '7deg', offset: 0.25, easing: 'cubic-bezier(.47,0,.745,.715)' },
+    { rotate: '0deg', offset: 0.5, easing: 'cubic-bezier(.39,.575,.565,1)' },
+    { rotate: '-7deg', offset: 0.75, easing: 'cubic-bezier(.47,0,.745,.715)' },
+    { rotate: '0deg', offset: 1 },
+  ];
+}
+
+function setDanceIterations(animation: Animation | null, iterations: number) {
+  animation?.effect?.updateTiming({ iterations, fill: 'both' });
+}
+
+function cancelPersonDance(entry: PersonDanceAnimations | null) {
+  if (!entry) return;
+  entry.hop.cancel();
+  entry.tilt.cancel();
+  entry.nameHop?.cancel();
+}
+
+function HypePerson({ item, person, partyActive, motionEnabled, serverNowMs, stageRef }: {
+  item: CinemaAudiencePosition;
+  person: CinemaPersonHype;
+  partyActive: boolean;
+  motionEnabled: boolean;
+  serverNowMs: number;
+  stageRef: RefObject<HTMLDivElement | null>;
+}) {
   const [rendered, setRendered] = useState<Awaited<ReturnType<typeof renderCinemaChibi>>>(null);
   const [settled, setSettled] = useState(false);
+  const [stickPhase, setStickPhase] = useState<'off' | 'enter' | 'shown' | 'exit'>(() => person.light ? 'enter' : 'off');
+  const frameRef = useRef<HTMLDivElement>(null);
+  const danceRef = useRef<PersonDanceAnimations | null>(null);
+  const desiredRef = useRef({ dance: person.dance, motionEnabled, startDelayMs: partyActive ? 55 * item.seat.column : 0 });
+  const reconcileRef = useRef<(() => void) | null>(null);
+  desiredRef.current = { dance: person.dance, motionEnabled, startDelayMs: partyActive ? 55 * item.seat.column : 0 };
   useEffect(() => {
     let active = true;
     setRendered(null);
@@ -245,44 +277,181 @@ function SeatHead({ item, reflection = false, hypeKind, partyActive = false }: {
     return () => { active = false; };
   }, [item.chairHeight, item.chairWidth, item.depth, item.headTop, item.headWidth, item.occupant,
     item.seat.footY, item.seat.scale, item.seat.seatId, item.seat.x, item.spriteSrc]);
-  if (!item.occupant) return null;
-  const partyHop = item.seat.column % 2 === 0;
-  const dances = !reflection && (partyActive ? partyHop : hypeKind === 'QUAY');
+  useEffect(() => {
+    if (person.light) {
+      setStickPhase((current) => current === 'off' || current === 'exit' ? 'enter' : current);
+      return;
+    }
+    setStickPhase((current) => current === 'off' || current === 'exit' ? current : 'exit');
+  }, [person.light]);
+  useEffect(() => {
+    if (stickPhase !== 'enter' && stickPhase !== 'exit') return;
+    const timer = window.setTimeout(() => {
+      setStickPhase((current) => current === stickPhase
+        ? (stickPhase === 'enter' ? 'shown' : 'off')
+        : current);
+    }, stickPhase === 'enter' ? 250 : 300);
+    return () => window.clearTimeout(timer);
+  }, [stickPhase]);
+
+  const personKey = cinemaPersonKey(item);
   const hopHeight = rendered?.height ?? item.headHeight ?? item.headWidth ?? item.chairWidth * 0.72;
-  const hop = Math.max(1, Math.round(hopHeight * 0.13));
-  const hypeStyle = { '--hype-hop': `${hop}px`, '--hype-delay': `${-0.055 * item.seat.column}s` } as CSSProperties;
-  const common = {
-    'data-testid': reflection ? undefined : 'cinema-audience-slot',
-    'data-player-id': reflection ? undefined : item.playerId ?? '',
-    'data-seat-id': reflection ? undefined : item.seat.seatId,
-    'data-sprite-id': reflection ? undefined : item.spriteId ?? '',
-    'data-rank': reflection ? undefined : item.rank ?? '',
-    'data-row': reflection ? undefined : item.seat.row,
-    'data-column': reflection ? undefined : item.seat.column,
-    'data-hype-dance': dances ? 'on' : undefined,
-    'aria-hidden': true as const,
-  };
-  if (rendered) return <img className={`cinema-occupant${dances ? ' cinema-hype-dancer' : ''}`} {...common}
-    style={{ ...hypeStyle, left: `${rendered.left}px`, top: `${rendered.top}px`, width: `${rendered.width}px`, height: `${rendered.height}px` }}
-    src={rendered.dataUrl} alt="" />;
-  if (!settled) return null;
+  const hop = Math.max(1, hopHeight * 0.13);
+  useLayoutEffect(() => {
+    const reconcile = () => {
+      const frame = frameRef.current;
+      const desired = desiredRef.current;
+      const existing = danceRef.current;
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!desired.motionEnabled || reduced) {
+        cancelPersonDance(existing);
+        danceRef.current = null;
+        return;
+      }
+      if (desired.dance && frame && existing && existing.frame === frame && existing.tilt.playState !== 'finished') {
+        existing.closing = false;
+        setDanceIterations(existing.hop, Number.POSITIVE_INFINITY);
+        setDanceIterations(existing.tilt, Number.POSITIVE_INFINITY);
+        setDanceIterations(existing.nameHop, Number.POSITIVE_INFINITY);
+        const stage = stageRef.current;
+        const nameplate = stage ? [...stage.querySelectorAll<HTMLElement>('.cinema-nameplate[data-person-key]')]
+          .find((node) => node.dataset.personKey === personKey) : undefined;
+        if (!existing.nameHop && nameplate) {
+          const animation = nameplate.animate(personHopFrames(hop), { duration: 475, iterations: Number.POSITIVE_INFINITY, fill: 'both' });
+          animation.startTime = existing.startTime;
+          existing.nameHop = animation;
+        }
+        return;
+      }
+      if (desired.dance && frame && existing?.tilt.playState === 'finished') {
+        cancelPersonDance(existing);
+        danceRef.current = null;
+      }
+      if (desired.dance && frame && !danceRef.current) {
+        const stage = stageRef.current;
+        const nameplate = stage ? [...stage.querySelectorAll<HTMLElement>('.cinema-nameplate[data-person-key]')]
+          .find((node) => node.dataset.personKey === personKey) : undefined;
+        const startTime = Number(document.timeline.currentTime ?? performance.now()) + desired.startDelayMs;
+        const bodyHop = frame.animate(personHopFrames(hop), { duration: 475, iterations: Number.POSITIVE_INFINITY, fill: 'both' });
+        const tilt = frame.animate(personTiltFrames(), { duration: 950, iterations: Number.POSITIVE_INFINITY, fill: 'both' });
+        const nameHop = nameplate?.animate(personHopFrames(hop), { duration: 475, iterations: Number.POSITIVE_INFINITY, fill: 'both' }) ?? null;
+        bodyHop.startTime = startTime;
+        tilt.startTime = startTime;
+        if (nameHop) nameHop.startTime = startTime;
+        danceRef.current = { frame, hop: bodyHop, tilt, nameHop, startTime, closing: false };
+        return;
+      }
+      if (!desired.dance && existing && !existing.closing) {
+        const currentTime = typeof existing.tilt.currentTime === 'number' ? existing.tilt.currentTime : 0;
+        const cycles = Math.max(1, Math.floor(currentTime / 950) + 1);
+        existing.closing = true;
+        setDanceIterations(existing.hop, cycles * 2);
+        setDanceIterations(existing.tilt, cycles);
+        setDanceIterations(existing.nameHop, cycles * 2);
+      }
+    };
+    reconcileRef.current = reconcile;
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    media.addEventListener('change', reconcile);
+    reconcile();
+    return () => {
+      media.removeEventListener('change', reconcile);
+      if (reconcileRef.current === reconcile) reconcileRef.current = null;
+      cancelPersonDance(danceRef.current);
+      danceRef.current = null;
+    };
+  }, [personKey, stageRef]);
+  useLayoutEffect(() => { reconcileRef.current?.(); }, [hop, motionEnabled, person.dance, rendered]);
+
+  if (!item.occupant || (!rendered && !settled)) return null;
   const fallbackWidth = item.headWidth ?? item.chairWidth * 0.68;
   const fallbackHeight = Math.round(item.chairWidth * 0.72);
-  return <div className={`cinema-occupant${dances ? ' cinema-hype-dancer' : ''}`} {...common}
-    style={{ ...hypeStyle, left: `${item.seat.x - fallbackWidth / 2}px`, top: `${item.headTop ?? item.chairTop - fallbackHeight}px`, width: `${fallbackWidth}px`, height: `${fallbackHeight}px` }}>
-    <i className="cinema-head-fallback" data-testid={reflection ? undefined : 'cinema-head-fallback'} aria-hidden="true" />
+  const frameLeft = rendered?.left ?? item.headLeft ?? item.seat.x - fallbackWidth / 2;
+  const frameTop = rendered?.top ?? item.headTop ?? item.chairTop - fallbackHeight;
+  const frameWidth = rendered?.width ?? fallbackWidth;
+  const frameHeight = rendered?.height ?? fallbackHeight;
+  const headLeft = item.headLeft ?? frameLeft;
+  const headTop = item.headTop ?? frameTop;
+  const headWidth = item.headWidth ?? frameWidth;
+  const headHeight = item.headHeight ?? headWidth;
+  const side = item.seat.row % 2 === 1 ? -1 : 1;
+  const pivotX = headLeft + headWidth * (0.5 + side * 0.32);
+  const pivotY = headTop + headHeight * 0.42;
+  const blur = headWidth * 0.1;
+  const stickWidth = Math.max(8, headWidth * 0.12);
+  const hopAllowance = hopHeight * 0.13;
+  const stickTop = Math.max(994, item.seat.row === 1 ? 987 + blur + hopAllowance + 1 : 0,
+    Math.min(headTop - headHeight * 0.4, item.nameplateTop - headHeight * 0.2));
+  const stickHeight = Math.max(1, pivotY - stickTop);
+  const angles = [side * 10 - 5, side * 10 + 5].map((degrees) => degrees * Math.PI / 180);
+  const leftReach = Math.max(...angles.map((angle) => Math.max(0, -Math.sin(angle) * stickHeight) + Math.cos(angle) * stickWidth / 2 + blur));
+  const rightReach = Math.max(...angles.map((angle) => Math.max(0, Math.sin(angle) * stickHeight) + Math.cos(angle) * stickWidth / 2 + blur));
+  const minimumPivotX = item.chairLeft + leftReach;
+  const maximumPivotX = item.chairLeft + item.chairWidth - rightReach;
+  const stickPivotX = minimumPivotX <= maximumPivotX
+    ? Math.max(minimumPivotX, Math.min(maximumPivotX, pivotX))
+    : item.chairLeft + item.chairWidth / 2;
+  const stickGroup = (item.seat.row + item.seat.column) % 2 === 0 ? 'a' : 'b';
+  const stickVisible = stickPhase !== 'off';
+  const frameDance = person.dance && motionEnabled;
+  const style = {
+    left: `${frameLeft}px`, top: `${frameTop}px`, width: `${frameWidth}px`, height: `${frameHeight}px`,
+    transformOrigin: `${((pivotX - frameLeft) / Math.max(1, frameWidth)) * 100}% ${((pivotY - frameTop) / Math.max(1, frameHeight)) * 100}%`,
+  } as CSSProperties;
+  return <div ref={frameRef} className={`cinema-hype-person${frameDance ? ' cinema-hype-dancer' : ''}`}
+    data-testid="cinema-audience-slot" data-player-id={item.playerId ?? ''} data-seat-id={item.seat.seatId}
+    data-person-key={personKey} data-sprite-id={item.spriteId ?? ''} data-rank={item.rank ?? ''}
+    data-row={item.seat.row} data-column={item.seat.column} data-hype-dance={person.dance ? 'on' : 'off'}
+    data-head-left={headLeft} data-head-top={headTop} data-head-width={headWidth} data-head-height={headHeight}
+    data-nameplate-top={item.nameplateTop} data-body-height={frameHeight} data-pivot-x={pivotX} data-pivot-y={pivotY} aria-hidden="true" style={style}>
+    {stickVisible && <i className="cinema-hype-light-stick" data-testid="cinema-hype-light-stick"
+      data-player-id={item.playerId ?? ''} data-seat-id={item.seat.seatId} data-row={item.seat.row} data-column={item.seat.column}
+      data-led-group={stickGroup} data-hype-stick-state={stickPhase} data-hype-animated={motionEnabled ? 'true' : 'false'}
+      data-hype-glow-alpha="0.55" data-stick-top={stickTop} data-stick-height={stickHeight} data-stick-pivot-x={stickPivotX}
+      data-stick-pivot-y={pivotY} data-stick-width={stickWidth} data-stick-side={side} aria-hidden="true"
+      style={{ left: `${stickPivotX - frameLeft - stickWidth / 2}px`, top: `${stickTop - frameTop}px`, width: `${stickWidth}px`, height: `${stickHeight}px`,
+        '--hype-stick-color': '#ff2f9a', '--hype-stick-blur': `${blur}px`, '--hype-stick-glow': 'rgba(255,47,154,.55)',
+        '--hype-column-delay': `${120 * item.seat.column}ms`, '--hype-stick-angle': `${side * 10}deg`,
+        '--hype-swing-delay': `${-(serverNowMs % 1_200)}ms`, '--hype-stick-wave-phase': `${serverNowMs % 1_200}ms` } as CSSProperties}><b aria-hidden="true" /></i>}
+    {rendered ? <img className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId} src={rendered.dataUrl} alt=""
+      style={{ left: 0, top: 0, width: '100%', height: '100%' }} />
+      : <div className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId} style={{ left: 0, top: 0, width: '100%', height: '100%' }}>
+        <i className="cinema-head-fallback" aria-hidden="true" />
+      </div>}
   </div>;
 }
 
-function SeatNameplate({ item, reflection = false, hypeKind, partyActive = false }: { item: CinemaAudiencePosition; reflection?: boolean; hypeKind?: CinemaHypeActionKind; partyActive?: boolean }) {
-  const animateSelf = !reflection && (partyActive || hypeKind === 'QUAY');
+function SeatHead({ item }: { item: CinemaAudiencePosition }) {
+  const [rendered, setRendered] = useState<Awaited<ReturnType<typeof renderCinemaChibi>>>(null);
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setRendered(null);
+    setSettled(false);
+    void renderCinemaChibi(item).then((next) => { if (active) { setRendered(next); setSettled(true); } });
+    return () => { active = false; };
+  }, [item.chairHeight, item.chairWidth, item.depth, item.headTop, item.headWidth, item.occupant,
+    item.seat.footY, item.seat.scale, item.seat.seatId, item.seat.x, item.spriteSrc]);
+  if (!item.occupant || (!rendered && !settled)) return null;
+  const fallbackWidth = item.headWidth ?? item.chairWidth * 0.68;
+  const fallbackHeight = Math.round(item.chairWidth * 0.72);
+  return rendered ? <img className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId} src={rendered.dataUrl} alt=""
+    style={{ left: `${rendered.left}px`, top: `${rendered.top}px`, width: `${rendered.width}px`, height: `${rendered.height}px` }} />
+    : <div className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId}
+      style={{ left: `${item.seat.x - fallbackWidth / 2}px`, top: `${item.headTop ?? item.chairTop - fallbackHeight}px`, width: `${fallbackWidth}px`, height: `${fallbackHeight}px` }}>
+      <i className="cinema-head-fallback" aria-hidden="true" />
+    </div>;
+}
+
+function SeatNameplate({ item, person, motionEnabled }: { item: CinemaAudiencePosition; person: CinemaPersonHype; motionEnabled: boolean }) {
   const hopHeight = item.headHeight ?? item.headWidth ?? item.nameplateHeight;
-  const hop = Math.max(1, Math.round(hopHeight * 0.117));
+  const hop = Math.max(1, hopHeight * 0.13);
   if (!item.occupant || !item.safeName) return null;
-  return <span className={`cinema-nameplate${animateSelf ? ' cinema-hype-nameplate-dancer' : ''}`} data-testid={reflection ? undefined : 'cinema-nameplate'} data-seat-id={reflection ? undefined : item.seat.seatId}
-    data-player-id={reflection ? undefined : item.playerId ?? ''} data-rank={reflection ? undefined : item.rank ?? ''} data-row={reflection ? undefined : item.seat.row} data-column={reflection ? undefined : item.seat.column} data-tier={item.nameplateTier}
+  return <span className={`cinema-nameplate${person.dance && motionEnabled ? ' cinema-hype-nameplate-dancer' : ''}`} data-testid="cinema-nameplate" data-seat-id={item.seat.seatId}
+    data-player-id={item.playerId ?? ''} data-person-key={cinemaPersonKey(item)} data-hype-dance={person.dance ? 'on' : 'off'}
+    data-rank={item.rank ?? ''} data-row={item.seat.row} data-column={item.seat.column} data-tier={item.nameplateTier}
     title={item.safeName}
-    style={{ left: `${item.nameplateLeft}px`, top: `${item.nameplateTop}px`, width: `${item.nameplateWidth}px`, height: `${item.nameplateHeight}px`, fontSize: `${item.nameplateFontSize}px`, paddingInline: `${item.nameplatePadding}px`, '--cinema-nameplate-border': item.seat.row >= 5 ? '2px' : '1px', '--hype-hop': `${hop}px`, '--hype-delay': `${-0.055 * item.seat.column}s` } as CSSProperties}>
+    style={{ left: `${item.nameplateLeft}px`, top: `${item.nameplateTop}px`, width: `${item.nameplateWidth}px`, height: `${item.nameplateHeight}px`, fontSize: `${item.nameplateFontSize}px`, paddingInline: `${item.nameplatePadding}px`, '--cinema-nameplate-border': item.seat.row >= 5 ? '2px' : '1px', '--hype-hop': `${hop}px` } as CSSProperties}>
     {item.nameplateTier !== 'audience' && <span className="cinema-nameplate-crown" aria-hidden="true">{item.nameplateTier === 'top' ? '♥' : '♛'}</span>}
     <b>{normalizeCinemaText(item.nameplateText ?? '')}</b>
   </span>;
@@ -301,44 +470,24 @@ function CinemaHeadShadow({ item, reflection = false }: { item: CinemaAudiencePo
     style={{ left: `${item.chairLeft}px`, top: `${item.chairTop}px`, width: `${item.chairWidth}px`, height: `${Math.round(item.chairHeight * 0.5)}px`, '--cinema-head-shadow-blur': `${Math.max(2, 6 * item.seat.scale)}px` } as CSSProperties} />;
 }
 
-function AudienceView({ snapshot, reflection = false, motionByPlayer, partyActive = false }: { snapshot: Pick<CinemaSnapshot, 'audience'>; reflection?: boolean; motionByPlayer?: ReadonlyMap<string, CinemaHypeActionKind>; partyActive?: boolean; motionKey?: string }) {
+function AudienceView({ snapshot, reflection = false, personByKey, motionEnabled = false, partyActive = false, serverNowMs = 0, stageRef }: {
+  snapshot: Pick<CinemaSnapshot, 'audience'>;
+  reflection?: boolean;
+  personByKey?: ReadonlyMap<string, CinemaPersonHype>;
+  motionEnabled?: boolean;
+  partyActive?: boolean;
+  serverNowMs?: number;
+  motionKey?: string;
+  stageRef?: RefObject<HTMLDivElement | null>;
+}) {
   const layout = useMemo(() => cinemaAudienceLayout(snapshot.audience.slots), [snapshot.audience.slots]);
   const rows = [...new Set(layout.map((item) => item.seat.row))];
   const renderHeads = (items: CinemaAudiencePosition[]) => <>
     {items.filter((item) => item.occupant).map((item) => {
-      const hypeKind = !reflection && item.playerId ? motionByPlayer?.get(item.playerId) : undefined;
-      return <SeatHead key={`head-${item.seat.seatId}`} item={item} reflection={reflection} hypeKind={hypeKind}
-        partyActive={!reflection && partyActive} />;
-    })}
-    {items.filter((item) => {
-      if (reflection || !item.occupant || item.headLeft === null || item.headTop === null || item.headWidth === null) return false;
-      if ((item.headHeight ?? item.headWidth) <= 0) return false;
-      if (partyActive) return item.seat.column % 2 === 1;
-      return Boolean(item.playerId && motionByPlayer?.get(item.playerId) === 'DEN');
-    }).map((item) => {
-      const headLeft = item.headLeft!;
-      const headTop = item.headTop!;
-      const headWidth = item.headWidth!;
-      const headHeight = item.headHeight ?? headWidth;
-      const stickWidth = Math.max(6, headWidth * 0.085);
-      const stickHeight = headHeight * 0.8;
-      const blur = headWidth * 0.1;
-      const glowPad = blur * 3;
-      const swingHalfWidth = Math.cos(13 * Math.PI / 180) * stickWidth / 2
-        + Math.sin(13 * Math.PI / 180) * stickHeight;
-      const minimumCenter = item.chairLeft + glowPad + swingHalfWidth;
-      const maximumCenter = item.chairLeft + item.chairWidth - glowPad - swingHalfWidth;
-      const wantedCenter = headLeft + headWidth * 0.86 + stickWidth / 2;
-      const stickCenter = Math.min(maximumCenter, Math.max(minimumCenter, wantedCenter));
-      const colorIndex = (item.seat.row * 3 + item.seat.column) % 3;
-      const colors = ['#ffd34a', '#39d0ff', '#ff5fb0'] as const;
-      const glowColors = ['rgba(255, 211, 74, 0.55)', 'rgba(57, 208, 255, 0.55)', 'rgba(255, 95, 176, 0.55)'] as const;
-      const color = colors[colorIndex]!;
-      const glow = glowColors[colorIndex]!;
-      return <CinemaHypeLightStick key={`hype-light-${item.seat.seatId}`} item={item} color={color} blur={blur} glowPad={glowPad}
-        glow={glow}
-        left={stickCenter - stickWidth / 2} top={headTop + headHeight - headHeight * 0.22 - stickHeight}
-        width={stickWidth} height={stickHeight} />;
+      if (reflection) return <SeatHead key={`head-${item.seat.seatId}`} item={item} />;
+      const personKey = cinemaPersonKey(item);
+      return <HypePerson key={personKey} item={item} person={personByKey?.get(personKey) ?? { dance: false, light: false }}
+        partyActive={partyActive} motionEnabled={motionEnabled} serverNowMs={serverNowMs} stageRef={stageRef!} />;
     })}
   </>;
   return <section className={`cinema-audience ${reflection ? 'cinema-audience-reflection-source' : ''}`} data-layer="7" data-testid={reflection ? undefined : 'cinema-audience'} aria-label={reflection ? undefined : normalizeCinemaText(CINEMA_COPY.audienceLabel)} aria-hidden={reflection || undefined}>
@@ -361,7 +510,7 @@ function AudienceView({ snapshot, reflection = false, motionByPlayer, partyActiv
 
 const Audience = memo(AudienceView, (previous, next) => {
   if (previous.reflection !== next.reflection) return false;
-  if (previous.motionKey !== next.motionKey) return false;
+  if (previous.motionKey !== next.motionKey || previous.motionEnabled !== next.motionEnabled) return false;
   const left = previous.snapshot.audience;
   const right = next.snapshot.audience;
   return left.variant === right.variant && left.slots.length === right.slots.length
@@ -373,15 +522,21 @@ const Audience = memo(AudienceView, (previous, next) => {
     });
 });
 
-function CinemaNameplatesView({ snapshot, motionByPlayer, partyActive = false, motionKey }: { snapshot: Pick<CinemaSnapshot, 'audience'>; motionByPlayer?: ReadonlyMap<string, CinemaHypeActionKind>; partyActive?: boolean; motionKey: string }) {
+function CinemaNameplatesView({ snapshot, personByKey, motionEnabled, motionKey }: {
+  snapshot: Pick<CinemaSnapshot, 'audience'>;
+  personByKey: ReadonlyMap<string, CinemaPersonHype>;
+  motionEnabled: boolean;
+  motionKey: string;
+}) {
   const layout = useMemo(() => cinemaAudienceLayout(snapshot.audience.slots), [snapshot.audience.slots]);
   return <section className="cinema-nameplates" data-layer="10" data-testid="cinema-nameplates" aria-hidden="true">
     {layout.map((item) => <SeatNameplate key={`name-${item.seat.seatId}`} item={item}
-      hypeKind={item.playerId ? motionByPlayer?.get(item.playerId) : undefined} partyActive={partyActive} />)}
+      person={personByKey.get(cinemaPersonKey(item)) ?? { dance: false, light: false }} motionEnabled={motionEnabled} />)}
   </section>;
 }
 
 const CinemaNameplates = memo(CinemaNameplatesView, (previous, next) => previous.motionKey === next.motionKey
+  && previous.motionEnabled === next.motionEnabled
   && previous.snapshot.audience.variant === next.snapshot.audience.variant
   && previous.snapshot.audience.slots.length === next.snapshot.audience.slots.length
   && previous.snapshot.audience.slots.every((slot, index) => {
@@ -434,33 +589,104 @@ function CinemaHypeBar({ energy, partyActive, partyUntilMs, clockOffsetMs, colli
     <span className="cinema-hype-track" role="progressbar" aria-label="Độ cháy" aria-valuemin={0} aria-valuemax={100} aria-valuenow={normalizedEnergy}>
       <i className="cinema-hype-fill" style={{ transform: `scaleX(${normalizedEnergy / 100})` }} />
     </span>
-    <b className="cinema-hype-hint">Gõ QUẨY hoặc ĐÈN</b>
+    <b className="cinema-hype-hint">Gõ "QUẨY" hoặc "ĐÈN"</b>
   </section>;
 }
 
-function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnabled, collisionVersion }: {
+function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnabled, collisionVersion, stageRef }: {
   snapshot: Pick<CinemaSnapshot, 'audience'>;
   hype?: CinemaHypeState;
   clockOffsetMs: number;
   lightFxEnabled: boolean;
   collisionVersion: string;
+  stageRef: RefObject<HTMLDivElement | null>;
 }) {
   const [hypeNowMs, setHypeNowMs] = useState(() => Date.now() + clockOffsetMs);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const clockOffsetRef = useRef(clockOffsetMs);
+  clockOffsetRef.current = clockOffsetMs;
   const serverNowMs = Math.max(hypeNowMs, Date.now() + clockOffsetMs);
   const resolvedMotion = resolveCinemaHypeMotion(hype, serverNowMs);
   const nextExpiryMs = hype?.enabled ? resolvedMotion.nextExpiryMs : null;
+  const partyActive = resolvedMotion.partyActive;
+  const personByKey = useMemo(() => {
+    const people = new Map<string, CinemaPersonHype>();
+    for (const item of cinemaAudienceLayout(snapshot.audience.slots)) {
+      if (!item.occupant) continue;
+      const actions = item.playerId ? resolvedMotion.byPlayer.get(item.playerId) ?? [] : [];
+      people.set(cinemaPersonKey(item), resolvePersonHype(actions, partyActive, item.seat, serverNowMs));
+    }
+    return people;
+  }, [partyActive, resolvedMotion.byPlayer, serverNowMs, snapshot.audience.slots]);
+  const hasLight = [...personByKey.values()].some((person) => person.light);
+  const motionEnabled = lightFxEnabled && !prefersReducedMotion;
+  const motionKey = `${hype?.enabled ? resolvedMotion.key : 'off'}:${motionEnabled ? 'motion' : 'static'}`;
   useEffect(() => {
     if (nextExpiryMs === null) return;
     const timer = window.setTimeout(() => setHypeNowMs(Date.now() + clockOffsetMs), Math.max(0, nextExpiryMs - (Date.now() + clockOffsetMs)));
     return () => window.clearTimeout(timer);
   }, [clockOffsetMs, nextExpiryMs]);
-  const partyActive = lightFxEnabled && resolvedMotion.partyActive;
-  const motionByPlayer = lightFxEnabled ? resolvedMotion.byPlayer : new Map<string, CinemaHypeActionKind>();
-  const motionKey = hype?.enabled ? (lightFxEnabled ? resolvedMotion.key : 'fx-off') : 'off';
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setPrefersReducedMotion(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || !hype?.enabled || !motionEnabled || !hasLight) {
+      if (stage) {
+        delete stage.dataset.hypeLedMode;
+        delete stage.dataset.hypeLedBeat;
+        delete stage.dataset.hypeLedBright;
+        stage.style.removeProperty('--hype-led-a');
+        stage.style.removeProperty('--hype-led-b');
+        stage.style.removeProperty('--hype-wave-phase');
+      }
+      return;
+    }
+    let timer = 0;
+    let active = true;
+    let previousMode: string | null = null;
+    const update = () => {
+      if (!active) return;
+      const now = Date.now() + clockOffsetRef.current;
+      const frame = ledFrame(now);
+      const beat = Math.floor(now / 600);
+      if (previousMode !== frame.mode) {
+        if (frame.mode === 'wave') {
+          const phase = `${now % 1_200}ms`;
+          stage.style.setProperty('--hype-wave-phase', phase);
+          for (const stick of stage.querySelectorAll<HTMLElement>('.cinema-hype-light-stick'))
+            stick.style.setProperty('--hype-stick-wave-phase', phase);
+        }
+        previousMode = frame.mode;
+      }
+      stage.dataset.hypeLedMode = frame.mode;
+      stage.dataset.hypeLedBeat = String(beat);
+      stage.dataset.hypeLedBright = beat % 2 === 0 ? 'high' : 'low';
+      stage.style.setProperty('--hype-led-a', frame.colorA);
+      stage.style.setProperty('--hype-led-b', frame.colorB);
+      timer = window.setTimeout(update, Math.max(1, nextCinemaLedBoundary(now) - now));
+    };
+    update();
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      delete stage.dataset.hypeLedMode;
+      delete stage.dataset.hypeLedBeat;
+      delete stage.dataset.hypeLedBright;
+      stage.style.removeProperty('--hype-led-a');
+      stage.style.removeProperty('--hype-led-b');
+      stage.style.removeProperty('--hype-wave-phase');
+    };
+  }, [hasLight, hype?.enabled, motionEnabled, stageRef]);
   return <>
     {hype?.enabled && <div className="cinema-hype-party-glow" data-active={partyActive ? 'true' : 'false'} data-testid="cinema-hype-party-glow" aria-hidden="true" />}
-    <Audience snapshot={snapshot} motionByPlayer={motionByPlayer} partyActive={partyActive} motionKey={motionKey} />
-    <CinemaNameplates snapshot={snapshot} motionByPlayer={motionByPlayer} partyActive={partyActive} motionKey={motionKey} />
+    <Audience snapshot={snapshot} personByKey={personByKey} partyActive={partyActive} motionEnabled={motionEnabled}
+      serverNowMs={serverNowMs} motionKey={motionKey} stageRef={stageRef} />
+    <CinemaNameplates snapshot={snapshot} personByKey={personByKey} motionEnabled={motionEnabled} motionKey={motionKey} />
     {hype?.enabled && <CinemaHypeBar energy={hype.energy} partyActive={partyActive} partyUntilMs={hype.partyUntilMs}
       clockOffsetMs={clockOffsetMs} collisionVersion={collisionVersion} />}
   </>;
@@ -874,12 +1100,14 @@ export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }:
   const floorSweepWaiting = viewState === 'IDLE' && poll.state === 'IDLE'
     && ['EMPTY', 'READY', 'ERROR'].includes(state.cinema.media.state);
   const spillRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const stageFxStyle = {
     '--house-dim': houseLights.dimOpacity,
     '--house-ms': `${houseLights.transitionMs}ms`,
     '--cinema-logo-mask': 'url("/assets/cinema-ffa/logo-ffa-tach-nen.png")',
   } as CSSProperties;
   return <div
+    ref={stageRef}
     className="cinema-stage"
     data-testid="cinema-stage"
     data-lighting={lighting}
@@ -901,7 +1129,7 @@ export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }:
     <CinemaFloor />
     <div className="cinema-floor-reflection" aria-hidden="true"><Audience snapshot={state.cinema} reflection /></div>
     <CinemaHypeAudienceLayers snapshot={state.cinema} hype={hype} clockOffsetMs={clockOffsetMs} lightFxEnabled={lightFxEnabled}
-      collisionVersion={`${state.cinema.mc.visible}:${viewState}:${state.cinema.poll.state}`} />
+      collisionVersion={`${state.cinema.mc.visible}:${viewState}:${state.cinema.poll.state}`} stageRef={stageRef} />
     <div className="cinema-lighting" data-layer="7" data-testid="cinema-lighting" aria-hidden="true"><i /><i /><i /><i /></div>
     <CinemaFloorLine />
     <CinemaSilk />

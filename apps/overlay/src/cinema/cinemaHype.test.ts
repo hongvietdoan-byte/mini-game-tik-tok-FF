@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CINEMA_HYPE, resolveCinemaHypeMotion } from './cinemaHype';
+import { DEFAULT_CINEMA_HYPE, resolveCinemaHypeMotion, resolvePersonHype } from './cinemaHype';
 
 describe('resolveCinemaHypeMotion', () => {
   it('does not expose motion while the feature is disabled', () => {
@@ -20,9 +20,19 @@ describe('resolveCinemaHypeMotion', () => {
     }, 1_000);
 
     expect(result.partyActive).toBe(true);
-    expect([...result.byPlayer]).toEqual([['p1', 'QUAY'], ['p3', 'QUAY']]);
+    expect([...result.byPlayer].map(([playerId, actions]) => [playerId, actions.map((action) => action.kind)])).toEqual([['p1', ['QUAY']], ['p3', ['QUAY']]]);
     expect(result.key).toBe('party:p1:QUAY|p3:QUAY');
     expect(result.nextExpiryMs).toBe(1_500);
+  });
+
+  it('keeps QUAY and DEN together for the same player', () => {
+    const result = resolveCinemaHypeMotion({ ...DEFAULT_CINEMA_HYPE, enabled: true, actions: [
+      { playerId: 'p1', kind: 'QUAY', untilMs: 2_000 },
+      { playerId: 'p1', kind: 'DEN', untilMs: 3_000 },
+    ] }, 1_000);
+    expect(result.byPlayer.get('p1')?.map((action) => action.kind).sort()).toEqual(['DEN', 'QUAY']);
+    expect(result.key).toBe('idle:p1:DEN+QUAY');
+    expect(result.nextExpiryMs).toBe(2_000);
   });
 
   it('stops all motion at the server expiry time and tolerates older missing state', () => {
@@ -31,5 +41,36 @@ describe('resolveCinemaHypeMotion', () => {
       .toMatchObject({ partyActive: false, key: 'idle:' });
     expect(resolveCinemaHypeMotion({ enabled: true, energy: 0, partyUntilMs: null,
       actions: [{ playerId: 'p1', kind: 'QUAY', untilMs: 2_000 }] }, 2_000)).toMatchObject({ byPlayer: new Map(), nextExpiryMs: null });
+  });
+});
+
+describe('resolvePersonHype', () => {
+  const cases = [
+    { name: 'none', actions: [] },
+    { name: 'QUAY', actions: [{ playerId: 'p1', kind: 'QUAY' as const, untilMs: 2_000 }] },
+    { name: 'DEN', actions: [{ playerId: 'p1', kind: 'DEN' as const, untilMs: 2_000 }] },
+    { name: 'QUAY and DEN', actions: [
+      { playerId: 'p1', kind: 'QUAY' as const, untilMs: 2_000 },
+      { playerId: 'p1', kind: 'DEN' as const, untilMs: 2_000 },
+    ] },
+  ] as const;
+
+  it.each(cases.flatMap((actionCase) => [false, true].flatMap((party) => [0, 1].map((column) => ({
+    name: `${actionCase.name} / ${party ? 'party' : 'normal'} / ${column % 2 ? 'odd' : 'even'}`,
+    actions: actionCase.actions,
+    party,
+    column,
+  })))))('$name', ({ actions, party, column }) => {
+    const actionKinds = new Set(actions.map((action) => action.kind));
+    const expectedDance = actionKinds.has('QUAY') || (party && column % 2 === 0);
+    const expectedLight = actionKinds.has('DEN') || party;
+    expect(resolvePersonHype(actions, party, { row: 1, column }, 1_000)).toEqual({ dance: expectedDance, light: expectedLight });
+  });
+
+  it('ignores expired actions and does not infer an individual light from QUAY', () => {
+    expect(resolvePersonHype([
+      { playerId: 'p1', kind: 'DEN', untilMs: 1_000 },
+      { playerId: 'p1', kind: 'QUAY', untilMs: 2_000 },
+    ], false, { row: 2, column: 1 }, 1_000)).toEqual({ dance: true, light: false });
   });
 });
