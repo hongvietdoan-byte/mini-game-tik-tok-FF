@@ -1651,8 +1651,10 @@ test('C-0933 keeps row-six head tilt visible and resumes one dance cycle when it
     });
     // Animation startTime is a floating-point DOM value; the shared phase must
     // stay aligned while allowing sub-microsecond representation noise.
-    expect(replacedPhase.startTime).toBeCloseTo(originalPhase.startTime!, 6);
-    expect(replacedPhase.nameStartTime).toBeCloseTo(replacedPhase.startTime!, 6);
+    expect(replacedPhase.startTime).not.toBeNull();
+    expect(replacedPhase.nameStartTime).not.toBeNull();
+    expect(Number(replacedPhase.startTime)).toBeCloseTo(Number(originalPhase.startTime), 6);
+    expect(Number(replacedPhase.nameStartTime)).toBeCloseTo(Number(replacedPhase.startTime), 6);
     await page.waitForTimeout(180);
     const advancedPhase = await frame.evaluate((node) => Number(node.getAnimations()
       .find((animation) => Number(animation.effect?.getTiming().duration) === 950)?.currentTime ?? 0));
