@@ -17,6 +17,11 @@ where node >nul 2>nul
 if errorlevel 1 goto node_missing
 
 set "QUIZ_DATA_DIR=%ROOT%\data"
+set "QUIZ_RUN_LOG_FILE="
+if not "%QUIZ_RUN_LOG%"=="0" (
+  for /f "delims=" %%L in ('py -3 "%ROOT%\tools\run_log.py" begin --data-dir "%QUIZ_DATA_DIR%"') do set "QUIZ_RUN_LOG_FILE=%%L"
+  if not defined QUIZ_RUN_LOG_FILE set "QUIZ_RUN_LOG=0"
+)
 set "QUIZ_DB=%QUIZ_DATA_DIR%\quiz.db"
 rem Gom lo ghi du lieu (C-0648): mac dinh BAT tu ban nghiem thu 12/12. Tat: set QUIZ_PERSIST_COALESCE=0 truoc khi chay.
 if not defined QUIZ_PERSIST_COALESCE set "QUIZ_PERSIST_COALESCE=1"
@@ -47,19 +52,25 @@ echo.
 for /f "delims=" %%T in ('py -3 tools\step_timer.py start') do set "QUIZ_STEP_START=%%T"
 py -3 tools\check_workspace_links.py --root "%ROOT%"
 set "QUIZ_STEP_RC=%ERRORLEVEL%"
-for /f "delims=" %%T in ('py -3 tools\step_timer.py elapsed %QUIZ_STEP_START%') do echo [1/5] xong sau %%T s
+for /f "delims=" %%T in ('py -3 tools\step_timer.py elapsed %QUIZ_STEP_START%') do set "QUIZ_STEP_DURATION=%%T"
+echo [1/5] xong sau %QUIZ_STEP_DURATION% s
+call :run_log_mark "startup_step=1/5 result=%QUIZ_STEP_RC% durationSec=%QUIZ_STEP_DURATION%"
 if not "%QUIZ_STEP_RC%"=="0" goto workspace_links_error
 
 for /f "delims=" %%T in ('py -3 tools\step_timer.py start') do set "QUIZ_STEP_START=%%T"
 py -3 tools\web_build.py ensure
 set "QUIZ_STEP_RC=%ERRORLEVEL%"
-for /f "delims=" %%T in ('py -3 tools\step_timer.py elapsed %QUIZ_STEP_START%') do echo [2/5] xong sau %%T s
+for /f "delims=" %%T in ('py -3 tools\step_timer.py elapsed %QUIZ_STEP_START%') do set "QUIZ_STEP_DURATION=%%T"
+echo [2/5] xong sau %QUIZ_STEP_DURATION% s
+call :run_log_mark "startup_step=2/5 result=%QUIZ_STEP_RC% durationSec=%QUIZ_STEP_DURATION%"
 if not "%QUIZ_STEP_RC%"=="0" goto build_error
 
 for /f "delims=" %%T in ('py -3 tools\step_timer.py start') do set "QUIZ_STEP_START=%%T"
 py -3 tools\server_build.py ensure --root "%ROOT%"
 set "QUIZ_STEP_RC=%ERRORLEVEL%"
-for /f "delims=" %%T in ('py -3 tools\step_timer.py elapsed %QUIZ_STEP_START%') do echo [3/5] xong sau %%T s
+for /f "delims=" %%T in ('py -3 tools\step_timer.py elapsed %QUIZ_STEP_START%') do set "QUIZ_STEP_DURATION=%%T"
+echo [3/5] xong sau %QUIZ_STEP_DURATION% s
+call :run_log_mark "startup_step=3/5 result=%QUIZ_STEP_RC% durationSec=%QUIZ_STEP_DURATION%"
 set "QUIZ_SERVER_USE_TSX=0"
 if not "%QUIZ_STEP_RC%"=="0" goto server_build_fallback
 goto backup
@@ -73,7 +84,9 @@ echo [4/5] Dang sao luu DB va assets-local truoc khi mo server...
 for /f "delims=" %%T in ('py -3 tools\step_timer.py start') do set "QUIZ_STEP_START=%%T"
 py -3 tools\backup.py create --root "%ROOT%"
 set "QUIZ_STEP_RC=%ERRORLEVEL%"
-for /f "delims=" %%T in ('py -3 tools\step_timer.py elapsed %QUIZ_STEP_START%') do echo [4/5] xong sau %%T s
+for /f "delims=" %%T in ('py -3 tools\step_timer.py elapsed %QUIZ_STEP_START%') do set "QUIZ_STEP_DURATION=%%T"
+echo [4/5] xong sau %QUIZ_STEP_DURATION% s
+call :run_log_mark "startup_step=4/5 result=%QUIZ_STEP_RC% durationSec=%QUIZ_STEP_DURATION%"
 if "%QUIZ_STEP_RC%"=="2" goto backup_full
 if not "%QUIZ_STEP_RC%"=="0" goto backup_error
 
@@ -88,6 +101,12 @@ echo  - DUNG TAT cua so nay trong luc LIVE. Tat cua so = tat game.
 echo.
 call powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\tools\start-game.ps1" -Root "%ROOT%"
 pause
+exit /b 0
+
+:run_log_mark
+if "%QUIZ_RUN_LOG%"=="0" exit /b 0
+py -3 "%ROOT%\tools\run_log.py" mark --data-dir "%QUIZ_DATA_DIR%" --file "%QUIZ_RUN_LOG_FILE%" --message "%~1"
+if errorlevel 1 set "QUIZ_RUN_LOG=0"
 exit /b 0
 
 :workspace_links_error
