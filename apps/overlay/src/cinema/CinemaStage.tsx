@@ -364,7 +364,8 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
   const globalVideo = viewState === 'POLLC' && !retainRemotePlayer;
   const retainPausedRemotePlayer = media.state === 'PAUSED' && retainRemotePlayer;
   const retainedPlayerHidden = retainPausedRemotePlayer || (!canShowVideo && media.state !== 'LOADING');
-  const retainedPlayerMuted = isPlaying && retainedPlayerHidden;
+  const showPausedRemoteWaitingScreen = viewState === 'POLLC' && retainPausedRemotePlayer;
+  const retainedPlayerMuted = (isPlaying || showPausedRemoteWaitingScreen) && retainedPlayerHidden;
 
   useEffect(() => {
     setVideoError(false);
@@ -588,6 +589,16 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, spillRef, mcVisi
     <div className={`cinema-screen-poll ${viewState === 'POLLC' ? 'is-compact' : ''} ${mcVisible ? 'is-mc-visible' : ''}`} data-layer="9" data-testid="cinema-screen-poll">
     {viewState === 'POLL' && <i className="cinema-screen-dim" data-testid="cinema-screen-dim" aria-hidden="true" />}
     {viewState === 'POLLC' && screenVideoElement}
+    {showPausedRemoteWaitingScreen && <>
+      <i className="cinema-idle-screen" data-testid="cinema-idle-screen" aria-hidden="true" />
+      <CinemaIdleBackgroundVideo mediaId={state.cinema.background?.mediaId ?? null} mediaState={media.state} pollState={state.cinema.poll.state} />
+      <b className="cinema-idle-title" data-testid="cinema-idle-title">{normalizeCinemaText(measuredCinemaNameplateText(CINEMA_COPY.idleHeading, 900, 48))}</b>
+      <i className="cinema-idle-divider" data-testid="cinema-idle-divider" aria-hidden="true" />
+      <span className="cinema-idle-subtitle" data-testid="cinema-idle-subtitle">
+        <span data-testid="cinema-idle-threshold">{normalizeCinemaText(`Thả tim để lên rạp · Từ ${state.cinema.likeRules?.audienceThreshold ?? 100} tim vào hàng chờ`)}</span>
+        <span>{normalizeCinemaText('Thả nhiều nhất ngồi ghế VIP')}</span>
+      </span>
+    </>}
     <div className={`cinema-poll-card ${viewState === 'POLLC' ? 'is-compact' : ''} ${openPoll ? 'has-live-tally' : ''}`} data-testid="cinema-poll-card">
       {viewState === 'POLL' ? <>
         <b className="cinema-poll-heading" data-testid="cinema-poll-heading">{normalizeCinemaText(CINEMA_COPY.pollHeading)}</b>
