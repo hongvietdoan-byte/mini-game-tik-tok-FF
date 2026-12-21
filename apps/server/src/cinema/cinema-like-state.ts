@@ -6,7 +6,7 @@ import type { CinemaLikePlayer, CinemaLikeSeat, CinemaLikeSeatState } from '@qui
 
 const VERSION = 1;
 const ENCODING = 'deflate-json-base64';
-const ALLOWED_THRESHOLDS = new Set([100, 200, 500, 1000]);
+const ALLOWED_THRESHOLDS = new Set<number>([...CINEMA_LIKE_RULES.seatedThresholds, ...CINEMA_LIKE_RULES.audienceThresholds].map(([, value]) => value));
 
 export type CinemaLikePersistentState = {
   players: CinemaLikePlayer[];

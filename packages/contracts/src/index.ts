@@ -1363,7 +1363,7 @@ export const CinemaSnapshotSchema = z.object({
       tier: z.enum(['top', 'vip', 'audience']).default('audience'),
     }).strict()),
   }).strict(),
-  likeRules: z.object({ audienceThreshold: z.number().int().min(100).max(1000) }).strict().default({ audienceThreshold: 100 }),
+  likeRules: z.object({ audienceThreshold: z.number().int().min(50).max(1000) }).strict().default({ audienceThreshold: 100 }),
   mc: McDirectorStateSchema,
   lighting: CinemaLightingSchema,
   fx: CinemaFxSettingsSchema,

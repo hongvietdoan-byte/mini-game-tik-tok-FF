@@ -207,8 +207,9 @@ export function topCinemaLikePlayers(players: Iterable<CinemaLikePlayer>, limit 
   return ranked.sort((a, b) => betterScoredPlayer(a, b) ? -1 : betterScoredPlayer(b, a) ? 1 : 0);
 }
 
-function audienceThresholdFor(queueLength: number) {
-  let threshold = 100;
+function audienceThresholdFor(queueLength: number, seatedCount: number) {
+  let threshold = 50;
+  for (const [minimum, value] of CINEMA_LIKE_RULES.seatedThresholds) if (seatedCount >= minimum) threshold = value;
   for (const [minimum, value] of CINEMA_LIKE_RULES.audienceThresholds) if (queueLength >= minimum) threshold = value;
   return threshold;
 }
@@ -261,7 +262,7 @@ export function updateCinemaLikeSeats(
     return index === undefined ? undefined : players[index];
   };
   queueLength += currentBumped.length;
-  const desiredThreshold = audienceThresholdFor(queueLength);
+  const desiredThreshold = audienceThresholdFor(queueLength, current.length);
   let state: CinemaLikeSeatState = {
     ...previousState,
     audienceChangeTimesMs: previousState.audienceChangeTimesMs.filter((atMs) => nowMs - atMs < pace.audienceChangeWindowMs),
@@ -307,9 +308,9 @@ export function updateCinemaLikeSeats(
     const vipEligible = player.everQualified && player.countedLikes >= audienceThreshold && isActive;
     if (vipEligible) vipCandidateCount += 1;
     else allAudienceCandidatesActive = false;
-    if (!(player.everQualified && player.countedLikes >= 100 && (isActive || currentBumpedIds.has(player.playerId))))
+    if (!(player.everQualified && player.countedLikes >= 50 && (isActive || currentBumpedIds.has(player.playerId))))
       allAudienceCandidatesActive = false;
-    if (player.everQualified && player.countedLikes >= 100 && (isActive || currentBumpedIds.has(player.playerId))
+    if (player.everQualified && player.countedLikes >= 50 && (isActive || currentBumpedIds.has(player.playerId))
       && !oldAudienceIds.has(player.playerId) && !oldVipIds.has(player.playerId) && !currentBumpedIds.has(player.playerId)) {
       pushScoredPlayer(player.everSeated ? satHeap : neverSatHeap, player, score, queueLimit,
         player.everSeated ? 'seated' : 'qualified', playerIndex);
@@ -669,15 +670,23 @@ describe('Cinema 50-seat layout and like ranking', () => {
   });
 
   it('debounces automatic audience thresholds and keeps people already in queue', () => {
-    expect(CINEMA_LIKE_RULES.audienceThresholds).toEqual([[0, 100], [300, 200], [600, 500], [1200, 1000]]);
+    expect(CINEMA_LIKE_RULES.seatedThresholds).toEqual([[0, 50], [25, 70], [50, 100]]);
+    expect(CINEMA_LIKE_RULES.audienceThresholds).toEqual([[300, 200], [600, 500], [1200, 1000]]);
     const players = seededSeats(350);
     const first = updateCinemaLikeSeats(players, [], 0, 'A');
-    expect(first.state).toMatchObject({ audienceThreshold: 100, pendingAudienceThreshold: 200, pendingThresholdSinceMs: 0 });
+    expect(first.state).toMatchObject({ audienceThreshold: 50, pendingAudienceThreshold: 200, pendingThresholdSinceMs: 0 });
     const early = updateCinemaLikeSeats(first.players, first.seats, 20_000, 'A', first.state);
-    expect(early.state.audienceThreshold).toBe(100);
+    expect(early.state.audienceThreshold).toBe(50);
     const changed = updateCinemaLikeSeats(early.players, early.seats, 30_000, 'A', early.state);
     expect(changed.state.audienceThreshold).toBe(200);
     expect(changed.seats.filter((seat) => ![4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row)).length).toBe(35);
+  });
+
+  it.each([[24, 50], [25, 70], [49, 70], [50, 100]])('uses the tier for %i seated viewers', (count, expected) => {
+    const first = updateCinemaLikeSeats(seededSeats(count), [], 0, 'A');
+    const pending = updateCinemaLikeSeats(first.players, first.seats, 5_000, 'A', first.state);
+    const later = updateCinemaLikeSeats(pending.players, pending.seats, 35_000, 'A', pending.state);
+    expect(later.state.audienceThreshold).toBe(expected);
   });
 
   it('keeps a never-sat viewer out during inactivity and admits them again on a new like', () => {
@@ -694,7 +703,7 @@ describe('Cinema 50-seat layout and like ranking', () => {
   });
 
   it('requires a qualified threshold for VIP while allowing immediate vacant VIP fill', () => {
-    const below = player('below', 99, 0, { countedLikes: 99, everQualified: false, qualifiedAtMs: null });
+    const below = player('below', 99, 0, { countedLikes: 49, everQualified: false, qualifiedAtMs: null });
     const qualified = player('qualified', 10, 1);
     const result = updateCinemaLikeSeats([below, qualified], [], 0, 'A');
     expect(result.seats.filter((seat) => [4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row)).map((seat) => seat.playerId)).toEqual(['qualified']);
@@ -780,7 +789,7 @@ describe('Cinema 50-seat layout and like ranking', () => {
   it('does not admit sub-threshold users and expires waiting users after 61 seconds', () => {
     const players = seededSeats(70);
     const initial = updateCinemaLikeSeats(players, [], 0, 'A');
-    const low = player('low', 20, 1, { countedLikes: 99, everQualified: false, qualifiedAtMs: null });
+    const low = player('low', 20, 1, { countedLikes: 49, everQualified: false, qualifiedAtMs: null });
     const aged = initial.players.map((item) => ({ ...item, lastLikeAtMs: 0 }));
     const next = updateCinemaLikeSeats([...aged, low], initial.seats, 61_000, 'A', initial.state);
     expect(next.seats.some((seat) => seat.playerId === 'low')).toBe(false);

@@ -805,7 +805,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
 
       const video = await library.addFromStream('next.mp4', Readable.from([Buffer.from('fake-video')]), 'Video mới');
       await cinema.changeMedia({ commandId: 'select-new-video', expectedRevision: cinema.revision, type: 'SELECT', mediaId: video.id });
-      expect(cinema.topLikes()).toEqual([]);
+      expect(cinema.topLikes()).toEqual([expect.objectContaining({ safeDisplayName: 'Nguyễn Ánh', countedLikes: 4 })]);
 
       expect(cinema.ingestLike({ playerId: 'p2', displayName: 'Lê Ánh', likeCount: 7, receivedAtMs: now })).toBe(true);
       cinema.changeMode({ commandId: 'to-quiz', expectedRevision: cinema.modeEpoch, appMode: 'QUIZ' });
@@ -860,7 +860,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
     try {
       cinema.changeMode({ commandId: 'l2-seat-mode', expectedRevision: cinema.modeEpoch, appMode: 'CINEMA' });
-      expect(cinema.ingestLike({ playerId: 'seated', displayName: 'Seated', likeCount: 60, receivedAtMs: scheduler.now() })).toBe(true);
+      expect(cinema.ingestLike({ playerId: 'seated', displayName: 'Seated', likeCount: 40, receivedAtMs: scheduler.now() })).toBe(true);
       scheduler.advance(5_000);
       scheduler.advance(5_000);
       expect(cinema.snapshot().audience.slots.some((slot) => slot.playerId === 'seated')).toBe(false);
@@ -876,7 +876,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       expect(onLikeSnapshot).toHaveBeenCalledTimes(beforePublish);
       scheduler.advance(1);
       expect(onLikeSnapshot).toHaveBeenCalledTimes(beforePublish + 1);
-      expect(cinema.snapshot().audience.slots.find((slot) => slot.playerId === 'seated')?.likeCount).toBe(121);
+      expect(cinema.snapshot().audience.slots.find((slot) => slot.playerId === 'seated')?.likeCount).toBe(101);
     } finally { cinema.dispose(); store.close(); }
   });
 

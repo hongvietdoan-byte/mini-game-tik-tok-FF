@@ -267,7 +267,9 @@ export const CINEMA_LIKE_RULES = Object.freeze({
   activeMinuteMinLikes: 20,
   persistPerMinute: 2,
   persistHalfLifeMs: 300_000,
-  audienceThresholds: [[0, 100], [300, 200], [600, 500], [1200, 1000]] as const,
+  // Rạp vắng 50 tim, từ 25 ghế có người 70, đủ 50 ghế 100; hàng chờ đông thì tăng tiếp.
+  seatedThresholds: [[0, 50], [25, 70], [50, 100]] as const,
+  audienceThresholds: [[300, 200], [600, 500], [1200, 1000]] as const,
   thresholdDebounceMs: 30_000,
   audienceTurnMs: 60_000,
   audienceMaxChanges: 5,
@@ -284,6 +286,7 @@ export const CINEMA_LIKE_RULES = Object.freeze({
   restoreLikeWindowMs: 900_000,
   maxPersistedPlayers: 20_000,
 });
+export const CINEMA_MIN_SEAT_LIKES: number = CINEMA_LIKE_RULES.seatedThresholds[0][1];
 export const CINEMA_LIKE_REFRESH_MS = CINEMA_LIKE_RULES.tickMs;
 export const CINEMA_LIKE_HOLD_MS = CINEMA_LIKE_RULES.audienceTurnMs;
 export const CINEMA_LIKE_CHALLENGE_RATIO = CINEMA_LIKE_RULES.vipChallengeRatio;
@@ -306,7 +309,7 @@ export type CinemaLikeSeatUpdate = {
 };
 
 export function emptyCinemaLikeSeatState(): CinemaLikeSeatState {
-  return { audienceThreshold: 100, pendingAudienceThreshold: null, pendingThresholdSinceMs: null, audienceChangeTimesMs: [], vipChangeTimesMs: [], vipBumpedPlayerIds: [], topTierSinceMs: {} };
+  return { audienceThreshold: CINEMA_MIN_SEAT_LIKES, pendingAudienceThreshold: null, pendingThresholdSinceMs: null, audienceChangeTimesMs: [], vipChangeTimesMs: [], vipBumpedPlayerIds: [], topTierSinceMs: {} };
 }
 
 function finiteNonNegative(value: number) { return Number.isFinite(value) && value >= 0 ? value : 0; }
@@ -352,7 +355,7 @@ export function applyCinemaLikeEvent(current: CinemaLikePlayer | undefined, even
   const awardedMinute = minuteLikes >= CINEMA_LIKE_RULES.activeMinuteMinLikes && lastPersistMinuteAwarded !== minuteIndex
     ? minuteIndex : lastPersistMinuteAwarded;
   if (awardedMinute !== lastPersistMinuteAwarded) persist += CINEMA_LIKE_RULES.persistPerMinute;
-  const firstReachedAtMs = base.firstReachedAtMs ?? (base.countedLikes < 100 && countedLikes >= 100 ? atMs : null);
+  const firstReachedAtMs = base.firstReachedAtMs ?? (base.countedLikes < CINEMA_MIN_SEAT_LIKES && countedLikes >= CINEMA_MIN_SEAT_LIKES ? atMs : null);
   return {
     ...base,
     playerId,
@@ -482,8 +485,9 @@ export function topCinemaLikePlayers(players: Iterable<CinemaLikePlayer>, limit 
   return ranked.sort((a, b) => betterScoredPlayer(a, b) ? -1 : betterScoredPlayer(b, a) ? 1 : 0);
 }
 
-function audienceThresholdFor(queueLength: number) {
-  let threshold = 100;
+function audienceThresholdFor(queueLength: number, seatedCount: number) {
+  let threshold = CINEMA_MIN_SEAT_LIKES;
+  for (const [minimum, value] of CINEMA_LIKE_RULES.seatedThresholds) if (seatedCount >= minimum) threshold = value;
   for (const [minimum, value] of CINEMA_LIKE_RULES.audienceThresholds) if (queueLength >= minimum) threshold = value;
   return threshold;
 }
@@ -541,7 +545,7 @@ export function updateCinemaLikeSeats(
     return index === undefined ? undefined : players[index];
   };
   queueLength += currentBumped.length;
-  const desiredThreshold = audienceThresholdFor(queueLength);
+  const desiredThreshold = audienceThresholdFor(queueLength, current.length);
   let state: CinemaLikeSeatState = {
     ...previousState,
     audienceChangeTimesMs: previousState.audienceChangeTimesMs.filter((atMs) => nowMs - atMs < pace.audienceChangeWindowMs),
@@ -588,7 +592,7 @@ export function updateCinemaLikeSeats(
     if (vipEligible) {
       pushScoredPlayer(vipHeap, player, score, maxVipCandidates, 'score', playerIndex);
     }
-    const audienceEligible = player.everQualified && player.countedLikes >= 100 && (isActive || isBumped);
+    const audienceEligible = player.everQualified && player.countedLikes >= CINEMA_MIN_SEAT_LIKES && (isActive || isBumped);
     if (audienceEligible && !known) {
       pushScoredPlayer(player.everSeated ? satHeap : neverSatHeap, player, score, queueLimit,
         player.everSeated ? 'seated' : 'qualified', playerIndex);
