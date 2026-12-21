@@ -12,7 +12,7 @@ function measureCinemaMcText(text: string) {
   return context.measureText(text).width;
 }
 
-export function CinemaMc({ snapshot, viewState }: { snapshot: CinemaSnapshot; viewState: CinemaViewState }) {
+export function CinemaMc({ snapshot, viewState }: { snapshot: Pick<CinemaSnapshot, 'mc'>; viewState: CinemaViewState }) {
   const visible = snapshot.mc.visible;
   const text = typeof snapshot.mc.text === 'string' && snapshot.mc.text.trim() ? snapshot.mc.text : null;
   const [hasShown, setHasShown] = useState(false);

@@ -219,6 +219,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   }, [refresh]);
 
   const selected = media.find((item) => item.id === state?.cinema.media.mediaId) ?? null;
+  const hype = state?.cinema.hype ?? { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
   const mediaState = state?.cinema.media;
   const backgroundMediaId = state?.cinema.background?.mediaId ?? null;
   const canControl = Boolean((token || isP3Mock) && state?.appMode === 'CINEMA' && !busy);
@@ -299,6 +300,25 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       notify('Đã nhận lệnh video.');
       await refresh();
     } catch (error) { notify(error instanceof Error ? error.message : 'Không thực hiện được lệnh video.', 'error'); }
+    finally { setBusy(false); }
+  }
+
+  async function updateHype(enabled: boolean) {
+    if (!state || (!token && !isP3Mock)) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const ack = await sendWithSingleStaleRevisionRetry(
+        state.revision,
+        (revision) => cinemaApi.setHype(token, enabled, revision),
+        () => cinemaApi.getState(),
+        (fresh) => acceptCinemaState(fresh, Date.now()),
+        (error) => error instanceof ApiError && error.code === 'STALE_REVISION',
+      );
+      if (!ack.ok) throw new Error(ack.message ?? 'Không cập nhật được Quẩy cùng MV.');
+      notify(enabled ? 'Đã bật Quẩy cùng MV.' : 'Đã tắt Quẩy cùng MV.');
+      await refresh();
+    } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được Quẩy cùng MV.', 'error'); }
     finally { setBusy(false); }
   }
 
@@ -491,6 +511,13 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
             {scheduledAt !== null && <button type="button" disabled={!canControl} onClick={cancelSchedule}>Huỷ lịch</button>}
             <button type="button" disabled={!canControl || mediaState?.state !== 'PLAYING'} onClick={() => runCommand({ type: 'PAUSE' })}>Tạm dừng</button>
             <button type="button" disabled={!canControl} onClick={() => runScheduledAction({ type: 'NEXT' })}>Video kế tiếp</button>
+            <div className="cinema-hype-control" data-testid="cinema-hype-control">
+              <div className="cinema-hype-copy"><b>Quẩy cùng MV</b><small>Tự tắt khi hết video</small></div>
+              <button className="cinema-hype-toggle" type="button" role="switch" aria-label="Quẩy cùng MV"
+                aria-checked={hype.enabled} data-testid="cinema-hype-toggle" disabled={!canControl}
+                onClick={() => void updateHype(!hype.enabled)}>{hype.enabled ? 'BẬT' : 'TẮT'}</button>
+              <span className="cinema-hype-energy" data-testid="cinema-hype-energy">Độ cháy <b>{hype.energy} %</b></span>
+            </div>
           </div>
           <div className="cinema-seek-row"><input aria-label="Vị trí video" data-testid="cinema-seek-slider" type="range" min="0" max={seekDurationMs} step="1000" value={displayedSeekValue} disabled={!canControl || !selected} onPointerDown={startSeekDrag} onPointerUp={finishSeekDrag} onPointerCancel={finishSeekDrag} onKeyDown={startSeekDrag} onKeyUp={finishSeekDrag} onBlur={finishSeekDrag} onChange={(event) => changeSeekValue(Number(event.currentTarget.value))} /><span data-testid="cinema-seek-time">{formatCinemaPlaybackTime(displayedSeekValue)} / {formatCinemaPlaybackTime(seekDurationMs)}</span><button type="button" disabled={!canControl || !selected} onClick={seekToDraft}>Tua</button></div>
         </section>
