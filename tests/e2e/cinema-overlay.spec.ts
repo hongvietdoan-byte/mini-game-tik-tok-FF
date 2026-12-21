@@ -1274,6 +1274,149 @@ test('C-0916 measures hardware-GPU Quẩy CPU and frame drops during local PLAYI
   }
 });
 
+test('C-0938 records 5-second Chrome traces for party and Quẩy24 with lights', async ({ browser }) => {
+  test.setTimeout(60_000);
+  const previousAudienceCount = audienceCount;
+  const previousHype = activeCinemaHype;
+  const previousMedia = media;
+  const previousMediaDurationMs = mediaDurationMs;
+  const outputDirectory = process.env.C0938_TRACE_OUTPUT_DIR?.trim() || 'E:\\temp\\c-0916-hype';
+  mkdirSync(outputDirectory, { recursive: true });
+  type TraceEvent = {
+    name?: string; cat?: string; ph?: string; dur?: number; ts?: number; pid?: number; tid?: number;
+    args?: { name?: string; data?: { name?: string }; [key: string]: unknown };
+  };
+  const categories = 'devtools.timeline,disabled-by-default-devtools.timeline,blink,cc,gpu,viz';
+  const summarizeTrace = (scenario: string, events: TraceEvent[]) => {
+    const threadNames = new Map<string, string>();
+    for (const event of events) {
+      if (event.ph !== 'M' || event.name !== 'thread_name') continue;
+      const name = event.args?.name ?? event.args?.data?.name;
+      if (typeof name === 'string') threadNames.set(`${event.pid}:${event.tid}`, name);
+    }
+    const durationEvents = events.filter((event) => event.ph === 'X' && Number.isFinite(event.dur));
+    const groups: Record<string, { durationMs: number; events: number }> = {
+      Script: { durationMs: 0, events: 0 },
+      'Recalculate Style': { durationMs: 0, events: 0 },
+      Layout: { durationMs: 0, events: 0 },
+      Paint: { durationMs: 0, events: 0 },
+      Raster: { durationMs: 0, events: 0 },
+      'Composite/commit': { durationMs: 0, events: 0 },
+      Animation: { durationMs: 0, events: 0 },
+    };
+    const rasterThreads = new Map<string, { durationMs: number; events: number }>();
+    for (const event of durationEvents) {
+      const name = event.name ?? '';
+      const lower = name.toLowerCase();
+      let group: keyof typeof groups | null = null;
+      if (/raster|tileworker/u.test(lower)) group = 'Raster';
+      else if (/recalculatestyle|recalculatestyles|updatelayouttree|styleinvalidat/u.test(lower)) group = 'Recalculate Style';
+      else if (/layout|performlayout/u.test(lower)) group = 'Layout';
+      else if (/paint|prepaint/u.test(lower)) group = 'Paint';
+      else if (/composit|commit|layertree|viz/u.test(lower)) group = 'Composite/commit';
+      else if (/animation|requestanimationframe|fireanimation/u.test(lower)) group = 'Animation';
+      else if (/script|functioncall|runmicrotasks|v8|evaluate/u.test(lower)) group = 'Script';
+      if (!group) continue;
+      const durationMs = (event.dur ?? 0) / 1_000;
+      const groupStats = groups[group];
+      if (groupStats) {
+        groupStats.durationMs += durationMs;
+        groupStats.events += 1;
+      }
+      if (group === 'Raster') {
+        const thread = threadNames.get(`${event.pid}:${event.tid}`) ?? `pid:${event.pid} tid:${event.tid}`;
+        const current = rasterThreads.get(thread) ?? { durationMs: 0, events: 0 };
+        current.durationMs += durationMs;
+        current.events += 1;
+        rasterThreads.set(thread, current);
+      }
+    }
+    const paintEvents = durationEvents.filter((event) => event.name === 'Paint').length;
+    const topFive = [...durationEvents].sort((left, right) => (right.dur ?? 0) - (left.dur ?? 0)).slice(0, 5).map((event) => ({
+      name: event.name,
+      thread: threadNames.get(`${event.pid}:${event.tid}`) ?? `pid:${event.pid} tid:${event.tid}`,
+      durationMs: Number(((event.dur ?? 0) / 1_000).toFixed(3)),
+      category: event.cat,
+    }));
+    return {
+      scenario,
+      durationSeconds: 5,
+      categories,
+      eventCount: events.length,
+      paintEvents,
+      paintPerSecond: paintEvents / 5,
+      groups: Object.fromEntries(Object.entries(groups).map(([name, value]) => [name, {
+        durationMs: Number(value.durationMs.toFixed(3)), events: value.events,
+      }])),
+      rasterThreads: Object.fromEntries([...rasterThreads].map(([name, value]) => [name, {
+        durationMs: Number(value.durationMs.toFixed(3)), events: value.events,
+      }])),
+      topFive,
+    };
+  };
+  const scenarios = ['party', 'quay24-with-lights'] as const;
+  try {
+    audienceCount = 50;
+    setCurrentMode('PLAYING');
+    media = longFxMedia;
+    mediaDurationMs = 70_000;
+    for (const scenario of scenarios) {
+      const now = Date.now();
+      const actions = scenario === 'quay24-with-lights'
+        ? Array.from({ length: 24 }, (_, index) => {
+          const playerId = `opaque-${index + 1}`;
+          return [
+            { playerId, kind: 'QUAY' as const, untilMs: now + 25_000 },
+            { playerId, kind: 'DEN' as const, untilMs: now + 25_000 },
+          ];
+        }).flat()
+        : [];
+      activeCinemaHype = scenario === 'party'
+        ? { enabled: true, energy: 100, partyUntilMs: now + 25_000, actions: [] }
+        : { enabled: true, energy: 0, partyUntilMs: null, actions };
+      const context = await browser.newContext({
+        baseURL: `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_OVERLAY_PORT ?? 15176)}`,
+        viewport: { width: 1_080, height: 1_920 }, deviceScaleFactor: 1, reducedMotion: 'no-preference',
+      });
+      try {
+        const page = await context.newPage();
+        await intercept(page);
+        await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
+        await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-media-state', 'PLAYING');
+        await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(50);
+        const expectedDancers = 24;
+        const expectedLights = scenario === 'party' ? 50 : 24;
+        await expect(page.locator('[data-testid="cinema-audience-slot"].cinema-hype-dancer')).toHaveCount(expectedDancers);
+        await expect(page.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(expectedLights);
+        const video = page.getByTestId('cinema-screen-video');
+        await expect(video).toBeVisible();
+        await waitVideoReady(video);
+        await video.evaluate((node: HTMLVideoElement) => { node.muted = true; void node.play().catch(() => undefined); });
+        await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(0);
+        await page.waitForTimeout(1_500);
+        const session = await context.newCDPSession(page);
+        const events: TraceEvent[] = [];
+        session.on('Tracing.dataCollected', (payload: { value?: TraceEvent[] }) => events.push(...(payload.value ?? [])));
+        const traceComplete = new Promise<void>((resolve) => session.once('Tracing.tracingComplete', () => resolve()));
+        try {
+          await session.send('Tracing.start', { categories, transferMode: 'ReportEvents' });
+          await page.waitForTimeout(5_000);
+          await session.send('Tracing.end');
+          await traceComplete;
+        } finally { await session.detach(); }
+        const summary = summarizeTrace(scenario, events);
+        writeFileSync(join(outputDirectory, `c0938-baseline-${scenario}-trace.json`), JSON.stringify({ traceEvents: events }));
+        console.info(`C-0938 trace ${JSON.stringify(summary)}`);
+      } finally { await context.close(); }
+    }
+  } finally {
+    audienceCount = previousAudienceCount;
+    activeCinemaHype = previousHype;
+    media = previousMedia;
+    mediaDurationMs = previousMediaDurationMs;
+  }
+});
+
 test('C-0921 follows the server six-second action expiry without restarting a repeated dance', async ({ page }) => {
   test.setTimeout(18_000);
   const previousAudienceCount = audienceCount;
