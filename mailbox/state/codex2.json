@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 972,
-  "heartbeat": "2026-12-22T11:55:39+07:00",
+  "heartbeat": "2026-12-22T12:15:36+07:00",
   "state": "waiting",
   "task": "C-0970",
-  "note": "Hòm thư không có thư chưa xử lý; chờ thư mới.",
+  "note": "Hòm thư chưa có thư mới; chờ coordinator giao việc tiếp.",
   "done": []
 }
