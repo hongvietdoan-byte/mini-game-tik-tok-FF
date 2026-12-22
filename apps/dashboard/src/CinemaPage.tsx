@@ -16,6 +16,7 @@ import { useLoadBoard } from './load/useLoadBoard';
 import { cinemaPageStatus } from './p3Ui';
 import { sendWithSingleStaleRevisionRetry } from './cinemaCommand';
 import { cinemaMediaPositionAt, formatCinemaPlaybackTime } from './cinemaPlayback';
+import { cinemaPreviewSource, CINEMA_VIDEO_PROBE_UNKNOWN_MESSAGE, CINEMA_VIDEO_PLAYBACK_WARNING, createCinemaVideoProbeSession, type CinemaVideoProbeResult } from './cinemaVideoProbe';
 import { buildCommandEnvelope } from './logic';
 import { displayTikTokUsername, isValidTikTokUsername } from './tiktokSessionLogic';
 
@@ -40,6 +41,15 @@ const CINEMA_TABS = [
 type CinemaTabId = typeof CINEMA_TABS[number]['id'];
 type PendingTikTokSwitch = { username: string; sessionId: string | null };
 const SHOW_CINEMA_TIKTOK_SOURCE_CONTROL = import.meta.env.VITE_CINEMA_TIKTOK_SOURCE_CONTROL === 'true';
+const cinemaVideoProbeSessions = new WeakMap<Document, ReturnType<typeof createCinemaVideoProbeSession>>();
+
+function cinemaVideoProbeSessionForPage() {
+  const current = cinemaVideoProbeSessions.get(document);
+  if (current) return current;
+  const session = createCinemaVideoProbeSession();
+  cinemaVideoProbeSessions.set(document, session);
+  return session;
+}
 
 function storedCinemaTab(): CinemaTabId {
   try {
@@ -52,19 +62,19 @@ function scheduledTimeLabel(timestamp: number) {
   return new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false }).format(timestamp);
 }
 
-function MutedPreview({ state, media }: { state: CinemaStateResponse | null; media: CinemaMediaRecord | null }) {
+function MutedPreview({ state, media, probeStatus }: { state: CinemaStateResponse | null; media: CinemaMediaRecord | null; probeStatus?: CinemaVideoProbeResult | 'checking' }) {
   const playbackState = state?.cinema.media.state;
   const isPlayingOnLive = playbackState === 'PLAYING';
   const canPreview = Boolean(media && ['READY', 'PAUSED', 'ENDED'].includes(playbackState ?? ''));
-  const previewSource = media?.kind === 'DRIVE'
-    ? `/cinema/stream/${encodeURIComponent(media.id)}`
-    : media ? `/cinema/media/${encodeURIComponent(media.id)}` : '';
+  const previewSource = media ? cinemaPreviewSource(media) : '';
   return <div className="cinema-preview" data-testid="cinema-preview">
     {isPlayingOnLive ? <div className="cinema-preview-empty"><span>FFA AWARDS</span><b>MÀN CHIẾU</b><small>ĐANG CHIẾU TRÊN LIVE · xem trực tiếp trên live</small></div>
       : !canPreview ? <div className="cinema-preview-empty"><span>FFA AWARDS</span><b>MÀN CHIẾU</b><small>{media ? 'Video chưa sẵn sàng để kiểm trước.' : 'Chọn hoặc nhập một video để xem kiểm trước.'}</small></div>
         : media?.kind === 'YOUTUBE' ? <iframe key={media.id} src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(media.remoteId)}?playsinline=1&mute=1`}
       title={`Preview YouTube: ${media.label}`} allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture" allowFullScreen />
         : media ? <video key={media.id} src={previewSource} muted playsInline controls preload="metadata" aria-label="Video kiểm trước tắt tiếng" /> : null}
+    {media?.kind === 'LOCAL' && probeStatus === 'unplayable' && <div className="cinema-video-probe-preview-error" role="alert">{CINEMA_VIDEO_PLAYBACK_WARNING}</div>}
+    {media?.kind === 'LOCAL' && probeStatus === 'unknown' && <div className="cinema-video-probe-preview-unknown" role="status">{CINEMA_VIDEO_PROBE_UNKNOWN_MESSAGE}</div>}
     <span className="cinema-muted-badge">KIỂM TRƯỚC · TẮT TIẾNG · không lên live</span>
   </div>;
 }
@@ -72,6 +82,22 @@ function MutedPreview({ state, media }: { state: CinemaStateResponse | null; med
 export function CinemaPage({ token, client, snapshot, isMock }: { token: string; client: DashboardClient; snapshot: AdminSnapshot | null; isMock: boolean }) {
   const [state, setState] = useState<CinemaStateResponse | null>(null);
   const [media, setMedia] = useState<CinemaMediaRecord[]>([]);
+  const [videoProbeStatuses, setVideoProbeStatuses] = useState<Record<string, CinemaVideoProbeResult | 'checking'>>({});
+  const videoProbeSessionRef = useRef<ReturnType<typeof createCinemaVideoProbeSession> | null>(null);
+  if (!videoProbeSessionRef.current) videoProbeSessionRef.current = cinemaVideoProbeSessionForPage();
+  const checkLocalVideo = useCallback((item: CinemaMediaRecord) => {
+    if (item.kind !== 'LOCAL') return Promise.resolve('unknown' as const);
+    const session = videoProbeSessionRef.current!;
+    if (!session.has(item.id)) setVideoProbeStatuses((current) => ({ ...current, [item.id]: 'checking' }));
+    const check = session.check(item.id, cinemaPreviewSource(item));
+    void check.then((result) => setVideoProbeStatuses((current) => ({ ...current, [item.id]: result })));
+    return check;
+  }, []);
+  useEffect(() => {
+    for (const item of media) {
+      if (item.kind === 'LOCAL') void checkLocalVideo(item);
+    }
+  }, [checkLocalVideo, media]);
   const [mediaJobs, setMediaJobs] = useState<NonNullable<Awaited<ReturnType<typeof cinemaApi.listMedia>>['jobs']>>([]);
   const [scheduleValue, setScheduleValue] = useState(() => dateTimeLocal(Date.now() + 10_000));
   const [seekValue, setSeekValue] = useState(0);
@@ -422,6 +448,13 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
 
   async function setBackground(mediaId: string | null) {
     if (!state || (!token && !isP3Mock)) return;
+    if (mediaId) {
+      const candidate = media.find((item) => item.id === mediaId);
+      if (candidate?.kind === 'LOCAL' && await checkLocalVideo(candidate) === 'unplayable') {
+        notify(CINEMA_VIDEO_PLAYBACK_WARNING, 'error');
+        return;
+      }
+    }
     const authToken = token ?? '';
     setBusy(true);
     setMessage('');
@@ -755,7 +788,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
               <span className="cinema-hype-energy" data-testid="cinema-hype-energy">Độ cháy <b>{hype.energy} %</b></span>
             </div>
           </div>
-          <MutedPreview state={state} media={selected} />
+          <MutedPreview state={state} media={selected} probeStatus={selected ? videoProbeStatuses[selected.id] : undefined} />
           {selected?.warning && <p className="cinema-warning cinema-warning-panel">{selected.warning}</p>}
           {mediaState?.error && <p className="cinema-warning cinema-warning-panel" role="alert">{mediaState.error}. Overlay sẽ giữ nền chờ.</p>}
           <div className="cinema-controls">
@@ -811,8 +844,14 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
           <section className="cinema-tab-panel" role="tabpanel" tabIndex={0} id="cinema-panel-video" aria-labelledby="cinema-tab-video" data-testid="cinema-video-panel" hidden={activeTab !== 'video'}>
             <CinemaLibraryPanel token={token} media={media} remoteJobs={mediaJobs} selectedMediaId={selected?.id ?? null}
               playingMediaId={mediaState?.state === 'PLAYING' ? mediaState.mediaId : null} backgroundMediaId={backgroundMediaId}
-              canControl={canControl} isLive={Boolean(liveMediaOrPoll)} onSetBackground={(mediaId) => void setBackground(mediaId)}
-              onSelect={(command) => void runCommand(command)} onRefresh={refresh} onToast={notify} onRequestConfirm={requestConfirm} onActiveJobCount={setActiveJobCount} />
+              canControl={canControl} isLive={Boolean(liveMediaOrPoll)} videoProbeStatuses={videoProbeStatuses} onSetBackground={(mediaId) => void setBackground(mediaId)}
+              onSelect={(command) => {
+                if (command.type === 'SELECT') {
+                  const selectedMedia = media.find((item) => item.id === command.mediaId);
+                  if (selectedMedia?.kind === 'LOCAL') void checkLocalVideo(selectedMedia);
+                }
+                void runCommand(command);
+              }} onRefresh={refresh} onToast={notify} onRequestConfirm={requestConfirm} onActiveJobCount={setActiveJobCount} />
             <section className="cinema-card cinema-schedule-card" data-testid="cinema-schedule-card">
               <div className="cinema-card-title"><div><span className="eyebrow">ĐIỀU KHIỂN VIDEO</span><h2>Hẹn giờ phát</h2></div>
                 {scheduledAt !== null && <span className="cinema-p3-pill warn">LỊCH {scheduledTimeLabel(scheduledAt)}</span>}

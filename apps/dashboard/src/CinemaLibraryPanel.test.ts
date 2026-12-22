@@ -17,12 +17,12 @@ const background: CinemaMediaRecord = {
   durationMs: 8_000, videoCodec: 'H.264', audioCodec: null, warning: null, source: 'FILE',
 };
 
-function renderPanel(playingMediaId: string | null, backgroundMediaId: string | null = null, items = media) {
+function renderPanel(playingMediaId: string | null, backgroundMediaId: string | null = null, items = media, videoProbeStatuses: Record<string, 'playable' | 'unplayable' | 'unknown' | 'checking'> = {}) {
   return renderToStaticMarkup(createElement(CinemaLibraryPanel, {
     token: 'admin-secret', media: items, remoteJobs: [], selectedMediaId: items[0]?.id ?? null, playingMediaId, backgroundMediaId,
     canControl: true, isLive: false, onSelect: vi.fn(), onRefresh: async () => undefined,
     onSetBackground: vi.fn(),
-    onToast: vi.fn(), onRequestConfirm: vi.fn(), onActiveJobCount: vi.fn(),
+    onToast: vi.fn(), onRequestConfirm: vi.fn(), onActiveJobCount: vi.fn(), videoProbeStatuses,
   }));
 }
 
@@ -75,6 +75,31 @@ describe('CinemaLibraryPanel', () => {
     expect(backgroundLibrary).toContain('aria-label="Bỏ video nền Phòng chờ"');
     expect(backgroundLibrary).toContain('>Bỏ nền</button>');
     expect(backgroundLibrary).toContain('aria-label="Xoá video nền Phòng chờ"');
+  });
+
+  it('shows a failed playback warning in the video row and keeps main playback controls available', () => {
+    const html = renderPanel(null, null, media, { 'media-1': 'unplayable' });
+
+    expect(html).toContain('data-video-probe-status="unplayable"');
+    expect(html).toContain('Trình duyệt không phát được video này. Hãy xuất lại H.264.');
+    expect(html).toContain('>Đang chọn</button>');
+  });
+
+  it('shows the unknown result without disabling local video actions', () => {
+    const html = renderPanel(null, null, media, { 'media-1': 'unknown' });
+
+    expect(html).toContain('Chưa rõ khả năng phát video này. Bạn vẫn có thể tiếp tục.');
+    expect(html).toContain('>Đang chọn</button>');
+  });
+
+  it('marks a failed current background red but keeps the remove-background button enabled', () => {
+    const html = renderPanel(null, 'background-1', [...media, background], { 'background-1': 'unplayable' });
+    const backgroundLibrary = html.split('data-testid="cinema-background-library"')[1]?.split('</section>')[0] ?? '';
+
+    expect(backgroundLibrary).toContain('KHÔNG PHÁT ĐƯỢC');
+    expect(backgroundLibrary).toContain('Video nền không phát được');
+    expect(backgroundLibrary).toContain('>Bỏ nền</button>');
+    expect(backgroundLibrary).not.toContain('disabled=""');
   });
 
   it('labels remote sources, warns that they need a network, and blocks them as backgrounds', () => {

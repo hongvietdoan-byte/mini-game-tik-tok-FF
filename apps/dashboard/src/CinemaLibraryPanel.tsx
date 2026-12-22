@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import type { CinemaMediaJob, CinemaMediaRecord, CinemaMediaUsage } from '@quiz/contracts';
 import { cinemaApi, type CinemaMediaCommandInput } from './cinemaApi';
 import { formatBytes, remoteCinemaMediaKind, validateCinemaMediaUrl } from './p3Ui';
+import { CINEMA_VIDEO_PROBE_UNKNOWN_MESSAGE, CINEMA_VIDEO_PLAYBACK_WARNING, type CinemaVideoProbeResult } from './cinemaVideoProbe';
 
 type FileJob = {
   id: string;
@@ -26,6 +27,7 @@ function mediaDuration(durationMs: number | null) {
 
 export function CinemaLibraryPanel({
   token, media, remoteJobs, selectedMediaId, playingMediaId, backgroundMediaId, canControl, isLive, onSelect, onSetBackground, onRefresh, onToast, onRequestConfirm, onActiveJobCount,
+  videoProbeStatuses,
 }: {
   token: string;
   media: CinemaMediaRecord[];
@@ -41,6 +43,7 @@ export function CinemaLibraryPanel({
   onToast: (message: string, kind?: 'success' | 'error' | 'info') => void;
   onRequestConfirm: (body: string, onContinue: () => void) => void;
   onActiveJobCount: (count: number) => void;
+  videoProbeStatuses?: Record<string, CinemaVideoProbeResult | 'checking'>;
 }) {
   const playbackFileInput = useRef<HTMLInputElement>(null);
   const backgroundFileInput = useRef<HTMLInputElement>(null);
@@ -263,11 +266,14 @@ export function CinemaLibraryPanel({
           const local = item.kind === 'LOCAL';
           const kindLabel = item.kind === 'YOUTUBE' ? 'YouTube' : item.kind === 'DRIVE' ? 'Drive' : source === 'LINK' ? 'Link đã tải' : 'Từ máy';
           const formatLabel = item.kind === 'YOUTUBE' ? 'YouTube' : item.kind === 'DRIVE' ? 'Google Drive' : item.mimeType === 'video/mp4' ? 'MP4' : 'WebM';
-          return <li className={`cinema-p3-mrow ${selected ? 'is-selected' : ''}`} key={item.id} data-testid="cinema-media-row" data-usage="PLAYBACK">
+          return <li className={`cinema-p3-mrow ${selected ? 'is-selected' : ''}`} key={item.id} data-testid="cinema-media-row" data-usage="PLAYBACK" data-video-probe-status={local ? videoProbeStatuses?.[item.id] ?? 'unchecked' : 'ignored'}>
             <span className="cinema-p3-source">{kindLabel}</span>
             <div><b title={item.label}>{item.label}</b><small>{formatLabel} · {mediaDuration(item.durationMs)}{local ? ` · ${item.videoCodec ?? 'codec chưa rõ'}` : ''}</small>
               {!local && <small className="cinema-warning">Phát trực tiếp, cần mạng ổn định.</small>}
-              {item.warning && <small className="cinema-warning">{item.warning}</small>}</div>
+              {item.warning && <small className="cinema-warning">{item.warning}</small>}
+              {local && videoProbeStatuses?.[item.id] === 'unplayable' && <small className="cinema-video-probe-warning" role="alert">{CINEMA_VIDEO_PLAYBACK_WARNING}</small>}
+              {local && videoProbeStatuses?.[item.id] === 'unknown' && <small className="cinema-video-probe-unknown" role="status">{CINEMA_VIDEO_PROBE_UNKNOWN_MESSAGE}</small>}
+            </div>
             <div className="cinema-p3-row-actions">
               <button type="button" className={`cinema-p3-btn ${selected ? '' : 'ghost'}`} disabled={!canControl} title={!canControl ? 'Chỉ chọn được video khi có mã quản trị và Cinema đang hoạt động.' : undefined}
                 onClick={() => onSelect({ type: 'SELECT', mediaId: item.id })}>{selected ? 'Đang chọn' : 'Chọn'}</button>
@@ -297,11 +303,15 @@ export function CinemaLibraryPanel({
         {backgroundMedia.map((item) => {
           const active = item.id === backgroundMediaId;
           const formatLabel = item.mimeType === 'video/mp4' ? 'MP4' : 'WebM';
-          return <li className={`cinema-p3-mrow ${active ? 'is-selected' : ''}`} key={item.id} data-testid="cinema-background-row" data-usage="BACKGROUND">
+          const failed = videoProbeStatuses?.[item.id] === 'unplayable';
+          return <li className={`cinema-p3-mrow ${active ? 'is-selected' : ''}`} key={item.id} data-testid="cinema-background-row" data-usage="BACKGROUND" data-video-probe-status={videoProbeStatuses?.[item.id] ?? 'unchecked'}>
             <span className="cinema-p3-source">Từ máy</span>
-            <div><b title={item.label}>{item.label}</b><small>{formatLabel} · {mediaDuration(item.durationMs)} · {item.videoCodec ?? 'codec chưa rõ'}</small></div>
+            <div><b title={item.label}>{item.label}</b><small>{formatLabel} · {mediaDuration(item.durationMs)} · {item.videoCodec ?? 'codec chưa rõ'}</small>
+              {failed && <small className="cinema-video-probe-warning" role="alert">{CINEMA_VIDEO_PLAYBACK_WARNING}</small>}
+              {videoProbeStatuses?.[item.id] === 'unknown' && <small className="cinema-video-probe-unknown" role="status">{CINEMA_VIDEO_PROBE_UNKNOWN_MESSAGE}</small>}
+            </div>
             <div className="cinema-p3-row-actions">
-              {active && <span className="cinema-p3-pill ok" aria-label="Video nền đang dùng">ĐANG DÙNG</span>}
+              {active && <span className={`cinema-p3-pill ${failed ? 'bad' : 'ok'}`} aria-label={failed ? 'Video nền không phát được' : 'Video nền đang dùng'}>{failed ? 'KHÔNG PHÁT ĐƯỢC' : 'ĐANG DÙNG'}</span>}
               <button type="button" className={`cinema-p3-btn ${active ? '' : 'ghost'}`} aria-label={active ? `Bỏ video nền ${item.label}` : `Dùng ${item.label} làm video nền`}
                 disabled={!canControl} title={!canControl ? 'Chỉ đổi video nền khi có mã quản trị và Cinema đang hoạt động.' : 'Video nền phát lặp, tắt tiếng khi chờ.'}
                 onClick={() => onSetBackground(active ? null : item.id)}>{active ? 'Bỏ nền' : 'Dùng làm nền'}</button>
