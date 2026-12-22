@@ -3,7 +3,7 @@ import type { CinemaHypeState } from '@quiz/contracts';
 export type CinemaHypeMemory = {
   /** Event IDs are kept in insertion order and capped so a reconnect cannot grow RAM forever. */
   seenEventIds: Map<string, true>;
-  /** Last accepted Hype comment per kind/player pair, for the per-action five-second limit. */
+  /** Last accepted Hype comment per person, shared by both action kinds. */
   lastAcceptedAtMs: Map<string, number>;
   /** Last accepted comment per person inside the rolling 60-second energy window. */
   recentPeople: Map<string, number>;
@@ -27,7 +27,7 @@ export type CinemaHypeComment = Readonly<{
 export const CINEMA_HYPE_RULES = Object.freeze({
   commentCooldownMs: 5_000,
   activeWindowMs: 60_000,
-  actionDurationMs: 6_000,
+  actionDurationMs: 10_000,
   partyDurationMs: 10_000,
   partyRestMs: 30_000,
   /** Người gõ cần có để đầy thanh: 5 % người xem, trong khoảng 5–30 người. */
@@ -61,12 +61,17 @@ export function emptyCinemaHypeMemory(): CinemaHypeMemory {
 }
 
 /**
- * Hype accepts only a single, exact Vietnamese keyword after Unicode normalization.
+ * Hype accepts one to six normalized keywords and ignores punctuation/symbols.
  */
 export function cinemaHypeCommentKind(text: unknown): 'QUAY' | 'DEN' | null {
-  if (typeof text !== 'string' || text.length > 16) return null;
-  const word = text.normalize('NFC').trim().toLocaleLowerCase('vi');
-  return word === 'quẩy' ? 'QUAY' : word === 'đèn' ? 'DEN' : null;
+  if (typeof text !== 'string' || text.length > 120 || Array.from(text).length > 60) return null;
+  const words = text.normalize('NFC').toLocaleLowerCase('vi')
+    .replace(/[\p{P}\p{S}\u200D\uFE0E\uFE0F\u{E0020}-\u{E007F}]/gu, ' ')
+    .trim().split(/\s+/u)
+    .filter(Boolean)
+    .map((word) => word.replace(/(.)\1+/gu, '$1'));
+  if (words.length < 1 || words.length > 6 || words.some((word) => !['quẩy', 'quẫy', 'quay', 'đèn'].includes(word))) return null;
+  return words[0] === 'đèn' ? 'DEN' : 'QUAY';
 }
 
 function targetPeople(viewerCount: number | null): number {
@@ -186,15 +191,14 @@ export function ingestCinemaHypeComment(
     memory.seenEventIds.set(comment.eventId, true);
     trimOldest(memory.seenEventIds, CINEMA_HYPE_RULES.maxRememberedEventIds);
   }
-  // Each action kind has its own cooldown, so a second kind can start immediately.
-  const cooldownKey = `${kind}:${comment.playerId}`;
+  const cooldownKey = comment.playerId;
   const lastAccepted = memory.lastAcceptedAtMs.get(cooldownKey);
   if (lastAccepted !== undefined && nowMs - lastAccepted < CINEMA_HYPE_RULES.commentCooldownMs) return state;
   memory.lastAcceptedAtMs.delete(cooldownKey);
   memory.lastAcceptedAtMs.set(cooldownKey, nowMs);
   memory.recentPeople.delete(comment.playerId);
   memory.recentPeople.set(comment.playerId, nowMs);
-  trimOldest(memory.lastAcceptedAtMs, CINEMA_HYPE_RULES.maxRememberedPeople * 2);
+  trimOldest(memory.lastAcceptedAtMs, CINEMA_HYPE_RULES.maxRememberedPeople);
   trimOldest(memory.recentPeople, CINEMA_HYPE_RULES.maxRememberedPeople);
 
   if (seatedPlayerIds.has(comment.playerId)) {
@@ -210,13 +214,13 @@ export function ingestCinemaHypeComment(
       otherPeopleActions = otherPeopleActions.filter((action) => action.playerId !== oldestPlayerId);
     }
     const untilMs = nowMs + CINEMA_HYPE_RULES.actionDurationMs;
-    // Starting either action refreshes the other one too, keeping both effects in sync.
-    const otherOwnActions = state.actions
-      .filter((action) => action.playerId === comment.playerId && action.kind !== kind)
-      .map((action) => ({ ...action, untilMs }));
     state = {
       ...state,
-      actions: [...otherPeopleActions, ...otherOwnActions, { playerId: comment.playerId, kind, untilMs }],
+      actions: [
+        ...otherPeopleActions,
+        { playerId: comment.playerId, kind: 'QUAY', untilMs },
+        { playerId: comment.playerId, kind: 'DEN', untilMs },
+      ],
     };
     memory.lastActionAtMs.delete(comment.playerId);
     memory.lastActionAtMs.set(comment.playerId, nowMs);

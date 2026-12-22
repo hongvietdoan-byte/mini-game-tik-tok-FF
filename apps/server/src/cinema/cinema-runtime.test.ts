@@ -160,7 +160,10 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       adapter.emitComment({ source: 'TIKTOK', ...comment });
       await waitForImmediateTurns(1);
       const hype = runtime.snapshot().hype;
-      expect(hype.actions).toMatchObject([{ playerId, kind: 'QUAY' }]);
+      expect(hype.actions).toEqual([
+        { playerId, kind: 'QUAY', untilMs: scheduler.now() + 10_000 },
+        { playerId, kind: 'DEN', untilMs: scheduler.now() + 10_000 },
+      ]);
       expect(JSON.stringify(hype)).not.toContain(rawUserId);
     } finally {
       runtime.dispose();
@@ -187,7 +190,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
 
       adapter.emit({ userId: 'mock-viewer-1', displayName: 'Viewer 1', text: 'quẩy', eventId: 'hype-poll-on' });
       await waitForImmediateTurns(1);
-      expect(runtime.snapshot().hype.energy).toBe(10);
+      expect(runtime.snapshot().hype.energy).toBe(20);
       expect(store.loadCounterBallots(opened.poll.questionId)).toHaveLength(0);
 
       runtime.setHype({ commandId: 'hype-poll-disable', expectedRevision: runtime.revision, enabled: false });
@@ -219,7 +222,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
         adapter.emit({ userId: `ordinary-${index}`, displayName: 'Viewer', text: 'bình luận thường', eventId: `ordinary-${index}` });
       }
       adapter.emit({ userId: 'hype-after-ordinary', displayName: 'Viewer', text: 'đèn', eventId: 'hype-after-ordinary' });
-      await vi.waitFor(() => expect(runtime.snapshot().hype.energy).toBe(10), { timeout: 1_000 });
+      await vi.waitFor(() => expect(runtime.snapshot().hype.energy).toBe(20), { timeout: 1_000 });
     } finally {
       runtime.dispose();
       await live.dispose();
@@ -457,8 +460,8 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       await sendComment('c0955-a-quay', rawUserId, 'quẩy');
       await sendComment('c0955-a-den', rawUserId, 'Đèn');
       expect(runtime.snapshot().hype.actions).toEqual([
-        { playerId, kind: 'QUAY', untilMs: scheduler.now() + 6_000 },
-        { playerId, kind: 'DEN', untilMs: scheduler.now() + 6_000 },
+        { playerId, kind: 'QUAY', untilMs: scheduler.now() + 10_000 },
+        { playerId, kind: 'DEN', untilMs: scheduler.now() + 10_000 },
       ]);
 
       const energyBeforeUnseatedComment = runtime.snapshot().hype.energy;
@@ -471,22 +474,32 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       await vi.waitFor(() => expect(runtime.snapshot().media.state).toBe('ENDED'));
       expect(runtime.snapshot().hype).toMatchObject({ enabled: true, energy: expect.any(Number) });
       expect(runtime.snapshot().hype.actions).toHaveLength(2);
-      scheduler.advance(3_950);
+      scheduler.advance(7_950);
       expect(runtime.snapshot().hype.actions).toEqual([]);
 
       await runtime.changeMedia({ commandId: 'c0955-select-second', expectedRevision: runtime.revision, type: 'SELECT', mediaId: second.id });
       await runtime.changeMedia({ commandId: 'c0955-play-second', expectedRevision: runtime.revision, type: 'PLAY', startsAtServerMs: scheduler.now() });
       expect(runtime.snapshot().hype.enabled).toBe(true);
       await sendComment('c0955-c-second-video', rawUserId, 'quẩy');
-      expect(runtime.snapshot().hype.actions).toContainEqual({ playerId, kind: 'QUAY', untilMs: scheduler.now() + 6_000 });
+      expect(runtime.snapshot().hype.actions).toEqual([
+        { playerId, kind: 'QUAY', untilMs: scheduler.now() + 10_000 },
+        { playerId, kind: 'DEN', untilMs: scheduler.now() + 10_000 },
+      ]);
 
       scheduler.advance(2_050);
       await vi.waitFor(() => expect(runtime.snapshot().media.state).toBe('ENDED'));
+      const actionsBeforeSharedCooldown = runtime.snapshot().hype.actions;
+      await sendComment('c0955-d-too-soon', rawUserId, 'đèn');
+      expect(runtime.snapshot().hype.actions).toEqual(actionsBeforeSharedCooldown);
+      scheduler.advance(3_000);
       await sendComment('c0955-d-after-ended', rawUserId, 'đèn');
       expect(runtime.snapshot().hype.enabled).toBe(true);
-      expect(runtime.snapshot().hype.actions).toContainEqual({ playerId, kind: 'DEN', untilMs: scheduler.now() + 6_000 });
+      expect(runtime.snapshot().hype.actions).toEqual([
+        { playerId, kind: 'QUAY', untilMs: scheduler.now() + 10_000 },
+        { playerId, kind: 'DEN', untilMs: scheduler.now() + 10_000 },
+      ]);
 
-      scheduler.advance(6_000);
+      scheduler.advance(10_000);
       const seatedActionCountBeforeParty = runtime.snapshot().hype.actions.length;
       expect(seatedActionCountBeforeParty).toBe(0);
       for (let index = 0; index < 10; index += 1) {
@@ -504,9 +517,10 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       const newlySeatedId = 'c0955-newly-seated-viewer';
       await addSeat(newlySeatedId, 'Người vừa lên ghế');
       await sendComment('c0955-f-new-seat-action', newlySeatedId, 'đèn');
-      expect(runtime.snapshot().hype.actions).toContainEqual({
-        playerId: hashTikTokUserId(newlySeatedId), kind: 'DEN', untilMs: scheduler.now() + 6_000,
-      });
+      expect(runtime.snapshot().hype.actions).toEqual([
+        { playerId: hashTikTokUserId(newlySeatedId), kind: 'QUAY', untilMs: scheduler.now() + 10_000 },
+        { playerId: hashTikTokUserId(newlySeatedId), kind: 'DEN', untilMs: scheduler.now() + 10_000 },
+      ]);
 
       await runtime.changeMedia({ commandId: 'c0955-replay-second', expectedRevision: runtime.revision, type: 'PLAY', startsAtServerMs: scheduler.now() });
       expect(runtime.snapshot().media.state).toBe('PLAYING');
