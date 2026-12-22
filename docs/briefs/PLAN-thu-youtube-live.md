@@ -30,3 +30,15 @@ Cổng máy C-0806; B1 và B4 chạy khi codex2 không đo CPU.
 - Lần tái hiện 43 s hôm 21/12 cũng dùng trình duyệt tự động nên không chứng minh được lỗi nằm ở YouTube hay ở video.
 - **B2, main hiện tại:** 2/2 link live kẹt LOADING, PLAY trả CINEMA_MEDIA_NOT_READY.
 - B3 giao Codex 1: C-0994. B4 phải chạy trong trình duyệt thường, không headless.
+
+## Đã chứng minh trên Edge thật (23/12 ~00:35, 2 cửa sổ cùng lúc, 94 s)
+| Cửa sổ | navigator.webdriver | Video thường | Luồng live |
+|---|---|---|---|
+| `--remote-debugging-port=0` (như game) | true | mã 5 sau 55 s phát | mã 5 sau 57 s phát |
+| Không có cờ gỡ lỗi | false | chạy hết 94 s | chạy hết 94 s |
+
+## Phương án sửa (chờ người dùng duyệt giao)
+1. `tools/open-game-windows.ps1`: bỏ hẳn `--remote-debugging-port` và `--remote-allow-origins` ở cửa sổ program, không điều khiển Edge qua DevTools nữa. Trang program tự gửi innerWidth/innerHeight/devicePixelRatio về máy chủ cục bộ; script đọc số đó và chỉnh cỡ bằng `Resize-ProgramWindow` (Win32) như hiện nay. Không đổi sang số cổng cố định để che cờ.
+2. Kiểm: khung vẫn đúng 1080x1920; mở lại khi cửa sổ đang mở không bị nhân đôi; máy chủ chậm; cửa sổ phóng to; test sao lưu còn đạt.
+3. Chạy 1 link live + 1 video thường ≥ 10 phút trong cửa sổ mở bằng script mới.
+4. Chế độ live: C-0994. Rồi B4 (60 phút, ngắt mạng 3 lần).
