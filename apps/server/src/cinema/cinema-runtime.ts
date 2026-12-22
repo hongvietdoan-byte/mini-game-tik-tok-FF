@@ -131,7 +131,7 @@ export class CinemaRuntime {
   private pollTimer: unknown | null = null;
   private pollSnapshotTimer: unknown | null = null;
   private lastPollSnapshotAtMs: number | null = null;
-  private hype: CinemaHypeState = { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
+  private hype: CinemaHypeState = { enabled: false, energy: 0, partyUntilMs: null, restUntilMs: null, actions: [] };
   private readonly hypeMemory: CinemaHypeMemory = emptyCinemaHypeMemory();
   private hypeRefreshHandle: unknown | null = null;
   private lastHypeSnapshotAtMs: number | null = null;

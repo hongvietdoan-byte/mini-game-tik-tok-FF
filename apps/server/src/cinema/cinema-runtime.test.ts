@@ -120,12 +120,12 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       expect(enabled).toMatchObject({ ok: true, revision: 1 });
       expect(runtime.setHype({ commandId: 'hype-enable', expectedRevision: 0, enabled: true }))
         .toMatchObject({ ok: true, duplicate: true, revision: 1 });
-      expect(runtime.snapshot().hype).toEqual({ enabled: true, energy: 0, partyUntilMs: null, actions: [] });
+      expect(runtime.snapshot().hype).toEqual({ enabled: true, energy: 0, partyUntilMs: null, restUntilMs: null, actions: [] });
       runtime.changeMode({ commandId: 'hype-mode-off', expectedRevision: runtime.modeEpoch, appMode: 'QUIZ' });
       expect(runtime.snapshot().hype.enabled).toBe(false);
 
       const restarted = new CinemaRuntime(store, library, () => 1_000, () => null);
-      expect(restarted.snapshot().hype).toEqual({ enabled: false, energy: 0, partyUntilMs: null, actions: [] });
+      expect(restarted.snapshot().hype).toEqual({ enabled: false, energy: 0, partyUntilMs: null, restUntilMs: null, actions: [] });
       restarted.dispose();
     } finally { runtime.dispose(); store.close(); }
   });
@@ -511,7 +511,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       await runtime.changeMedia({ commandId: 'c0955-replay-second', expectedRevision: runtime.revision, type: 'PLAY', startsAtServerMs: scheduler.now() });
       expect(runtime.snapshot().media.state).toBe('PLAYING');
       runtime.setHype({ commandId: 'c0955-manual-off', expectedRevision: runtime.revision, enabled: false });
-      expect(runtime.snapshot().hype).toEqual({ enabled: false, energy: 0, partyUntilMs: null, actions: [] });
+      expect(runtime.snapshot().hype).toEqual({ enabled: false, energy: 0, partyUntilMs: null, restUntilMs: null, actions: [] });
     } finally {
       runtime.dispose();
       await live.dispose();
