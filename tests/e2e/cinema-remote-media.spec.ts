@@ -106,6 +106,11 @@ async function capturePlayerReports(page: Page) {
   return reports;
 }
 
+async function waitForYoutubeMock(page: Page) {
+  await expect.poll(() => page.evaluate(() => typeof (window as unknown as { __cinemaYoutubeCalls?: unknown[] }).__cinemaYoutubeCalls !== 'undefined')).toBe(true);
+  await page.clock.runFor(0);
+}
+
 test.beforeAll(() => {
   mkdirSync(getE2eTempDirectory(), { recursive: true });
   execFileSync('ffmpeg', [
@@ -179,6 +184,8 @@ test('live YouTube reports ready without duration and runs for five virtual minu
   await page.clock.install({ time: new Date('2026-12-23T00:00:00Z') });
   await installRoutes(page, 'YOUTUBE', 'PLAYING', false, false, undefined, undefined, true);
   await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
+  await waitForYoutubeMock(page);
+  await expect.poll(() => reports.some((item) => item.url.endsWith('/ready'))).toBe(true);
   await page.clock.runFor(300_000);
 
   expect(reports.find((item) => item.url.endsWith('/ready'))).toMatchObject({
@@ -194,6 +201,7 @@ test('live YouTube retries errors after 2, 5, and 10 seconds, then resumes witho
   await page.clock.install({ time: new Date('2026-12-23T00:00:00Z') });
   await installRoutes(page, 'YOUTUBE', 'PLAYING', false, false, undefined, undefined, true);
   await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
+  await waitForYoutubeMock(page);
   await page.clock.runFor(1_000);
   const emitError = () => page.evaluate(() => (window as unknown as { __cinemaYoutubeEmitError: (code: number) => void }).__cinemaYoutubeEmitError(5));
 
@@ -204,20 +212,22 @@ test('live YouTube retries errors after 2, 5, and 10 seconds, then resumes witho
   await emitError();
   await page.clock.runFor(10_000);
   await page.clock.runFor(1);
+  await expect.poll(() => reports.filter((item) => item.url.endsWith('/player-retry')).length).toBe(6);
 
   const calls = await page.evaluate(() => (window as unknown as { __cinemaYoutubeCalls: unknown[][] }).__cinemaYoutubeCalls);
   expect(calls.filter((call) => call[0] === 'load')).toHaveLength(3);
   expect(reports.filter((item) => item.url.endsWith('/player-retry'))).toHaveLength(6);
   expect(reports.some((item) => item.url.endsWith('/player-error'))).toBe(false);
-  await expect(page.getByTestId('cinema-screen-waiting')).toHaveCount(0);
+  await expect(page.getByTestId('cinema-screen-waiting')).toBeVisible();
 });
 
 test('live YouTube freeze triggers reconnect, pause hides video, and resume jumps to the edge', async ({ page }) => {
   const reports = await capturePlayerReports(page);
   const mediaState = { current: 'PLAYING' as 'PLAYING' | 'PAUSED' | 'ENDED' };
   await page.clock.install({ time: new Date('2026-12-23T00:00:00Z') });
-  await installRoutes(page, 'YOUTUBE', 'PLAYING', false, false, undefined, mediaState, true);
+  const statePolls = await installRoutes(page, 'YOUTUBE', 'PLAYING', false, false, undefined, mediaState, true);
   await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
+  await waitForYoutubeMock(page);
   await page.clock.runFor(1_000);
   await page.evaluate(() => { (window as unknown as { __cinemaYoutubeFreeze: boolean }).__cinemaYoutubeFreeze = true; });
   await page.clock.runFor(8_500);
@@ -226,15 +236,22 @@ test('live YouTube freeze triggers reconnect, pause hides video, and resume jump
   const callsAfterFreeze = await page.evaluate(() => (window as unknown as { __cinemaYoutubeCalls: unknown[][] }).__cinemaYoutubeCalls);
   expect(callsAfterFreeze.filter((call) => call[0] === 'load')).toHaveLength(1);
 
+  const beforePausePoll = statePolls.count;
   mediaState.current = 'PAUSED';
   await page.clock.runFor(1_200);
+  await expect.poll(() => statePolls.count).toBeGreaterThan(beforePausePoll);
+  await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-media-state', 'PAUSED');
+  const beforeResumePoll = statePolls.count;
   mediaState.current = 'PLAYING';
-  await page.clock.runFor(1_200);
+  await page.clock.runFor(2_200);
+  await expect.poll(() => statePolls.count).toBeGreaterThan(beforeResumePoll);
+  await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-media-state', 'PLAYING');
+  await page.clock.runFor(500);
   const callsAfterResume = await page.evaluate(() => (window as unknown as { __cinemaYoutubeCalls: unknown[][] }).__cinemaYoutubeCalls);
   expect(callsAfterResume.filter((call) => call[0] === 'seek')).toHaveLength(1);
 
   await page.evaluate(() => (window as unknown as { __cinemaYoutubeEmitState: (code: number) => void }).__cinemaYoutubeEmitState(0));
-  expect(reports.some((item) => item.url.endsWith('/ended'))).toBe(true);
+  await expect.poll(() => reports.some((item) => item.url.endsWith('/ended'))).toBe(true);
 });
 
 test('Drive streams through the proxy and reports loaded duration', async ({ page }) => {

@@ -62,13 +62,23 @@ type MediaRow = {
 function toRecord(row: MediaRow): CinemaMediaRecord {
   const kind = row.kind === 'YOUTUBE' || row.kind === 'DRIVE' ? row.kind : 'LOCAL';
   const usage = row.usage === 'BACKGROUND' ? 'BACKGROUND' : 'PLAYBACK';
-  if (kind !== 'LOCAL') {
+  if (kind === 'YOUTUBE') {
     const expectedPrefix = `${kind}:`;
     const remoteId = row.remote_ref?.startsWith(expectedPrefix) ? row.remote_ref.slice(expectedPrefix.length) : '';
     if (!remoteId) throw new CinemaMediaError('Thông tin video từ xa không hợp lệ.', 500, 'CINEMA_REMOTE_UPSTREAM_FAILED');
     return {
-      id: row.id, label: row.label, kind, usage: 'PLAYBACK', remoteId,
-      ...(kind === 'YOUTUBE' ? { isLive: row.is_live === 1 } : {}),
+      id: row.id, label: row.label, kind: 'YOUTUBE', usage: 'PLAYBACK', remoteId,
+      isLive: row.is_live === 1,
+      fileName: null, mimeType: null, sizeBytes: 0,
+      durationMs: row.duration_ms === null ? null : Number(row.duration_ms),
+      videoCodec: null, audioCodec: null, warning: null, source: 'LINK',
+    };
+  }
+  if (kind === 'DRIVE') {
+    const remoteId = row.remote_ref?.startsWith('DRIVE:') ? row.remote_ref.slice('DRIVE:'.length) : '';
+    if (!remoteId) throw new CinemaMediaError('Thông tin video từ xa không hợp lệ.', 500, 'CINEMA_REMOTE_UPSTREAM_FAILED');
+    return {
+      id: row.id, label: row.label, kind: 'DRIVE', usage: 'PLAYBACK', remoteId,
       fileName: null, mimeType: null, sizeBytes: 0,
       durationMs: row.duration_ms === null ? null : Number(row.duration_ms),
       videoCodec: null, audioCodec: null, warning: null, source: 'LINK',

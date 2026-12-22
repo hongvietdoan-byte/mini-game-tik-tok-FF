@@ -184,6 +184,7 @@ function makeCinemaState(mediaState: 'READY' | 'PLAYING'): CinemaStateResponse {
         mediaId: mediaState === 'PLAYING' ? 'c0681-voice-duck-video' : null,
         kind: mediaState === 'PLAYING' ? 'LOCAL' : null,
         remoteId: null,
+        isLive: false,
         positionMs: 0, durationMs: mediaState === 'PLAYING' ? 10_000 : null,
         paused: mediaState !== 'PLAYING', startsAtServerMs: mediaState === 'PLAYING' ? now : null, error: null,
       },
