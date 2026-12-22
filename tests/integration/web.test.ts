@@ -84,6 +84,11 @@ describe('V3.1 — phục vụ dashboard + overlay cùng một cổng (bộ cài
     expect((await app.inject({ method: 'GET', url: '/api/program-window/metrics', headers })).json().windows).toEqual([
       { ...payload, updatedAtMs: 1_000 },
     ]);
+    expect((await app.inject({ method: 'GET', url: `/api/program-window/metrics?windowCode=${payload.windowCode}`, headers })).json().windows)
+      .toEqual([{ ...payload, updatedAtMs: 1_000 }]);
+    expect((await app.inject({ method: 'GET', url: '/api/program-window/metrics?windowCode=00000000-0000-4000-8000-000000000000', headers })).json().windows)
+      .toEqual([]);
+    expect((await app.inject({ method: 'GET', url: '/api/program-window/metrics?unknown=true', headers })).statusCode).toBe(422);
     expect((await app.inject({
       method: 'POST', url: '/api/program-window/metrics', headers: { host: headers.host, origin: 'https://evil.example' }, payload,
     })).statusCode).toBe(403);

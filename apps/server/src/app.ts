@@ -1330,9 +1330,12 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     return reply.code(204).send();
   });
 
-  app.get('/api/program-window/metrics', async (req, reply) => {
+  app.get<{ Querystring: { windowCode?: string } }>('/api/program-window/metrics', async (req, reply) => {
     if (!strictLocalSameOrigin(req)) return reply.code(403).send({ ok: false, code: 'FORBIDDEN_ORIGIN' });
-    return { windows: programWindowMetrics.list() };
+    const parsed = z.object({ windowCode: z.string().uuid().optional() }).strict().safeParse(req.query ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED' });
+    const windows = programWindowMetrics.list();
+    return { windows: parsed.data.windowCode ? windows.filter((item) => item.windowCode === parsed.data.windowCode) : windows };
   });
 
   app.get('/api/hud', async () => hudStore.get());

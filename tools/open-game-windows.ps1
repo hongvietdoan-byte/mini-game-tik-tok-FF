@@ -1,4 +1,4 @@
-param(
+﻿param(
   [Parameter(Mandatory = $true)]
   [string]$Root,
   [string]$EdgePath = '',
@@ -52,11 +52,34 @@ function Resolve-ProgramSize {
 
 function Get-EdgeProcessForProfile {
   param([string]$ProfilePath)
-  foreach ($candidate in (Get-CimInstance Win32_Process -ErrorAction Stop)) {
+  $candidates = $null
+  $querySucceeded = $false
+  for ($attempt = 1; $attempt -le 4; $attempt += 1) {
+    try {
+      $candidates = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+      $querySucceeded = $true
+      break
+    } catch {
+      if ($attempt -lt 4) {
+        Write-Host ("[quiz] CANH BAO: WMI loi khi tim Edge; thu lai {0}/3." -f $attempt)
+        Start-Sleep -Milliseconds 500
+      }
+    }
+  }
+  if (-not $querySucceeded) {
+    $script:EdgeProcessQueryUnavailable = $true
+    Write-Host '[quiz] CANH BAO: WMI van loi sau 3 lan thu lai; tiep tuc mo cua so nhung khong the xac minh process.'
+    return $null
+  }
+  $script:EdgeProcessQueryUnavailable = $false
+  foreach ($candidate in $candidates) {
     if ([string]$candidate.CommandLine -match '(?i)(?:^|\s)--type(?:=|\s)') { continue }
     if (-not (Test-UserDataDirCommandLine -CommandLine ([string]$candidate.CommandLine) -ExpectedPath $ProfilePath)) { continue }
     $process = Get-Process -Id ([int]$candidate.ProcessId) -ErrorAction SilentlyContinue
-    if ($process) { return $process }
+    if ($process -and $process.MainWindowHandle -ne [IntPtr]::Zero) {
+      $process | Add-Member -NotePropertyName CommandLine -NotePropertyValue ([string]$candidate.CommandLine) -Force
+      return $process
+    }
   }
   return $null
 }
@@ -67,23 +90,30 @@ function Wait-EdgeProcessForProfile {
   while ((Get-Date) -lt $deadline) {
     $process = Get-EdgeProcessForProfile -ProfilePath $ProfilePath
     if ($process) { return $process }
+    if ($script:EdgeProcessQueryUnavailable) { return $null }
     Start-Sleep -Milliseconds 100
   }
   return $null
 }
 
 function Wait-ProgramMetrics {
-  param([string]$BaseUrl, [int]$WaitSeconds = 25)
+  param([string]$BaseUrl, [int]$WaitSeconds = 25, [string]$WindowCode = '')
   $origin = ([Uri]$BaseUrl).GetLeftPart([UriPartial]::Authority)
   $metricsUrl = "$BaseUrl/api/program-window/metrics"
+  if (-not [string]::IsNullOrWhiteSpace($WindowCode)) {
+    $metricsUrl += '?windowCode=' + [Uri]::EscapeDataString($WindowCode)
+  }
   $deadline = (Get-Date).AddSeconds($WaitSeconds)
   while ((Get-Date) -lt $deadline) {
     try {
       $response = Invoke-RestMethod -Uri $metricsUrl -Headers @{ Origin = $origin } -TimeoutSec 2
-      $metrics = @($response.windows) | Select-Object -First 1
-      if ($metrics -and [int]$metrics.width -gt 0 -and [int]$metrics.height -gt 0 -and
-          [double]$metrics.devicePixelRatio -gt 0 -and -not [string]::IsNullOrWhiteSpace([string]$metrics.windowCode)) {
-        return $metrics
+      $metrics = @($response.windows)
+      $validMetrics = @($metrics | Where-Object {
+        [int]$_.width -gt 0 -and [int]$_.height -gt 0 -and [double]$_.devicePixelRatio -gt 0 -and
+          -not [string]::IsNullOrWhiteSpace([string]$_.windowCode)
+      })
+      if ($validMetrics.Count -gt 0) {
+        return $validMetrics
       }
     } catch {
       # Overlay program có thể đang khởi động hoặc chưa kịp gửi viewport đầu tiên.
@@ -94,8 +124,20 @@ function Wait-ProgramMetrics {
 }
 
 function Get-ProgramMetrics {
-  param([string]$BaseUrl)
-  return Wait-ProgramMetrics -BaseUrl $BaseUrl -WaitSeconds 1
+  param([string]$BaseUrl, [string]$WindowCode = '')
+  return Wait-ProgramMetrics -BaseUrl $BaseUrl -WaitSeconds 1 -WindowCode $WindowCode
+}
+
+function Wait-ProgramMetricsChange {
+  param([string]$BaseUrl, [object[]]$BeforeMetrics, [int]$WaitMilliseconds = 1500)
+  $deadline = (Get-Date).AddMilliseconds($WaitMilliseconds)
+  while ((Get-Date) -lt $deadline) {
+    $afterMetrics = @(Get-ProgramMetrics -BaseUrl $BaseUrl)
+    $changedMetric = Get-ChangedProgramWindowMetric -BeforeMetrics $BeforeMetrics -AfterMetrics $afterMetrics
+    if ($changedMetric) { return $changedMetric }
+    Start-Sleep -Milliseconds 100
+  }
+  return $null
 }
 
 function Resize-ProgramWindow {
@@ -108,6 +150,7 @@ function Resize-ProgramWindow {
     [double]$DevicePixelRatio
   )
   $process = Get-EdgeProcessForProfile -ProfilePath $ProfilePath
+  if (-not $process -and $script:EdgeProcessQueryUnavailable) { return $false }
   if (-not $process) { throw "Khong tim thay Edge dung user-data-dir '$ProfilePath'." }
   if ($process.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Edge dung profile program chua co cua so de resize.' }
   $previousDpiContext = [QuizWindowNative]::SetThreadDpiAwarenessContext([IntPtr](-4))
@@ -127,6 +170,7 @@ function Resize-ProgramWindow {
     if (-not [QuizWindowNative]::SetWindowPos($handle, [IntPtr]::Zero, $rect.Left, $rect.Top, $target.Width, $target.Height, 0x0414)) {
       throw "SetWindowPos that bai (Win32 $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))."
     }
+    return $true
   } finally {
     $null = [QuizWindowNative]::SetThreadDpiAwarenessContext($previousDpiContext)
   }
@@ -216,32 +260,54 @@ $dashboardArguments = @(
 )
 
 try {
-  if (-not (Get-EdgeProcessForProfile -ProfilePath $programProfile)) {
+  $programProcess = Get-EdgeProcessForProfile -ProfilePath $programProfile
+  $programQueryUnavailable = $script:EdgeProcessQueryUnavailable
+  if ($programProcess -and [string]$programProcess.CommandLine -match '(?i)(?:^|\s)--remote-debugging-port(?:=|\s|$)') {
+    Write-Host '[quiz] CANH BAO: hay dong cua so program cu roi mo lai (cua so nay con remote-debugging-port).'
+  } elseif (-not $programProcess) {
     Start-Process -FilePath $EdgePath -ArgumentList $programArguments | Out-Null
-    if (-not (Wait-EdgeProcessForProfile -ProfilePath $programProfile)) {
+    if (-not $programQueryUnavailable -and -not (Wait-EdgeProcessForProfile -ProfilePath $programProfile) -and -not $script:EdgeProcessQueryUnavailable) {
       throw 'Khong xac minh duoc tien trinh cua so program theo user-data-dir trong 5 giay.'
     }
   }
-  if (-not (Get-EdgeProcessForProfile -ProfilePath $dashboardProfile)) {
+  $dashboardProcess = Get-EdgeProcessForProfile -ProfilePath $dashboardProfile
+  $dashboardQueryUnavailable = $script:EdgeProcessQueryUnavailable
+  if (-not $dashboardProcess) {
     Start-Process -FilePath $EdgePath -ArgumentList $dashboardArguments | Out-Null
-    if (-not (Wait-EdgeProcessForProfile -ProfilePath $dashboardProfile)) {
+    if (-not $dashboardQueryUnavailable -and -not (Wait-EdgeProcessForProfile -ProfilePath $dashboardProfile) -and -not $script:EdgeProcessQueryUnavailable) {
       throw 'Khong xac minh duoc tien trinh cua so Dashboard theo user-data-dir trong 5 giay.'
     }
   }
 
-  $metrics = Wait-ProgramMetrics -BaseUrl $ServerBaseUrl -WaitSeconds 25
-  if (-not $metrics) {
+  $metricsList = @(Wait-ProgramMetrics -BaseUrl $ServerBaseUrl -WaitSeconds 25)
+  if ($metricsList.Count -eq 0) {
     $windowTimer.Stop()
     Write-Host '[quiz] CANH BAO: trang program khong bao kich thuoc sau 25 giay; khong mo them cua so va khong the xac minh khung game.'
     Write-Host ("[quiz] Kich thuoc yeu cau: {0}x{1} CSS px." -f $Width, $Height)
     exit 1
   }
+  $metrics = $metricsList | Select-Object -First 1
+  $selectedWindowCode = ''
   for ($attempt = 0; $attempt -lt 10; $attempt += 1) {
     if ([int]$metrics.width -eq $Width -and [int]$metrics.height -eq $Height) { break }
-    Resize-ProgramWindow -ProfilePath $programProfile -TargetWidth $Width -TargetHeight $Height -CurrentWidth ([int]$metrics.width) -CurrentHeight ([int]$metrics.height) -DevicePixelRatio ([double]$metrics.devicePixelRatio)
-    Start-Sleep -Milliseconds 300
-    $metrics = Get-ProgramMetrics -BaseUrl $ServerBaseUrl
-    if (-not $metrics) { break }
+    $resized = Resize-ProgramWindow -ProfilePath $programProfile -TargetWidth $Width -TargetHeight $Height -CurrentWidth ([int]$metrics.width) -CurrentHeight ([int]$metrics.height) -DevicePixelRatio ([double]$metrics.devicePixelRatio)
+    if (-not $resized) {
+      Write-Host '[quiz] CANH BAO: WMI khong xac minh duoc cua so; cac cua so Edge da duoc mo, bo qua resize.'
+      break
+    }
+    if ($attempt -eq 0 -and [string]::IsNullOrWhiteSpace($selectedWindowCode)) {
+      $changedMetrics = Wait-ProgramMetricsChange -BaseUrl $ServerBaseUrl -BeforeMetrics $metricsList
+      if ($changedMetrics) { $selectedWindowCode = [string]$changedMetrics.windowCode }
+    } else {
+      Start-Sleep -Milliseconds 300
+    }
+    if ([string]::IsNullOrWhiteSpace($selectedWindowCode)) {
+      $metricsList = @(Get-ProgramMetrics -BaseUrl $ServerBaseUrl)
+    } else {
+      $metricsList = @(Get-ProgramMetrics -BaseUrl $ServerBaseUrl -WindowCode $selectedWindowCode)
+    }
+    if ($metricsList.Count -eq 0) { break }
+    $metrics = $metricsList | Select-Object -First 1
   }
 
   $windowTimer.Stop()

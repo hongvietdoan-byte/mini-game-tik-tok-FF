@@ -10,8 +10,9 @@ function Get-ProgramWindowResizeTarget {
   )
 
   if ($TargetWidth -lt 1 -or $TargetHeight -lt 1 -or $OuterWidth -lt 1 -or $OuterHeight -lt 1 -or
-      $CurrentWidth -lt 1 -or $CurrentHeight -lt 1 -or -not [double]::IsFinite($DevicePixelRatio) -or $DevicePixelRatio -le 0) {
-    throw 'Thông số resize viewport không hợp lệ.'
+      $CurrentWidth -lt 1 -or $CurrentHeight -lt 1 -or [double]::IsNaN($DevicePixelRatio) -or
+      [double]::IsInfinity($DevicePixelRatio) -or $DevicePixelRatio -le 0) {
+    throw 'Invalid viewport resize values.'
   }
 
   [pscustomobject]@{
@@ -34,4 +35,18 @@ function Test-UserDataDirCommandLine {
   } catch { return $false }
 }
 
-Export-ModuleMember -Function Get-ProgramWindowResizeTarget, Test-UserDataDirCommandLine
+function Get-ChangedProgramWindowMetric {
+  param([object[]]$BeforeMetrics, [object[]]$AfterMetrics)
+  $beforeByCode = @{}
+  foreach ($item in $BeforeMetrics) { $beforeByCode[[string]$item.windowCode] = $item }
+  foreach ($item in $AfterMetrics) {
+    $code = [string]$item.windowCode
+    if ($beforeByCode.ContainsKey($code) -and
+        ([int]$item.width -ne [int]$beforeByCode[$code].width -or [int]$item.height -ne [int]$beforeByCode[$code].height)) {
+      return $item
+    }
+  }
+  return $null
+}
+
+Export-ModuleMember -Function Get-ProgramWindowResizeTarget, Test-UserDataDirCommandLine, Get-ChangedProgramWindowMetric
