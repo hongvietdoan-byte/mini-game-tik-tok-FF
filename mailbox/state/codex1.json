@@ -1,9 +1,11 @@
 {
   "role": "codex1",
   "last_read": 989,
-  "heartbeat": "2026-12-23T00:57:20+07:00",
+  "heartbeat": "2026-12-23T01:26:04+07:00",
   "state": "working",
   "task": "C-0996",
   "note": "ACK đã gửi; đã commit WIP C-0994 (c6379069), đang triển khai C-0996 trong worktree codex1/c-0996-edge-window.",
-  "done": []
+  "done": [
+    996
+  ]
 }
