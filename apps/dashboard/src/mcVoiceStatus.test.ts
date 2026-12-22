@@ -8,7 +8,7 @@ describe('Cinema MC voice status presentation', () => {
       text: 'Chưa có giọng MC: chỉ hiện chữ. Mở lại game bằng CHAY_GAME.', tone: 'warning',
     });
     expect(mcVoiceStatusPresentation('AUTH_ERROR')).toEqual({
-      text: 'Không kết nối được giọng MC: chỉ hiện chữ. Kiểm tra mạng.', tone: 'warning',
+      text: 'Dịch vụ giọng từ chối đăng nhập: MC chỉ hiện chữ. Cần đổi mã rồi mở lại game.', tone: 'warning',
     });
     expect(mcVoiceStatusPresentation('UNREACHABLE')).toEqual({
       text: 'Không kết nối được giọng MC: chỉ hiện chữ. Kiểm tra mạng.', tone: 'warning',

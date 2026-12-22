@@ -153,26 +153,56 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     if (activeTab !== 'mc') return;
     let active = true;
     let requestInFlight = false;
+    let checkingRetries = 0;
+    let checkingRetryTimeout: number | null = null;
+    const clearCheckingRetry = () => {
+      if (checkingRetryTimeout === null) return;
+      window.clearTimeout(checkingRetryTimeout);
+      checkingRetryTimeout = null;
+    };
     const refreshMcVoiceStatus = async () => {
       if (!active || document.visibilityState !== 'visible' || requestInFlight) return;
       requestInFlight = true;
       try {
         const preflight = await client.getPreflight(token, { includeMcVoiceStatus: true });
-        if (active) setMcVoiceStatus(preflight.mcVoiceStatus ?? 'UNREACHABLE');
+        if (!active) return;
+        const status = preflight.mcVoiceStatus ?? 'UNREACHABLE';
+        setMcVoiceStatus(status);
+        if (status === 'CHECKING') {
+          if (checkingRetryTimeout === null && checkingRetries < 10) {
+            checkingRetries += 1;
+            checkingRetryTimeout = window.setTimeout(() => {
+              checkingRetryTimeout = null;
+              void refreshMcVoiceStatus();
+            }, 2_000);
+          }
+        } else {
+          checkingRetries = 0;
+          clearCheckingRetry();
+        }
       } catch {
         if (active) setMcVoiceStatus('UNREACHABLE');
+        checkingRetries = 0;
+        clearCheckingRetry();
       } finally {
         requestInFlight = false;
       }
     };
     const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') void refreshMcVoiceStatus();
+      if (document.visibilityState === 'visible') {
+        checkingRetries = 0;
+        void refreshMcVoiceStatus();
+      }
     };
     void refreshMcVoiceStatus();
-    const interval = window.setInterval(() => void refreshMcVoiceStatus(), 60_000);
+    const interval = window.setInterval(() => {
+      checkingRetries = 0;
+      void refreshMcVoiceStatus();
+    }, 60_000);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       active = false;
+      clearCheckingRetry();
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };

@@ -112,6 +112,19 @@ async function readP3MediaId(page: Page): Promise<string | null> {
   });
 }
 
+test('captures the whole MC tab while a Quiz session exists', async ({ page }) => {
+  const output = 'E:/temp/c-0969';
+  mkdirSync(output, { recursive: true });
+  await openScene(page, 1, [1920, 1080]);
+  expect(await readP3CurrentSession(page)).not.toBeNull();
+  await page.getByRole('tab', { name: 'MC' }).click();
+  await expect(page.getByTestId('cinema-mc-voice-status')).toHaveText('Chưa có giọng MC: chỉ hiện chữ. Mở lại game bằng CHAY_GAME.');
+  await page.getByTestId('cinema-tabpanel').screenshot({
+    path: join(output, 'mc-tab-with-quiz-session-1920x1080.png'),
+    animations: 'disabled',
+  });
+});
+
 test('loop switch and explicit status stay visible at 1920 and 1360 dashboard widths', async ({ page }) => {
   const output = 'E:/temp/c-0902-loop-switch';
   mkdirSync(output, { recursive: true });

@@ -79,6 +79,10 @@ test('shows safe ready and missing voice states in Cinema without an open Quiz s
   await expect(status).toHaveAttribute('role', 'status');
   await expect(status).toHaveAttribute('aria-live', 'polite');
   await expect(page.getByText('Tạo phiên Quiz để dùng điều khiển MC.')).toBeVisible();
+  await page.getByTestId('cinema-tabpanel').screenshot({
+    path: join(screenshotDirectory, 'mc-voice-status-ready-1920x1080.png'),
+    animations: 'disabled',
+  });
   await expect.poll(async () => (await (await request.get(`${serverUrl}/api/sessions/current`)).json() as { sessionId: string | null }).sessionId).toBeNull();
   expect(statusRequests).toBeGreaterThan(0);
   const requestsBeforeLeavingMc = statusRequests;
@@ -113,4 +117,20 @@ test('shows safe ready and missing voice states in Cinema without an open Quiz s
       animations: 'disabled',
     });
   }
+});
+
+test('rechecks CHECKING and shows READY within four seconds', async ({ page, request }) => {
+  test.skip(process.env.QUIZ_CINEMA_ENABLED !== '1', 'C-0971 E2E cần QUIZ_CINEMA_ENABLED=1.');
+  await prepareCinemaMode(page, request);
+  let statusRequests = 0;
+  await page.route('**/api/preflight*', async (route) => {
+    if (new URL(route.request().url()).searchParams.get('includeMcVoiceStatus') !== '1') return route.fallback();
+    statusRequests += 1;
+    await route.fulfill({ json: { checks: [], mcVoiceStatus: statusRequests <= 2 ? 'CHECKING' : 'READY' } });
+  });
+
+  await page.goto(dashboardUrl);
+  await expect(page.getByTestId('cinema-dashboard')).toBeVisible();
+  await expect(page.getByTestId('cinema-mc-voice-status')).toHaveText('Giọng MC sẵn sàng', { timeout: 4_000 });
+  expect(statusRequests).toBeGreaterThanOrEqual(3);
 });
