@@ -1,7 +1,7 @@
 {
   "role": "codex1",
   "last_read": 989,
-  "heartbeat": "2026-12-23T02:20:57+07:00",
+  "heartbeat": "2026-12-23T02:49:11+07:00",
   "state": "working",
   "task": "C-0997",
   "note": "ACK C-0997; chuyển sang sửa 5 điểm trên codex1/c-0996-edge-window, chỉ test tiến trình giả",
@@ -9,6 +9,7 @@
     994,
     996,
     997,
-    998
+    998,
+    1000
   ]
 }
