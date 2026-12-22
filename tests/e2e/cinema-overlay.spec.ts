@@ -3463,13 +3463,80 @@ test('C-0505 applies independent house lights and keeps FX away from all 50 name
   await expect(autoPollDim).toHaveCSS('transition-duration', '1.5s');
   console.log('C-0505 AUTO POLL opacity=0; CSS transition=1.5s; deadline=1700ms from rendered POLL state');
   await expect(page.getByTestId('cinema-nameplate')).toHaveCount(50);
+  const nameplateEvidencePath = process.env.C1010_SCREENSHOT_PATH?.trim();
+  if (nameplateEvidencePath) {
+    mkdirSync(dirname(nameplateEvidencePath), { recursive: true });
+    await page.screenshot({ path: nameplateEvidencePath });
+  }
   const brightNameplates = await page.getByTestId('cinema-nameplate').evaluateAll((nodes) => nodes.map((node) => {
     const box = node.getBoundingClientRect();
     const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-    return { center, color: getComputedStyle(node.querySelector('b')!).color };
+    const style = getComputedStyle(node);
+    return {
+      center,
+      playerId: node.getAttribute('data-player-id') ?? '',
+      testId: node.getAttribute('data-testid'),
+      className: node.className,
+      bbox: { x: box.x, y: box.y, width: box.width, height: box.height },
+      zIndex: style.zIndex,
+      opacity: style.opacity,
+      pointerEvents: style.pointerEvents,
+      visibility: style.visibility,
+      dataEnter: node.getAttribute('data-enter'),
+      dataReady: node.getAttribute('data-ready'),
+      ancestors: (() => {
+        const ancestors: Array<{ tag: string; testId: string | null; className: string; pointerEvents: string; zIndex: string; opacity: string }> = [];
+        for (let current: Element | null = node; current && ancestors.length < 6; current = current.parentElement) {
+          const currentStyle = getComputedStyle(current);
+          ancestors.push({
+            tag: current.tagName.toLowerCase(),
+            testId: current.getAttribute('data-testid'),
+            className: typeof current.className === 'string' ? current.className : String(current.className),
+            pointerEvents: currentStyle.pointerEvents,
+            zIndex: currentStyle.zIndex,
+            opacity: currentStyle.opacity,
+          });
+        }
+        return ancestors;
+      })(),
+      color: getComputedStyle(node.querySelector('b')!).color,
+    };
   }));
-  const brightHitTargets = await page.evaluate((centers) => centers.map(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest('.cinema-nameplate'))), brightNameplates.map(({ center }) => center));
-  expect(brightHitTargets.every(Boolean)).toBe(true);
+  const brightHitDiagnostics = await page.evaluate((nameplates) => nameplates.flatMap((nameplate) => {
+    const stack = document.elementsFromPoint(nameplate.center.x, nameplate.center.y);
+    const isTargetHit = (node: Element) => node.closest(`.cinema-nameplate[data-player-id="${CSS.escape(nameplate.playerId)}"]`) !== null;
+    if (stack.some(isTargetHit)) return [];
+    return [{
+      nameplate,
+      stack: stack.slice(0, 8).map((node) => {
+        const box = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        return {
+          tag: node.tagName.toLowerCase(),
+          id: node.id,
+          testId: node.getAttribute('data-testid'),
+          className: typeof node.className === 'string' ? node.className : String(node.className),
+          bbox: { x: box.x, y: box.y, width: box.width, height: box.height },
+          zIndex: style.zIndex,
+          opacity: style.opacity,
+          pointerEvents: style.pointerEvents,
+          visibility: style.visibility,
+          backgroundColor: style.backgroundColor,
+        };
+      }),
+    }];
+  }), brightNameplates);
+  if (brightHitDiagnostics.length) {
+    console.log(`C-1010 blocked nameplate hit targets=${JSON.stringify(brightHitDiagnostics.map(({ nameplate, stack }) => ({
+      playerId: nameplate.playerId,
+      bbox: nameplate.bbox,
+      visibility: nameplate.visibility,
+      dataEnter: nameplate.dataEnter,
+      dataReady: nameplate.dataReady,
+      blocker: stack[0] ?? null,
+    })))}`);
+  }
+  expect(brightHitDiagnostics, `C-1010: ${brightHitDiagnostics.length} nameplate centers missed`).toHaveLength(0);
   const brightSeatGeometry = await page.getByTestId('cinema-seat').evaluateAll((nodes) => nodes.map((node) => {
     const box = node.getBoundingClientRect();
     return [node.getAttribute('data-seat-id'), box.x, box.y, box.width, box.height];

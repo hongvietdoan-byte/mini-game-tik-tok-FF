@@ -381,13 +381,6 @@ const HypePerson = memo(function HypePerson({ item, person, renderState, onPerso
     };
   }, [personKey, stageRef]);
   useLayoutEffect(() => {
-    if (!settled) return;
-    // Tên chờ nhân vật vẽ xong rồi mới hiện, để hai thứ vào ghế cùng lúc.
-    const nameplate = [...stageRef.current?.querySelectorAll<HTMLElement>('.cinema-nameplate[data-person-key]') ?? []]
-      .find((node) => node.dataset.personKey === personKey);
-    if (nameplate) nameplate.dataset.ready = '';
-  }, [item.safeName, personKey, settled, stageRef]);
-  useLayoutEffect(() => {
     const head = frameRef.current?.querySelector<HTMLElement>('.cinema-person-head');
     const signature = renderState?.signature;
     if (!rendered || !settled || entered || !head || !signature) return;
@@ -450,13 +443,14 @@ function SeatHead({ item, reflection = false }: { item: CinemaAudiencePosition; 
     </div>;
 }
 
-function SeatNameplate({ item, person, motionEnabled }: { item: CinemaAudiencePosition; person: CinemaPersonHype; motionEnabled: boolean }) {
+function SeatNameplate({ item, person, motionEnabled, ready }: { item: CinemaAudiencePosition; person: CinemaPersonHype; motionEnabled: boolean; ready: boolean }) {
   const hopHeight = item.headHeight ?? item.headWidth ?? item.nameplateHeight;
   const hop = Math.max(1, hopHeight * 0.13);
   if (!item.occupant || !item.safeName) return null;
   return <span className={`cinema-nameplate${person.dance && motionEnabled ? ' cinema-hype-nameplate-dancer' : ''}`} data-testid="cinema-nameplate" data-seat-id={item.seat.seatId}
     data-player-id={item.playerId ?? ''} data-person-key={cinemaPersonKey(item)} data-hype-dance={person.dance ? 'on' : 'off'}
-    data-rank={item.rank ?? ''} data-row={item.seat.row} data-column={item.seat.column} data-tier={item.nameplateTier} data-enter=""
+    data-rank={item.rank ?? ''} data-row={item.seat.row} data-column={item.seat.column} data-tier={item.nameplateTier}
+    data-enter={ready ? '' : undefined} data-ready={ready ? '' : undefined}
     title={item.safeName}
     style={{ animationDelay: `${person.enterDelayMs ?? 0}ms`, left: `${item.nameplateLeft}px`, top: `${item.nameplateTop}px`, width: `${item.nameplateWidth}px`, height: `${item.nameplateHeight}px`, fontSize: `${item.nameplateFontSize}px`, paddingInline: `${item.nameplatePadding}px`, '--cinema-nameplate-border': item.seat.row >= 5 ? '2px' : '1px', '--hype-hop': `${hop}px` } as CSSProperties}>
     {item.nameplateTier !== 'audience' && <span className="cinema-nameplate-crown" aria-hidden="true">{item.nameplateTier === 'top' ? '♥' : '♛'}</span>}
@@ -536,21 +530,24 @@ const Audience = memo(AudienceView, (previous, next) => {
     });
 });
 
-function CinemaNameplatesView({ snapshot, personByKey, motionEnabled, motionKey }: {
+function CinemaNameplatesView({ snapshot, personByKey, renderedPeople, motionEnabled, motionKey }: {
   snapshot: Pick<CinemaSnapshot, 'audience'>;
   personByKey: ReadonlyMap<string, CinemaPersonHype>;
+  renderedPeople: ReadonlyMap<string, CinemaPersonRenderState>;
   motionEnabled: boolean;
   motionKey: string;
 }) {
   const layout = useMemo(() => cinemaAudienceLayout(snapshot.audience.slots), [snapshot.audience.slots]);
   return <section className="cinema-nameplates" data-layer="10" data-testid="cinema-nameplates" aria-hidden="true">
     {layout.map((item) => <SeatNameplate key={`name-${cinemaPersonKey(item)}`} item={item}
-      person={personByKey.get(cinemaPersonKey(item)) ?? { dance: false, light: false }} motionEnabled={motionEnabled} />)}
+      person={personByKey.get(cinemaPersonKey(item)) ?? { dance: false, light: false }}
+      ready={renderedPeople.get(cinemaPersonKey(item))?.settled ?? false} motionEnabled={motionEnabled} />)}
   </section>;
 }
 
 const CinemaNameplates = memo(CinemaNameplatesView, (previous, next) => previous.motionKey === next.motionKey
   && previous.motionEnabled === next.motionEnabled
+  && previous.renderedPeople === next.renderedPeople
   && previous.snapshot.audience.variant === next.snapshot.audience.variant
   && previous.snapshot.audience.slots.length === next.snapshot.audience.slots.length
   && previous.snapshot.audience.slots.every((slot, index) => {
@@ -933,7 +930,8 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
       motionKey={motionKey} stageRef={stageRef} />
     {hype?.enabled && hasLight && <CinemaHypeLitSticks layout={audienceLayout} personByKey={personByKey}
       renderedPeople={renderedPeople} danceStartTimes={danceStartTimes} motionEnabled={motionEnabled} clockOffsetMs={clockOffsetMs} />}
-    <CinemaNameplates snapshot={snapshot} personByKey={personByKey} motionEnabled={motionEnabled} motionKey={motionKey} />
+    <CinemaNameplates snapshot={snapshot} personByKey={personByKey} renderedPeople={renderedPeople}
+      motionEnabled={motionEnabled} motionKey={motionKey} />
     {(hype?.enabled || mediaPlaying) && <CinemaHypeBar energy={hype?.energy ?? 0} partyUntilMs={hype?.partyUntilMs ?? null} restUntilMs={hype?.restUntilMs}
       clockOffsetMs={clockOffsetMs} collisionVersion={collisionVersion} audienceThreshold={snapshot.likeRules?.audienceThreshold ?? 100}
       enabled={hype?.enabled ?? false} mediaPlaying={mediaPlaying} />}
