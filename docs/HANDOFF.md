@@ -832,3 +832,4 @@ Phiên trước đầy context. Phiên mới: **chỉ điều phối** (memory `
 - 23/12 04:24: đếm đúng mẫu A: 40/40 hàng 2–6, 0/10 hàng 1 (hiện tại 35/40 và 0/10). Khuyên mẫu A. Codex 2 đang chạy full 2 spec trên `83eef675`.
 - 23/12 04:50: C-1004 xong: full 2 spec trên `83eef675` 58 đạt/2 bỏ qua/1 trượt. Bài trượt C-0505 (bảng tên bị phần tử khác đè ở POLL) CÓ SẴN trên main (coordinator chạy đối chứng: main 2/2 trượt, nhánh 2/2 trượt) → C-1010 giao Codex 2 tìm nguyên nhân + sửa cùng C-0992. Thư kế tiếp: **C-1011**.
 - 23/12 05:08: C-1010: không có lớp nào đè bảng tên; tên đang ẩn vì chờ ảnh nhân vật dựng xong (cố ý), bài test đo quá sớm. KHÔNG nhận phần sửa giao diện `43e09ada` (tên hiện trước người rồi chớp lại) → C-1011: trả lại, sửa cách chờ trong test. Thư kế tiếp: **C-1012**.
+- 23/12 05:46: C-1011 đạt (`ed8e4d3c`: hành vi tên/nhân vật trả như cũ, C-0505 3/3). C-1012 nhắc bỏ prop `renderedPeople` sót + typecheck. Codex 2 làm tiếp C-0992. Thư kế tiếp: **C-1013**.
