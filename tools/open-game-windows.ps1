@@ -6,7 +6,9 @@
   [int]$Height = 0,
   [string]$ServerBaseUrl = 'http://127.0.0.1:8787',
   [int]$ServerPid = 0,
-  [int]$TimeoutSeconds = 1200
+  [int]$TimeoutSeconds = 1200,
+  [int]$WindowWaitSeconds = 30,
+  [System.Collections.IDictionary]$WindowNativeApi = @{}
 )
 
 $ErrorActionPreference = 'Stop'
@@ -85,14 +87,15 @@ function Get-EdgeProcessForProfile {
 }
 
 function Wait-EdgeProcessForProfile {
-  param([string]$ProfilePath, [int]$WaitSeconds = 5)
+  param([string]$ProfilePath, [int]$WaitSeconds = 30)
   $deadline = (Get-Date).AddSeconds($WaitSeconds)
-  while ((Get-Date) -lt $deadline) {
+  do {
     $process = Get-EdgeProcessForProfile -ProfilePath $ProfilePath
     if ($process) { return $process }
     if ($script:EdgeProcessQueryUnavailable) { return $null }
-    Start-Sleep -Milliseconds 100
-  }
+    if ((Get-Date) -ge $deadline) { break }
+    Start-Sleep -Milliseconds 500
+  } while ($true)
   return $null
 }
 
@@ -128,6 +131,38 @@ function Get-ProgramMetrics {
   return Wait-ProgramMetrics -BaseUrl $BaseUrl -WaitSeconds 1 -WindowCode $WindowCode
 }
 
+function Set-QuizWindowDpiContext {
+  param([IntPtr]$Context)
+  if ($WindowNativeApi.Contains('SetThreadDpiAwarenessContext')) {
+    return & ($WindowNativeApi['SetThreadDpiAwarenessContext']) $Context
+  }
+  return [QuizWindowNative]::SetThreadDpiAwarenessContext($Context)
+}
+
+function Show-QuizWindow {
+  param([IntPtr]$Handle, [int]$Command)
+  if ($WindowNativeApi.Contains('ShowWindow')) { return & ($WindowNativeApi['ShowWindow']) $Handle $Command }
+  return [QuizWindowNative]::ShowWindow($Handle, $Command)
+}
+
+function Get-QuizWindowRect {
+  param([IntPtr]$Handle)
+  if ($WindowNativeApi.Contains('GetWindowRect')) { return & ($WindowNativeApi['GetWindowRect']) $Handle }
+  $rect = New-Object QuizWindowNative+Rect
+  if (-not [QuizWindowNative]::GetWindowRect($Handle, [ref]$rect)) {
+    throw "GetWindowRect that bai (Win32 $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))."
+  }
+  return $rect
+}
+
+function Set-QuizWindowPos {
+  param([IntPtr]$Handle, [IntPtr]$InsertAfter, [int]$X, [int]$Y, [int]$Width, [int]$Height, [uint32]$Flags)
+  if ($WindowNativeApi.Contains('SetWindowPos')) {
+    return & ($WindowNativeApi['SetWindowPos']) $Handle $InsertAfter $X $Y $Width $Height $Flags
+  }
+  return [QuizWindowNative]::SetWindowPos($Handle, $InsertAfter, $X, $Y, $Width, $Height, $Flags)
+}
+
 function Wait-ProgramMetricsChange {
   param([string]$BaseUrl, [object[]]$BeforeMetrics, [int]$WaitMilliseconds = 1500)
   $deadline = (Get-Date).AddMilliseconds($WaitMilliseconds)
@@ -153,26 +188,23 @@ function Resize-ProgramWindow {
   if (-not $process -and $script:EdgeProcessQueryUnavailable) { return $false }
   if (-not $process) { throw "Khong tim thay Edge dung user-data-dir '$ProfilePath'." }
   if ($process.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Edge dung profile program chua co cua so de resize.' }
-  $previousDpiContext = [QuizWindowNative]::SetThreadDpiAwarenessContext([IntPtr](-4))
+  $previousDpiContext = Set-QuizWindowDpiContext -Context ([IntPtr](-4))
   if ($previousDpiContext -eq [IntPtr]::Zero) {
     throw 'Windows khong ho tro per-monitor DPI awareness context cho thread launcher.'
   }
   try {
     $handle = $process.MainWindowHandle
-    $null = [QuizWindowNative]::ShowWindow($handle, 9)
-    $rect = New-Object QuizWindowNative+Rect
-    if (-not [QuizWindowNative]::GetWindowRect($handle, [ref]$rect)) {
-      throw "GetWindowRect that bai (Win32 $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))."
-    }
+    $null = Show-QuizWindow -Handle $handle -Command 9
+    $rect = Get-QuizWindowRect -Handle $handle
     $outerWidth = $rect.Right - $rect.Left
     $outerHeight = $rect.Bottom - $rect.Top
     $target = Get-ProgramWindowResizeTarget -TargetWidth $TargetWidth -TargetHeight $TargetHeight -OuterWidth $outerWidth -OuterHeight $outerHeight -CurrentWidth $CurrentWidth -CurrentHeight $CurrentHeight -DevicePixelRatio $DevicePixelRatio
-    if (-not [QuizWindowNative]::SetWindowPos($handle, [IntPtr]::Zero, $rect.Left, $rect.Top, $target.Width, $target.Height, 0x0414)) {
+    if (-not (Set-QuizWindowPos -Handle $handle -InsertAfter ([IntPtr]::Zero) -X $rect.Left -Y $rect.Top -Width $target.Width -Height $target.Height -Flags 0x0414)) {
       throw "SetWindowPos that bai (Win32 $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))."
     }
     return $true
   } finally {
-    $null = [QuizWindowNative]::SetThreadDpiAwarenessContext($previousDpiContext)
+    $null = Set-QuizWindowDpiContext -Context $previousDpiContext
   }
 }
 
@@ -189,6 +221,7 @@ $healthUrl = "$ServerBaseUrl/health"
 $programUrl = "$ServerBaseUrl/overlay/?role=program"
 $dashboardUrl = "$ServerBaseUrl/dashboard/"
 $TimeoutSeconds = [Math]::Max(1, $TimeoutSeconds)
+$WindowWaitSeconds = [Math]::Max(1, [Math]::Min(30, $WindowWaitSeconds))
 $waitTimer = [Diagnostics.Stopwatch]::StartNew()
 $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 $nextWaitMessageSeconds = 30
@@ -266,16 +299,21 @@ try {
     Write-Host '[quiz] CANH BAO: hay dong cua so program cu roi mo lai (cua so nay con remote-debugging-port).'
   } elseif (-not $programProcess) {
     Start-Process -FilePath $EdgePath -ArgumentList $programArguments | Out-Null
-    if (-not $programQueryUnavailable -and -not (Wait-EdgeProcessForProfile -ProfilePath $programProfile) -and -not $script:EdgeProcessQueryUnavailable) {
-      throw 'Khong xac minh duoc tien trinh cua so program theo user-data-dir trong 5 giay.'
-    }
   }
   $dashboardProcess = Get-EdgeProcessForProfile -ProfilePath $dashboardProfile
   $dashboardQueryUnavailable = $script:EdgeProcessQueryUnavailable
   if (-not $dashboardProcess) {
     Start-Process -FilePath $EdgePath -ArgumentList $dashboardArguments | Out-Null
-    if (-not $dashboardQueryUnavailable -and -not (Wait-EdgeProcessForProfile -ProfilePath $dashboardProfile) -and -not $script:EdgeProcessQueryUnavailable) {
-      throw 'Khong xac minh duoc tien trinh cua so Dashboard theo user-data-dir trong 5 giay.'
+  }
+
+  if (-not $programProcess -and -not $programQueryUnavailable) {
+    if (-not (Wait-EdgeProcessForProfile -ProfilePath $programProfile -WaitSeconds $WindowWaitSeconds)) {
+      Write-Host ("[quiz] CANH BAO: program chua co cua so sau {0} giay; tiep tuc kiem tra metrics va giu Dashboard mo." -f $WindowWaitSeconds)
+    }
+  }
+  if (-not $dashboardProcess -and -not $dashboardQueryUnavailable) {
+    if (-not (Wait-EdgeProcessForProfile -ProfilePath $dashboardProfile -WaitSeconds $WindowWaitSeconds)) {
+      Write-Host ("[quiz] CANH BAO: Dashboard chua co cua so sau {0} giay; tiep tuc kiem tra metrics." -f $WindowWaitSeconds)
     }
   }
 

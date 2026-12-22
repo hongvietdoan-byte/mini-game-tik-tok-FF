@@ -79,13 +79,20 @@ function Stop-FakeServer {
 }
 
 function Invoke-WindowScript {
-  param([int]$Port, [string]$LogPath, [string]$RootPath, [int]$CimFailures = 0, [string]$NoWindowProcessIds = '')
+  param(
+    [int]$Port, [string]$LogPath, [string]$RootPath,
+    [int]$CimFailures = 0, [string]$NoWindowProcessIds = '',
+    [int]$WindowVisibleAfterMs = 0, [string]$NoWindowProfileMatch = '',
+    [int]$WindowWaitSeconds = 30, [string]$WindowPositionLog = ''
+  )
   $bootstrap = $LogPath + '.bootstrap.ps1'
   $quotedScript = $scriptPath.Replace("'", "''")
   $quotedRoot = $RootPath.Replace("'", "''")
   $quotedEdge = $fakeEdge.Replace("'", "''")
   $bootstrapText = @"
 `$global:FakeCimFailures = $CimFailures
+`$global:FakeWindowVisibleAfterMs = $WindowVisibleAfterMs
+`$global:FakeWindowFirstSeenAt = @{}
 function Get-CimInstance {
   param([string]`$ClassName, [System.Management.Automation.ActionPreference]`$ErrorAction = 'Continue')
   if (`$global:FakeCimFailures -gt 0) { `$global:FakeCimFailures -= 1; throw 'Call cancelled 0x80041032 (simulated)' }
@@ -94,19 +101,47 @@ function Get-CimInstance {
 function Get-Process {
   param([int]`$Id, [System.Management.Automation.ActionPreference]`$ErrorAction = 'Continue')
   `$noWindowIds = `$env:FAKE_NO_WINDOW_PIDS -split ','
-  `$handle = if (`$noWindowIds -contains [string]`$Id) { [IntPtr]::Zero } else { [IntPtr]1 }
+  `$mustStayHidden = `$noWindowIds -contains [string]`$Id
+  if (-not `$mustStayHidden -and -not [string]::IsNullOrWhiteSpace(`$env:FAKE_NO_WINDOW_PROFILE_MATCH)) {
+    `$candidate = CimCmdlets\Get-CimInstance -ClassName Win32_Process | Where-Object { [int]`$_.ProcessId -eq `$Id } | Select-Object -First 1
+    `$mustStayHidden = [string]`$candidate.CommandLine -like ('*' + `$env:FAKE_NO_WINDOW_PROFILE_MATCH + '*')
+  }
+  `$windowVisible = `$global:FakeWindowVisibleAfterMs -le 0
+  if (-not `$windowVisible -and -not `$mustStayHidden) {
+    if (-not `$global:FakeWindowFirstSeenAt.ContainsKey(`$Id)) { `$global:FakeWindowFirstSeenAt[`$Id] = Get-Date }
+    `$windowVisible = ((Get-Date) - `$global:FakeWindowFirstSeenAt[`$Id]).TotalMilliseconds -ge `$global:FakeWindowVisibleAfterMs
+  }
+  `$handle = if (`$mustStayHidden -or -not `$windowVisible) { [IntPtr]::Zero } else { [IntPtr]1 }
   [pscustomobject]@{ Id = `$Id; MainWindowHandle = `$handle }
 }
-& '$quotedScript' -Root '$quotedRoot' -EdgePath '$quotedEdge' -ServerBaseUrl 'http://127.0.0.1:$Port' -TimeoutSeconds 10
+`$windowNativeApi = @{
+  SetThreadDpiAwarenessContext = { param([IntPtr]`$Context) return [IntPtr]1 }
+  ShowWindow = { param([IntPtr]`$Handle, [int]`$Command) return `$true }
+  GetWindowRect = { param([IntPtr]`$Handle) return [pscustomobject]@{ Left = 0; Top = 0; Right = 1300; Bottom = 2200 } }
+  SetWindowPos = {
+    param([IntPtr]`$Handle, [IntPtr]`$InsertAfter, [int]`$X, [int]`$Y, [int]`$Width, [int]`$Height, [uint32]`$Flags)
+    if (-not [string]::IsNullOrWhiteSpace(`$env:FAKE_WINDOW_POSITION_LOG)) {
+      [IO.File]::AppendAllText(`$env:FAKE_WINDOW_POSITION_LOG, ("`$Width`$Height`n"))
+    }
+    return `$true
+  }
+}
+& '$quotedScript' -Root '$quotedRoot' -EdgePath '$quotedEdge' -ServerBaseUrl 'http://127.0.0.1:$Port' -TimeoutSeconds 10 -WindowWaitSeconds $WindowWaitSeconds -WindowNativeApi `$windowNativeApi
 "@
   [IO.File]::WriteAllText($bootstrap, $bootstrapText, ([Text.UTF8Encoding]::new($true)))
   $previousNoWindowIds = $env:FAKE_NO_WINDOW_PIDS
+  $previousNoWindowProfileMatch = $env:FAKE_NO_WINDOW_PROFILE_MATCH
+  $previousWindowPositionLog = $env:FAKE_WINDOW_POSITION_LOG
   $env:FAKE_NO_WINDOW_PIDS = $NoWindowProcessIds
+  $env:FAKE_NO_WINDOW_PROFILE_MATCH = $NoWindowProfileMatch
+  $env:FAKE_WINDOW_POSITION_LOG = $WindowPositionLog
   $arguments = @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $bootstrap))
   $process = Start-Process -FilePath $testShellPath -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput $LogPath -RedirectStandardError ($LogPath + '.err')
   $process.WaitForExit()
   $process.Refresh()
   if ($null -eq $previousNoWindowIds) { Remove-Item Env:FAKE_NO_WINDOW_PIDS -ErrorAction SilentlyContinue } else { $env:FAKE_NO_WINDOW_PIDS = $previousNoWindowIds }
+  if ($null -eq $previousNoWindowProfileMatch) { Remove-Item Env:FAKE_NO_WINDOW_PROFILE_MATCH -ErrorAction SilentlyContinue } else { $env:FAKE_NO_WINDOW_PROFILE_MATCH = $previousNoWindowProfileMatch }
+  if ($null -eq $previousWindowPositionLog) { Remove-Item Env:FAKE_WINDOW_POSITION_LOG -ErrorAction SilentlyContinue } else { $env:FAKE_WINDOW_POSITION_LOG = $previousWindowPositionLog }
   return [int]$process.ExitCode
 }
 
@@ -210,6 +245,35 @@ try {
   Assert-Equal (Wait-LaunchCount -Expected 6) 6 'Visible recovered windows must be reused'
 
   Stop-FakeServer
+  $latePort = New-FreePort
+  $lateMetricsLog = Join-Path $root 'late-metrics-requests.log'
+  $serverProcess = Start-FakeServer -Port $latePort -MultiMetrics -MetricsLog $lateMetricsLog
+  $lateRoot = Join-Path $root 'late-windows'
+  $profilesToClean += @((Join-Path $lateRoot 'data\edge-program-profile'), (Join-Path $lateRoot 'data\edge-dashboard-profile'))
+  $latePositionLog = Join-Path $root 'late-window-positions.log'
+  $lateLog = Join-Path $root 'late-windows.log'
+  $beforeLateCount = Get-LaunchCount
+  Assert-Equal (Invoke-WindowScript -Port $latePort -LogPath $lateLog -RootPath $lateRoot -WindowVisibleAfterMs 8000 -WindowPositionLog $latePositionLog) 0 'Eight-second fake Edge startup must not block dashboard or resize'
+  Assert-Equal (Wait-LaunchCount -Expected ($beforeLateCount + 2)) ($beforeLateCount + 2) 'Both fake program and dashboard must launch before slow windows appear'
+  $lateText = Get-Content -LiteralPath $lateLog -Raw
+  if (-not $lateText.Contains('window.innerWidth=1080')) { throw "Slow fake Edge run did not report the resized viewport. stdout=$lateText stderr=$(Get-Content -LiteralPath ($lateLog + '.err') -Raw)" }
+  if (-not (Test-Path -LiteralPath $latePositionLog) -or @(Get-Content -LiteralPath $latePositionLog).Count -ne 1) { throw 'Slow fake Edge run did not apply exactly one fake resize.' }
+  if ((Get-Content -LiteralPath $lateMetricsLog | Select-Object -Last 1) -ne '00000000-0000-4000-8000-000000000002') { throw 'Follow-up metrics did not stay on the resized windowCode.' }
+
+  Stop-FakeServer
+  $neverWindowPort = New-FreePort
+  $serverProcess = Start-FakeServer -Port $neverWindowPort
+  $neverWindowRoot = Join-Path $root 'program-no-window'
+  $profilesToClean += @((Join-Path $neverWindowRoot 'data\edge-program-profile'), (Join-Path $neverWindowRoot 'data\edge-dashboard-profile'))
+  $neverWindowLog = Join-Path $root 'program-no-window.log'
+  $beforeNeverWindowCount = Get-LaunchCount
+  Assert-Equal (Invoke-WindowScript -Port $neverWindowPort -LogPath $neverWindowLog -RootPath $neverWindowRoot -NoWindowProfileMatch 'edge-program-profile' -WindowWaitSeconds 1) 0 'A program without a window must not prevent Dashboard startup'
+  Assert-Equal (Wait-LaunchCount -Expected ($beforeNeverWindowCount + 2)) ($beforeNeverWindowCount + 2) 'Dashboard must launch even when program never gets a window'
+  $neverWindowText = Get-Content -LiteralPath $neverWindowLog -Raw
+  if (-not $neverWindowText.Contains('program chua co cua so')) { throw 'Missing program-window timeout warning.' }
+  if ($neverWindowText.Contains('Dashboard chua co cua so')) { throw 'Dashboard should still have a visible fake window.' }
+
+  Stop-FakeServer
   $retryPort = New-FreePort
   $serverProcess = Start-FakeServer -Port $retryPort
   $retryRoot = Join-Path $root 'wmi-retry'
@@ -266,7 +330,7 @@ try {
   Assert-Equal $selectedResponse.windows[0].windowCode $selectedMetric.windowCode 'Subsequent metrics must stay on the changed windowCode'
   if ((Get-Content -LiteralPath $multiMetricsLog | Select-Object -Last 1) -ne $selectedMetric.windowCode) { throw 'Filtered metrics request did not use the selected windowCode.' }
 
-  Write-Output ("PASS: {0}; DPI math, hidden program/dashboard recovery, WMI retry/fallback, legacy debug warning, one-window metrics selection, filtered follow-up metrics, and rerun dedupe." -f $testShellPath)
+  Write-Output ("PASS: {0}; DPI math, hidden/late/no-window recovery, WMI retry/fallback, legacy debug warning, resized-windowCode filtering, and rerun dedupe." -f $testShellPath)
 } finally {
   Remove-Item Env:FAKE_EDGE_LOG -ErrorAction SilentlyContinue
   Remove-Item Env:FAKE_NO_WINDOW_PIDS -ErrorAction SilentlyContinue
