@@ -159,6 +159,16 @@ describe('Cinema Hype', () => {
     expect(state).toMatchObject({ energy: 0, partyUntilMs: 81_007, restUntilMs: 141_007 });
   });
 
+  it('clears party and rest timestamps at the rest boundary when energy is below the threshold', () => {
+    const memory = emptyCinemaHypeMemory();
+    let state = setCinemaHypeEnabled(EMPTY_CINEMA_HYPE_STATE, memory, true);
+    for (let index = 0; index < 8; index += 1) {
+      state = ingestCinemaHypeComment(state, memory, { playerId: `p${index}`, text: 'quẩy' }, new Set(), 80, 1_000 + index);
+    }
+    state = tickCinemaHype(state, memory, 80, 71_007);
+    expect(state).toMatchObject({ energy: 0, partyUntilMs: null, restUntilMs: null });
+  });
+
   it('bounds remembered people and event IDs at 5,000 under a high-volume burst', () => {
     const memory = emptyCinemaHypeMemory();
     let state = setCinemaHypeEnabled(EMPTY_CINEMA_HYPE_STATE, memory, true);
