@@ -44,6 +44,44 @@ describe('Cinema API: top likes', () => {
   });
 });
 
+describe('Cinema API: TikTok LIVE source', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('connects the requested TikTok account through the Cinema live endpoint', async () => {
+    const result = { ok: true, source: 'TIKTOK', status: 'CONNECTED' };
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(result), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(cinemaApi.connectLive('admin-secret', '@next_account')).resolves.toEqual(result);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/live/connect');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({
+      name: 'Cinema LIVE', config: { mode: 'TIKTOK', tiktokUsername: '@next_account' },
+    });
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer admin-secret');
+  });
+
+  it('disconnects through the Cinema live endpoint with the admin token', async () => {
+    const result = { ok: true, status: 'DISCONNECTED' };
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(result), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(cinemaApi.disconnectLive('admin-secret')).resolves.toEqual(result);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/live/disconnect');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe('{}');
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer admin-secret');
+  });
+});
+
 describe('Cinema API: media library', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -79,6 +117,24 @@ describe('Cinema API: media library', () => {
     expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
     expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({
       commandId: expect.any(String), expectedRevision: 41, mediaId: 'media/a',
+    });
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer admin-secret');
+  });
+
+  it('PATCHes the video loop preference with the expected revision and admin token', async () => {
+    const ack = { ok: true, commandId: 'loop-1', duplicate: false, appMode: 'CINEMA', modeEpoch: 3, revision: 42 };
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(ack), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(cinemaApi.setLoop('admin-secret', true, 41)).resolves.toEqual(ack);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/cinema/loop');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('PATCH');
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({
+      commandId: expect.any(String), expectedRevision: 41, loop: true,
     });
     expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer admin-secret');
   });

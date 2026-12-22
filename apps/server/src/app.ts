@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
-import type { LoadBoardLevelTransition, LoadBoardSnapshot } from '@quiz/contracts';
+import type { CinemaLiveConnection, LoadBoardLevelTransition, LoadBoardSnapshot } from '@quiz/contracts';
 import { LoadBoardHistory, LoadBoardPublisher } from './load/load-board-publisher';
 import { LoadLevelController, loadL3RssThresholdFromEnv } from './load/load-level-controller';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
@@ -287,6 +287,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   let currentAdapter: LiveAdapter | null = null;
   let liveSession: LiveSession | null = null;
   let liveSessionConfigKey: string | null = null;
+  let liveSessionUsername: string | null = null;
   let unsubscribeLiveStatus: (() => void) | null = null;
   let liveSourceLifecycle = Promise.resolve();
   let appDisposed = false;
@@ -574,6 +575,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
         cinema: snapshot,
         seatPace: cinema.getSeatPace(),
         mockLikes: includeLatestLikes || lastPublicCinemaLikes === null ? mockLikesSnapshot : lastPublicCinemaLikes.mockLikes,
+        liveConnection: currentLiveConnection(),
       },
     };
     return wrapCinemaState(payload);
@@ -717,6 +719,11 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     return `${config.mode}:${config.mode === 'TIKTOK' ? (config.tiktokUsername ?? '').trim().toLowerCase() : ''}`;
   }
 
+  function currentLiveConnection(): CinemaLiveConnection {
+    const status = liveSession?.status ?? 'DISCONNECTED';
+    return { status, username: status === 'DISCONNECTED' ? null : liveSessionUsername };
+  }
+
   function getOrCreateLiveSession(config: SessionConfig): Promise<{ session: LiveSession; adapter: LiveAdapter } | null> {
     const operation = liveSourceLifecycle.then(async () => {
       const key = liveSourceKey(config);
@@ -730,6 +737,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
         liveSession = null;
         currentAdapter = null;
         liveSessionConfigKey = null;
+        liveSessionUsername = null;
         unsubscribeLiveStatus?.();
         unsubscribeLiveStatus = null;
         cinema.attachLiveSession(null);
@@ -742,6 +750,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
         liveSession = null;
         currentAdapter = null;
         liveSessionConfigKey = null;
+        liveSessionUsername = null;
         unsubscribeLiveStatus?.();
         unsubscribeLiveStatus = null;
         cinema.attachLiveSession(null);
@@ -752,6 +761,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
       liveSession = session;
       currentAdapter = adapter;
       liveSessionConfigKey = key;
+      liveSessionUsername = config.mode === 'TIKTOK' ? config.tiktokUsername?.trim() || null : null;
       if (cinemaEnabled) cinema.attachLiveSession(session);
       unsubscribeLiveStatus = session.onStatus(() => pushCinemaSnapshots());
       return { session, adapter };
@@ -857,6 +867,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     app, runtime: cinema, library: cinemaMedia, mediaJobs: cinemaMediaJobs, driveMedia: cinemaDriveMedia, guard, now: () => scheduler.now(),
     broadcast: (change) => change === 'admin' ? cinemaWsPublisher.publish('admin') : pushCinemaSnapshots(change ?? 'all'),
     mockLikes,
+    liveConnection: currentLiveConnection,
     sameOrigin: originOk,
     decorateSnapshot: (snapshot, nowMs) => cinemaCharacterEnricher.decorate(snapshot, nowMs),
   });

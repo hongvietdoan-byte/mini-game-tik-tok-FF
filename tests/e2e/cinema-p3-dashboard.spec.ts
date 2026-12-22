@@ -11,9 +11,12 @@ const screenshotDirectory = 'E:/temp/c-0688/p3-responsive';
 const backgroundUiScreenshotDirectory = resolve(process.env.CINEMA_BACKGROUND_UI_OUTPUT_DIR?.trim() || 'E:/temp/c-0826-ui');
 let dashboardUrl = '';
 let dashboardServer: ViteDevServer | undefined;
+let originalCinemaTikTokFlag: string | undefined;
 const e2eServerUrl = getE2eServerUrl();
 
 test.beforeAll(async ({}, workerInfo) => {
+  originalCinemaTikTokFlag = process.env.VITE_CINEMA_TIKTOK_SOURCE_CONTROL;
+  process.env.VITE_CINEMA_TIKTOK_SOURCE_CONTROL = 'true';
   const dashboardRoot = resolve(process.cwd(), 'apps/dashboard');
   const dashboardPort = 30_000 + (process.pid % 10_000) + workerInfo.workerIndex;
   dashboardServer = await createServer({ root: dashboardRoot, configFile: resolve(dashboardRoot, 'vite.config.ts'), server: {
@@ -34,7 +37,11 @@ test.beforeAll(async ({}, workerInfo) => {
   mkdirSync(backgroundUiScreenshotDirectory, { recursive: true });
 });
 
-test.afterAll(async () => { await dashboardServer?.close(); });
+test.afterAll(async () => {
+  await dashboardServer?.close();
+  if (originalCinemaTikTokFlag === undefined) delete process.env.VITE_CINEMA_TIKTOK_SOURCE_CONTROL;
+  else process.env.VITE_CINEMA_TIKTOK_SOURCE_CONTROL = originalCinemaTikTokFlag;
+});
 
 test('upload nền đi vào đúng khối, không lẫn video phát; có thể bật làm nền và chữ không tràn', async ({ page }) => {
   const backgroundRecord = {
@@ -76,17 +83,254 @@ test('upload nền đi vào đúng khối, không lẫn video phát; có thể b
   await page.screenshot({ path: join(backgroundUiScreenshotDirectory, 'video-tab-with-background.png'), fullPage: true, animations: 'disabled' });
 });
 
-async function openScene(page: Page, scene: number, viewport: [number, number] = fixture.viewport) {
+async function openScene(page: Page, scene: number, viewport: [number, number] = fixture.viewport, extraQuery = '', adminToken?: string) {
   await page.setViewportSize({ width: viewport[0], height: viewport[1] });
-  await page.addInitScript(() => {
+  await page.addInitScript((nextAdminToken) => {
     localStorage.clear();
     sessionStorage.clear();
     localStorage.setItem('quiz.setupDone', '1');
-  });
-  await page.goto(`${dashboardUrl}/?mock=1&cinema=1&p3=${scene}`);
+    if (nextAdminToken) sessionStorage.setItem('quiz.adminToken', nextAdminToken);
+  }, adminToken);
+  await page.goto(`${dashboardUrl}/?mock=1&cinema=1&p3=${scene}${extraQuery ? `&${extraQuery}` : ''}`);
   await expect(page.getByTestId('load-board')).toBeVisible();
   await expect(page.getByTestId('cinema-dashboard')).toBeVisible();
 }
+
+test('loop switch and explicit status stay visible at 1920 and 1360 dashboard widths', async ({ page }) => {
+  const output = 'E:/temp/c-0902-loop-switch';
+  mkdirSync(output, { recursive: true });
+  for (const [width, height] of [[1920, 1080], [1360, 900]] as const) {
+    await openScene(page, 1, [width, height]);
+    await page.getByRole('tab', { name: 'Video' }).click();
+    const loop = page.getByRole('switch', { name: 'Lặp video' });
+    await expect(loop).toBeVisible();
+    await expect(loop).not.toBeChecked();
+    const status = loop.locator('xpath=..').locator('strong');
+    await expect(status).toHaveText('TẮT');
+    const box = await loop.boundingBox();
+    const statusBox = await status.boundingBox();
+    expect(box).not.toBeNull();
+    expect(statusBox).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+    expect(statusBox!.width).toBeGreaterThan(0);
+    await page.screenshot({ path: join(output, `loop-off-${width}x${height}.png`), fullPage: true, animations: 'disabled' });
+
+    await loop.check();
+    await expect(loop).toBeChecked();
+    await expect(status).toHaveText('BẬT');
+    await page.screenshot({ path: join(output, `loop-on-${width}x${height}.png`), fullPage: true, animations: 'disabled' });
+  }
+});
+
+test('C-0918 kéo âm lượng không khoá điều khiển và gửi tối đa mỗi 200 ms', async ({ page }) => {
+  test.setTimeout(30_000);
+  const fxRequests: Array<{ at: number; volume: number | null }> = [];
+  await page.route('**/api/cinema/fx', async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    const body = route.request().postDataJSON() as { commandId?: string; mainVideoVolumePercent?: number };
+    fxRequests.push({ at: Date.now(), volume: body.mainVideoVolumePercent ?? null });
+    await new Promise<void>((resolveDelay) => setTimeout(resolveDelay, 400));
+    await route.fulfill({ status: 200, json: {
+      ok: true, commandId: body.commandId ?? 'c-0918-volume', duplicate: false,
+      appMode: 'CINEMA', modeEpoch: 1, revision: fxRequests.length + 1,
+    } });
+  });
+  await openScene(page, 2, [1920, 1080], 'p3FxNetwork=1', 'e2e-token');
+  await page.getByRole('tab', { name: 'Video' }).click();
+  const slider = page.getByTestId('cinema-main-video-volume-slider');
+  const value = page.getByTestId('cinema-main-video-volume-value');
+  const pause = page.getByRole('button', { name: 'Tạm dừng', exact: true });
+  await expect(slider).toHaveValue('100');
+  await expect(slider).toBeEnabled();
+  await expect(pause).toBeEnabled();
+  await page.evaluate(() => {
+    const observed: string[] = [];
+    (window as Window & { __c0918DisabledChanges?: string[] }).__c0918DisabledChanges = observed;
+    const targets: Array<[string, HTMLInputElement | HTMLButtonElement | undefined]> = [
+      ['volume', document.querySelector<HTMLInputElement>('[data-testid="cinema-main-video-volume-slider"]') ?? undefined],
+      ['pause', [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Tạm dừng')],
+    ];
+    for (const [name, element] of targets) {
+      if (!element) throw new Error(`Thiếu điều khiển ${name}.`);
+      new MutationObserver(() => { if (element.disabled) observed.push(name); })
+        .observe(element, { attributes: true, attributeFilter: ['disabled'] });
+    }
+  });
+
+  await slider.scrollIntoViewIfNeeded();
+  const box = await slider.boundingBox();
+  expect(box).not.toBeNull();
+  const y = box!.y + box!.height / 2;
+  const startX = box!.x + box!.width - 5;
+  const endX = box!.x + box!.width * 0.2;
+  const dragValues: number[] = [];
+  await page.mouse.move(startX, y);
+  await page.mouse.down();
+  for (let step = 1; step <= 6; step += 1) {
+    await page.mouse.move(startX + (endX - startX) * step / 6, y);
+    await page.waitForTimeout(250);
+    dragValues.push(Number(await slider.inputValue()));
+    await expect(slider).toBeEnabled();
+    await expect(pause).toBeEnabled();
+  }
+  await page.mouse.up();
+  expect(dragValues, JSON.stringify({ box, dragValues })).toHaveLength(6);
+  expect(dragValues.at(-1), JSON.stringify({ box, dragValues })).toBeLessThan(40);
+  await expect.poll(() => fxRequests.at(-1)?.volume ?? -1, { timeout: 5_000 }).toBe(Number(await slider.inputValue()));
+  const finalVolume = Number(await slider.inputValue());
+  await expect(value).toHaveText(`${finalVolume}%`);
+  expect(fxRequests.length).toBeGreaterThan(0);
+  expect(fxRequests.at(-1)?.volume).toBe(finalVolume);
+  expect(fxRequests.slice(1).every((request, index) => request.at - fxRequests[index]!.at >= 200)).toBe(true);
+  expect(await page.evaluate(() => (window as Window & { __c0918DisabledChanges?: string[] }).__c0918DisabledChanges ?? [])).toEqual([]);
+  await expect(page.getByText('Đã cập nhật cài đặt Cinema.', { exact: true })).toHaveCount(0);
+});
+
+test('hàng tua và âm lượng không cắt chữ, giữ đủ bề rộng slider ở video dài tại mọi viewport', async ({ browser }) => {
+  const output = 'E:/temp/c-0934';
+  mkdirSync(output, { recursive: true });
+  const context = await browser.newContext({ deviceScaleFactor: 2 });
+  const page = await context.newPage();
+  try {
+    for (const [width, height] of [[1920, 1080], [1600, 900], [1440, 900], [1360, 900]] as const) {
+      await openScene(page, 2, [width, height], 'p3DurationMs=7200000');
+      await page.getByRole('tab', { name: 'Video' }).click();
+      const row = page.locator('.cinema-seek-row');
+      const seek = page.getByTestId('cinema-seek-slider');
+      const volume = page.getByTestId('cinema-main-video-volume-slider');
+      const preview = page.getByTestId('cinema-seek-time');
+      await expect(page.getByTestId('cinema-playback-clock')).toContainText('/ 120:00');
+      await expect(seek).toBeEnabled();
+      await expect(volume).toBeEnabled();
+
+      await seek.focus();
+      await page.keyboard.down('ArrowRight');
+      await expect(preview).toContainText('Tua tới');
+
+      const layout = await row.evaluate((element) => {
+        const measure = (target: Element | null) => {
+          if (!(target instanceof HTMLElement)) return null;
+          const rect = target.getBoundingClientRect();
+          return { width: rect.width, clientWidth: target.clientWidth, scrollWidth: target.scrollWidth };
+        };
+        const visibleText = Array.from(element.querySelectorAll<HTMLElement>('span, label, output, button'))
+          .filter((target) => target.getBoundingClientRect().width > 0 && target.textContent?.trim())
+          .map((target) => {
+            const rect = target.getBoundingClientRect();
+            return { text: target.textContent?.trim(), width: rect.width, clientWidth: target.clientWidth, scrollWidth: target.scrollWidth };
+          });
+        return {
+          row: measure(element),
+          seek: measure(element.querySelector('[data-testid="cinema-seek-slider"]')),
+          volume: measure(element.querySelector('[data-testid="cinema-main-video-volume-slider"]')),
+          visibleText,
+          outputOcclusion: (() => {
+            const target = element.querySelector<HTMLElement>('[data-testid="cinema-main-video-volume-value"]');
+            if (!target) return null;
+            const rect = target.getBoundingClientRect();
+            const points: Array<[number, number]> = [
+              [rect.left + rect.width / 2, rect.top + rect.height / 2],
+              [rect.left + rect.width * 0.8, rect.top + rect.height / 2],
+              [rect.left + rect.width / 2, rect.top + rect.height * 0.8],
+            ];
+            const box = (selector: string) => {
+              const boxElement = document.querySelector<HTMLElement>(selector);
+              if (!boxElement) return null;
+              const bounds = boxElement.getBoundingClientRect();
+              return { left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom };
+            };
+            return {
+              output: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom },
+              row: box('.cinema-seek-row'),
+              card: box('[data-testid="cinema-playback-card"]'),
+              poll: box('[data-testid="cinema-poll-panel"]'),
+              hits: points.map(([x, y]) => {
+                const top = document.elementFromPoint(x, y);
+                return top instanceof HTMLElement
+                  ? { tag: top.tagName, className: top.className, testId: top.dataset.testid }
+                  : null;
+              }),
+            };
+          })(),
+        };
+      });
+      expect(layout.seek?.width, `${width}px seek range width: ${JSON.stringify(layout)}`).toBeGreaterThanOrEqual(80);
+      expect(layout.volume?.width, `${width}px volume range width: ${JSON.stringify(layout)}`).toBeGreaterThanOrEqual(80);
+      expect(layout.row!.scrollWidth, `${width}px row overflow: ${JSON.stringify(layout)}`).toBeLessThanOrEqual(layout.row!.clientWidth + 1);
+      expect(layout.visibleText.filter((item) => (item.scrollWidth ?? 0) > (item.clientWidth ?? 0) + 1), `${width}px clipped text: ${JSON.stringify(layout.visibleText)}`).toEqual([]);
+      expect(layout.outputOcclusion, `${width}px volume output hit test`).not.toBeNull();
+      expect(layout.outputOcclusion!.hits.every((hit) => hit?.testId === 'cinema-main-video-volume-value'), `${width}px volume output is covered: ${JSON.stringify(layout.outputOcclusion)}`).toBe(true);
+      if (width === 1920 || width === 1360) {
+        const card = page.getByTestId('cinema-playback-card');
+        const volumeOutput = page.getByTestId('cinema-main-video-volume-value');
+        const cardBox = await card.boundingBox();
+        const outputBox = await volumeOutput.boundingBox();
+        expect(cardBox, `${width}px playback card`).not.toBeNull();
+        expect(outputBox, `${width}px volume output`).not.toBeNull();
+        expect(outputBox!.x, `${width}px volume output left edge`).toBeGreaterThanOrEqual(cardBox!.x + 8);
+        expect(outputBox!.x + outputBox!.width, `${width}px volume output right edge`).toBeLessThanOrEqual(cardBox!.x + cardBox!.width - 8);
+        await page.screenshot({ path: join(output, `playback-card-${width}x${height}-2x.png`), clip: cardBox!, animations: 'disabled' });
+        const rowBox = await row.boundingBox();
+        expect(rowBox).not.toBeNull();
+        await page.screenshot({ path: join(output, `seek-volume-row-${width}x${height}-2x.png`), clip: rowBox!, animations: 'disabled' });
+      }
+      await page.keyboard.up('ArrowRight');
+    }
+  } finally {
+    await context.close();
+  }
+});
+
+test('đổi nguồn TikTok ngay ở Cinema sau khi xác nhận dừng phiên, giữ video đang chọn', async ({ page }) => {
+  await openScene(page, 1, [1920, 1080], 'p3LiveSource=former_account');
+  await page.getByRole('tab', { name: 'Hệ thống' }).click();
+  const connection = page.getByTestId('cinema-tiktok-connection');
+  await expect(connection).toContainText('@former_account');
+  const selectedVideo = await page.locator('[data-testid="cinema-playback-card"] h2').textContent();
+
+  await page.getByTestId('cinema-tiktok-username').fill('@next_account');
+  await connection.getByRole('button', { name: 'Kết nối' }).click();
+  const confirmation = page.getByRole('dialog');
+  await expect(confirmation).toContainText('dừng phiên Quiz đang chạy');
+  await expect(connection).toContainText('Đang được phiên khác sử dụng');
+  await expect(connection).toContainText('@former_account');
+  await confirmation.getByRole('button', { name: 'Tiếp tục' }).click();
+
+  await expect(connection).toContainText('@next_account');
+  await expect(connection).toContainText('Đang kết nối');
+  await expect(page.getByRole('switch', { name: 'Đổi giữa Quiz và Cinema' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('[data-testid="cinema-playback-card"] h2')).toHaveText(selectedVideo ?? '');
+  await page.screenshot({ path: join(backgroundUiScreenshotDirectory, 'cinema-tiktok-source-connected.png'), fullPage: true, animations: 'disabled' });
+
+  await connection.getByRole('button', { name: 'Ngắt' }).click();
+  const disconnectConfirmation = page.getByRole('dialog');
+  await expect(disconnectConfirmation).toContainText('Ngắt nguồn TikTok @next_account');
+  await disconnectConfirmation.getByRole('button', { name: 'Tiếp tục' }).click();
+  await expect(connection).toContainText('Chưa kết nối');
+  await expect(page.locator('[data-testid="cinema-playback-card"] h2')).toHaveText(selectedVideo ?? '');
+
+  for (const [width, height] of [[1920, 1080], [1600, 900], [1360, 768]] as const) {
+    await page.setViewportSize({ width, height });
+    const layout = await connection.evaluate((card) => {
+      const form = card.querySelector<HTMLElement>('.cinema-tiktok-form')!;
+      const status = card.querySelector<HTMLElement>('.cinema-tiktok-status')!;
+      const formBox = form.getBoundingClientRect();
+      const statusBox = status.getBoundingClientRect();
+      return {
+        pageWidth: document.documentElement.scrollWidth,
+        cardClientWidth: card.clientWidth,
+        cardScrollWidth: card.scrollWidth,
+        formStatusOverlap: formBox.left < statusBox.right && formBox.right > statusBox.left && formBox.top < statusBox.bottom && formBox.bottom > statusBox.top,
+        clippedText: Array.from(card.querySelectorAll<HTMLElement>('h2,p,label,input,button,b')).filter((element) => element.scrollWidth > element.clientWidth + 1).map((element) => element.textContent?.trim() || element.getAttribute('aria-label') || element.tagName),
+      };
+    });
+    expect(layout.pageWidth, `${width}×${height} page overflow`).toBeLessThanOrEqual(width);
+    expect(layout.cardScrollWidth, `${width}×${height} card overflow`).toBeLessThanOrEqual(layout.cardClientWidth + 1);
+    expect(layout.formStatusOverlap, `${width}×${height} form/status overlap`).toBe(false);
+    expect(layout.clippedText, `${width}×${height} clipped text`).toEqual([]);
+  }
+});
 
 test('1440×900 dùng bố cục linh hoạt dưới breakpoint Cinema 16:9', async ({ page }) => {
   for (const scene of [1, 2, 3, 4, 5, 6, 7]) {

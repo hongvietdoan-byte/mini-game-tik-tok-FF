@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChangeAppModeSchema, CinemaAdminPushPayloadSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaBackgroundCommandSchema, CinemaBackgroundSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaLinkRequestSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaRemoteMediaErrorCodeSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaSnapshotSchema, CinemaStatePushPayloadSchema, CinemaStateViewSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, LoadBoardSnapshotSchema, LoadLevelOverrideRequestSchema, McEventKeySchema, McVisibilityRequestSchema, WS_MESSAGE_TYPES } from './index';
+import { ChangeAppModeSchema, CinemaAdminPushPayloadSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaBackgroundCommandSchema, CinemaBackgroundSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaHypeCommandSchema, CinemaHypeStateSchema, CinemaLoopCommandSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaLinkRequestSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaRemoteMediaErrorCodeSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaRemotePlayerErrorRequestSchema, CinemaSnapshotSchema, CinemaStatePushPayloadSchema, CinemaStateViewSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, LoadBoardSnapshotSchema, LoadLevelOverrideRequestSchema, McEventKeySchema, McVisibilityRequestSchema, WS_MESSAGE_TYPES } from './index';
 
 const snapshot = {
   revision: 2,
@@ -40,6 +40,7 @@ describe('Cinema P1 contracts', () => {
 
   it('defaults Cinema background for legacy snapshots and validates background commands', () => {
     expect(CinemaSnapshotSchema.parse(snapshot).background).toEqual({ mediaId: null });
+    expect(CinemaSnapshotSchema.parse(snapshot).loop).toBe(false);
     expect(CinemaBackgroundSchema.safeParse({ mediaId: '  clip-1  ' }).data).toEqual({ mediaId: 'clip-1' });
     expect(CinemaBackgroundSchema.safeParse({ mediaId: null }).success).toBe(true);
     expect(CinemaBackgroundSchema.safeParse({ mediaId: ' ' }).success).toBe(false);
@@ -50,10 +51,46 @@ describe('Cinema P1 contracts', () => {
     expect(CinemaBackgroundCommandSchema.safeParse({ commandId: 'background-1', expectedRevision: 3, mediaId: null, extra: true }).success).toBe(false);
   });
 
+  it('defaults legacy loop settings off and requires a command revision', () => {
+    expect(CinemaLoopCommandSchema.safeParse({ commandId: 'loop-on', expectedRevision: 3, loop: true }).success).toBe(true);
+    expect(CinemaLoopCommandSchema.safeParse({ commandId: 'loop-on', expectedRevision: 3, loop: true, extra: true }).success).toBe(false);
+    expect(CinemaSnapshotSchema.safeParse({ ...snapshot, loop: 'true' }).success).toBe(false);
+  });
+
+  it('defaults legacy hype state off and validates bounded Hype payloads and admin commands', () => {
+    expect(CinemaSnapshotSchema.parse(snapshot).hype).toEqual({
+      enabled: false, energy: 0, partyUntilMs: null, restUntilMs: null, actions: [],
+    });
+    expect(CinemaHypeStateSchema.safeParse({
+      enabled: true, energy: 100, partyUntilMs: 1234,
+      actions: [{ playerId: 'opaque-player-1', kind: 'QUAY', untilMs: 5678 }],
+    }).data?.restUntilMs).toBeNull();
+    expect(CinemaHypeStateSchema.safeParse({
+      enabled: true, energy: 101, partyUntilMs: null, actions: [],
+    }).success).toBe(false);
+    expect(CinemaHypeStateSchema.safeParse({
+      enabled: true, energy: 50, partyUntilMs: null,
+      actions: Array.from({ length: 48 }, (_, index) => ({ playerId: `p${index}`, kind: index % 2 ? 'DEN' : 'QUAY', untilMs: 1000 })),
+    }).success).toBe(true);
+    expect(CinemaHypeStateSchema.safeParse({
+      enabled: true, energy: 50, partyUntilMs: null,
+      actions: Array.from({ length: 49 }, (_, index) => ({ playerId: `p${index}`, kind: index % 2 ? 'DEN' : 'QUAY', untilMs: 1000 })),
+    }).success).toBe(false);
+    expect(CinemaHypeStateSchema.safeParse({
+      enabled: true, energy: 50, partyUntilMs: null, actions: [], userId: 'provider-id',
+    }).success).toBe(false);
+    expect(CinemaHypeCommandSchema.safeParse({
+      commandId: 'hype-1', expectedRevision: 3, enabled: true,
+    }).success).toBe(true);
+    expect(CinemaHypeCommandSchema.safeParse({
+      commandId: 'hype-1', expectedRevision: -1, enabled: true,
+    }).success).toBe(false);
+  });
+
   it('validates Cinema FX defaults, partial commands, and strict dim values', () => {
     expect(DEFAULT_CINEMA_FX).toEqual({
       lightsMode: 'AUTO', manualLightsOn: true, dimPercent: 35, transition: 'NORMAL',
-      sparkleEnabled: false, videoSpillEnabled: false, waitingMusicEnabled: true,
+      sparkleEnabled: false, videoSpillEnabled: false, mainVideoVolumePercent: 100, waitingMusicEnabled: true,
       waitingMusicVolumePercent: 25, waitingMusicMode: 'ROTATE',
     });
     expect(CinemaFxSettingsSchema.safeParse(DEFAULT_CINEMA_FX).success).toBe(true);
@@ -61,12 +98,15 @@ describe('Cinema P1 contracts', () => {
     for (const dimPercent of [61, -1, 35.5]) {
       expect(CinemaFxSettingsSchema.safeParse({ ...DEFAULT_CINEMA_FX, dimPercent }).success).toBe(false);
     }
+    for (const mainVideoVolumePercent of [-1, 101, 40.5]) {
+      expect(CinemaFxSettingsSchema.safeParse({ ...DEFAULT_CINEMA_FX, mainVideoVolumePercent }).success).toBe(false);
+    }
     expect(CinemaFxSettingsSchema.safeParse({ ...DEFAULT_CINEMA_FX, unexpected: true }).success).toBe(false);
     expect(CinemaSnapshotSchema.parse(snapshot).fx).toEqual(DEFAULT_CINEMA_FX);
     expect(CinemaSnapshotSchema.parse(snapshot).audio).toEqual({ seq: 0, command: null, playback: null });
     expect(CinemaFxSettingsSchema.parse({
       lightsMode: 'AUTO', manualLightsOn: true, dimPercent: 35, transition: 'NORMAL', sparkleEnabled: false, videoSpillEnabled: false,
-    })).toMatchObject({ waitingMusicEnabled: true, waitingMusicVolumePercent: 25, waitingMusicMode: 'ROTATE' });
+    })).toMatchObject({ mainVideoVolumePercent: 100, waitingMusicEnabled: true, waitingMusicVolumePercent: 25, waitingMusicMode: 'ROTATE' });
   });
 
   it('limits Cinema waiting music to the two approved tracks and validates sequenced commands/status', () => {
@@ -155,6 +195,7 @@ describe('P4 Cinema WebSocket contracts', () => {
       active: false, totalEmitted: 0, viewers: null, likesPerSecond: null, durationSec: null,
       startedAtMs: null, endsAtMs: null, stoppedAtMs: null, stopReason: null,
     },
+    liveConnection: { status: 'CONNECTED', username: '@cinema_room' },
     serverTimeMs: 1_700_000_000_000,
   } as const;
 
@@ -166,6 +207,7 @@ describe('P4 Cinema WebSocket contracts', () => {
       cinema: stateResponse.cinema,
       seatPace: stateResponse.seatPace,
       mockLikes: stateResponse.mockLikes,
+      liveConnection: stateResponse.liveConnection,
     }).success).toBe(true);
     const { revision, serverTimeMs, ...state } = stateResponse;
     expect(CinemaStatePushPayloadSchema.safeParse({ revision, serverTimeMs, state }).success).toBe(true);
@@ -216,5 +258,13 @@ describe('P4 Cinema WebSocket contracts', () => {
     expect(LoadBoardSnapshotSchema.safeParse({ ...payload, rssMb: -1 }).success).toBe(false);
     expect(LoadLevelOverrideRequestSchema.safeParse({ forcedLevel: null }).success).toBe(true);
     expect(LoadLevelOverrideRequestSchema.safeParse({ forcedLevel: 'AUTO' }).success).toBe(false);
+  });
+
+  it('validates bounded remote player error reports without URL fields', () => {
+    expect(CinemaRemotePlayerErrorRequestSchema.safeParse({ code: 5, positionMs: 43_200_000 }).success).toBe(true);
+    expect(CinemaRemotePlayerErrorRequestSchema.safeParse({}).success).toBe(true);
+    expect(CinemaRemotePlayerErrorRequestSchema.safeParse({ code: 5, positionMs: 1.5 }).success).toBe(false);
+    expect(CinemaRemotePlayerErrorRequestSchema.safeParse({ code: 5, positionMs: 43_200_001 }).success).toBe(false);
+    expect(CinemaRemotePlayerErrorRequestSchema.safeParse({ code: 5, positionMs: 100, url: 'https://example.invalid/video' }).success).toBe(false);
   });
 });

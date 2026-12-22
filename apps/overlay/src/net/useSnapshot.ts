@@ -109,6 +109,7 @@ function isAudienceView(value: unknown): value is AudienceView {
 export function useSnapshot(mockScene: string | null, overlayRole: OverlayRole, audioState: AudioEngineState, mockMcState?: McState, mockCinemaEnabled = false) {
   const [snapshot, setSnapshot] = useState<PublicSnapshot | null>(null);
   const [connection, setConnection] = useState<SnapshotConnection>('connecting');
+  const [appState, setAppState] = useState<WsMessage<'app-state'>['payload'] | null>(null);
   const [serverTimeMs, setServerTimeMs] = useState(Date.now());
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [cinemaState, setCinemaState] = useState<CinemaStatePushPayload | null>(null);
@@ -122,13 +123,18 @@ export function useSnapshot(mockScene: string | null, overlayRole: OverlayRole, 
       const referenceMock = mockScene.endsWith('-ref');
       const transitioningThrone = mockScene === 'throne-change';
       const mock = makeMockSnapshot(transitioningThrone ? 'throne-held' : referenceMock ? mockScene.slice(0, -4) : mockScene, mockMcState);
-      const mockWithFeatures = mock ? { ...mock, features: { ...(mock.features ?? {}), cinema: mockCinemaEnabled } } : null;
+      const mockWithFeatures = mock ? {
+        ...mock,
+        ...(mockCinemaEnabled ? { timer: null } : {}),
+        features: { ...(mock.features ?? {}), cinema: mockCinemaEnabled },
+      } : null;
       const referenceSnapshot = referenceMock && mockWithFeatures?.timer
         ? { ...mockWithFeatures, timer: { ...mockWithFeatures.timer, remainingMs: 12_000, running: false } }
         : mockWithFeatures;
       activeSocket.current = null;
       latestCinemaRevision.current = -1;
       setCinemaState(null);
+      setAppState({ appMode: mockCinemaEnabled ? 'CINEMA' : 'QUIZ', modeEpoch: 0, features: { cinema: mockCinemaEnabled, liveConnected: false } });
       latest.current = referenceSnapshot;
       latestSeq.current = null;
       setSnapshot(referenceSnapshot);
@@ -168,6 +174,14 @@ export function useSnapshot(mockScene: string | null, overlayRole: OverlayRole, 
         try {
           const message = JSON.parse(String(event.data)) as WsMessage;
           if (socket !== currentSocket || !Number.isSafeInteger(message.seq)) return;
+
+          if (message.type === 'app-state') {
+            const payload = message.payload;
+            if (payload && (payload.appMode === 'QUIZ' || payload.appMode === 'CINEMA') &&
+              Number.isSafeInteger(payload.modeEpoch) && typeof payload.features?.cinema === 'boolean' &&
+              typeof payload.features.liveConnected === 'boolean') setAppState(payload);
+            return;
+          }
 
           if (message.type === 'CINEMA_STATE') {
             const parsed = CinemaStatePushPayloadSchema.safeParse(message.payload);
@@ -252,5 +266,5 @@ export function useSnapshot(mockScene: string | null, overlayRole: OverlayRole, 
     socket.send(JSON.stringify({ type: 'ACK', stateVersion: snapshot.stateVersion, role: overlayRole, audioState }));
   }, [mockScene, snapshot, overlayRole, audioState]);
 
-  return { snapshot, connection, serverTimeMs, clockOffsetMs, cinemaState };
+  return { snapshot, connection, serverTimeMs, clockOffsetMs, cinemaState, appState };
 }

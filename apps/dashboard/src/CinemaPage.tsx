@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { CINEMA_WAITING_MUSIC_TRACKS } from '@quiz/contracts';
-import type { AdminSnapshot, CinemaAudioCommand, CinemaCrowdVariant, CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceSettings, CinemaWaitingMusicTrackId, McDirectorState } from '@quiz/contracts';
+import type { AdminSnapshot, CinemaAudioCommand, CinemaCrowdVariant, CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceSettings, CinemaWaitingMusicTrackId, ConnectionStatus, McDirectorState } from '@quiz/contracts';
 import { ApiError, shouldMarkCinemaPushSeen } from './api/client';
 import type { CinemaWsUpdate, DashboardClient, SocketStatus } from './api/client';
 import { cinemaApi, type CinemaLikeLeader, type CinemaMediaCommandInput, type CinemaStateResponse } from './cinemaApi';
@@ -16,6 +16,8 @@ import { useLoadBoard } from './load/useLoadBoard';
 import { cinemaPageStatus } from './p3Ui';
 import { sendWithSingleStaleRevisionRetry } from './cinemaCommand';
 import { cinemaMediaPositionAt, formatCinemaPlaybackTime } from './cinemaPlayback';
+import { buildCommandEnvelope } from './logic';
+import { displayTikTokUsername, isValidTikTokUsername } from './tiktokSessionLogic';
 
 function dateTimeLocal(value: number) {
   const date = new Date(value - new Date().getTimezoneOffset() * 60_000);
@@ -36,6 +38,8 @@ const CINEMA_TABS = [
   { id: 'system', label: 'Hệ thống' },
 ] as const;
 type CinemaTabId = typeof CINEMA_TABS[number]['id'];
+type PendingTikTokSwitch = { username: string; sessionId: string | null };
+const SHOW_CINEMA_TIKTOK_SOURCE_CONTROL = import.meta.env.VITE_CINEMA_TIKTOK_SOURCE_CONTROL === 'true';
 
 function storedCinemaTab(): CinemaTabId {
   try {
@@ -65,19 +69,26 @@ function MutedPreview({ state, media }: { state: CinemaStateResponse | null; med
   </div>;
 }
 
-export function CinemaPage({ token, client, snapshot, isMock }: { token: string; client: DashboardClient; snapshot: AdminSnapshot; isMock: boolean }) {
+export function CinemaPage({ token, client, snapshot, isMock }: { token: string; client: DashboardClient; snapshot: AdminSnapshot | null; isMock: boolean }) {
   const [state, setState] = useState<CinemaStateResponse | null>(null);
   const [media, setMedia] = useState<CinemaMediaRecord[]>([]);
   const [mediaJobs, setMediaJobs] = useState<NonNullable<Awaited<ReturnType<typeof cinemaApi.listMedia>>['jobs']>>([]);
   const [scheduleValue, setScheduleValue] = useState(() => dateTimeLocal(Date.now() + 10_000));
   const [seekValue, setSeekValue] = useState(0);
-  const serverClockOffsetMsRef = useRef(0);
+  const [clockNowServerMs, setClockNowServerMs] = useState(() => Date.now());
+  const serverClockAnchorRef = useRef({ serverTimeMs: clockNowServerMs, monotonicMs: performance.now() });
   const seekDraggingRef = useRef(false);
   const seekHoldUntilRef = useRef(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [dimDraft, setDimDraft] = useState<number | null>(null);
   const lastSentDim = useRef<number | null>(null);
+  const [mainVideoVolumeDraft, setMainVideoVolumeDraft] = useState<number | null>(null);
+  const mainVideoVolumeDraftRef = useRef<number | null>(null);
+  const mainVideoVolumeDraggingRef = useRef(false);
+  const mainVideoVolumeCommitTimerRef = useRef<number | null>(null);
+  const mainVideoVolumeLastSentAtRef = useRef(0);
+  const mainVideoVolumeRequestInFlightRef = useRef(false);
   const [likeLeaders, setLikeLeaders] = useState<CinemaLikeLeader[]>([]);
   const [seatPaceDraft, setSeatPaceDraft] = useState<CinemaSeatPaceSettings | null>(null);
   const [likeCountsApproximate, setLikeCountsApproximate] = useState(true);
@@ -94,15 +105,32 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const cinemaAdminPushAtRef = useRef(0);
   const cinemaStateRevisionRef = useRef(-1);
   const cinemaAdminRevisionRef = useRef(-1);
+  const refreshSequenceRef = useRef(0);
   const [messageKind, setMessageKind] = useState<'success' | 'error' | 'info'>('success');
+  const [tiktokUsername, setTikTokUsername] = useState(() => {
+    if (snapshot?.config.mode === 'TIKTOK' && snapshot.config.tiktokUsername) return snapshot.config.tiktokUsername;
+    try { return localStorage.getItem('quiz.tiktokUsername') ?? ''; } catch { return ''; }
+  });
+  const [tiktokStatus, setTikTokStatus] = useState<ConnectionStatus | 'IN_USE'>(() => {
+    const p3Connection = cinemaApi.getP3LiveConnection();
+    return p3Connection?.status ?? (snapshot?.config.mode === 'TIKTOK' ? snapshot.live.status : 'DISCONNECTED');
+  });
+  const [activeTikTokUsername, setActiveTikTokUsername] = useState(() => {
+    const p3Connection = cinemaApi.getP3LiveConnection();
+    return p3Connection?.username ?? (snapshot?.config.mode === 'TIKTOK' ? snapshot.config.tiktokUsername ?? null : null);
+  });
+  const [pendingTikTokSwitch, setPendingTikTokSwitch] = useState<PendingTikTokSwitch | null>(null);
   const toastTimer = useRef<number | null>(null);
   const isP3Mock = isMock && new URLSearchParams(location.search).get('p3') !== null;
 
   const acceptCinemaState = useCallback((next: CinemaStateResponse, receivedAtMs = Date.now()) => {
-    serverClockOffsetMsRef.current = next.serverTimeMs - receivedAtMs;
+    const monotonicMs = performance.now();
+    const serverTimeMs = next.serverTimeMs + Math.max(0, Date.now() - receivedAtMs);
+    serverClockAnchorRef.current = { serverTimeMs, monotonicMs };
+    setClockNowServerMs(serverTimeMs);
     setState(next);
-    if (!seekDraggingRef.current && receivedAtMs >= seekHoldUntilRef.current) {
-      setSeekValue(cinemaMediaPositionAt(next.cinema.media, next.serverTimeMs));
+    if (!seekDraggingRef.current && monotonicMs >= seekHoldUntilRef.current) {
+      setSeekValue(cinemaMediaPositionAt(next.cinema.media, serverTimeMs));
     }
   }, []);
   const notify = useCallback((text: string, kind: 'success' | 'error' | 'info' = 'success') => {
@@ -111,10 +139,34 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
     toastTimer.current = kind === 'error' ? null : window.setTimeout(() => setMessage(''), 4_000);
   }, []);
-  useEffect(() => () => { if (toastTimer.current !== null) window.clearTimeout(toastTimer.current); }, []);
+  useEffect(() => () => {
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    if (mainVideoVolumeCommitTimerRef.current !== null) window.clearTimeout(mainVideoVolumeCommitTimerRef.current);
+  }, []);
   useEffect(() => {
     try { localStorage.setItem('quiz.cinemaTab', activeTab); } catch { /* Storage may be disabled in an embedded browser. */ }
   }, [activeTab]);
+  useEffect(() => {
+    const liveConnection = state?.liveConnection;
+    if (liveConnection) {
+      setTikTokStatus(liveConnection.status);
+      setActiveTikTokUsername(liveConnection.username);
+      return;
+    }
+    if (isP3Mock) {
+      const p3Connection = cinemaApi.getP3LiveConnection();
+      setTikTokStatus(p3Connection?.status ?? 'DISCONNECTED');
+      setActiveTikTokUsername(p3Connection?.username ?? null);
+      return;
+    }
+    if (snapshot?.config.mode === 'TIKTOK') {
+      setTikTokStatus(snapshot.live.status);
+      setActiveTikTokUsername(snapshot.config.tiktokUsername ?? null);
+    } else if (state) {
+      setTikTokStatus('DISCONNECTED');
+      setActiveTikTokUsername(null);
+    }
+  }, [isP3Mock, snapshot?.config.mode, snapshot?.config.tiktokUsername, snapshot?.live.status, state?.liveConnection, state?.revision]);
 
   function requestConfirm(body: string, onContinue: () => void) {
     confirmActionRef.current = onContinue;
@@ -142,11 +194,13 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   }
 
   const refresh = useCallback(async () => {
+    const refreshSequence = ++refreshSequenceRef.current;
     const requestedAt = Date.now();
     try {
       const [next, list, likes] = await Promise.all([
         cinemaApi.getState(), token || isP3Mock ? cinemaApi.listMedia(token) : Promise.resolve({ media: [], jobs: [] }), cinemaApi.getTopLikes(token),
       ]);
+      if (refreshSequence !== refreshSequenceRef.current) return;
       if (cinemaStatePushAtRef.current <= requestedAt) {
         acceptCinemaState(next, Date.now());
       }
@@ -196,14 +250,16 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   useEffect(() => {
     if (!state) return;
     const syncSeekPosition = () => {
-      const nowClientMs = Date.now();
-      if (seekDraggingRef.current || nowClientMs < seekHoldUntilRef.current) return;
-      const nowServerMs = nowClientMs + serverClockOffsetMsRef.current;
+      const monotonicMs = performance.now();
+      const anchor = serverClockAnchorRef.current;
+      const nowServerMs = anchor.serverTimeMs + Math.max(0, monotonicMs - anchor.monotonicMs);
+      setClockNowServerMs(nowServerMs);
+      if (seekDraggingRef.current || monotonicMs < seekHoldUntilRef.current) return;
       const positionMs = cinemaMediaPositionAt(state.cinema.media, nowServerMs);
       setSeekValue((current) => current === positionMs ? current : positionMs);
     };
     syncSeekPosition();
-    const timer = window.setInterval(syncSeekPosition, 500);
+    const timer = window.setInterval(syncSeekPosition, 200);
     return () => window.clearInterval(timer);
   }, [state]);
 
@@ -219,7 +275,12 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   }, [refresh]);
 
   const selected = media.find((item) => item.id === state?.cinema.media.mediaId) ?? null;
+  const hype = state?.cinema.hype ?? { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
   const mediaState = state?.cinema.media;
+  const playbackPositionMs = mediaState ? cinemaMediaPositionAt(mediaState, clockNowServerMs) : 0;
+  const durationLabelMs = mediaState?.durationMs !== null && mediaState?.durationMs !== undefined
+    && Number.isFinite(mediaState.durationMs) && mediaState.durationMs > 0 ? mediaState.durationMs : null;
+  const seekDraftActive = seekDraggingRef.current || performance.now() < seekHoldUntilRef.current;
   const backgroundMediaId = state?.cinema.background?.mediaId ?? null;
   const canControl = Boolean((token || isP3Mock) && state?.appMode === 'CINEMA' && !busy);
   const p3Fixture = cinemaApi.getP3Fixture();
@@ -302,10 +363,32 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     finally { setBusy(false); }
   }
 
-  async function updateFx(patch: Partial<CinemaFxSettings>) {
-    if (!state || !token) return;
+  async function updateHype(enabled: boolean) {
+    if (!state || (!token && !isP3Mock)) return;
     setBusy(true);
     setMessage('');
+    try {
+      const ack = await sendWithSingleStaleRevisionRetry(
+        state.revision,
+        (revision) => cinemaApi.setHype(token, enabled, revision),
+        () => cinemaApi.getState(),
+        (fresh) => acceptCinemaState(fresh, Date.now()),
+        (error) => error instanceof ApiError && error.code === 'STALE_REVISION',
+      );
+      if (!ack.ok) throw new Error(ack.message ?? 'Không cập nhật được Quẩy cùng MV.');
+      notify(enabled ? 'Đã bật Quẩy cùng MV.' : 'Đã tắt Quẩy cùng MV.');
+      await refresh();
+    } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được Quẩy cùng MV.', 'error'); }
+    finally { setBusy(false); }
+  }
+
+  async function updateFx(patch: Partial<CinemaFxSettings>, options: { quiet?: boolean } = {}): Promise<boolean> {
+    if (!state || !token) return false;
+    const quiet = options.quiet === true;
+    if (!quiet) {
+      setBusy(true);
+      setMessage('');
+    }
     const send = async (revision: number, retried: boolean): Promise<void> => {
       try {
         const ack = await cinemaApi.setFx(token, patch, revision);
@@ -330,10 +413,11 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     };
     try {
       await send(state.revision, false);
-      notify('Đã cập nhật cài đặt Cinema.');
+      if (!quiet) notify('Đã cập nhật cài đặt Cinema.');
       await refresh();
-    } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được đèn và hiệu ứng Cinema.', 'error'); }
-    finally { setBusy(false); }
+      return true;
+    } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được đèn và hiệu ứng Cinema.', 'error'); return false; }
+    finally { if (!quiet) setBusy(false); }
   }
 
   async function setBackground(mediaId: string | null) {
@@ -368,6 +452,25 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       notify(mediaId ? 'Đã đặt video nền Cinema.' : 'Đã bỏ video nền Cinema.');
       await refresh();
     } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được video nền Cinema.', 'error'); }
+    finally { setBusy(false); }
+  }
+
+  async function setLoop(loop: boolean) {
+    if (!state || (!token && !isP3Mock)) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const ack = await sendWithSingleStaleRevisionRetry(
+        state.revision,
+        (revision) => cinemaApi.setLoop(token ?? '', loop, revision),
+        () => cinemaApi.getState(),
+        (fresh) => acceptCinemaState(fresh, Date.now()),
+        (error) => error instanceof ApiError && error.code === 'STALE_REVISION',
+      );
+      if (!ack.ok) throw new Error(ack.message ?? 'Không cập nhật được chế độ lặp video.');
+      notify(loop ? 'Đã bật lặp video.' : 'Đã tắt lặp video.');
+      await refresh();
+    } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được chế độ lặp video.', 'error'); }
     finally { setBusy(false); }
   }
 
@@ -449,24 +552,183 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     finally { setBusy(false); }
   }
 
-  const seekDurationMs = Math.max(0, mediaState?.durationMs ?? 0);
+  function saveTikTokUsername(value: string) {
+    setTikTokUsername(value);
+    try {
+      if (value.trim()) localStorage.setItem('quiz.tiktokUsername', value.trim());
+      else localStorage.removeItem('quiz.tiktokUsername');
+    } catch { /* Keep the username in component state for this visit. */ }
+  }
+
+  async function connectTikTok(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const username = tiktokUsername.trim();
+    if (!token && !isP3Mock) { notify('Bước kết nối TikTok thất bại: cần mã quản trị.', 'error'); return; }
+    if (!isValidTikTokUsername(username)) { notify('Bước kiểm tra username thất bại: nhập username hoặc URL TikTok LIVE hợp lệ.', 'error'); return; }
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await cinemaApi.connectLive(token, username);
+      setTikTokStatus(result.status);
+      setActiveTikTokUsername(username);
+      notify(`Đã kết nối ${displayTikTokUsername(username)} từ Cinema; video đang chọn được giữ nguyên.`);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'LIVE_SOURCE_IN_USE') {
+        setTikTokStatus('IN_USE');
+        try {
+          const sessionId = await client.currentSession();
+          setPendingTikTokSwitch({ username, sessionId });
+        } catch (sessionError) {
+          notify(`Bước kiểm tra phiên đang chạy thất bại: ${sessionError instanceof Error ? sessionError.message : 'Không đọc được trạng thái phiên.'}`, 'error');
+        }
+      } else {
+        notify(`Bước kết nối TikTok ${displayTikTokUsername(username)} thất bại: ${error instanceof Error ? error.message : 'Không rõ nguyên nhân.'}`, 'error');
+      }
+    } finally { setBusy(false); }
+  }
+
+  async function continueTikTokSwitch() {
+    const pending = pendingTikTokSwitch;
+    if (!pending) return;
+    setPendingTikTokSwitch(null);
+    setBusy(true);
+    setMessage('');
+    let stage = 'kiểm tra lại phiên đang chạy';
+    try {
+      const currentSessionId = await client.currentSession();
+      if (currentSessionId !== pending.sessionId)
+        throw new Error('Phiên đã thay đổi trong lúc xác nhận. Hãy kiểm tra trạng thái rồi thử lại.');
+      if (currentSessionId) {
+        stage = 'dừng phiên Quiz đang chạy';
+      const activeSnapshot = snapshot && currentSessionId === snapshot.public.sessionId
+          ? snapshot
+          : await client.getState(token, currentSessionId);
+        if (activeSnapshot.sessionStatus === 'OPEN') {
+          const response = await client.sendCommand(token, currentSessionId, buildCommandEnvelope(
+            activeSnapshot,
+            { type: 'STOP', reason: 'Chuyển nguồn LIVE từ Cinema' },
+            'cinema-tiktok',
+          ));
+          if (!response.result.ok) throw new Error(response.result.message ?? 'Máy chủ không dừng phiên Quiz.');
+          if (await client.currentSession() === currentSessionId)
+            throw new Error('Phiên Quiz vẫn đang mở sau khi gửi lệnh dừng.');
+        }
+      }
+      stage = 'ngắt nguồn TikTok hiện tại';
+      const disconnected = await cinemaApi.disconnectLive(token);
+      if (!disconnected.ok) throw new Error('Máy chủ chưa xác nhận đã ngắt nguồn.');
+      setTikTokStatus(disconnected.status);
+      setActiveTikTokUsername(null);
+      stage = `kết nối TikTok ${displayTikTokUsername(pending.username)}`;
+      const connected = await cinemaApi.connectLive(token, pending.username);
+      setTikTokStatus(connected.status);
+      setActiveTikTokUsername(pending.username);
+      notify(`Đã chuyển nguồn sang ${displayTikTokUsername(pending.username)} từ Cinema; video đang chọn được giữ nguyên.`);
+    } catch (error) {
+      notify(`Bước ${stage} thất bại: ${error instanceof Error ? error.message : 'Không rõ nguyên nhân.'}`, 'error');
+    } finally { setBusy(false); }
+  }
+
+  async function disconnectTikTok() {
+    if (!token && !isP3Mock) { notify('Bước ngắt TikTok thất bại: cần mã quản trị.', 'error'); return; }
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await cinemaApi.disconnectLive(token);
+      if (!result.ok) throw new Error('Máy chủ chưa xác nhận đã ngắt nguồn.');
+      setTikTokStatus(result.status);
+      setActiveTikTokUsername(null);
+      notify('Đã ngắt nguồn TikTok từ Cinema. Video đang chọn được giữ nguyên.');
+    } catch (error) {
+      notify(`Bước ngắt TikTok thất bại: ${error instanceof Error ? error.message : 'Không rõ nguyên nhân.'}`, 'error');
+    } finally { setBusy(false); }
+  }
+
+  function requestTikTokDisconnect() {
+    if (tiktokStatus === 'CONNECTED' || tiktokStatus === 'RECONNECTING') {
+      const username = activeTikTokUsername ? ` ${displayTikTokUsername(activeTikTokUsername)}` : '';
+      requestConfirm(`Ngắt nguồn TikTok${username}? Phiên đang live có thể mất nguồn bình luận. Video đang chọn vẫn được giữ.`, () => void disconnectTikTok());
+      return;
+    }
+    void disconnectTikTok();
+  }
+
+  const seekDurationMs = Math.max(0, mediaState?.durationMs ?? durationLabelMs ?? 0);
   const displayedSeekValue = Math.min(seekDurationMs, Math.max(0, seekValue));
+  const mainVideoVolumePercent = mainVideoVolumeDraft ?? audioSettings?.mainVideoVolumePercent ?? 100;
+  const mainVideoVolumeServerValueRef = useRef(audioSettings?.mainVideoVolumePercent ?? 100);
+  mainVideoVolumeServerValueRef.current = audioSettings?.mainVideoVolumePercent ?? 100;
+  const mainVideoVolumeDisabled = !canControl || !selected || selected.kind === 'DRIVE';
   function startSeekDrag() {
     seekDraggingRef.current = true;
   }
   function finishSeekDrag() {
     if (!seekDraggingRef.current) return;
     seekDraggingRef.current = false;
-    seekHoldUntilRef.current = Date.now() + 5_000;
+    seekHoldUntilRef.current = performance.now() + 800;
   }
   function changeSeekValue(value: number) {
     setSeekValue(value);
-    if (!seekDraggingRef.current) seekHoldUntilRef.current = Date.now() + 5_000;
+    if (!seekDraggingRef.current) seekHoldUntilRef.current = performance.now() + 800;
+  }
+  function scheduleMainVideoVolumeUpdate(value: number) {
+    if (!audioSettings || !selected || selected.kind === 'DRIVE') return;
+    mainVideoVolumeDraftRef.current = value;
+    if (mainVideoVolumeCommitTimerRef.current !== null) return;
+    const flush = () => {
+      mainVideoVolumeCommitTimerRef.current = null;
+      const next = mainVideoVolumeDraftRef.current;
+      if (next === null) return;
+      if (mainVideoVolumeRequestInFlightRef.current) {
+        mainVideoVolumeCommitTimerRef.current = window.setTimeout(flush, 50);
+        return;
+      }
+      const waitMs = Math.max(0, 200 - (Date.now() - mainVideoVolumeLastSentAtRef.current));
+      if (waitMs > 0) {
+        mainVideoVolumeCommitTimerRef.current = window.setTimeout(flush, waitMs);
+        return;
+      }
+      if (next === mainVideoVolumeServerValueRef.current) {
+        mainVideoVolumeDraftRef.current = null;
+        setMainVideoVolumeDraft(null);
+        return;
+      }
+      mainVideoVolumeLastSentAtRef.current = Date.now();
+      mainVideoVolumeRequestInFlightRef.current = true;
+      void updateFx({ mainVideoVolumePercent: next }, { quiet: true }).then(async (success) => {
+        if (!success) {
+          try { await refresh(); } catch { /* Keep the last server snapshot as the rollback value. */ }
+          mainVideoVolumeDraftRef.current = null;
+          setMainVideoVolumeDraft(null);
+          return;
+        }
+        if (mainVideoVolumeDraftRef.current === next) {
+          mainVideoVolumeDraftRef.current = null;
+          setMainVideoVolumeDraft(null);
+        }
+      }).finally(() => {
+        mainVideoVolumeRequestInFlightRef.current = false;
+        const pending = mainVideoVolumeDraftRef.current;
+        if (pending !== null) scheduleMainVideoVolumeUpdate(pending);
+      });
+    };
+    const waitMs = Math.max(0, 200 - (Date.now() - mainVideoVolumeLastSentAtRef.current));
+    mainVideoVolumeCommitTimerRef.current = window.setTimeout(flush, waitMs);
+  }
+  function changeMainVideoVolume(value: number) {
+    mainVideoVolumeDraftRef.current = value;
+    setMainVideoVolumeDraft(value);
+    scheduleMainVideoVolumeUpdate(value);
+  }
+  function finishMainVideoVolumeDrag() {
+    mainVideoVolumeDraggingRef.current = false;
+    if (mainVideoVolumeDraftRef.current !== null) scheduleMainVideoVolumeUpdate(mainVideoVolumeDraftRef.current);
   }
   function seekToDraft() {
     const positionMs = displayedSeekValue;
     seekDraggingRef.current = false;
     seekHoldUntilRef.current = 0;
+    setSeekValue(positionMs);
     runScheduledAction({ type: 'SEEK', positionMs });
   }
 
@@ -482,17 +744,49 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     <div className="cinema-dashboard-grid" data-p3-mock={isP3Mock ? 'true' : undefined}>
       <section className="cinema-col-live" data-testid="cinema-col-live">
         <section className="cinema-card cinema-control-card" data-testid="cinema-playback-card">
-          <div className="cinema-card-title"><div><span className="eyebrow">ĐIỀU KHIỂN PHÁT</span><h2>{selected?.label ?? 'Chưa chọn video'}</h2></div></div>
+          <div className="cinema-card-title">
+            <div><span className="eyebrow">ĐIỀU KHIỂN PHÁT</span><h2>{selected?.label ?? 'Chưa chọn video'}</h2></div>
+            <div className="cinema-hype-control" data-testid="cinema-hype-control">
+              <div className="cinema-hype-copy"><b>Quẩy cùng MV</b><small data-testid="cinema-hype-help">Người xem gõ đúng "quẩy" hoặc "đèn" · bật tới khi bạn tắt</small></div>
+              <button className="cinema-hype-toggle" type="button" role="switch" aria-label="Quẩy cùng MV"
+                aria-checked={hype.enabled} data-testid="cinema-hype-toggle" disabled={!canControl}
+                title="Người xem gõ đúng quẩy hoặc đèn để thay đổi hiệu ứng; bật tới khi bạn tắt."
+                onClick={() => void updateHype(!hype.enabled)}>{hype.enabled ? 'ĐANG BẬT' : 'ĐANG TẮT'}</button>
+              <span className="cinema-hype-energy" data-testid="cinema-hype-energy">Độ cháy <b>{hype.energy} %</b></span>
+            </div>
+          </div>
           <MutedPreview state={state} media={selected} />
           {selected?.warning && <p className="cinema-warning cinema-warning-panel">{selected.warning}</p>}
           {mediaState?.error && <p className="cinema-warning cinema-warning-panel" role="alert">{mediaState.error}. Overlay sẽ giữ nền chờ.</p>}
           <div className="cinema-controls">
             <button className="primary-button" type="button" disabled={!canControl || !selected || (mediaState?.state === 'PLAYING' && scheduledAt === null)} onClick={playNow}>Phát ngay</button>
+            <label className={'cinema-loop-toggle' + (state?.cinema.loop ? ' is-on' : '')}>
+              <input type="checkbox" role="switch" aria-label="Lặp video" checked={state?.cinema.loop ?? false} disabled={!canControl}
+                onChange={(event) => void setLoop(event.currentTarget.checked)} />
+              <span>Lặp video</span><strong>{state?.cinema.loop ? 'BẬT' : 'TẮT'}</strong>
+            </label>
             {scheduledAt !== null && <button type="button" disabled={!canControl} onClick={cancelSchedule}>Huỷ lịch</button>}
             <button type="button" disabled={!canControl || mediaState?.state !== 'PLAYING'} onClick={() => runCommand({ type: 'PAUSE' })}>Tạm dừng</button>
             <button type="button" disabled={!canControl} onClick={() => runScheduledAction({ type: 'NEXT' })}>Video kế tiếp</button>
           </div>
-          <div className="cinema-seek-row"><input aria-label="Vị trí video" data-testid="cinema-seek-slider" type="range" min="0" max={seekDurationMs} step="1000" value={displayedSeekValue} disabled={!canControl || !selected} onPointerDown={startSeekDrag} onPointerUp={finishSeekDrag} onPointerCancel={finishSeekDrag} onKeyDown={startSeekDrag} onKeyUp={finishSeekDrag} onBlur={finishSeekDrag} onChange={(event) => changeSeekValue(Number(event.currentTarget.value))} /><span data-testid="cinema-seek-time">{formatCinemaPlaybackTime(displayedSeekValue)} / {formatCinemaPlaybackTime(seekDurationMs)}</span><button type="button" disabled={!canControl || !selected} onClick={seekToDraft}>Tua</button></div>
+          <div className="cinema-seek-row">
+            <input aria-label="Vị trí video" data-testid="cinema-seek-slider" type="range" min="0" max={seekDurationMs} step="1000" value={displayedSeekValue} disabled={!canControl || !selected || seekDurationMs <= 0} onPointerDown={startSeekDrag} onPointerUp={finishSeekDrag} onPointerCancel={finishSeekDrag} onKeyDown={startSeekDrag} onKeyUp={finishSeekDrag} onBlur={finishSeekDrag} onChange={(event) => changeSeekValue(Number(event.currentTarget.value))} />
+            <span data-testid="cinema-playback-clock">{formatCinemaPlaybackTime(playbackPositionMs)} / {formatCinemaPlaybackTime(durationLabelMs)}</span>
+            <span className="cinema-seek-draft" data-testid="cinema-seek-time" aria-live="polite">{seekDraftActive ? `Tua tới ${formatCinemaPlaybackTime(displayedSeekValue)}` : ''}</span>
+            <button type="button" disabled={!canControl || !selected || seekDurationMs <= 0} onClick={seekToDraft}>Tua</button>
+            <div className="cinema-main-video-volume" data-testid="cinema-main-video-volume"
+              title={selected?.kind === 'DRIVE' ? 'Video Drive không chỉnh được âm lượng.' : undefined}>
+              <label htmlFor="cinema-main-video-volume-slider">Âm lượng video</label>
+              <input id="cinema-main-video-volume-slider" aria-label="Âm lượng video" data-testid="cinema-main-video-volume-slider" type="range" min="0" max="100" step="1"
+                value={mainVideoVolumePercent} disabled={mainVideoVolumeDisabled}
+                onPointerDown={() => { mainVideoVolumeDraggingRef.current = true; }}
+                onPointerUp={finishMainVideoVolumeDrag} onPointerCancel={finishMainVideoVolumeDrag}
+                onKeyDown={() => { mainVideoVolumeDraggingRef.current = true; }} onKeyUp={finishMainVideoVolumeDrag} onBlur={finishMainVideoVolumeDrag}
+                onChange={(event) => changeMainVideoVolume(Number(event.currentTarget.value))} />
+              <output data-testid="cinema-main-video-volume-value" htmlFor="cinema-main-video-volume-slider">{mainVideoVolumePercent}%</output>
+              {selected?.kind === 'DRIVE' && <span className="sr-only">Video Drive không chỉnh được âm lượng.</span>}
+            </div>
+          </div>
         </section>
         <LoadBoard view={loadView} variant="cinema" />
       </section>
@@ -509,7 +803,9 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
         </div>
         <div className="cinema-tab-panel-wrap">
           <section className="cinema-tab-panel" role="tabpanel" tabIndex={0} id="cinema-panel-mc" aria-labelledby="cinema-tab-mc" data-testid="cinema-tabpanel" hidden={activeTab !== 'mc'}>
-            <CinemaMcPanel client={client} token={token} snapshot={snapshot} director={mcDirector} canControl={canControl} onRefresh={refresh} initialText={initialMcText} />
+            {snapshot
+              ? <CinemaMcPanel client={client} token={token} snapshot={snapshot} director={mcDirector} canControl={canControl} onRefresh={refresh} initialText={initialMcText} />
+              : <div className="cinema-card cinema-hint">Tạo phiên Quiz để dùng điều khiển MC.</div>}
           </section>
 
           <section className="cinema-tab-panel" role="tabpanel" tabIndex={0} id="cinema-panel-video" aria-labelledby="cinema-tab-video" data-testid="cinema-video-panel" hidden={activeTab !== 'video'}>
@@ -629,6 +925,24 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
           </section>
 
           <section className="cinema-tab-panel" role="tabpanel" tabIndex={0} id="cinema-panel-system" aria-labelledby="cinema-tab-system" data-testid="cinema-system-panel" hidden={activeTab !== 'system'}>
+            {SHOW_CINEMA_TIKTOK_SOURCE_CONTROL && <section className="cinema-card cinema-tiktok-connection" data-testid="cinema-tiktok-connection" aria-labelledby="cinema-tiktok-title">
+              <div className="cinema-tiktok-heading">
+                <span className="eyebrow">NGUỒN BÌNH LUẬN</span>
+                <h2 id="cinema-tiktok-title">TikTok LIVE</h2>
+                <p>Quản lý nguồn ngay tại Cinema. Video đang chọn không bị thay đổi.</p>
+              </div>
+              <form className="cinema-tiktok-form" onSubmit={(event) => void connectTikTok(event)}>
+                <label htmlFor="cinema-tiktok-username">Username TikTok</label>
+                <input id="cinema-tiktok-username" data-testid="cinema-tiktok-username" value={tiktokUsername}
+                  onChange={(event) => saveTikTokUsername(event.currentTarget.value)} placeholder="@ten_tai_khoan" autoComplete="off" />
+                <button className="primary-button" type="submit" disabled={busy || !tiktokUsername.trim()}>Kết nối</button>
+                <button className="secondary-button" type="button" disabled={busy || tiktokStatus === 'DISCONNECTED'} onClick={requestTikTokDisconnect}>Ngắt</button>
+              </form>
+              <p className={'cinema-tiktok-status' + (tiktokStatus === 'CONNECTED' ? ' is-connected' : '')} data-testid="cinema-tiktok-status" role="status">
+                <b>{tiktokStatus === 'CONNECTED' ? 'Đang kết nối' : tiktokStatus === 'CONNECTING' ? 'Đang kết nối…' : tiktokStatus === 'RECONNECTING' ? 'Đang kết nối lại…' : tiktokStatus === 'BLOCKED' ? 'Bị chặn' : tiktokStatus === 'IN_USE' ? 'Đang được phiên khác sử dụng' : 'Chưa kết nối'}</b>
+                {activeTikTokUsername && <span>{displayTikTokUsername(activeTikTokUsername)}</span>}
+              </p>
+            </section>}
             <section className="cinema-card">
               <div className="cinema-card-title"><div><span className="eyebrow">KẾT NỐI</span><h2>Trạng thái hệ thống</h2></div></div>
               <dl className="cinema-system-status">
@@ -657,5 +971,10 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       </section>
     </div>
     {confirmBody !== null && <CinemaConfirmDialog body={confirmBody} onCancel={cancelConfirm} onContinue={continueConfirm} />}
+    {pendingTikTokSwitch && <CinemaConfirmDialog
+      body={pendingTikTokSwitch.sessionId
+        ? `Nguồn LIVE đang dùng cấu hình khác. Tiếp tục sẽ dừng phiên Quiz đang chạy, ngắt nguồn hiện tại rồi kết nối ${displayTikTokUsername(pendingTikTokSwitch.username)}. Video đang chọn trong Cinema vẫn được giữ.`
+        : `Nguồn LIVE đang dùng cấu hình khác. Ngắt nguồn hiện tại rồi kết nối ${displayTikTokUsername(pendingTikTokSwitch.username)}? Video đang chọn trong Cinema vẫn được giữ.`}
+      onCancel={() => setPendingTikTokSwitch(null)} onContinue={() => void continueTikTokSwitch()} />}
   </main>;
 }

@@ -114,7 +114,7 @@ function pollResult(state: 'OPEN' | 'RESULT', now: number): CinemaPoll {
     { index: 4, label: 'Gao Bạc', votes: 100, percent: 10 },
   ];
   if (state === 'OPEN') return {
-    state, questionId: 'p3-poll-kol', title: 'Bạn là fan của KOL nào?', subtitle: 'Bình luận tên KOL bạn yêu thích',
+    state, questionId: 'p3-poll-kol', title: 'Bạn là fan của KOL nào?', subtitle: 'Bình luận số thứ tự hoặc tên',
     options: options.map(({ index, label }) => ({ index, label })), openedAtMs: now - 18_000, closesAtMs: now + 42_000,
     display: 'FULL', tally: { options: options.map(({ index, votes, percent }) => ({ index, votes, percent })), validVotes: 900, otherCount: 100, otherPercent: 10 },
   };
@@ -133,7 +133,7 @@ export function p3CinemaFixture(scene: 1 | 2 | 3 | 4 | 5 | 6 | 7, now = Date.now
   const fullMcQueue = scene === 7;
   const warn = busy || scheduled || highLoad;
   const openPoll: CinemaPoll = {
-    state: 'OPEN', questionId: 'p3-poll-kol', title: 'Bạn là fan của KOL nào?', subtitle: 'Bình luận tên KOL bạn yêu thích',
+    state: 'OPEN', questionId: 'p3-poll-kol', title: 'Bạn là fan của KOL nào?', subtitle: 'Bình luận số thứ tự hoặc tên',
     options: Array.from({ length: 6 }, (_, index) => ({ index: index + 1, label: (`Phương án khán giả số ${index + 1}`).padEnd(30, '·') })),
     openedAtMs: now - 18_000, closesAtMs: now + 42_000, display: 'FULL',
     tally: { options: Array.from({ length: 6 }, (_, index) => ({ index: index + 1, votes: (index + 1) * 17, percent: (index + 1) * 5 })), validVotes: 357, otherCount: 9, otherPercent: 3 },
@@ -165,7 +165,7 @@ export function p3CinemaFixture(scene: 1 | 2 | 3 | 4 | 5 | 6 | 7, now = Date.now
       createdAtMs: now - (12_000 - index * 2_000), updatedAtMs: now - (1_000 + index * 1_000),
     })) : [],
     poll: busy ? openPoll : failed ? pollResult('RESULT', now) : { state: 'IDLE' },
-    pollDraft: { title: 'Bạn là fan của KOL nào?', subtitle: 'Bình luận tên KOL bạn yêu thích', options: ['AS Mobile', 'Bác Gấu', 'Cô Ngân', 'Gao Bạc'], durationSec: 60, display: 'FULL', allowChange: false },
+    pollDraft: { title: 'Bạn là fan của KOL nào?', subtitle: 'Bình luận số thứ tự hoặc tên', options: ['AS Mobile', 'Bác Gấu', 'Cô Ngân', 'Gao Bạc'], durationSec: 60, display: 'FULL', allowChange: false },
     softBlockInitiallyOpen: scene === 4,
   };
 }

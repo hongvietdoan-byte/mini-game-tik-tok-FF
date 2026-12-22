@@ -1253,6 +1253,7 @@ export const CinemaFxSettingsSchema = z.object({
   transition: CinemaLightTransitionSchema,
   sparkleEnabled: z.boolean(),
   videoSpillEnabled: z.boolean(),
+  mainVideoVolumePercent: z.number().int().min(0).max(100).default(100),
   waitingMusicEnabled: z.boolean().default(true),
   waitingMusicVolumePercent: z.number().int().min(0).max(100).default(25),
   waitingMusicMode: CinemaWaitingMusicModeSchema.default('ROTATE'),
@@ -1261,6 +1262,7 @@ export type CinemaFxSettings = z.infer<typeof CinemaFxSettingsSchema>;
 export const DEFAULT_CINEMA_FX: CinemaFxSettings = {
   lightsMode: 'AUTO', manualLightsOn: true, dimPercent: 35, transition: 'NORMAL',
   sparkleEnabled: false, videoSpillEnabled: false,
+  mainVideoVolumePercent: 100,
   waitingMusicEnabled: true, waitingMusicVolumePercent: 25, waitingMusicMode: 'ROTATE',
 };
 export const CinemaFxCommandSchema = CinemaFxSettingsSchema.partial().extend({
@@ -1337,8 +1339,36 @@ export const CinemaBackgroundSchema = z.object({
 }).strict();
 export type CinemaBackground = z.infer<typeof CinemaBackgroundSchema>;
 
+export const CinemaHypeActionSchema = z.object({
+  playerId: z.string().trim().min(1).max(128),
+  kind: z.enum(['QUAY', 'DEN']),
+  untilMs: z.number().int().nonnegative(),
+}).strict();
+export type CinemaHypeAction = z.infer<typeof CinemaHypeActionSchema>;
+
+const CinemaHypeStateObjectSchema = z.object({
+  enabled: z.boolean().default(false),
+  energy: z.number().int().min(0).max(100).default(0),
+  partyUntilMs: z.number().int().nonnegative().nullable().default(null),
+  restUntilMs: z.number().int().nonnegative().nullable().default(null),
+  actions: z.array(CinemaHypeActionSchema).max(48).default([]),
+}).strict();
+// Legacy in-memory states may not yet carry restUntilMs; the schema supplies null at API boundaries.
+export type CinemaHypeState = Omit<z.output<typeof CinemaHypeStateObjectSchema>, 'restUntilMs'> & {
+  restUntilMs?: z.output<typeof CinemaHypeStateObjectSchema>['restUntilMs'];
+};
+export const CinemaHypeStateSchema = CinemaHypeStateObjectSchema.transform((state): CinemaHypeState => state);
+
+export const CinemaHypeCommandSchema = z.object({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+  enabled: z.boolean(),
+}).strict();
+export type CinemaHypeCommand = z.infer<typeof CinemaHypeCommandSchema>;
+
 export const CinemaSnapshotSchema = z.object({
   revision: z.number().int().nonnegative(),
+  loop: z.boolean().default(false),
   background: CinemaBackgroundSchema.default({ mediaId: null }),
   media: z.object({
     state: CinemaMediaStateSchema,
@@ -1364,6 +1394,7 @@ export const CinemaSnapshotSchema = z.object({
     }).strict()),
   }).strict(),
   likeRules: z.object({ audienceThreshold: z.number().int().min(50).max(1000) }).strict().default({ audienceThreshold: 100 }),
+  hype: CinemaHypeStateSchema.default({ enabled: false, energy: 0, partyUntilMs: null, restUntilMs: null, actions: [] }),
   mc: McDirectorStateSchema,
   lighting: CinemaLightingSchema,
   fx: CinemaFxSettingsSchema,
@@ -1393,6 +1424,13 @@ export const CinemaBackgroundCommandSchema = z.object({
   mediaId: z.string().trim().min(1).max(128).nullable(),
 }).strict();
 export type CinemaBackgroundCommand = z.infer<typeof CinemaBackgroundCommandSchema>;
+
+export const CinemaLoopCommandSchema = z.object({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+  loop: z.boolean(),
+}).strict();
+export type CinemaLoopCommand = z.infer<typeof CinemaLoopCommandSchema>;
 
 export const CinemaAudienceSettingsSchema = z.object({
   commandId: z.string().trim().min(1).max(128),
@@ -1489,6 +1527,12 @@ export const CinemaRemoteMediaReadySchema = z.object({
 }).strict();
 export type CinemaRemoteMediaReady = z.infer<typeof CinemaRemoteMediaReadySchema>;
 
+export const CinemaRemotePlayerErrorRequestSchema = z.object({
+  code: z.number().int().min(0).max(150).optional(),
+  positionMs: z.number().int().min(0).max(43_200_000).optional(),
+}).strict();
+export type CinemaRemotePlayerErrorRequest = z.infer<typeof CinemaRemotePlayerErrorRequestSchema>;
+
 export const CinemaRemoteMediaErrorCodeSchema = z.enum([
   'CINEMA_REMOTE_URL_INVALID',
   'CINEMA_REMOTE_SOURCE_UNSUPPORTED',
@@ -1547,6 +1591,12 @@ export const CinemaMockLikesStateSchema = z.object({
 }).strict();
 export type CinemaMockLikesState = z.infer<typeof CinemaMockLikesStateSchema>;
 
+export const CinemaLiveConnectionSchema = z.object({
+  status: z.enum(['DISCONNECTED', 'CONNECTING', 'CONNECTED', 'RECONNECTING', 'BLOCKED']),
+  username: z.string().nullable(),
+}).strict();
+export type CinemaLiveConnection = z.infer<typeof CinemaLiveConnectionSchema>;
+
 /** Phần dữ liệu công khai của GET /api/cinema/state; revision và serverTimeMs ở payload WS bên ngoài. */
 export const CinemaStateViewSchema = z.object({
   appMode: AppModeSchema,
@@ -1555,6 +1605,7 @@ export const CinemaStateViewSchema = z.object({
   cinema: CinemaSnapshotSchema,
   seatPace: CinemaSeatPaceSchema,
   mockLikes: CinemaMockLikesStateSchema,
+  liveConnection: CinemaLiveConnectionSchema.optional(),
 }).strict();
 export type CinemaStateView = z.infer<typeof CinemaStateViewSchema>;
 

@@ -1,4 +1,4 @@
-import { DEFAULT_CINEMA_FX, type AppMode, type CinemaAudioCommand, type CinemaBackgroundCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaMediaDeleteResponse, type CinemaMediaJob, type CinemaMediaRecord, type CinemaMediaUsage, type CinemaPollOpenRequest, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot, type McDirectorState } from '@quiz/contracts';
+import { DEFAULT_CINEMA_FX, SessionConfigSchema, type AppMode, type CinemaAudioCommand, type CinemaBackgroundCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaHypeState, type CinemaLiveConnection, type CinemaLoopCommand, type CinemaMediaDeleteResponse, type CinemaMediaJob, type CinemaMediaRecord, type CinemaMediaUsage, type CinemaPollOpenRequest, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot, type ConnectionStatus, type LiveSource, type McDirectorState } from '@quiz/contracts';
 import { ApiError } from './api/client';
 import { p3CinemaFixture, type P3CinemaFixture, type P3CinemaJobView } from './mock/p3Fixtures';
 
@@ -7,8 +7,9 @@ export type CinemaStateResponse = {
   modeEpoch: number;
   revision: number;
   modeSwitchDisabledReason: string | null;
-  cinema: CinemaSnapshot;
+  cinema: Omit<CinemaSnapshot, 'hype'> & { hype?: CinemaHypeState };
   seatPace?: CinemaSeatPaceSettings;
+  liveConnection?: CinemaLiveConnection;
   serverTimeMs: number;
 };
 export type CinemaMediaListResponse = { media: CinemaMediaRecord[]; jobs?: P3CinemaJobView[] };
@@ -32,6 +33,7 @@ export type CinemaAck = {
   code?: string;
   message?: string;
 };
+export type CinemaLiveConnectionResponse = { ok: boolean; source: LiveSource; status: ConnectionStatus };
 export type CinemaMediaCommandInput =
   | { type: 'SELECT'; mediaId: string }
   | { type: 'PLAY'; startsAtServerMs?: number }
@@ -42,6 +44,8 @@ export type CinemaMediaCommandInput =
 const p3Params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
 const p3ScenarioNumber = Number(p3Params.get('p3'));
 const p3Mock = p3Params.get('mock') === '1' && Number.isInteger(p3ScenarioNumber) && p3ScenarioNumber >= 1 && p3ScenarioNumber <= 7;
+const p3NetworkFx = p3Params.get('p3FxNetwork') === '1';
+const p3DurationMs = Number(p3Params.get('p3DurationMs'));
 let p3Fixture: P3CinemaFixture | null = p3Mock ? p3CinemaFixture(p3ScenarioNumber as 1 | 2 | 3 | 4 | 5 | 6 | 7) : null;
 let p3Revision = 1;
 let p3SelectedMediaId: string | null = 'p3-file-awards';
@@ -49,6 +53,10 @@ let p3BackgroundMediaId: string | null = null;
 let p3Playback: CinemaSnapshot['media'] | null = null;
 let p3PlaybackStartedAtServerMs: number | null = null;
 let p3CrowdVariant: CinemaCrowdVariant = 'A';
+let p3Loop = false;
+let p3Fx = { ...DEFAULT_CINEMA_FX };
+let p3HypeEnabled = false;
+let p3LiveUsername: string | null = p3Mock ? p3Params.get('p3LiveSource')?.trim() || null : null;
 
 function p3Ack(): CinemaAck {
   return { ok: true, commandId: `p3-${crypto.randomUUID()}`, duplicate: false, appMode: 'CINEMA', modeEpoch: 1, revision: p3Revision };
@@ -62,7 +70,7 @@ function p3State(): CinemaStateResponse {
     kind: 'LOCAL',
     remoteId: null,
     positionMs: p3Fixture.scene === 2 ? 12_000 : 0,
-    durationMs: p3Fixture.scene === 1 ? null : 192_000,
+    durationMs: p3Fixture.scene === 1 ? null : Number.isFinite(p3DurationMs) && p3DurationMs > 0 ? p3DurationMs : 192_000,
     paused: p3Fixture.scene !== 2 && p3Fixture.scene !== 4,
     startsAtServerMs: p3Fixture.scene === 2 ? (p3PlaybackStartedAtServerMs ??= Date.now())
       : p3Fixture.scene === 4 ? Date.now() + 5 * 60_000 : null,
@@ -70,17 +78,20 @@ function p3State(): CinemaStateResponse {
   };
   const cinema: CinemaSnapshot = {
     revision: p3Revision,
+    loop: p3Loop,
     media: p3Playback ?? initialPlayback,
     poll: p3Fixture.poll,
     audience: { variant: p3CrowdVariant, slots: [] },
     likeRules: { audienceThreshold: 100 },
+    hype: { enabled: p3HypeEnabled, energy: 45, partyUntilMs: null, actions: [] },
     mc: p3Fixture.mc,
     lighting: 'WAITING',
-    fx: DEFAULT_CINEMA_FX,
+    fx: p3Fx,
     audio: { seq: 0, command: null, playback: null },
     background: { mediaId: p3BackgroundMediaId },
   };
-  return { appMode: 'CINEMA', modeEpoch: 1, revision: p3Revision, modeSwitchDisabledReason: null, cinema, seatPace: { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 }, serverTimeMs: Date.now() };
+  return { appMode: 'CINEMA', modeEpoch: 1, revision: p3Revision, modeSwitchDisabledReason: null, cinema,
+    seatPace: { vipMaxSwaps: 3, vipSwapWindowMs: 20_000, audienceMaxChanges: 5, audienceChangeWindowMs: 10_000 }, serverTimeMs: Date.now() };
 }
 
 function p3Request<T>(path: string, token: string, init?: RequestInit) {
@@ -101,6 +112,31 @@ export const cinemaApi = {
   getState() {
     if (p3Mock) return Promise.resolve(p3State());
     return request<CinemaStateResponse>('/api/cinema/state', null);
+  },
+  getP3LiveConnection() {
+    if (!p3Mock) return null;
+    return { username: p3LiveUsername, status: p3LiveUsername ? 'CONNECTED' as const : 'DISCONNECTED' as const };
+  },
+  connectLive(token: string, username: string) {
+    if (p3Mock) {
+      const currentUsername = p3LiveUsername?.replace(/^@/u, '').toLowerCase();
+      const nextUsername = username.trim().replace(/^@/u, '').toLowerCase();
+      if (p3LiveUsername && currentUsername !== nextUsername)
+        throw new ApiError('Nguồn LIVE đang được dùng với cấu hình khác; hãy ngắt nguồn hiện tại trước khi đổi.', 409, 'LIVE_SOURCE_IN_USE');
+      p3LiveUsername = username.trim();
+      return Promise.resolve({ ok: true, source: 'TIKTOK', status: 'CONNECTED' } satisfies CinemaLiveConnectionResponse);
+    }
+    const config = SessionConfigSchema.parse({ mode: 'TIKTOK', tiktokUsername: username.trim() });
+    return request<CinemaLiveConnectionResponse>('/api/live/connect', token, {
+      method: 'POST', body: JSON.stringify({ name: 'Cinema LIVE', config }),
+    });
+  },
+  disconnectLive(token: string) {
+    if (p3Mock) {
+      p3LiveUsername = null;
+      return Promise.resolve({ ok: true, status: 'DISCONNECTED' as const });
+    }
+    return request<{ ok: boolean; status: ConnectionStatus }>('/api/live/disconnect', token, { method: 'POST', body: '{}' });
   },
   listMedia(token: string) {
     if (p3Mock && p3Fixture) return Promise.resolve({ media: p3Fixture.media, jobs: p3Fixture.jobs });
@@ -283,8 +319,20 @@ export const cinemaApi = {
     });
   },
   setFx(token: string, patch: Partial<CinemaFxSettings>, revision: number) {
+    if (p3Mock && p3Fixture && !p3NetworkFx) {
+      if (revision !== p3Revision) throw new ApiError('Trạng thái Cinema vừa thay đổi. Hãy thử lại.', 409, 'STALE_REVISION');
+      p3Fx = { ...p3Fx, ...patch };
+      p3Revision += 1;
+      return Promise.resolve(p3Ack());
+    }
     return request<CinemaAck>('/api/cinema/fx', token, {
       method: 'PATCH', body: JSON.stringify({ ...patch, commandId: crypto.randomUUID(), expectedRevision: revision }),
+    }).then((ack) => {
+      if (p3NetworkFx && ack.ok) {
+        p3Fx = { ...p3Fx, ...patch };
+        p3Revision += 1;
+      }
+      return p3NetworkFx ? { ...ack, revision: p3Revision } : ack;
     });
   },
   setBackground(token: string, mediaId: string | null, revision: number) {
@@ -304,6 +352,27 @@ export const cinemaApi = {
     }
     const command: CinemaBackgroundCommand = { commandId: crypto.randomUUID(), expectedRevision: revision, mediaId };
     return request<CinemaAck>('/api/cinema/background', token, { method: 'POST', body: JSON.stringify(command) });
+  },
+  setLoop(token: string, loop: boolean, revision: number) {
+    if (p3Mock) {
+      if (revision !== p3Revision) throw new ApiError('Trạng thái Cinema vừa thay đổi. Hãy thử lại.', 409, 'STALE_REVISION');
+      p3Loop = loop;
+      p3Revision += 1;
+      return Promise.resolve(p3Ack());
+    }
+    const command: CinemaLoopCommand = { commandId: crypto.randomUUID(), expectedRevision: revision, loop };
+    return request<CinemaAck>('/api/cinema/loop', token, { method: 'PATCH', body: JSON.stringify(command) });
+  },
+  setHype(token: string, enabled: boolean, revision: number) {
+    if (p3Mock) {
+      if (revision !== p3Revision) throw new ApiError('Trạng thái Cinema vừa thay đổi. Hãy thử lại.', 409, 'STALE_REVISION');
+      p3HypeEnabled = enabled;
+      p3Revision += 1;
+      return Promise.resolve(p3Ack());
+    }
+    return p3Request<CinemaAck>('/api/cinema/hype', token, {
+      method: 'POST', body: JSON.stringify({ commandId: crypto.randomUUID(), expectedRevision: revision, enabled }),
+    });
   },
   commandAudio(token: string, command: CinemaAudioCommand, revision: number) {
     return request<CinemaAck>('/api/cinema/audio/command', token, {

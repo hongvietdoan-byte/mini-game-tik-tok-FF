@@ -33,7 +33,7 @@ type QueueSample = {
   top100Truncated: boolean;
   queueWaitSeconds: { sampleSize: number; p50: number | null; p95: number | null };
 };
-type AudienceThreshold = 100 | 200 | 500 | 1_000;
+type AudienceThreshold = 50 | 70 | 100 | 200 | 500 | 1_000;
 
 async function readCinemaState(api: APIRequestContext) {
   const response = await api.get(`${serverUrl}/api/cinema/state`);
@@ -107,7 +107,7 @@ function predictedThresholdCrossings(viewers: number, likesPerSecond: number, du
     value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
     return ((value ^ (value >>> 14)) >>> 0) / 0x1_0000_0000;
   };
-  const thresholds: AudienceThreshold[] = [100, 200, 500, 1_000];
+  const thresholds: AudienceThreshold[] = [50, 70, 100, 200, 500, 1_000];
   const crossings = new Map<AudienceThreshold, Map<string, number>>(
     thresholds.map((threshold) => [threshold, new Map<string, number>()]),
   );
@@ -227,7 +227,7 @@ test('C-0571 MOCK likes fill Cinema seats at three scales and stop safely', asyn
     let vipSeatsFilledAt120s: number | null = null;
     let previousSampleElapsedMs = 0;
     let previousSeatCount = 0;
-    let previousThreshold: AudienceThreshold = 100;
+    let previousThreshold: AudienceThreshold = 50;
 
     await capture(page, scenario.viewers, 0);
     const capturedSeconds = new Set([0]);

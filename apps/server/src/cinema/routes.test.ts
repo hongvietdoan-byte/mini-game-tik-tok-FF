@@ -10,7 +10,7 @@ import { ManualScheduler } from '@quiz/live-adapters';
 import { CinemaRuntime } from './cinema-runtime';
 import { CinemaMediaLibrary } from './media-library';
 import { DriveMediaProxy } from './drive-media-proxy';
-import type { CinemaMediaJob } from '@quiz/contracts';
+import type { CinemaLiveConnection, CinemaMediaJob } from '@quiz/contracts';
 import type { CinemaMediaLinkJobs } from './media-link-jobs';
 import type { CinemaMockLikesStartResult, CinemaMockLikesState } from './mock-like-load';
 import { registerCinemaRoutes } from './routes';
@@ -26,6 +26,48 @@ afterEach(async () => {
 });
 
 describe('Cinema routes', () => {
+  it('guards, revisions, persists, and exposes the repeat-video setting', async () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused', () => 1_000);
+    const runtime = new CinemaRuntime(store, library, () => 1_000, () => null);
+    const app = Fastify();
+    const broadcast = vi.fn();
+    let liveConnection: CinemaLiveConnection = { status: 'DISCONNECTED', username: null };
+    await registerCinemaRoutes({
+      app, runtime, library, sameOrigin: () => true, now: () => 1_000, broadcast, mockLikes: noMockLikes(),
+      liveConnection: () => liveConnection,
+      guard: (request, reply, mutating) => {
+        if (!mutating || request.headers.authorization === 'Bearer test-token') return true;
+        reply.code(401).send({ ok: false, code: 'UNAUTHORIZED' });
+        return false;
+      },
+    });
+    const headers = { authorization: 'Bearer test-token' };
+    try {
+      expect((await app.inject({ method: 'PATCH', url: '/api/cinema/loop', payload: { commandId: 'loop-unauth', expectedRevision: 0, loop: true } })).statusCode).toBe(401);
+      expect((await app.inject({ method: 'PATCH', url: '/api/cinema/loop', headers, payload: { commandId: 'loop-invalid', expectedRevision: 0, loop: true, extra: true } })).statusCode).toBe(422);
+      expect((await app.inject('/api/cinema/state')).json().cinema.loop).toBe(false);
+      expect((await app.inject('/api/cinema/state')).json().liveConnection).toEqual({ status: 'DISCONNECTED', username: null });
+      liveConnection = { status: 'RECONNECTING', username: '@room' };
+      expect((await app.inject('/api/cinema/state')).json().liveConnection).toEqual({ status: 'RECONNECTING', username: '@room' });
+
+      const command = { commandId: 'loop-enable', expectedRevision: 0, loop: true };
+      const enabled = await app.inject({ method: 'PATCH', url: '/api/cinema/loop', headers, payload: command });
+      expect(enabled.statusCode).toBe(200);
+      expect(enabled.json()).toMatchObject({ ok: true, duplicate: false, revision: 1 });
+      expect((await app.inject({ method: 'PATCH', url: '/api/cinema/loop', headers, payload: command })).json())
+        .toMatchObject({ ok: true, duplicate: true, revision: 1 });
+      expect((await app.inject({ method: 'PATCH', url: '/api/cinema/loop', headers, payload: { commandId: 'loop-stale', expectedRevision: 0, loop: false } })).statusCode).toBe(409);
+      expect((await app.inject('/api/cinema/state')).json().cinema.loop).toBe(true);
+      expect(store.getJsonSetting('cinema_loop')).toBe(true);
+
+      expect((await app.inject({ method: 'PATCH', url: '/api/cinema/loop', headers, payload: { commandId: 'loop-disable', expectedRevision: 1, loop: false } })).statusCode).toBe(200);
+      expect((await app.inject('/api/cinema/state')).json().cinema.loop).toBe(false);
+      expect(store.getJsonSetting('cinema_loop')).toBe(false);
+      expect(broadcast).toHaveBeenCalledTimes(2);
+    } finally { await app.close(); runtime.dispose(); store.close(); }
+  });
+
   it('creates remote records behind admin auth and accepts same-origin READY/player-error reports', async () => {
     const store = new Store(':memory:');
     const library = new CinemaMediaLibrary(store, 'unused', () => 1000);
@@ -50,13 +92,13 @@ describe('Cinema routes', () => {
       const id = created.json().media.id as string;
       expect((await app.inject({ method: 'POST', url: `/api/cinema/media/${id}/ready`, payload: { durationMs: 2_000 } })).statusCode).toBe(403);
       await runtime.changeMedia({ commandId: 'remote-route-select', expectedRevision: runtime.revision, type: 'SELECT', mediaId: id });
-      const ready = await app.inject({ method: 'POST', url: `/api/cinema/media/${id}/ready`, headers: { origin: 'http://localhost' }, payload: { durationMs: 2_000 } });
+      const ready = await app.inject({ method: 'POST', url: `/api/cinema/media/${id}/ready`, headers: { origin: 'http://localhost' }, payload: { durationMs: 10_000 } });
       expect(ready.statusCode).toBe(204);
       expect((await app.inject('/api/cinema/state')).json().cinema.media).toMatchObject({ state: 'READY', kind: 'YOUTUBE', remoteId: 'abcdefghijk' });
-      const playerError = await app.inject({ method: 'POST', url: `/api/cinema/media/${id}/player-error`, headers: { origin: 'http://localhost' } });
+      const playerError = await app.inject({ method: 'POST', url: `/api/cinema/media/${id}/player-error`, headers: { origin: 'http://localhost' }, payload: { code: 5, positionMs: 4_321 } });
       expect(playerError.statusCode).toBe(200);
-      expect(playerError.json()).toMatchObject({ code: 'CINEMA_REMOTE_PLAYER_FAILED' });
-      expect((await app.inject('/api/cinema/state')).json().cinema.media).toMatchObject({ state: 'ERROR', error: expect.stringContaining('Trình phát') });
+      expect(playerError.json()).toMatchObject({ code: 'CINEMA_REMOTE_PLAYER_FAILED', message: 'YouTube dừng (mã 5) ở 00:04. Nên tải video về máy rồi thêm từ máy.' });
+      expect((await app.inject('/api/cinema/state')).json().cinema.media).toMatchObject({ state: 'ERROR', positionMs: 4_321, error: 'YouTube dừng (mã 5) ở 00:04. Nên tải video về máy rồi thêm từ máy.' });
       expect(runtime.setBackground({ commandId: 'remote-background', expectedRevision: runtime.revision, mediaId: id }))
         .toMatchObject({ ok: false, code: 'CINEMA_REMOTE_SOURCE_UNSUPPORTED' });
       expect(broadcast).toHaveBeenCalled();
@@ -446,17 +488,28 @@ describe('Cinema routes', () => {
       broadcast,
     });
     try {
+      const initialModeEpoch = runtime.modeEpoch;
       const unauthorized = await app.inject({ method: 'PATCH', url: '/api/cinema/fx', payload: { commandId: 'fx-unauth', expectedRevision: 0, sparkleEnabled: true } });
       expect(unauthorized.statusCode).toBe(401);
 
       const headers = { authorization: 'Bearer test-token' };
       const invalid = await app.inject({ method: 'PATCH', url: '/api/cinema/fx', headers, payload: { commandId: 'fx-invalid', expectedRevision: 0, dimPercent: 61 } });
       expect(invalid.statusCode).toBe(422);
+      for (const [index, mainVideoVolumePercent] of [-1, 101, 40.5].entries()) {
+        const invalidVolume = await app.inject({ method: 'PATCH', url: '/api/cinema/fx', headers, payload: {
+          commandId: `fx-volume-invalid-${index}`, expectedRevision: 0, mainVideoVolumePercent,
+        } });
+        expect(invalidVolume.statusCode).toBe(422);
+      }
       expect(broadcast).not.toHaveBeenCalled();
 
-      const valid = await app.inject({ method: 'PATCH', url: '/api/cinema/fx', headers, payload: { commandId: 'fx-valid', expectedRevision: 0, sparkleEnabled: true } });
+      const valid = await app.inject({ method: 'PATCH', url: '/api/cinema/fx', headers, payload: {
+        commandId: 'fx-valid', expectedRevision: 0, sparkleEnabled: true, mainVideoVolumePercent: 40,
+      } });
       expect(valid.statusCode).toBe(200);
       expect(valid.json()).toMatchObject({ ok: true, revision: 1 });
+      expect((await app.inject({ url: '/api/cinema/state' })).json().cinema.fx).toMatchObject({ mainVideoVolumePercent: 40 });
+      expect(runtime.modeEpoch).toBe(initialModeEpoch);
       expect(broadcast).toHaveBeenCalledTimes(1);
     } finally {
       await app.close();
@@ -492,6 +545,45 @@ describe('Cinema routes', () => {
       expect(reloaded.getSeatPace()).toEqual(runtime.getSeatPace());
       expect(broadcast).toHaveBeenCalledTimes(1);
       reloaded.dispose();
+    } finally { await app.close(); runtime.dispose(); store.close(); }
+  });
+
+  it('guards and revision-checks the Hype admin command and exposes its state', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-hype-routes-'));
+    directories.push(directory);
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory);
+    const runtime = new CinemaRuntime(store, library, () => 1000, () => null);
+    const app = Fastify();
+    const broadcast = vi.fn();
+    const guard = vi.fn(() => true);
+    await registerCinemaRoutes({ app, runtime, library, sameOrigin: () => true, now: () => 1000, guard, broadcast, mockLikes: noMockLikes() });
+    try {
+      await app.inject({ method: 'PATCH', url: '/api/cinema/mode', payload: {
+        commandId: 'hype-route-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA',
+      } });
+      const invalid = await app.inject({ method: 'POST', url: '/api/cinema/hype', payload: {
+        commandId: 'hype-invalid', expectedRevision: -1, enabled: true,
+      } });
+      expect(invalid.statusCode).toBe(422);
+      const enabled = await app.inject({ method: 'POST', url: '/api/cinema/hype', payload: {
+        commandId: 'hype-enable-route', expectedRevision: runtime.revision, enabled: true,
+      } });
+      expect(enabled.statusCode).toBe(200);
+      expect((await app.inject({ url: '/api/cinema/state' })).json().cinema.hype).toEqual({
+        enabled: true, energy: 0, partyUntilMs: null, restUntilMs: null, actions: [],
+      });
+      const duplicate = await app.inject({ method: 'POST', url: '/api/cinema/hype', payload: {
+        commandId: 'hype-enable-route', expectedRevision: 0, enabled: true,
+      } });
+      expect(duplicate.statusCode).toBe(200);
+      expect(duplicate.json().duplicate).toBe(true);
+      const stale = await app.inject({ method: 'POST', url: '/api/cinema/hype', payload: {
+        commandId: 'hype-stale-route', expectedRevision: 0, enabled: false,
+      } });
+      expect(stale.statusCode).toBe(409);
+      expect(guard).toHaveBeenCalledWith(expect.anything(), expect.anything(), true);
+      expect(broadcast).toHaveBeenCalledTimes(2);
     } finally { await app.close(); runtime.dispose(); store.close(); }
   });
 

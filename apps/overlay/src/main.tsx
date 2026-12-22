@@ -40,11 +40,12 @@ function formatTime(ms: number) {
 function useTimer(snapshot: PublicSnapshot, serverTimeMs: number, clockOffsetMs: number) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
+    if (!snapshot.timer?.running) return;
     let frame = 0;
     const tick = () => { setNow(Date.now()); frame = requestAnimationFrame(tick); };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [snapshot.stateVersion, snapshot.timer?.remainingMs, snapshot.timer?.running, serverTimeMs]);
+  }, [snapshot.timer?.running]);
   if (!snapshot.timer) return 0;
   return interpolateRemainingMs(snapshot.timer.remainingMs, snapshot.timer.running, now + clockOffsetMs - serverTimeMs);
 }
@@ -243,8 +244,9 @@ function App() {
   const [cycleScene, setCycleScene] = useState('lobby');
   const mockScene = requestedMock === 'cycle' ? cycleScene : requestedMock;
   const mockCinemaEnabled = mockScene !== null && query.get('cinema') === '1';
-  const { snapshot: networkSnapshot, connection, serverTimeMs, clockOffsetMs, cinemaState } = useSnapshot(mockScene, overlayRole, audioState, requestedMcState, mockCinemaEnabled);
-  const cinemaRuntime = useCinemaState(networkSnapshot?.features?.cinema === true, cinemaState, connection === 'connected', mockScene !== null);
+  const { snapshot: networkSnapshot, connection, serverTimeMs, clockOffsetMs, cinemaState, appState } = useSnapshot(mockScene, overlayRole, audioState, requestedMcState, mockCinemaEnabled);
+  const cinemaEnabled = networkSnapshot?.features?.cinema === true || appState?.features.cinema === true;
+  const cinemaRuntime = useCinemaState(cinemaEnabled, cinemaState, connection === 'connected', mockScene !== null);
   const hudConfig = useLiveHudConfig(networkSnapshot?.hudVersion, mockScene !== null);
   useEffect(() => {
     if (requestedMock !== 'cycle') return;
@@ -268,7 +270,7 @@ function App() {
     channel.close();
   }, [overlayRole, audioState]);
   const snapshot = networkSnapshot;
-  const cinemaMode = networkSnapshot?.features?.cinema === true && cinemaRuntime.state?.appMode === 'CINEMA';
+  const cinemaMode = cinemaEnabled && cinemaRuntime.state?.appMode === 'CINEMA';
   const debug = query.get('debug') === '1';
   const remainingMs = useTimer(snapshot ?? ({ timer: null } as PublicSnapshot), serverTimeMs, clockOffsetMs);
   const guides = debug && (query.get('guides') === '1' || hud);

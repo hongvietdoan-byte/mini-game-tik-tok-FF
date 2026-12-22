@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { expect, test, type Browser, type Locator, type Page, type Route } from '@playwright/test';
-import { DEFAULT_CINEMA_FX, THEME_DEFAULT_TEXTS, type CinemaPoll } from '@quiz/contracts';
+import { chromium, expect, test, type Browser, type Locator, type Page, type Route } from '@playwright/test';
+import { DEFAULT_CINEMA_FX, THEME_DEFAULT_TEXTS, type CinemaHypeState, type CinemaPoll } from '@quiz/contracts';
 import { CINEMA_SLOT_PRIORITY, GLINT_ANCHORS } from '@quiz/cinema-core';
 import { getE2eAssetDirectory, getE2eTempDirectory } from './assets';
 
@@ -32,6 +32,9 @@ let activeCinemaMc: { visible: boolean; text: string | null } = { visible: false
 let activeCinemaTheme: 'default' | 'winterlands' = 'default';
 let activeCinemaPoll: CinemaPoll = { state: 'IDLE' };
 let activeCinemaBackgroundMediaId: string | null = null;
+let activeCinemaHype: CinemaHypeState = { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
+let activeCinemaHypeSeatSwap = false;
+let activeAudienceSpriteIds: Record<string, string> = {};
 let activeModeRevision = 1;
 let useLocalCinemaMcAssetsForScreenshots = false;
 const cinemaMcFixture = (hair: string, jacket: string, detail: string) => `
@@ -139,17 +142,19 @@ function stateFor(
       poll: activeCinemaPoll,
       audience: { variant: 'A', slots: cinemaGoldenLayout.seats.slice(0, audienceCount).map((goldenSeat, index) => {
         const seatIndex = CINEMA_SLOT_PRIORITY.A[index % 50]!;
+        const playerIndex = activeCinemaHypeSeatSwap && seatIndex < 2 ? 1 - seatIndex : seatIndex;
         const vip = goldenSeat.row === 4 || goldenSeat.row === 5;
         const top = ['R4-04', 'R4-05', 'R5-04'].includes(goldenSeat.seatId);
         return {
-          slotId: goldenSeat.seatId, playerId: `opaque-${seatIndex + 1}`,
-          spriteId: '', safeDisplayName: tier3Sample && goldenSeat.seatId === 'R3-01' ? 'QuanSniper'
+          slotId: goldenSeat.seatId, playerId: `opaque-${playerIndex + 1}`,
+          spriteId: activeAudienceSpriteIds[`opaque-${playerIndex + 1}`] ?? '', safeDisplayName: tier3Sample && goldenSeat.seatId === 'R3-01' ? 'QuanSniper'
             : tier3Sample && goldenSeat.seatId === 'R3-06' ? 'DungRong' : goldenSeat.name,
           likeCount: 500 - index, rank: index + 1,
           tier: !vip ? 'audience' : top ? 'top' : 'vip',
         };
       }) },
       mc: activeCinemaMc,
+      hype: activeCinemaHype,
       lighting: mode === 'PLAYING' || mode === 'MISSING' ? 'PLAYING' : mode === 'RESULT' ? 'RESULT' : 'WAITING',
       fx: activeFx,
       ...(audienceThreshold === null ? {} : { likeRules: { audienceThreshold } }),
@@ -162,12 +167,15 @@ async function intercept(
   tier3Sample = false,
   audienceThreshold: number | null = 100,
   drive?: { mediaId: () => string; revision: () => number },
+  onCinemaState?: (state: ReturnType<typeof stateFor>) => void | Promise<void>,
 ) {
   let stateRequestCount = 0;
-  await page.route('**/api/cinema/state*', (route) => {
+  await page.route('**/api/cinema/state*', async (route) => {
     stateRequestCount += 1;
-    return route.fulfill({ json: stateFor(currentMode, tier3Sample, audienceThreshold,
-      drive ? { mediaId: drive.mediaId(), revision: drive.revision() } : undefined) });
+    const state = stateFor(currentMode, tier3Sample, audienceThreshold,
+      drive ? { mediaId: drive.mediaId(), revision: drive.revision() } : undefined);
+    await onCinemaState?.(state);
+    return route.fulfill({ json: state });
   });
   await page.route('**/assets/mc/kelly.png*', (route) => {
     if (useLocalCinemaMcAssetsForScreenshots) return route.fulfill({ path: join(getE2eAssetDirectory(), 'mc', 'kelly.png') });
@@ -311,6 +319,8 @@ async function openMode(page: Page, mode: Mode) {
   activeCinemaTheme = 'default';
   activeCinemaPoll = { state: 'IDLE' };
   activeCinemaBackgroundMediaId = null;
+  activeCinemaHype = { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
+  activeCinemaHypeSeatSwap = false;
   setCurrentMode(mode);
   const phase = mode === 'WAITING' ? 'IDLE' : mode === 'RESULT' ? 'RESULT' : 'PLAYING';
   await page.goto(`/?mock=lobby&cinema=1&phase=${phase}`);
@@ -380,6 +390,23 @@ async function captureC0896CompactScreenshots(page: Page, name: string, outputDi
   return { fullPath, zoomPath };
 }
 
+async function captureC0957HypeBar(page: Page, name: string, outputDirectory: string) {
+  const sourcePath = join(outputDirectory, `c-0957-hype-${name}-source.png`);
+  const zoomPath = join(outputDirectory, `c-0957-hype-${name}-2x.png`);
+  const bounds = await page.getByTestId('cinema-hype-bar').boundingBox();
+  expect(bounds, `${name} Hype bar bounds`).not.toBeNull();
+  await page.screenshot({ path: sourcePath, clip: {
+    x: Math.floor(bounds!.x), y: Math.floor(bounds!.y),
+    width: Math.ceil(bounds!.width), height: Math.ceil(bounds!.height),
+  }, animations: 'disabled' });
+  execFileSync('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-y', '-i', sourcePath,
+    '-vf', 'scale=iw*2:ih*2:flags=lanczos', zoomPath,
+  ], { stdio: 'pipe' });
+  rmSync(sourcePath, { force: true });
+  return { bounds, zoomPath };
+}
+
 async function openC0857RemotePlayer(page: Page, kind: 'DRIVE' | 'YOUTUBE') {
   let paused = false;
   let revision = 1;
@@ -427,7 +454,7 @@ async function openC0857RemotePlayer(page: Page, kind: 'DRIVE' | 'YOUTUBE') {
       contentType: 'application/javascript',
       body: `(() => {
         let sequence = 0;
-        window.__c0857YtState = { players: 0, time: 0, playing: false, muted: false, muteCalls: 0, unMuteCalls: 0 };
+        window.__c0857YtState = { players: 0, time: 0, playing: false, muted: false, muteCalls: 0, unMuteCalls: 0, loadStarts: [] };
         window.YT = { Player: function(element, options) {
           const state = window.__c0857YtState;
           const id = ++sequence;
@@ -447,12 +474,17 @@ async function openC0857RemotePlayer(page: Page, kind: 'DRIVE' | 'YOUTUBE') {
             getCurrentTime() { const value = current + (playing ? (Date.now() - startedAt) / 1000 : 0); state.time = value; return value; },
             getDuration() { return 10; },
             seekTo(seconds) { current = seconds; startedAt = Date.now(); state.time = seconds; },
+            loadVideoById(videoId, startSeconds = 0) {
+              current = startSeconds; startedAt = Date.now(); playing = true; state.time = current; state.playing = true;
+              state.loadStarts.push(startSeconds); options.events.onStateChange({ target: player, data: 1 });
+            },
             mute() { state.muted = true; state.muteCalls += 1; },
             unMute() { state.muted = false; state.unMuteCalls += 1; },
-            playVideo() { if (!playing) { playing = true; startedAt = Date.now(); } state.playing = true; },
-            pauseVideo() { if (playing) { current += (Date.now() - startedAt) / 1000; playing = false; } state.time = current; state.playing = false; },
+            playVideo() { if (!playing) { playing = true; startedAt = Date.now(); } state.playing = true; options.events.onStateChange({ target: player, data: 1 }); },
+            pauseVideo() { if (playing) { current += (Date.now() - startedAt) / 1000; playing = false; } state.time = current; state.playing = false; options.events.onStateChange({ target: player, data: 2 }); },
             destroy() { window.clearInterval(playbackTimer); iframe.remove(); },
           };
+          window.__c0903TriggerYtError = (code) => options.events.onError({ target: player, data: code });
           options.events.onReady({ target: player });
           return player;
         } };
@@ -699,6 +731,1421 @@ test('keeps Cinema MC bust crop stable when the image frame changes', async ({ p
   await expect(page.getByTestId('cinema-mc-layer')).toHaveAttribute('data-visible', 'true');
 
   await expectCinemaMcCropToSurviveFrameChange(page);
+});
+
+test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to overlays, expires, and stays on at ENDED', async ({ page, browser }) => {
+  test.setTimeout(60_000);
+  const previousAudienceCount = audienceCount;
+  const previousHype = activeCinemaHype;
+  const previousSeatSwap = activeCinemaHypeSeatSwap;
+  const previousMc = activeCinemaMc;
+  const previousPoll = activeCinemaPoll;
+  try {
+    audienceCount = 50;
+    activeCinemaMc = { visible: false, text: null };
+    activeCinemaPoll = { state: 'IDLE' };
+    activeCinemaHype = { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
+    activeCinemaHypeSeatSwap = false;
+    setCurrentMode('PLAYING');
+    await page.setViewportSize({ width: 1_080, height: 1_920 });
+    await intercept(page);
+    await page.goto('/?mock=lobby&cinema=1');
+    await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'PLAYING');
+    const playingVideo = page.getByTestId('cinema-screen-video');
+    await expect(playingVideo).toBeVisible();
+    await playingVideo.evaluate((node: HTMLVideoElement) => { node.muted = true; void node.play().catch(() => undefined); });
+    await waitForCinemaVisuals(page);
+    await expect(page.getByTestId('cinema-hype-bar')).toHaveCount(0);
+    await expect(page.getByTestId('cinema-hype-party-glow')).toHaveCount(0);
+    await expect(page.getByTestId('cinema-hype-light-stick')).toHaveCount(0);
+    await expect(page.locator('.cinema-hype-party-layer')).toHaveCount(0);
+    const identityCount = await page.evaluate(() => {
+      const win = window as Window & { __c0913Heads?: Element[]; __c0913Names?: Element[] };
+      win.__c0913Heads = [...document.querySelectorAll('[data-testid="cinema-audience-slot"]')];
+      win.__c0913Names = [...document.querySelectorAll('.cinema-nameplates .cinema-nameplate')];
+      return { heads: win.__c0913Heads.length, names: win.__c0913Names.length };
+    });
+    expect(identityCount).toEqual({ heads: 50, names: 50 });
+
+    const baseTime = Date.now();
+    activeCinemaHype = {
+      enabled: true, energy: 45, partyUntilMs: null,
+      actions: [
+        { playerId: 'opaque-1', kind: 'QUAY', untilMs: baseTime + 30_000 },
+        { playerId: 'opaque-2', kind: 'DEN', untilMs: baseTime + 30_000 },
+      ],
+    };
+    const bar = page.getByTestId('cinema-hype-bar');
+    const quay = page.locator('[data-testid="cinema-audience-slot"][data-player-id="opaque-1"]');
+    const den = page.locator('[data-testid="cinema-audience-slot"][data-player-id="opaque-2"]');
+    const idle = page.locator('[data-testid="cinema-audience-slot"][data-player-id="opaque-3"]');
+    await expect(bar).toBeVisible();
+    await expect(bar).toContainText('Gõ "QUẨY" hoặc "ĐÈN"');
+    await expect(quay).toHaveClass(/cinema-hype-dancer/u);
+    await expect(page.locator('.cinema-nameplate[data-player-id="opaque-1"]')).toHaveClass(/cinema-hype-nameplate-dancer/u);
+    await expect(den).not.toHaveClass(/cinema-hype-dancer/u);
+    await expect(idle).not.toHaveClass(/cinema-hype-dancer/u);
+    const stick = page.locator('[data-testid="cinema-hype-light-stick"][data-player-id="opaque-2"]');
+    await expect(stick).toHaveCount(1);
+    await expect(page.locator('[data-testid="cinema-hype-light-stick"][data-player-id="opaque-3"]')).toHaveCount(0);
+    await expect.poll(() => playingVideo.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(0);
+    const stickColor = await stick.evaluate((node) => {
+      const stage = node.closest<HTMLElement>('.cinema-stage');
+      const core = node.querySelector<HTMLElement>('b');
+      const mode = stage?.dataset.hypeLedMode;
+      const group = node.getAttribute('data-led-group') === 'a' ? '--hype-led-a' : '--hype-led-b';
+      const color = getComputedStyle(stage!).getPropertyValue(mode === 'alt' ? group : '--hype-led-a').trim();
+      return { mode, color, background: core ? getComputedStyle(core).backgroundImage : '' };
+    });
+    expect(['same', 'alt', 'wave']).toContain(stickColor.mode);
+    expect(['#ff2f9a', '#12b8ff', '#ffc21a', '#35f05a', '#a24dff']).toContain(stickColor.color);
+    expect(stickColor.background).toContain('linear-gradient');
+    const stickDomOrder = await stick.evaluate((node) => {
+      const seat = node.closest('.cinema-seat-row');
+      const head = seat?.querySelector(`.cinema-person-head[data-seat-id="${node.getAttribute('data-seat-id')}"]`);
+      const chair = seat?.querySelector(`.cinema-seat[data-seat-id="${node.getAttribute('data-seat-id')}"]`);
+      return { seatRow: seat?.getAttribute('data-row'), row: node.getAttribute('data-row'),
+        stickBeforeHead: Boolean(head && (node.compareDocumentPosition(head) & Node.DOCUMENT_POSITION_FOLLOWING)),
+        stickBeforeChair: Boolean(chair && (node.compareDocumentPosition(chair) & Node.DOCUMENT_POSITION_FOLLOWING)),
+        zIndex: getComputedStyle(node).zIndex };
+    });
+    expect(stickDomOrder).toMatchObject({ row: stickDomOrder.seatRow, stickBeforeHead: true, stickBeforeChair: true, zIndex: '1' });
+
+    const barBox = await bar.boundingBox();
+    expect(barBox).toMatchObject({ x: 40, y: 951, width: 1_000, height: 36 });
+    const overlaps = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) =>
+      a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+    const screenBox = await page.getByTestId('cinema-screen-surface').boundingBox();
+    expect(screenBox).not.toBeNull();
+    expect(overlaps(barBox!, screenBox!)).toBe(false);
+    const rowOneNameplates = await page.locator('.cinema-nameplate[data-row="1"]').evaluateAll((nodes) => nodes.map((node) => {
+      const box = node.getBoundingClientRect();
+      return { x: box.x, y: box.y, width: box.width, height: box.height };
+    }));
+    for (const nameplateBox of rowOneNameplates) expect(overlaps(barBox!, nameplateBox)).toBe(false);
+    const stickBox = await stick.boundingBox();
+    const nameplateBox = await page.locator('.cinema-nameplate[data-player-id="opaque-2"]').boundingBox();
+    expect(stickBox).not.toBeNull();
+    expect(nameplateBox).not.toBeNull();
+    const nameplateLayerZ = await page.locator('.cinema-nameplate[data-player-id="opaque-2"]').evaluate((node) =>
+      Number(getComputedStyle(node.closest('.cinema-nameplates')!).zIndex));
+    expect(nameplateLayerZ).toBeGreaterThan(Number(await stick.evaluate((node) => getComputedStyle(node).zIndex)));
+    const outputDirectory = process.env.C0916_HYPE_OUTPUT_DIR?.trim() || 'E:\\temp\\c-0916-hype';
+    mkdirSync(outputDirectory, { recursive: true });
+    const twoPlayerHype = activeCinemaHype;
+    activeCinemaHype = { ...twoPlayerHype, actions: [twoPlayerHype.actions.find((action) => action.kind === 'DEN')!] };
+    await expect.poll(() => page.locator('[data-testid="cinema-hype-light-stick"]').count()).toBe(1);
+    await expect(page.locator('[data-testid="cinema-audience-slot"].cinema-hype-dancer')).toHaveCount(0);
+    await page.screenshot({ path: join(outputDirectory, 'hype-one-person-den-light-1080x1920.png'), animations: 'allow' });
+    activeCinemaHype = twoPlayerHype;
+    await expect(page.locator('[data-testid="cinema-hype-light-stick"][data-player-id="opaque-2"]')).toHaveCount(1);
+
+    activeCinemaMc = { visible: true, text: 'Hãy bình luận để cùng quẩy!' };
+    const mcBubble = page.locator('.cinema-mc-layer[data-visible="true"] .cinema-mc-bubble');
+    await expect(mcBubble).toBeVisible();
+    await mcBubble.evaluate((node) => {
+      const barNode = document.querySelector<HTMLElement>('.cinema-hype-bar');
+      if (!barNode) throw new Error('Không tìm thấy thanh Quẩy cùng MV.');
+      const barRect = barNode.getBoundingClientRect();
+      Object.defineProperty(node, 'getBoundingClientRect', { configurable: true, value: () => barRect });
+      (node as HTMLElement).style.setProperty('opacity', '1', 'important');
+    });
+    activeCinemaPoll = openPollFixture('COMPACT');
+    await expect(bar).toHaveAttribute('data-yielded', 'true');
+
+    activeCinemaMc = { visible: false, text: null };
+    activeCinemaPoll = openPollFixture('FULL');
+    await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
+    const pollCard = page.getByTestId('cinema-poll-card');
+    await expect(pollCard).toBeVisible();
+    await pollCard.evaluate((node) => {
+      const barNode = document.querySelector<HTMLElement>('.cinema-hype-bar');
+      if (!barNode) throw new Error('Không tìm thấy thanh Quẩy cùng MV.');
+      const barRect = barNode.getBoundingClientRect();
+      Object.defineProperty(node, 'getBoundingClientRect', { configurable: true, value: () => barRect });
+      (node as HTMLElement).style.setProperty('opacity', '1', 'important');
+    });
+    await expect(bar).toHaveAttribute('data-yielded', 'true');
+    activeCinemaPoll = { state: 'IDLE' };
+    await expect(bar).toHaveAttribute('data-yielded', 'false');
+
+    const firstPlayerSeat = await quay.getAttribute('data-seat-id');
+    const secondPlayerSeat = await den.getAttribute('data-seat-id');
+    expect(firstPlayerSeat).not.toBe(secondPlayerSeat);
+    activeCinemaHypeSeatSwap = true;
+    await expect(quay).toHaveAttribute('data-seat-id', secondPlayerSeat!);
+    await expect(quay).toHaveClass(/cinema-hype-dancer/u);
+    await expect(page.locator('[data-testid="cinema-hype-light-stick"][data-player-id="opaque-2"]')).toHaveAttribute('data-seat-id', firstPlayerSeat!);
+    await waitForCinemaVisuals(page);
+    await page.evaluate(() => {
+      const win = window as Window & { __c0913Heads?: Element[]; __c0913Names?: Element[] };
+      win.__c0913Heads = [...document.querySelectorAll('[data-testid="cinema-audience-slot"]')];
+      win.__c0913Names = [...document.querySelectorAll('.cinema-nameplates .cinema-nameplate')];
+    });
+
+    activeCinemaHype = {
+      enabled: true,
+      energy: 0,
+      partyUntilMs: Date.now() + 10_000,
+      actions: Array.from({ length: 12 }, (_, index) => ({
+        playerId: `opaque-${index + 1}`, kind: 'DEN' as const, untilMs: Date.now() + 4_000,
+      })),
+    };
+    await expect(page.getByTestId('cinema-hype-party-glow')).toHaveAttribute('data-active', 'true');
+    const partyGlowGradient = await page.getByTestId('cinema-hype-party-glow').evaluate((node) => getComputedStyle(node).backgroundImage);
+    expect(partyGlowGradient).toContain('0.13)');
+    expect(partyGlowGradient).toContain('0.07)');
+    expect(partyGlowGradient).toContain('0.03)');
+    const partyProgress = bar.locator('[role="progressbar"]');
+    await expect.poll(async () => Number(await partyProgress.getAttribute('aria-valuenow'))).toBeGreaterThan(70);
+    await expect(bar).toContainText('CẢ RẠP QUẨY!');
+    const partyMotionAudit = await page.evaluate(() => {
+      const heads = [...document.querySelectorAll<HTMLElement>('[data-testid="cinema-audience-slot"]')];
+      const sticks = [...document.querySelectorAll<HTMLElement>('[data-testid="cinema-hype-light-stick"]')];
+      const names = [...document.querySelectorAll<HTMLElement>('.cinema-nameplates .cinema-nameplate')];
+      return { total: heads.length, sticks: sticks.length, everyEvenSeatHops: heads.filter((head) => Number(head.dataset.column) % 2 === 0).every((head) => head.dataset.hypeDance === 'on'),
+        everyEvenNameplateHops: names.filter((name) => Number(name.dataset.column) % 2 === 0).every((name) => name.classList.contains('cinema-hype-nameplate-dancer')),
+        noOddNameplateHops: names.filter((name) => Number(name.dataset.column) % 2 === 1).every((name) => !name.classList.contains('cinema-hype-nameplate-dancer')),
+        everySeatHasStick: heads.every((head) => sticks.some((stick) => stick.dataset.seatId === head.dataset.seatId)),
+        everySeatMoves: heads.every((head) => head.dataset.column && (Number(head.dataset.column) % 2 === 0
+          ? head.dataset.hypeDance === 'on' : sticks.some((stick) => stick.dataset.seatId === head.dataset.seatId))) };
+    });
+    expect(partyMotionAudit.total).toBe(50);
+    expect(partyMotionAudit.everyEvenSeatHops).toBe(true);
+    expect(partyMotionAudit.everyEvenNameplateHops).toBe(true);
+    expect(partyMotionAudit.noOddNameplateHops).toBe(true);
+    expect(partyMotionAudit.everySeatHasStick).toBe(true);
+    expect(partyMotionAudit.everySeatMoves).toBe(true);
+    expect(partyMotionAudit.sticks).toBe(50);
+    await expect(page.locator('.cinema-hype-party-layer, .cinema-nameplate-row')).toHaveCount(0);
+    const firstPartyProgress = Number(await partyProgress.getAttribute('aria-valuenow'));
+    await page.screenshot({ path: join(outputDirectory, 'hype-party-1080x1920-frame-1.png'), animations: 'allow' });
+    await page.waitForTimeout(400);
+    const secondPartyProgress = Number(await partyProgress.getAttribute('aria-valuenow'));
+    expect(secondPartyProgress).toBeLessThan(firstPartyProgress);
+    await page.screenshot({ path: join(outputDirectory, 'hype-party-1080x1920-frame-2.png'), animations: 'allow' });
+    const preservedNodes = await page.evaluate(() => {
+      const win = window as Window & { __c0913Heads?: Element[]; __c0913Names?: Element[] };
+      const currentHeads = [...document.querySelectorAll('[data-testid="cinema-audience-slot"]')];
+      const currentNames = [...document.querySelectorAll('.cinema-nameplates .cinema-nameplate')];
+      return currentHeads.length === 50 && currentNames.length === 50
+        && win.__c0913Heads?.every((node, index) => node.isConnected && node === currentHeads[index]) === true
+        && win.__c0913Names?.every((node, index) => node.isConnected && node === currentNames[index]) === true;
+    });
+    expect(preservedNodes).toBe(true);
+    const partyLabelFit = await bar.locator('.cinema-hype-label, .cinema-hype-hint').evaluateAll((nodes) => nodes.map((node) => ({
+      text: node.textContent, clientWidth: node.clientWidth, scrollWidth: node.scrollWidth,
+    })));
+    expect(partyLabelFit.length).toBe(2);
+    expect(partyLabelFit.every((label) => label.scrollWidth <= label.clientWidth)).toBe(true);
+    const stickGeometry = await page.locator('[data-testid="cinema-hype-light-stick"]').evaluateAll((nodes) => {
+      const failures: string[] = [];
+      const coveredRows = new Set(nodes.map((node) => Number((node as HTMLElement).dataset.row)));
+      if ([1, 2, 3, 4, 5, 6].some((row) => !coveredRows.has(row))) failures.push('missing-party-row');
+      const extents: Array<{ row: number; left: number; right: number; top: number; bottom: number }> = [];
+      for (const node of nodes as HTMLElement[]) {
+        const seatId = node.dataset.seatId ?? '';
+        const frame = node.closest<HTMLElement>('.cinema-hype-person');
+        const seat = document.querySelector<HTMLElement>(`.cinema-seat[data-seat-id="${seatId}"]`);
+        const head = frame?.querySelector<HTMLElement>('.cinema-person-head');
+        const core = node.querySelector<HTMLElement>('b');
+        if (!frame || !seat || !head || !core) { failures.push(`${seatId}:missing-shared-person-frame`); continue; }
+        for (const animation of frame.getAnimations()) animation.cancel();
+        for (const animation of node.getAnimations()) animation.cancel();
+        node.style.animation = 'none';
+        const headLeft = Number(frame.dataset.headLeft);
+        const headTop = Number(frame.dataset.headTop);
+        const headWidth = Number(frame.dataset.headWidth);
+        const headHeight = Number(frame.dataset.headHeight);
+        const nameplateTop = Number(frame.dataset.nameplateTop);
+        const bodyHeight = Number(frame.dataset.bodyHeight);
+        const pivotX = Number(frame.dataset.pivotX);
+        const pivotY = Number(frame.dataset.pivotY);
+        const stickTop = Number(node.dataset.stickTop);
+        const stickHeight = Number(node.dataset.stickHeight);
+        const stickWidth = Number(node.dataset.stickWidth);
+        const stickPivotX = Number(node.dataset.stickPivotX);
+        const blur = Number.parseFloat(node.style.getPropertyValue('--hype-stick-blur')) || 0;
+        const side = Number(node.dataset.stickSide);
+        const expectedPivotX = headLeft + headWidth / 2;
+        const expectedPivotY = Number(seat.offsetTop) + headHeight * 0.45;
+        const expectedStickPivotX = headLeft + headWidth * (0.5 + side * 0.28);
+        const expectedStickPivotY = headTop + headHeight * 0.42;
+        const row1Limit = Number(frame.dataset.row) === 1 ? Math.max(994, 987 + blur + bodyHeight * 0.13 + 1) : 0;
+        const expectedTop = Math.max(994, row1Limit, Math.min(headTop - headHeight * 0.4, nameplateTop - headHeight * 0.2));
+        const expectedHeight = Math.max(1, expectedStickPivotY - expectedTop);
+        const expectedWidth = Math.max(8, headWidth * 0.12);
+        if (Math.abs(pivotX - expectedPivotX) > 0.01 || Math.abs(pivotY - expectedPivotY) > 0.01) failures.push(`${seatId}:person-pivot`);
+        if (Math.abs(Number(node.dataset.stickPivotY) - expectedStickPivotY) > 0.01
+          || Math.abs(stickTop - expectedTop) > 0.01 || Math.abs(stickHeight - expectedHeight) > 0.01 || Math.abs(stickWidth - expectedWidth) > 0.01)
+          failures.push(`${seatId}:stick-top-size-or-anchor`);
+        if (node.parentElement !== frame || !frame.contains(head) || (node.compareDocumentPosition(head) & Node.DOCUMENT_POSITION_FOLLOWING) === 0)
+          failures.push(`${seatId}:head-not-drawn-over-stick`);
+        if (getComputedStyle(frame).zIndex !== '1' || getComputedStyle(seat).zIndex !== '3') failures.push(`${seatId}:chair-layer-order`);
+        const shadow = getComputedStyle(core).boxShadow;
+        if (!shadow.includes('0px 0px') || shadow.includes(' 0px 0px 0px')) failures.push(`${seatId}:missing-glow`);
+        const preferredX = headLeft + headWidth * (0.5 + side * 0.28);
+        const angles = [side * 5, side * 15].map((degrees) => degrees * Math.PI / 180);
+        const leftReach = Math.max(...angles.map((angle) => Math.max(0, -Math.sin(angle) * stickHeight) + Math.cos(angle) * stickWidth / 2 + blur));
+        const rightReach = Math.max(...angles.map((angle) => Math.max(0, Math.sin(angle) * stickHeight) + Math.cos(angle) * stickWidth / 2 + blur));
+        const minX = seat.offsetLeft + leftReach;
+        const maxX = seat.offsetLeft + seat.offsetWidth - rightReach;
+        const expectedStickPivot = minX <= maxX ? Math.max(minX, Math.min(maxX, preferredX)) : seat.offsetLeft + seat.offsetWidth / 2;
+        if (Math.abs(stickPivotX - expectedStickPivot) > 0.5) failures.push(`${seatId}:incorrect-clamped-pivot`);
+        if (stickPivotX - leftReach < seat.offsetLeft - 0.5 || stickPivotX + rightReach > seat.offsetLeft + seat.offsetWidth + 0.5)
+          failures.push(`${seatId}:glow-outside-chair`);
+        if (Number(frame.dataset.row) === 1 && stickTop - blur - bodyHeight * 0.13 < 987) failures.push(`${seatId}:row1-touches-hype-bar`);
+        extents.push({ row: Number(frame.dataset.row), left: stickPivotX - leftReach, right: stickPivotX + rightReach,
+          top: stickTop - blur, bottom: expectedStickPivotY + blur });
+        if (Number(frame.dataset.row) === 6) {
+          const visibleHeight = Math.max(0, Math.min(headTop, seat.offsetTop) - stickTop);
+          const visiblePercent = visibleHeight / Math.max(1, stickHeight) * 100;
+          if (visiblePercent < 45) failures.push(`${seatId}:row6-visible-stick-${visiblePercent.toFixed(1)}-percent`);
+        }
+      }
+      for (const [index, current] of extents.entries()) for (const other of extents.slice(index + 1)) {
+        if (Math.abs(current.row - other.row) !== 1) continue;
+        if (current.left < other.right && current.right > other.left && current.top < other.bottom && current.bottom > other.top)
+          failures.push(`adjacent-row-sticks-overlap:${current.row}:${other.row}`);
+      }
+      return failures;
+    });
+    expect(stickGeometry).toEqual([]);
+    activeCinemaHype = { ...activeCinemaHype, partyUntilMs: Date.now() + 15_000 };
+    const cropContext = await browser.newContext({
+      baseURL: `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_OVERLAY_PORT ?? 15176)}`,
+      viewport: { width: 1_080, height: 1_920 },
+      deviceScaleFactor: 3,
+      reducedMotion: 'no-preference',
+    });
+    try {
+      const cropPage = await cropContext.newPage();
+      await intercept(cropPage);
+      await cropPage.goto('/?mock=lobby&cinema=1&phase=PLAYING');
+      await expect(cropPage.getByTestId('cinema-hype-party-glow')).toHaveAttribute('data-active', 'true');
+      const crops = [
+        { row: 6, side: 'left', edge: 'first' },
+        { row: 6, side: 'right', edge: 'last' },
+        { row: 4, side: 'right', edge: 'last' },
+        { row: 1, side: 'left', edge: 'first' },
+      ] as const;
+      for (const crop of crops) {
+        const rowSticks = cropPage.locator(`[data-testid="cinema-hype-light-stick"][data-row="${crop.row}"]`);
+        const stick = crop.edge === 'first' ? rowSticks.first() : rowSticks.last();
+        await expect(stick).toBeVisible();
+        const seatId = await stick.getAttribute('data-seat-id');
+        const head = cropPage.locator(`[data-testid="cinema-audience-slot"][data-seat-id="${seatId}"]`);
+        const seat = cropPage.locator(`[data-testid="cinema-seat"][data-seat-id="${seatId}"]`);
+        const headBox = await head.boundingBox();
+        const seatBox = await seat.boundingBox();
+        expect(headBox, `row ${crop.row} ${crop.side} head box`).not.toBeNull();
+        expect(seatBox, `row ${crop.row} ${crop.side} chair box`).not.toBeNull();
+        const x = Math.max(0, Math.floor(Math.min(headBox!.x, seatBox!.x) - 12));
+        const y = Math.max(0, Math.floor(headBox!.y - 12));
+        const right = Math.min(1_080, Math.ceil(Math.max(headBox!.x + headBox!.width, seatBox!.x + seatBox!.width) + 12));
+        const bottom = Math.min(1_920, Math.ceil(seatBox!.y + seatBox!.height + 12));
+        await cropPage.screenshot({ path: join(outputDirectory, `hype-row-${crop.row}-${crop.side}-3x.png`),
+          clip: { x, y, width: right - x, height: bottom - y }, scale: 'device', animations: 'allow' });
+      }
+    } finally {
+      await cropContext.close();
+    }
+    activeCinemaHype = { ...activeCinemaHype, partyUntilMs: Date.now() + 1_000 };
+    await page.waitForTimeout(10_250);
+    await expect(page.getByTestId('cinema-hype-party-glow')).toHaveAttribute('data-active', 'false');
+    await expect(page.locator('[data-testid="cinema-audience-slot"].cinema-hype-dancer')).toHaveCount(0);
+    await expect(page.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(0);
+    const restoredNodes = await page.evaluate(() => {
+      const win = window as Window & { __c0913Heads?: Element[]; __c0913Names?: Element[] };
+      const currentHeads = [...document.querySelectorAll('[data-testid="cinema-audience-slot"]')];
+      const currentNames = [...document.querySelectorAll('.cinema-nameplates .cinema-nameplate')];
+      return currentHeads.length === 50 && currentNames.length === 50
+        && win.__c0913Heads?.every((node, index) => node.isConnected && node === currentHeads[index]) === true
+        && win.__c0913Names?.every((node, index) => node.isConnected && node === currentNames[index]) === true;
+    });
+    expect(restoredNodes).toBe(true);
+
+    activeCinemaHype = { enabled: true, energy: 25, partyUntilMs: null, actions: [] };
+    await expect(bar).toBeVisible();
+    setCurrentMode('ENDED');
+    await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-media-state', 'ENDED');
+    await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-hype', 'on');
+    await expect(page.getByTestId('cinema-hype-bar')).toBeVisible();
+  } finally {
+    audienceCount = previousAudienceCount;
+    activeCinemaHype = previousHype;
+    activeCinemaHypeSeatSwap = previousSeatSwap;
+    activeCinemaMc = previousMc;
+    activeCinemaPoll = previousPoll;
+  }
+});
+
+test('C-0955 keeps the real Cinema overlay enabled between MV 1 and MV 2, then animates the seated viewer', async ({ page }) => {
+  const previousAudienceCount = audienceCount;
+  const previousHype = activeCinemaHype;
+  const previousSprites = activeAudienceSpriteIds;
+  const playerId = 'opaque-1';
+  try {
+    audienceCount = 50;
+    activeAudienceSpriteIds = { ...previousSprites, [playerId]: 'chibi-002-a124' };
+    activeCinemaHype = { enabled: true, energy: 25, partyUntilMs: null, actions: [] };
+    setCurrentMode('ENDED');
+    await page.setViewportSize({ width: 1_080, height: 1_920 });
+    await intercept(page);
+    await page.goto('/?mock=lobby&cinema=1');
+    const stage = page.getByTestId('cinema-stage');
+    await expect(stage).toHaveAttribute('data-media-state', 'ENDED');
+    await expect(stage).toHaveAttribute('data-hype', 'on');
+
+    // A new MV starts without another toggle command; a mapped QUAY action from
+    // a seated viewer is reflected on that viewer's actual overlay node.
+    setCurrentMode('PLAYING');
+    activeCinemaHype = { ...activeCinemaHype, actions: [{ playerId, kind: 'QUAY', untilMs: Date.now() + 30_000 }] };
+    await expect(stage).toHaveAttribute('data-media-state', 'PLAYING');
+    await expect(stage).toHaveAttribute('data-hype', 'on');
+    const seatedViewer = page.locator(`[data-testid="cinema-audience-slot"][data-player-id="${playerId}"]`);
+    await expect(seatedViewer).toHaveAttribute('data-hype-dance', 'on');
+    await expect(seatedViewer).toHaveAttribute('data-sprite-id', 'chibi-002-a124');
+    const outputDirectory = 'E:/temp/c-0955';
+    mkdirSync(outputDirectory, { recursive: true });
+    await page.screenshot({ path: join(outputDirectory, 'mv2-hype-after-mv1-ended.png'), animations: 'disabled' });
+  } finally {
+    audienceCount = previousAudienceCount;
+    activeCinemaHype = previousHype;
+    activeAudienceSpriteIds = previousSprites;
+  }
+});
+
+test('C-0916 measures hardware-GPU Quẩy CPU and frame drops during local PLAYING video', async () => {
+  test.setTimeout(300_000);
+  const previousAudienceCount = audienceCount;
+  const previousHype = activeCinemaHype;
+  const previousMedia = media;
+  const previousMediaDurationMs = mediaDurationMs;
+  const logicalCpuCount = cpus().length;
+  type ProcessCpu = { type: string; cpuTime: number };
+  type GpuDiagnostics = {
+    devices: Array<{ vendorString?: string; deviceString?: string; vendorId?: number; deviceId?: number; driverVersion?: string }>;
+    featureStatus: Record<string, string>;
+    webglVendor: string | null;
+    webglRenderer: string | null;
+  };
+  const diagnoseGpu = async (browser: Browser): Promise<GpuDiagnostics> => {
+    const cdp = await browser.newBrowserCDPSession();
+    let systemInfo: { gpu?: { devices?: GpuDiagnostics['devices']; featureStatus?: GpuDiagnostics['featureStatus'] } } = {};
+    try { systemInfo = await cdp.send('SystemInfo.getInfo') as typeof systemInfo; }
+    finally { await cdp.detach(); }
+    const page = await browser.newPage();
+    let webgl: { vendor: string | null; renderer: string | null };
+    try {
+      webgl = await page.evaluate(() => {
+        const gl = document.createElement('canvas').getContext('webgl');
+        if (!gl) return { vendor: null, renderer: null };
+        const debug = gl.getExtension('WEBGL_debug_renderer_info');
+        return {
+          vendor: debug ? String(gl.getParameter(debug.UNMASKED_VENDOR_WEBGL)) : null,
+          renderer: debug ? String(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : null,
+        };
+      });
+    } finally { await page.close(); }
+    return {
+      devices: systemInfo.gpu?.devices ?? [],
+      featureStatus: systemInfo.gpu?.featureStatus ?? {},
+      webglVendor: webgl.vendor,
+      webglRenderer: webgl.renderer,
+    };
+  };
+  const hasHardwareGpu = (gpu: GpuDiagnostics) => {
+    const softwareRenderer = /swiftshader|llvmpipe|software/i.test(gpu.webglRenderer ?? '');
+    const gpuCompositing = gpu.featureStatus.gpu_compositing?.startsWith('enabled') ?? false;
+    const rasterization = gpu.featureStatus.rasterization?.startsWith('enabled') ?? false;
+    return !softwareRenderer && gpuCompositing && rasterization;
+  };
+  const readProcessCpu = async (browser: Browser) => {
+    const cdp = await browser.newBrowserCDPSession();
+    try {
+      const { processInfo } = await cdp.send('SystemInfo.getProcessInfo') as {
+        processInfo: Array<{ id: number; type: string; cpuTime: number }>;
+      };
+      return new Map<number, ProcessCpu>(processInfo.map(({ id, type, cpuTime }) => [id, { type, cpuTime }]));
+    } finally { await cdp.detach(); }
+  };
+  const readSystemCpu = () => cpus().reduce((totals, cpu) => ({
+    idleMs: totals.idleMs + cpu.times.idle,
+    totalMs: totals.totalMs + cpu.times.user + cpu.times.nice + cpu.times.sys + cpu.times.idle + cpu.times.irq,
+  }), { idleMs: 0, totalMs: 0 });
+  type Scenario = 'off' | 'party' | 'quay24-with-lights';
+  let measurementBrowser: Browser | null = null;
+  const measure = async (browser: Browser, scenario: Scenario) => {
+    audienceCount = 50;
+    const now = Date.now();
+    const individualActions = scenario === 'quay24-with-lights'
+      ? Array.from({ length: 24 }, (_, index) => {
+        const playerId = `opaque-${index + 1}`;
+        return [
+          { playerId, kind: 'QUAY' as const, untilMs: now + 45_000 },
+          { playerId, kind: 'DEN' as const, untilMs: now + 45_000 },
+        ];
+      }).flat()
+      : [];
+    activeCinemaHype = scenario === 'off'
+      ? { enabled: false, energy: 0, partyUntilMs: null, actions: [] }
+      : { enabled: true, energy: scenario === 'party' ? 100 : 0,
+        partyUntilMs: scenario === 'party' ? now + 45_000 : null, actions: individualActions };
+    setCurrentMode('PLAYING');
+    media = longFxMedia;
+    mediaDurationMs = 70_000;
+    const context = await browser.newContext({
+      baseURL: `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_OVERLAY_PORT ?? 15176)}`,
+      viewport: { width: 1_080, height: 1_920 },
+      deviceScaleFactor: 1,
+      reducedMotion: 'no-preference',
+    });
+    try {
+      const page = await context.newPage();
+      await intercept(page);
+      await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
+      await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-media-state', 'PLAYING');
+      await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(50);
+      if (scenario === 'party') {
+        await expect(page.locator('[data-testid="cinema-audience-slot"].cinema-hype-dancer')).toHaveCount(24);
+        await expect(page.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(50);
+      } else if (scenario === 'quay24-with-lights') {
+        await expect(page.locator('[data-testid="cinema-audience-slot"].cinema-hype-dancer')).toHaveCount(24);
+        await expect(page.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(24);
+        await expect(page.getByTestId('cinema-hype-party-glow')).toHaveAttribute('data-active', 'false');
+      }
+      const video = page.getByTestId('cinema-screen-video');
+      await expect(video).toBeVisible();
+      await waitVideoReady(video);
+      await video.evaluate((node: HTMLVideoElement) => { node.muted = true; void node.play().catch(() => undefined); });
+      await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(0);
+      await page.waitForTimeout(1_500);
+      const beforeCpu = await readProcessCpu(browser);
+      const beforeSystem = readSystemCpu();
+      const beforeVideo = await video.evaluate((node: HTMLVideoElement) => {
+        const quality = node.getVideoPlaybackQuality();
+        return { dropped: quality.droppedVideoFrames, total: quality.totalVideoFrames };
+      });
+      await page.evaluate(() => {
+        const target = window as typeof window & { __c0916FrameTimes?: number[]; __c0916LastFrame?: number; __c0916FrameMonitor?: number };
+        target.__c0916FrameTimes = [];
+        target.__c0916LastFrame = undefined;
+        const record = (timestamp: number) => {
+          const previous = target.__c0916LastFrame;
+          if (previous !== undefined) target.__c0916FrameTimes?.push(timestamp - previous);
+          target.__c0916LastFrame = timestamp;
+          target.__c0916FrameMonitor = requestAnimationFrame(record);
+        };
+        target.__c0916FrameMonitor = requestAnimationFrame(record);
+      });
+      const startedAt = Date.now();
+      await page.waitForTimeout(30_000);
+      const elapsedMs = Date.now() - startedAt;
+      const frameTimes = await page.evaluate(() => {
+        const target = window as typeof window & { __c0916FrameTimes?: number[]; __c0916FrameMonitor?: number };
+        if (target.__c0916FrameMonitor !== undefined) cancelAnimationFrame(target.__c0916FrameMonitor);
+        return target.__c0916FrameTimes ?? [];
+      });
+      const afterCpu = await readProcessCpu(browser);
+      const afterSystem = readSystemCpu();
+      const afterVideo = await video.evaluate((node: HTMLVideoElement) => {
+        const quality = node.getVideoPlaybackQuality();
+        return { dropped: quality.droppedVideoFrames, total: quality.totalVideoFrames };
+      });
+      const cpuSecondsByType = new Map<string, number>([['browser', 0], ['gpu', 0], ['renderer', 0], ['utility', 0]]);
+      for (const [id, current] of afterCpu) {
+        const previous = beforeCpu.get(id);
+        if (!previous || previous.type !== current.type) continue;
+        const rawType = current.type.toLowerCase();
+        const type = rawType === 'gpu-process' ? 'gpu' : rawType;
+        cpuSecondsByType.set(type, (cpuSecondsByType.get(type) ?? 0) + Math.max(0, current.cpuTime - previous.cpuTime));
+      }
+      const processCpuByType = Object.fromEntries([...cpuSecondsByType].map(([type, seconds]) =>
+        [type, seconds / (elapsedMs / 1_000) / logicalCpuCount * 100]));
+      const processCpuPercent = Object.values(processCpuByType).reduce((sum, value) => sum + value, 0);
+      const systemTotalDelta = afterSystem.totalMs - beforeSystem.totalMs;
+      const systemIdleDelta = afterSystem.idleMs - beforeSystem.idleMs;
+      const systemCpuPercent = systemTotalDelta > 0 ? Math.max(0, (systemTotalDelta - systemIdleDelta) / systemTotalDelta * 100) : 0;
+      const lateFrames = frameTimes.filter((delta) => delta > 50).length;
+      const lateFramePercent = frameTimes.length ? lateFrames / frameTimes.length * 100 : 100;
+      const droppedFrames = Math.max(0, afterVideo.dropped - beforeVideo.dropped);
+      const decodedFrames = Math.max(0, afterVideo.total - beforeVideo.total);
+      const droppedFramePercent = decodedFrames ? droppedFrames / decodedFrames * 100 : 100;
+      return { scenario, processCpuPercent, processCpuByType, systemCpuPercent, lateFrames, frameCount: frameTimes.length,
+        lateFramePercent, droppedFrames, decodedFrames, droppedFramePercent, elapsedMs };
+    } finally {
+      await context.close();
+    }
+  };
+  try {
+    measurementBrowser = await chromium.launch({ headless: true });
+    let gpu = await diagnoseGpu(measurementBrowser);
+    let launchMode = 'headless-default';
+    const defaultGpu = gpu;
+    if (!hasHardwareGpu(gpu)) {
+      await measurementBrowser.close();
+      measurementBrowser = await chromium.launch({ headless: true, args: [
+        '--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=d3d11',
+      ] });
+      gpu = await diagnoseGpu(measurementBrowser);
+      launchMode = 'headless-new-d3d11-test-only';
+    }
+    console.info(`C-0937 GPU probe ${JSON.stringify({ defaultGpu, measurementGpu: gpu, launchMode, logicalCpuCount })}`);
+    expect(hasHardwareGpu(gpu), `Chromium GPU chưa được xác nhận phần cứng; không lấy CPU để so cổng 3pp: ${JSON.stringify(gpu)}`).toBe(true);
+    const browser = measurementBrowser;
+    const samples: Awaited<ReturnType<typeof measure>>[] = [];
+    for (const scenario of ['off', 'party', 'party', 'off'] as const) samples.push(await measure(browser, scenario));
+    samples.push(await measure(browser, 'quay24-with-lights'));
+    const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / Math.max(1, values.length);
+    const off = samples.filter((sample) => sample.scenario === 'off');
+    const party = samples.filter((sample) => sample.scenario === 'party');
+    const quay24 = samples.find((sample) => sample.scenario === 'quay24-with-lights')!;
+    const processCpuDelta = mean(party.map((sample) => sample.processCpuPercent)) - mean(off.map((sample) => sample.processCpuPercent));
+    const systemCpuDelta = mean(party.map((sample) => sample.systemCpuPercent)) - mean(off.map((sample) => sample.systemCpuPercent));
+    const types = [...new Set(samples.flatMap((sample) => Object.keys(sample.processCpuByType)))].sort();
+    const processTypeDeltas = Object.fromEntries(types.map((type) => {
+      const offMean = mean(off.map((sample) => sample.processCpuByType[type] ?? 0));
+      const partyMean = mean(party.map((sample) => sample.processCpuByType[type] ?? 0));
+      const quay24Pct = quay24.processCpuByType[type] ?? 0;
+      return [type, { offMeanPct: offMean, partyMeanPct: partyMean, partyDeltaPp: partyMean - offMean,
+        quay24Pct, quay24DeltaPp: quay24Pct - offMean }];
+    }));
+    const quay24ProcessDelta = quay24.processCpuPercent - mean(off.map((sample) => sample.processCpuPercent));
+    const quay24SystemDelta = quay24.systemCpuPercent - mean(off.map((sample) => sample.systemCpuPercent));
+    console.info(`C-0937 hardware GPU Chromium CPU (gate: Δ Chromium <= 7pp informational; late/dropped <= 1%; ${logicalCpuCount} logical CPUs; 4 x 30s off/party + 1 x 30s Quẩy24+Đèn no-party): ${JSON.stringify({
+      processDelta: processCpuDelta, systemOffPct: mean(off.map((sample) => sample.systemCpuPercent)),
+      systemPartyPct: mean(party.map((sample) => sample.systemCpuPercent)), systemDelta: systemCpuDelta,
+      quay24ProcessPct: quay24.processCpuPercent, quay24ProcessDeltaPp: quay24ProcessDelta,
+      quay24SystemPct: quay24.systemCpuPercent, quay24SystemDeltaPp: quay24SystemDelta,
+      processTypeDeltas, samples,
+    })}`);
+    for (const sample of [...party, quay24]) {
+      expect(sample.lateFramePercent, `${sample.scenario} rAF frames delayed over 50ms`).toBeLessThanOrEqual(1);
+      expect(sample.droppedFramePercent, `${sample.scenario} dropped frames while local video is PLAYING`).toBeLessThanOrEqual(1);
+      expect(sample.decodedFrames, `${sample.scenario} local video must decode frames throughout the CPU sample`).toBeGreaterThan(0);
+    }
+  } finally {
+    audienceCount = previousAudienceCount;
+    activeCinemaHype = previousHype;
+    media = previousMedia;
+    mediaDurationMs = previousMediaDurationMs;
+    await measurementBrowser?.close();
+  }
+});
+
+test('C-0938 records 5-second Chrome traces for party and Quẩy24 with lights', async ({ browser }) => {
+  test.setTimeout(60_000);
+  const previousAudienceCount = audienceCount;
+  const previousHype = activeCinemaHype;
+  const previousMedia = media;
+  const previousMediaDurationMs = mediaDurationMs;
+  const outputDirectory = process.env.C0938_TRACE_OUTPUT_DIR?.trim() || 'E:\\temp\\c-0916-hype';
+  mkdirSync(outputDirectory, { recursive: true });
+  type TraceEvent = {
+    name?: string; cat?: string; ph?: string; dur?: number; ts?: number; pid?: number; tid?: number;
+    args?: { name?: string; data?: { name?: string; functionName?: string }; [key: string]: unknown };
+  };
+  const categories = 'devtools.timeline,disabled-by-default-devtools.timeline,blink,cc,gpu,viz';
+  const summarizeTrace = (scenario: string, events: TraceEvent[]) => {
+    const threadNames = new Map<string, string>();
+    for (const event of events) {
+      if (event.ph !== 'M' || event.name !== 'thread_name') continue;
+      const name = event.args?.name ?? event.args?.data?.name;
+      if (typeof name === 'string') threadNames.set(`${event.pid}:${event.tid}`, name);
+    }
+    const durationEvents = events.filter((event) => event.ph === 'X' && Number.isFinite(event.dur));
+    const groups: Record<string, { durationMs: number; events: number }> = {
+      Script: { durationMs: 0, events: 0 },
+      'Recalculate Style': { durationMs: 0, events: 0 },
+      Layout: { durationMs: 0, events: 0 },
+      Paint: { durationMs: 0, events: 0 },
+      Raster: { durationMs: 0, events: 0 },
+      'Composite/commit': { durationMs: 0, events: 0 },
+      Animation: { durationMs: 0, events: 0 },
+    };
+    const rasterThreads = new Map<string, { durationMs: number; events: number }>();
+    for (const event of durationEvents) {
+      const name = event.name ?? '';
+      const lower = name.toLowerCase();
+      let group: keyof typeof groups | null = null;
+      if (/raster|tileworker/u.test(lower)) group = 'Raster';
+      else if (/recalculatestyle|recalculatestyles|updatelayouttree|styleinvalidat/u.test(lower)) group = 'Recalculate Style';
+      else if (/layout|performlayout/u.test(lower)) group = 'Layout';
+      else if (/paint|prepaint/u.test(lower)) group = 'Paint';
+      else if (/composit|commit|layertree|viz/u.test(lower)) group = 'Composite/commit';
+      else if (/animation|requestanimationframe|fireanimation/u.test(lower)) group = 'Animation';
+      else if (/script|functioncall|runmicrotasks|v8|evaluate/u.test(lower)) group = 'Script';
+      if (!group) continue;
+      const durationMs = (event.dur ?? 0) / 1_000;
+      const groupStats = groups[group];
+      if (groupStats) {
+        groupStats.durationMs += durationMs;
+        groupStats.events += 1;
+      }
+      if (group === 'Raster') {
+        const thread = threadNames.get(`${event.pid}:${event.tid}`) ?? `pid:${event.pid} tid:${event.tid}`;
+        const current = rasterThreads.get(thread) ?? { durationMs: 0, events: 0 };
+        current.durationMs += durationMs;
+        current.events += 1;
+        rasterThreads.set(thread, current);
+      }
+    }
+    const paintEvents = durationEvents.filter((event) => event.name === 'Paint').length;
+    const timerRafTickCalls = events.filter((event) => event.name === 'FunctionCall' && event.args?.data?.functionName === 'tick').length;
+    const topFive = [...durationEvents].sort((left, right) => (right.dur ?? 0) - (left.dur ?? 0)).slice(0, 5).map((event) => ({
+      name: event.name,
+      thread: threadNames.get(`${event.pid}:${event.tid}`) ?? `pid:${event.pid} tid:${event.tid}`,
+      durationMs: Number(((event.dur ?? 0) / 1_000).toFixed(3)),
+      category: event.cat,
+    }));
+    return {
+      scenario,
+      durationSeconds: 5,
+      categories,
+      eventCount: events.length,
+      paintEvents,
+      paintPerSecond: paintEvents / 5,
+      timerRafTickCalls,
+      groups: Object.fromEntries(Object.entries(groups).map(([name, value]) => [name, {
+        durationMs: Number(value.durationMs.toFixed(3)), events: value.events,
+      }])),
+      rasterThreads: Object.fromEntries([...rasterThreads].map(([name, value]) => [name, {
+        durationMs: Number(value.durationMs.toFixed(3)), events: value.events,
+      }])),
+      topFive,
+    };
+  };
+  const scenarios = ['party', 'quay24-with-lights'] as const;
+  try {
+    audienceCount = 50;
+    setCurrentMode('PLAYING');
+    media = longFxMedia;
+    mediaDurationMs = 70_000;
+    for (const scenario of scenarios) {
+      const now = Date.now();
+      const actions = scenario === 'quay24-with-lights'
+        ? Array.from({ length: 24 }, (_, index) => {
+          const playerId = `opaque-${index + 1}`;
+          return [
+            { playerId, kind: 'QUAY' as const, untilMs: now + 25_000 },
+            { playerId, kind: 'DEN' as const, untilMs: now + 25_000 },
+          ];
+        }).flat()
+        : [];
+      activeCinemaHype = scenario === 'party'
+        ? { enabled: true, energy: 100, partyUntilMs: now + 25_000, actions: [] }
+        : { enabled: true, energy: 0, partyUntilMs: null, actions };
+      const context = await browser.newContext({
+        baseURL: `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_OVERLAY_PORT ?? 15176)}`,
+        viewport: { width: 1_080, height: 1_920 }, deviceScaleFactor: 1, reducedMotion: 'no-preference',
+      });
+      try {
+        const page = await context.newPage();
+        await intercept(page);
+        await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
+        await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-media-state', 'PLAYING');
+        await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(50);
+        const expectedDancers = 24;
+        const expectedLights = scenario === 'party' ? 50 : 24;
+        await expect(page.locator('[data-testid="cinema-audience-slot"].cinema-hype-dancer')).toHaveCount(expectedDancers);
+        await expect(page.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(expectedLights);
+        const video = page.getByTestId('cinema-screen-video');
+        await expect(video).toBeVisible();
+        await waitVideoReady(video);
+        await video.evaluate((node: HTMLVideoElement) => { node.muted = true; void node.play().catch(() => undefined); });
+        await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(0);
+        await page.waitForTimeout(1_500);
+        const session = await context.newCDPSession(page);
+        const events: TraceEvent[] = [];
+        session.on('Tracing.dataCollected', (payload: { value?: TraceEvent[] }) => events.push(...(payload.value ?? [])));
+        const traceComplete = new Promise<void>((resolve) => session.once('Tracing.tracingComplete', () => resolve()));
+        try {
+          await session.send('Tracing.start', { categories, transferMode: 'ReportEvents' });
+          await page.waitForTimeout(5_000);
+          await session.send('Tracing.end');
+          await traceComplete;
+        } finally { await session.detach(); }
+        const summary = summarizeTrace(scenario, events);
+        writeFileSync(join(outputDirectory, `c0938-phase-on-attach-${scenario}-trace.json`), JSON.stringify({ traceEvents: events }));
+        console.info(`C-0938 trace ${JSON.stringify(summary)}`);
+        expect(summary.timerRafTickCalls, `${scenario}: Cinema không nên chạy vòng rAF cập nhật timer`).toBe(0);
+      } finally { await context.close(); }
+    }
+  } finally {
+    audienceCount = previousAudienceCount;
+    activeCinemaHype = previousHype;
+    media = previousMedia;
+    mediaDurationMs = previousMediaDurationMs;
+  }
+});
+
+test('C-0948 phases each new DEN light stick from the current server-adjusted clock', async ({ page }) => {
+  test.setTimeout(30_000);
+  const previousAudienceCount = audienceCount;
+  const previousHype = activeCinemaHype;
+  const startedAtMs = Date.UTC(2026, 11, 7, 0, 0, 0, 123);
+  const clockOffsetMs = 137;
+  try {
+    await page.clock.install({ time: new Date(startedAtMs) });
+    await page.addInitScript(() => {
+      const target = window as Window & { __c0948Phases?: Array<{ playerId: string; delayMs: number; clientNowMs: number }> };
+      target.__c0948Phases = [];
+      const originalSetProperty = CSSStyleDeclaration.prototype.setProperty;
+      CSSStyleDeclaration.prototype.setProperty = function setProperty(name, value, priority) {
+        if (name === '--hype-swing-delay') {
+          const stick = [...document.querySelectorAll<HTMLElement>('.cinema-hype-light-stick')]
+            .find((node) => node.style === this);
+          if (stick) target.__c0948Phases?.push({ playerId: stick.dataset.playerId ?? '', delayMs: Number.parseFloat(value ?? ''), clientNowMs: Date.now() });
+        }
+        return originalSetProperty.call(this, name, value, priority);
+      };
+    });
+    await page.setViewportSize({ width: 1_080, height: 1_920 });
+    audienceCount = 50;
+    activeCinemaHype = { enabled: true, energy: 0, partyUntilMs: null, actions: [] };
+    setCurrentMode('WAITING');
+    const intercepted = await intercept(page, false, 100, undefined, async (state) => {
+      state.serverTimeMs = await page.evaluate(() => Date.now()) + clockOffsetMs;
+    });
+    await page.goto('/?mock=lobby&cinema=1&phase=WAITING');
+    await expect.poll(() => intercepted.stateRequestCount()).toBeGreaterThan(0);
+    await expect(page.locator('.cinema-hype-person .cinema-person-head')).toHaveCount(50);
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 10_000));
+    await expect(page.getByTestId('cinema-hype-light-stick')).toHaveCount(0);
+
+    await page.clock.setSystemTime(startedAtMs + 30_000);
+    await page.clock.runFor(500);
+    await expect(page.getByTestId('cinema-hype-light-stick')).toHaveCount(0);
+
+    const firstActionAtMs = await page.evaluate(() => Date.now());
+    activeCinemaHype = { ...activeCinemaHype, actions: [
+      { playerId: 'opaque-1', kind: 'DEN', untilMs: firstActionAtMs + clockOffsetMs + 60_000 },
+    ] };
+    await page.clock.runFor(500);
+    const firstStick = page.locator('[data-testid="cinema-hype-light-stick"][data-player-id="opaque-1"]');
+    await expect(firstStick).toHaveCount(1);
+    const readPhaseDelay = async (stick: Locator, playerId: string) => {
+      const phase = await page.evaluate((id) => {
+        const target = window as Window & { __c0948Phases?: Array<{ playerId: string; delayMs: number; clientNowMs: number }> };
+        return [...(target.__c0948Phases ?? [])].reverse().find((entry) => entry.playerId === id) ?? null;
+      }, playerId);
+      expect(phase, `${playerId} phase capture`).not.toBeNull();
+      const expectedDelayMs = -((phase!.clientNowMs + clockOffsetMs) % 1_200);
+      expect(Math.abs(phase!.delayMs - expectedDelayMs), `${playerId} stick phase delay; actual=${phase!.delayMs}, expected=${expectedDelayMs}`)
+        .toBeLessThanOrEqual(20);
+    };
+    await readPhaseDelay(firstStick, 'opaque-1');
+
+    const secondActionAtMs = firstActionAtMs + 700;
+    const requestsBeforeSecondAction = intercepted.stateRequestCount();
+    await page.clock.setSystemTime(secondActionAtMs);
+    expect(await page.evaluate(() => Date.now())).toBe(secondActionAtMs);
+    activeCinemaHype = { ...activeCinemaHype, actions: [
+      ...activeCinemaHype.actions,
+      { playerId: 'opaque-2', kind: 'DEN', untilMs: secondActionAtMs + clockOffsetMs + 60_000 },
+    ] };
+    await page.clock.runFor(500);
+    await expect.poll(() => intercepted.stateRequestCount()).toBeGreaterThan(requestsBeforeSecondAction);
+    const secondStick = page.locator('[data-testid="cinema-hype-light-stick"][data-player-id="opaque-2"]');
+    await expect(secondStick).toHaveCount(1);
+    await readPhaseDelay(secondStick, 'opaque-2');
+  } finally {
+    audienceCount = previousAudienceCount;
+    activeCinemaHype = previousHype;
+  }
+});
+
+test('C-0957 keeps the hype bar in PARTY, REST, and NORMAL on its server clock', async ({ page }) => {
+  test.setTimeout(30_000);
+  const previousAudienceCount = audienceCount;
+  const previousHype = activeCinemaHype;
+  const startedAtMs = Date.UTC(2026, 11, 7, 0, 0, 0);
+  const outputDirectory = resolve('E:/temp/c-0957');
+  try {
+    mkdirSync(outputDirectory, { recursive: true });
+    await page.clock.install({ time: new Date(startedAtMs) });
+    await page.setViewportSize({ width: 1_080, height: 1_920 });
+    audienceCount = 50;
+    activeCinemaHype = {
+      enabled: true, energy: 100, partyUntilMs: null, restUntilMs: null, actions: [],
+    };
+    setCurrentMode('WAITING');
+    // Server và trang dùng chung đồng hồ giả; không có dòng này server chạy theo giờ thật nên PARTY đã hết hạn.
+    await intercept(page, false, 100, undefined, async (state) => {
+      state.serverTimeMs = await page.evaluate(() => Date.now());
+    });
+    await page.goto('/?mock=lobby&cinema=1&phase=WAITING');
+    const bar = page.getByTestId('cinema-hype-bar');
+    await expect(bar).toHaveAttribute('data-phase', 'NORMAL');
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 10_000));
+    const partyStartsAtMs = await page.evaluate(() => Date.now()) + 500;
+    activeCinemaHype = { ...activeCinemaHype, partyUntilMs: partyStartsAtMs + 10_000, restUntilMs: partyStartsAtMs + 70_000 };
+    await page.clock.runFor(500);
+    await expect(bar).toHaveAttribute('data-phase', 'PARTY');
+    await page.clock.runFor(150); // Thanh cập nhật mỗi 100 ms, đi qua mốc bắt đầu một nhịp.
+    await expect(bar).toHaveAttribute('aria-label', 'Cả rạp quẩy, còn 10 giây');
+    expect(Number(await bar.getByRole('progressbar').getAttribute('aria-valuenow'))).toBeGreaterThanOrEqual(98);
+    const party = await captureC0957HypeBar(page, 'party', outputDirectory);
+    expect(party.bounds!.x).toBeCloseTo(40, 0);
+    expect(party.bounds!.y).toBeCloseTo(951, 0);
+    expect(party.bounds!.width).toBeCloseTo(1_000, 0);
+    expect(party.bounds!.height).toBeCloseTo(36, 0);
+    const readBarLayout = () => bar.evaluate((node) => {
+      const track = node.querySelector('.cinema-hype-track')!;
+      const label = node.querySelector('.cinema-hype-label')!;
+      const hint = node.querySelector('.cinema-hype-hint')!;
+      const labelRect = label.getBoundingClientRect();
+      const trackRect = track.getBoundingClientRect();
+      const hintRect = hint.getBoundingClientRect();
+      return {
+        trackWidth: trackRect.width,
+        labelWidth: label.clientWidth,
+        labelScrollWidth: label.scrollWidth,
+        hintWidth: hint.clientWidth,
+        hintScrollWidth: hint.scrollWidth,
+        labelTrackGap: trackRect.left - labelRect.right,
+        trackHintGap: hintRect.left - trackRect.right,
+      };
+    });
+    const partyLayout = await readBarLayout();
+    expect(partyLayout.labelTrackGap).toBeCloseTo(16, 0);
+    expect(partyLayout.trackHintGap).toBeCloseTo(16, 0);
+    expect(partyLayout.labelScrollWidth).toBeLessThanOrEqual(partyLayout.labelWidth);
+    expect(partyLayout.hintScrollWidth).toBeLessThanOrEqual(partyLayout.hintWidth);
+    expect(partyLayout.trackWidth).toBeGreaterThanOrEqual(280);
+    console.info(`C-0957 PARTY bbox ${JSON.stringify(party.bounds)} layout ${JSON.stringify(partyLayout)}`);
+
+    await page.clock.fastForward(9_850);
+    await expect(bar).toHaveAttribute('data-phase', 'REST');
+    await expect(bar).toHaveAttribute('aria-label', 'Nghỉ lấy sức, còn 60 giây');
+    await expect(bar.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
+    const rest = await captureC0957HypeBar(page, 'rest-60s', outputDirectory);
+    expect(rest.zoomPath).toContain('c-0957-hype-rest-60s-2x.png');
+    const restLayoutAt60 = await readBarLayout();
+    expect(restLayoutAt60.labelTrackGap).toBeGreaterThanOrEqual(16);
+    expect(restLayoutAt60.trackHintGap).toBeGreaterThanOrEqual(16);
+    expect(restLayoutAt60.labelWidth).toBeGreaterThanOrEqual(236);
+    expect(restLayoutAt60.labelScrollWidth).toBeLessThanOrEqual(restLayoutAt60.labelWidth);
+    expect(restLayoutAt60.hintScrollWidth).toBeLessThanOrEqual(restLayoutAt60.hintWidth);
+
+    await page.clock.fastForward(59_000);
+    await expect(bar).toHaveAttribute('aria-label', 'Nghỉ lấy sức, còn 1 giây');
+    const restLayoutAt1 = await readBarLayout();
+    expect(restLayoutAt1.labelTrackGap).toBeGreaterThanOrEqual(16);
+    expect(restLayoutAt1.trackHintGap).toBeGreaterThanOrEqual(16);
+    expect(restLayoutAt1.labelWidth).toBe(restLayoutAt60.labelWidth);
+    expect(restLayoutAt1.labelTrackGap).toBe(restLayoutAt60.labelTrackGap);
+    expect(restLayoutAt1.trackHintGap).toBe(restLayoutAt60.trackHintGap);
+    expect(restLayoutAt1.labelScrollWidth).toBeLessThanOrEqual(restLayoutAt1.labelWidth);
+    expect(restLayoutAt1.hintScrollWidth).toBeLessThanOrEqual(restLayoutAt1.hintWidth);
+    await page.clock.fastForward(1_000);
+    await expect(bar).toHaveAttribute('data-phase', 'NORMAL');
+    await expect(bar).toHaveAttribute('aria-label', 'Độ cháy, 100%');
+    const normal = await captureC0957HypeBar(page, 'normal', outputDirectory);
+    expect(normal.bounds!.width).toBeCloseTo(1_000, 0);
+    const normalLayout = await readBarLayout();
+    expect(normalLayout.labelTrackGap).toBeCloseTo(16, 0);
+    expect(normalLayout.trackHintGap).toBeCloseTo(16, 0);
+    expect(normalLayout.labelScrollWidth).toBeLessThanOrEqual(normalLayout.labelWidth);
+    expect(normalLayout.hintScrollWidth).toBeLessThanOrEqual(normalLayout.hintWidth);
+    console.info(`C-0957 REST bbox ${JSON.stringify(rest.bounds)} layout60 ${JSON.stringify(restLayoutAt60)} layout1 ${JSON.stringify(restLayoutAt1)}`);
+    console.info(`C-0957 NORMAL bbox ${JSON.stringify(normal.bounds)} layout ${JSON.stringify(normalLayout)}`);
+
+    await page.clock.setSystemTime(startedAtMs + 25_000);
+    activeCinemaHype = {
+      enabled: true, energy: 70, partyUntilMs: startedAtMs + 10_000,
+      restUntilMs: startedAtMs + 70_000, actions: [],
+    };
+    await page.reload();
+    await expect(page.getByTestId('cinema-hype-bar')).toHaveAttribute('data-phase', 'REST');
+    await expect(page.getByTestId('cinema-hype-bar')).toHaveAttribute('aria-label', 'Nghỉ lấy sức, còn 45 giây');
+  } finally {
+    audienceCount = previousAudienceCount;
+    activeCinemaHype = previousHype;
+  }
+});
+
+test('C-0921 follows the server six-second action expiry without restarting a repeated dance', async ({ page }) => {
+  test.setTimeout(18_000);
+  const previousAudienceCount = audienceCount;
+  const previousHype = activeCinemaHype;
+  try {
+    audienceCount = 50;
+    activeCinemaHype = { enabled: true, energy: 45, partyUntilMs: null,
+      actions: [{ playerId: 'opaque-1', kind: 'QUAY', untilMs: Date.now() + 6_000 }] };
+    setCurrentMode('WAITING');
+    await page.setViewportSize({ width: 1_080, height: 1_920 });
+    await intercept(page);
+    await page.goto('/?mock=lobby&cinema=1&phase=WAITING');
+    const head = page.locator('[data-testid="cinema-audience-slot"][data-player-id="opaque-1"]');
+    await expect(head).toHaveClass(/cinema-hype-dancer/u);
+    await head.evaluate((node) => {
+      const target = window as typeof window & { __c0921SeatHead?: Element };
+      target.__c0921SeatHead = node;
+    });
+    await page.waitForTimeout(1_400);
+    const animationTimeBeforeRepeat = await head.evaluate((node) => Number(node.getAnimations()[0]?.currentTime ?? -1));
+    const repeatedAt = Date.now();
+    const originalAction = activeCinemaHype.actions[0]!;
+    activeCinemaHype = { ...activeCinemaHype, actions: [{ ...originalAction, untilMs: repeatedAt + 6_000 }] };
+    await page.waitForTimeout(700);
+    const animationTimeAfterRepeat = await head.evaluate((node) => Number(node.getAnimations()[0]?.currentTime ?? -1));
+    const sameNode = await head.evaluate((node) => (window as typeof window & { __c0921SeatHead?: Element }).__c0921SeatHead === node);
+    expect(sameNode).toBe(true);
+    expect(animationTimeBeforeRepeat).toBeGreaterThanOrEqual(1_000);
+    expect(animationTimeAfterRepeat - animationTimeBeforeRepeat).toBeGreaterThan(400);
+    expect(animationTimeAfterRepeat - animationTimeBeforeRepeat).toBeLessThan(1_200);
+    await page.waitForTimeout(4_500);
+    await expect(head).toHaveClass(/cinema-hype-dancer/u);
+    await page.waitForTimeout(1_200);
+    await expect(head).not.toHaveClass(/cinema-hype-dancer/u);
+  } finally {
+    audienceCount = previousAudienceCount;
+    activeCinemaHype = previousHype;
+  }
+});
+
+test('C-0927 keeps QUAY and DEN independent on one person through opposite action order and expiry', async ({ page }) => {
+  test.setTimeout(25_000);
+  const previousAudienceCount = audienceCount;
+  const previousHype = activeCinemaHype;
+  const baseTime = Date.now();
+  try {
+    audienceCount = 50;
+    activeCinemaHype = { enabled: true, energy: 0, partyUntilMs: null, actions: [
+      { playerId: 'opaque-1', kind: 'DEN', untilMs: baseTime + 10_000 },
+      { playerId: 'opaque-2', kind: 'QUAY', untilMs: baseTime + 10_000 },
+    ] };
+    setCurrentMode('WAITING');
+    await page.setViewportSize({ width: 1_080, height: 1_920 });
+    await intercept(page);
+    await page.goto('/?mock=lobby&cinema=1&phase=WAITING');
+
+    const firstHead = page.locator('[data-testid="cinema-audience-slot"][data-player-id="opaque-1"]');
+    const secondHead = page.locator('[data-testid="cinema-audience-slot"][data-player-id="opaque-2"]');
+    const firstStick = page.locator('[data-testid="cinema-hype-light-stick"][data-player-id="opaque-1"]');
+    const secondStick = page.locator('[data-testid="cinema-hype-light-stick"][data-player-id="opaque-2"]');
+    await expect(firstStick).toHaveCount(1);
+    await expect(secondHead).toHaveClass(/cinema-hype-dancer/u);
+    await expect(secondStick).toHaveCount(0);
+    await page.reload();
+    await expect(firstStick).toHaveCount(1);
+    await expect(secondHead).toHaveClass(/cinema-hype-dancer/u);
+    await expect(secondStick).toHaveCount(0);
+
+    const pairBaseTime = Date.now();
+    activeCinemaHype = { ...activeCinemaHype, actions: [
+      { playerId: 'opaque-1', kind: 'DEN', untilMs: pairBaseTime + 4_000 },
+      { playerId: 'opaque-1', kind: 'QUAY', untilMs: pairBaseTime + 6_000 },
+      { playerId: 'opaque-2', kind: 'QUAY', untilMs: pairBaseTime + 4_000 },
+      { playerId: 'opaque-2', kind: 'DEN', untilMs: pairBaseTime + 6_000 },
+    ] };
+    await expect(firstHead).toHaveClass(/cinema-hype-dancer/u);
+    await expect(firstStick).toHaveCount(1);
+    await expect(secondHead).toHaveClass(/cinema-hype-dancer/u);
+    await expect(secondStick).toHaveCount(1);
+
+    const firstNameplate = page.locator('.cinema-nameplate[data-player-id="opaque-1"]');
+    const readPhase = (playerId: string) => page.evaluate((id) => {
+      const frame = document.querySelector<HTMLElement>(`.cinema-hype-person[data-player-id="${id}"]`);
+      const nameplate = document.querySelector<HTMLElement>(`.cinema-nameplate[data-player-id="${id}"]`);
+      const bodyAnimations = frame?.getAnimations().map((animation) => ({
+        duration: Number(animation.effect?.getTiming().duration), startTime: Number(animation.startTime), currentTime: Number(animation.currentTime),
+      })) ?? [];
+      const nameAnimation = nameplate?.getAnimations().map((animation) => ({
+        duration: Number(animation.effect?.getTiming().duration), startTime: Number(animation.startTime), currentTime: Number(animation.currentTime),
+      })) ?? [];
+      return { bodyAnimations, nameAnimation };
+    }, playerId);
+    const phaseBeforeRepeat = await readPhase('opaque-1');
+    expect(phaseBeforeRepeat.bodyAnimations.map((animation) => animation.duration).sort()).toEqual([475, 950]);
+    expect(phaseBeforeRepeat.nameAnimation).toHaveLength(1);
+    expect(phaseBeforeRepeat.bodyAnimations.every((animation) => animation.startTime === phaseBeforeRepeat.nameAnimation[0]!.startTime)).toBe(true);
+    await page.waitForTimeout(700);
+    activeCinemaHype = { ...activeCinemaHype, actions: activeCinemaHype.actions.map((action) => ({
+      ...action, untilMs: action.kind === 'DEN' && action.playerId === 'opaque-1'
+        || action.kind === 'QUAY' && action.playerId === 'opaque-2'
+        ? action.untilMs : pairBaseTime + 8_000,
+    })) };
+    await page.waitForTimeout(650);
+    const phaseAfterRepeat = await readPhase('opaque-1');
+    expect(phaseAfterRepeat.bodyAnimations.map((animation) => animation.startTime)).toEqual(
+      phaseBeforeRepeat.bodyAnimations.map((animation) => animation.startTime));
+    expect(phaseAfterRepeat.bodyAnimations.find((animation) => animation.duration === 475)!.currentTime)
+      .toBeGreaterThan(phaseBeforeRepeat.bodyAnimations.find((animation) => animation.duration === 475)!.currentTime + 500);
+    expect(Math.abs(phaseAfterRepeat.bodyAnimations.find((animation) => animation.duration === 475)!.currentTime
+      - phaseAfterRepeat.nameAnimation[0]!.currentTime)).toBeLessThanOrEqual(17);
+    const continuity = await page.evaluate<{
+      count: number; maxGap: number; maxStep: number; amplitude: number; maxStalledFor: number;
+      maxPhaseDelta: number; maxAnchorError: number;
+    }, string>(async (playerId) => {
+      const frame = document.querySelector<HTMLElement>(`.cinema-hype-person[data-player-id="${playerId}"]`);
+      const stick = frame?.querySelector<HTMLElement>('.cinema-hype-light-stick');
+      const nameplate = document.querySelector<HTMLElement>(`.cinema-nameplate[data-player-id="${playerId}"]`);
+      if (!frame || !stick || !nameplate) throw new Error('Không tìm thấy khung người, đèn hoặc bảng tên để lấy mẫu.');
+      const started = performance.now();
+      const startedAnimationTime = Number(frame.getAnimations().find((animation) => Number(animation.effect?.getTiming().duration) === 950)?.currentTime ?? 0);
+      const samples: Array<{ at: number; top: number; phaseDelta: number; anchorError: number }> = [];
+      return new Promise<{
+        count: number; maxGap: number; maxStep: number; amplitude: number; maxStalledFor: number;
+        maxPhaseDelta: number; maxAnchorError: number;
+      }>((resolve) => {
+        const sample = (at: number) => {
+          const bodyHop = frame.getAnimations().find((animation) => Number(animation.effect?.getTiming().duration) === 475);
+          const nameHop = nameplate.getAnimations().find((animation) => Number(animation.effect?.getTiming().duration) === 475);
+          const frameLeft = Number.parseFloat(frame.style.left) || 0;
+          const frameTop = Number.parseFloat(frame.style.top) || 0;
+          const expectedX = Number(stick.dataset.stickPivotX) - frameLeft;
+          const expectedY = Number(stick.dataset.stickPivotY) - frameTop;
+          const stickWidth = Number.parseFloat(stick.style.width) || 0;
+          const stickHeight = Number.parseFloat(stick.style.height) || 0;
+          const anchorX = (Number.parseFloat(stick.style.left) || 0) + stickWidth / 2;
+          const anchorY = (Number.parseFloat(stick.style.top) || 0) + stickHeight;
+          samples.push({ at: Number(bodyHop?.currentTime ?? 0), top: frame.getBoundingClientRect().top,
+            phaseDelta: Math.abs(Number(bodyHop?.currentTime ?? 0) - Number(nameHop?.currentTime ?? 0)),
+            anchorError: Math.max(Math.abs(anchorX - expectedX), Math.abs(anchorY - expectedY)) });
+          if (Number(frame.getAnimations().find((animation) => Number(animation.effect?.getTiming().duration) === 950)?.currentTime ?? 0)
+            - startedAnimationTime >= 1_900 || at - started >= 5_000) {
+            const deltas = samples.slice(1).map((current, index) => ({
+              gap: current.at - samples[index]!.at,
+              motion: Math.abs(current.top - samples[index]!.top),
+            }));
+            const topValues = samples.map((item) => item.top);
+            let stalledFor = 0;
+            let maxStalledFor = 0;
+            for (const delta of deltas) {
+              if (delta.motion < 0.15) { stalledFor += delta.gap; maxStalledFor = Math.max(maxStalledFor, stalledFor); }
+              else stalledFor = 0;
+            }
+            resolve({ count: samples.length, maxGap: Math.max(...deltas.map((delta) => delta.gap)),
+              maxStep: Math.max(...deltas.map((delta) => delta.motion)),
+              amplitude: Math.max(...topValues) - Math.min(...topValues), maxStalledFor,
+              maxPhaseDelta: Math.max(...samples.map((item) => item.phaseDelta)),
+              maxAnchorError: Math.max(...samples.map((item) => item.anchorError)) });
+            return;
+          }
+          requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+      });
+    }, 'opaque-1');
+    expect(continuity.count).toBeGreaterThanOrEqual(100);
+    expect(continuity.amplitude).toBeGreaterThan(0);
+    expect(continuity.maxStep).toBeLessThanOrEqual(continuity.amplitude * 0.12);
+    expect(continuity.maxStalledFor, JSON.stringify(continuity)).toBeLessThanOrEqual(50);
+    expect(continuity.maxPhaseDelta).toBeLessThanOrEqual(17);
+    expect(continuity.maxAnchorError).toBeLessThanOrEqual(0.5);
+
+    await page.waitForTimeout(Math.max(0, pairBaseTime + 4_400 - Date.now()));
+    await expect(firstStick).toHaveCount(0, { timeout: 2_000 });
+    await expect(firstHead).toHaveClass(/cinema-hype-dancer/u);
+    await expect(secondHead).not.toHaveClass(/cinema-hype-dancer/u, { timeout: 2_000 });
+    await expect(secondStick).toHaveCount(1);
+
+    await page.waitForTimeout(5_000);
+    await expect(firstHead).not.toHaveClass(/cinema-hype-dancer/u, { timeout: 2_000 });
+    await expect(secondStick).toHaveCount(0, { timeout: 2_000 });
+    await expect(page.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(0);
+    await expect(firstNameplate).not.toHaveClass(/cinema-hype-nameplate-dancer/u);
+    audienceCount = 0;
+    await expect(page.locator('[data-testid="cinema-audience-slot"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(0);
+  } finally {
+    audienceCount = previousAudienceCount;
+    activeCinemaHype = previousHype;
+  }
+});
+
+test('C-0927 LED show visits all modes on one shared clock and clears when hype is disabled', async ({ page, browser }) => {
+  test.setTimeout(process.env.C0933_VIDEO_OUTPUT_DIR?.trim() ? 60_000 : 25_000);
+  const previousAudienceCount = audienceCount;
+  const previousHype = activeCinemaHype;
+  try {
+    audienceCount = 50;
+    activeCinemaHype = { enabled: true, energy: 0, partyUntilMs: null, actions: [
+      { playerId: 'opaque-1', kind: 'DEN', untilMs: Date.now() + 60_000 },
+      { playerId: 'opaque-1', kind: 'QUAY', untilMs: Date.now() + 60_000 },
+    ] };
+    setCurrentMode('WAITING');
+    await page.setViewportSize({ width: 1_080, height: 1_920 });
+    await intercept(page);
+    await page.goto('/?mock=lobby&cinema=1&phase=WAITING');
+    const stage = page.getByTestId('cinema-stage');
+    const head = page.locator('[data-testid="cinema-audience-slot"][data-player-id="opaque-1"]');
+    const stick = page.locator('[data-testid="cinema-hype-light-stick"][data-player-id="opaque-1"]');
+    await expect(page.locator('[data-testid="cinema-hype-light-stick"][data-player-id="opaque-1"]')).toHaveCount(1);
+    await expect(head).toHaveClass(/cinema-hype-dancer/u);
+    await expect(stage).toHaveAttribute('data-hype-led-mode', /^(same|alt|wave)$/u);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(stick).toHaveAttribute('data-hype-animated', 'false');
+    await expect(head).not.toHaveClass(/cinema-hype-dancer/u);
+    await expect(stage).not.toHaveAttribute('data-hype-led-mode', /.+/u);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await expect(head).toHaveClass(/cinema-hype-dancer/u);
+    await expect(stage).toHaveAttribute('data-hype-led-mode', /^(same|alt|wave)$/u);
+    const modes = new Set<string>();
+    for (let index = 0; index < 26; index += 1) {
+      const lightRendering = await stage.evaluate((stageNode) => {
+        const light = stageNode.querySelector<HTMLElement>('[data-testid="cinema-hype-light-stick"] > b');
+        if (!light) throw new Error('Thiếu lớp gậy đèn để kiểm tra compositing.');
+        const computed = getComputedStyle(light);
+        return {
+          mode: stageNode.getAttribute('data-hype-led-mode') ?? 'missing',
+          brightness: stageNode.getAttribute('data-hype-led-bright'),
+          filter: computed.filter,
+          opacity: computed.opacity,
+          backgroundImage: computed.backgroundImage,
+          boxShadow: computed.boxShadow,
+          keyframes: light.getAnimations().flatMap((animation) => (animation.effect as KeyframeEffect | null)?.getKeyframes() ?? [])
+            .map((frame) => frame.opacity === undefined ? '' : String(frame.opacity)),
+        };
+      });
+      const mode = lightRendering.mode;
+      modes.add(mode);
+      expect(lightRendering.filter).toBe('none');
+      const stickRgb = lightRendering.backgroundImage.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/u);
+      const glowSrgb = lightRendering.boxShadow.match(/color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\/\s*([\d.]+)\)/u);
+      expect(stickRgb, `${mode}: màu thân gậy đã tính`).not.toBeNull();
+      expect(glowSrgb, `${mode}: màu quầng đã tính: ${lightRendering.boxShadow}`).not.toBeNull();
+      expect(glowSrgb!.slice(1, 4).map((channel) => Math.round(Number(channel) * 255)))
+        .toEqual(stickRgb!.slice(1, 4).map(Number));
+      expect(Number(glowSrgb![4])).toBeCloseTo(0.6, 2);
+      if (mode === 'wave') {
+        expect(lightRendering.keyframes).toContain('0.5');
+        expect(lightRendering.keyframes).toContain('1');
+      } else {
+        expect(Number(lightRendering.opacity)).toBeCloseTo(lightRendering.brightness === 'low' ? 0.75 : 1, 2);
+      }
+      await page.waitForTimeout(600);
+    }
+    expect([...modes].sort()).toEqual(['alt', 'same', 'wave']);
+
+    const videoOutputDirectory = process.env.C0933_VIDEO_OUTPUT_DIR?.trim();
+    if (videoOutputDirectory) {
+      mkdirSync(videoOutputDirectory, { recursive: true });
+      const savedHype = activeCinemaHype;
+      const recordContext = await browser.newContext({
+        viewport: { width: 1_080, height: 1_920 }, deviceScaleFactor: 1,
+        recordVideo: { dir: videoOutputDirectory, size: { width: 1_080, height: 1_920 } },
+      });
+      let recordContextClosed = false;
+      try {
+        const recordPage = await recordContext.newPage();
+        await intercept(recordPage);
+        setCurrentMode('WAITING');
+        activeCinemaHype = { enabled: true, energy: 0, partyUntilMs: null, actions: [
+          { playerId: 'opaque-2', kind: 'DEN', untilMs: Date.now() + 60_000 },
+        ] };
+        await recordPage.goto(new URL('/?mock=lobby&cinema=1&phase=WAITING', page.url()).toString());
+        await expect(recordPage.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(1);
+        await recordPage.waitForTimeout(1_200);
+        activeCinemaHype = { ...activeCinemaHype, actions: [
+          ...activeCinemaHype.actions,
+          { playerId: 'opaque-1', kind: 'QUAY', untilMs: Date.now() + 60_000 },
+        ] };
+        await expect(recordPage.locator('[data-testid="cinema-audience-slot"][data-player-id="opaque-1"]'))
+          .toHaveClass(/cinema-hype-dancer/u);
+        await recordPage.waitForTimeout(1_200);
+        activeCinemaHype = { ...activeCinemaHype, partyUntilMs: Date.now() + 60_000 };
+        await expect(recordPage.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(50);
+        const recordedModes = new Set<string>();
+        const modeDeadline = Date.now() + 17_000;
+        while (recordedModes.size < 3 && Date.now() < modeDeadline) {
+          const mode = await recordPage.getByTestId('cinema-stage').getAttribute('data-hype-led-mode');
+          if (mode) recordedModes.add(mode);
+          await recordPage.waitForTimeout(250);
+        }
+        expect([...recordedModes].sort()).toEqual(['alt', 'same', 'wave']);
+        activeCinemaHype = { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
+        await expect(recordPage.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(0, { timeout: 2_000 });
+        const recording = recordPage.video();
+        await recordContext.close();
+        recordContextClosed = true;
+        if (!recording) throw new Error('Playwright không tạo được video Quẩy + ba kiểu LED.');
+        await recording.saveAs(join(videoOutputDirectory, 'c0933-led-show.webm'));
+      } finally {
+        activeCinemaHype = savedHype;
+        if (!recordContextClosed) await recordContext.close().catch(() => undefined);
+      }
+    }
+
+    activeCinemaHype = { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
+    await expect(page.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(0, { timeout: 2_000 });
+    await expect(stage).not.toHaveAttribute('data-hype-led-mode', /.+/u);
+    await page.waitForTimeout(1_500);
+    await expect(stage).not.toHaveAttribute('data-hype-led-mode', /.+/u);
+  } finally {
+    audienceCount = previousAudienceCount;
+    activeCinemaHype = previousHype;
+  }
+});
+
+test('C-0933 keeps row-six head tilt visible and resumes one dance cycle when its sprite is replaced', async ({ page }) => {
+  test.setTimeout(25_000);
+  const previousAudienceCount = audienceCount;
+  const previousHype = activeCinemaHype;
+  const previousSpriteIds = activeAudienceSpriteIds;
+  try {
+    audienceCount = 50;
+    const rowSixSlotIndex = cinemaGoldenLayout.seats.findIndex((seat) => seat.row === 6);
+    const rowSixPlayerIndex = CINEMA_SLOT_PRIORITY.A[rowSixSlotIndex]!;
+    const playerId = `opaque-${rowSixPlayerIndex + 1}`;
+    const baseTime = Date.now();
+    activeAudienceSpriteIds = { [playerId]: 'chibi-002-a124' };
+    activeCinemaHype = { enabled: true, energy: 0, partyUntilMs: null, actions: [
+      { playerId, kind: 'QUAY', untilMs: baseTime + 20_000 },
+    ] };
+    setCurrentMode('WAITING');
+    await page.setViewportSize({ width: 1_080, height: 1_920 });
+    await page.route('**/assets/chibi-clean-back/*.png*', (route) => route.fulfill({
+      status: 200, contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="273" height="640"><rect width="273" height="640" fill="#9b43c2"/></svg>',
+    }));
+    await intercept(page);
+    await page.goto('/?mock=lobby&cinema=1&phase=WAITING');
+
+    const frame = page.locator(`[data-testid="cinema-audience-slot"][data-player-id="${playerId}"]`);
+    const headImage = frame.locator('.cinema-person-head');
+    const nameplate = page.locator(`.cinema-nameplate[data-player-id="${playerId}"]`);
+    await expect(frame).toHaveAttribute('data-row', '6');
+    await expect(frame).toHaveClass(/cinema-hype-dancer/u);
+    await expect(frame).toHaveAttribute('data-sprite-id', 'chibi-002-a124');
+    await expect.poll(() => frame.evaluate((node) => node.getAnimations().length)).toBe(2);
+    await expect.poll(() => nameplate.evaluate((node) => node.getAnimations().length)).toBe(1);
+    await expect.poll(() => headImage.evaluate((node) => getComputedStyle(node).clipPath)).not.toBe('none');
+
+    const originalPhase = await frame.evaluate((node) => {
+      const tilt = node.getAnimations().find((animation) => Number(animation.effect?.getTiming().duration) === 950);
+      return { startTime: tilt?.startTime ?? null, currentTime: Number(tilt?.currentTime ?? 0) };
+    });
+    const originalNameStartTime = await nameplate.evaluate((node) => node.getAnimations()
+      .find((animation) => Number(animation.effect?.getTiming().duration) === 475)?.startTime ?? null);
+    expect(originalPhase.startTime).not.toBeNull();
+    expect(originalNameStartTime).toBe(originalPhase.startTime);
+    activeAudienceSpriteIds = { [playerId]: 'chibi-056-suzy' };
+    await nameplate.evaluate((node) => node.replaceWith(node.cloneNode(true)));
+    await expect(frame).toHaveAttribute('data-sprite-id', 'chibi-056-suzy', { timeout: 4_000 });
+    await expect.poll(() => frame.evaluate((node) => {
+      const animations = node.getAnimations().map((animation) => Number(animation.effect?.getTiming().duration)).sort((a, b) => a - b);
+      return JSON.stringify(animations);
+    })).toBe('[475,950]');
+    await expect.poll(() => nameplate.evaluate((node) => node.getAnimations().length)).toBe(1);
+    const replacedPhase = await frame.evaluate((node) => {
+      const tilt = node.getAnimations().find((animation) => Number(animation.effect?.getTiming().duration) === 950);
+      const nameHop = document.querySelector<HTMLElement>(`.cinema-nameplate[data-player-id="${node.getAttribute('data-player-id')}"]`)
+        ?.getAnimations().find((animation) => Number(animation.effect?.getTiming().duration) === 475);
+      return { startTime: tilt?.startTime ?? null, currentTime: Number(tilt?.currentTime ?? 0), nameStartTime: nameHop?.startTime ?? null };
+    });
+    // Animation startTime is a floating-point DOM value; the shared phase must
+    // stay aligned while allowing sub-microsecond representation noise.
+    expect(replacedPhase.startTime).not.toBeNull();
+    expect(replacedPhase.nameStartTime).not.toBeNull();
+    expect(Number(replacedPhase.startTime)).toBeCloseTo(Number(originalPhase.startTime), 6);
+    expect(Number(replacedPhase.nameStartTime)).toBeCloseTo(Number(replacedPhase.startTime), 6);
+    await page.waitForTimeout(180);
+    const advancedPhase = await frame.evaluate((node) => Number(node.getAnimations()
+      .find((animation) => Number(animation.effect?.getTiming().duration) === 950)?.currentTime ?? 0));
+    expect(advancedPhase).toBeGreaterThan(replacedPhase.currentTime + 100);
+
+    const headTopCenterSamples = await page.evaluate(async (id) => {
+      const frameNode = document.querySelector<HTMLElement>(`.cinema-hype-person[data-player-id="${id}"]`);
+      const stageNode = document.querySelector<HTMLElement>('[data-testid="cinema-stage"]');
+      if (!frameNode || !stageNode) throw new Error('Không tìm thấy khung người row 6 hoặc sân khấu.');
+      const baseline = Number(frameNode.dataset.pivotX);
+      const stageScale = stageNode.getBoundingClientRect().width / Math.max(1, stageNode.offsetWidth);
+      const samples: number[] = [];
+      await new Promise<void>((resolve) => {
+        const start = performance.now();
+        const sample = () => {
+          const style = getComputedStyle(frameNode);
+          const origin = style.transformOrigin.split(/\s+/u).map((part) => Number.parseFloat(part));
+          const scale = style.scale === 'none' ? [1, 1] : style.scale.split(/\s+/u).map(Number);
+          const translation = style.translate === 'none' ? [0, 0] : style.translate.split(/\s+/u).map((part) => Number.parseFloat(part));
+          const angle = Number.parseFloat(style.rotate) * Math.PI / 180;
+          const frameLeft = Number.parseFloat(frameNode.style.left) || 0;
+          const frameTop = Number.parseFloat(frameNode.style.top) || 0;
+          const pointX = Number(frameNode.dataset.headLeft) - frameLeft + Number(frameNode.dataset.headWidth) / 2;
+          const pointY = Number(frameNode.dataset.headTop) - frameTop;
+          const originX = origin[0] || 0;
+          const originY = origin[1] || 0;
+          const scaledX = originX + (pointX - originX) * (scale[0] ?? 1);
+          const scaledY = originY + (pointY - originY) * (scale[1] ?? 1);
+          const transformedX = originX + (scaledX - originX) * Math.cos(angle) - (scaledY - originY) * Math.sin(angle)
+            + (translation[0] || 0);
+          const stageLeft = stageNode.getBoundingClientRect().left;
+          samples.push(stageLeft + (frameLeft + transformedX) * stageScale);
+          if (performance.now() - start >= 1_200) { resolve(); return; }
+          requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+      });
+      return { baseline: stageNode.getBoundingClientRect().left + baseline * stageScale,
+        left: Math.min(...samples), right: Math.max(...samples), count: samples.length };
+    }, playerId);
+    expect(headTopCenterSamples.count).toBeGreaterThan(40);
+    expect(headTopCenterSamples.left, JSON.stringify(headTopCenterSamples)).toBeLessThanOrEqual(headTopCenterSamples.baseline - 6);
+    expect(headTopCenterSamples.right, JSON.stringify(headTopCenterSamples)).toBeGreaterThanOrEqual(headTopCenterSamples.baseline + 6);
+
+    activeCinemaHype = { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
+    await expect(frame).not.toHaveClass(/cinema-hype-dancer/u, { timeout: 2_000 });
+    await expect.poll(() => headImage.evaluate((node) => getComputedStyle(node).clipPath)).toBe('none');
+  } finally {
+    audienceCount = previousAudienceCount;
+    activeCinemaHype = previousHype;
+    activeAudienceSpriteIds = previousSpriteIds;
+  }
+});
+
+test('C-0936 keeps torso clipping 100 ms after QUAY expiry and clears it after the final tilt', async ({ page }) => {
+  test.setTimeout(15_000);
+  const previousAudienceCount = audienceCount;
+  const previousHype = activeCinemaHype;
+  const previousSpriteIds = activeAudienceSpriteIds;
+  try {
+    audienceCount = 50;
+    const rowSixSlotIndex = cinemaGoldenLayout.seats.findIndex((seat) => seat.row === 6);
+    const rowSixPlayerIndex = CINEMA_SLOT_PRIORITY.A[rowSixSlotIndex]!;
+    const playerId = `opaque-${rowSixPlayerIndex + 1}`;
+    activeAudienceSpriteIds = { [playerId]: 'chibi-002-a124' };
+    activeCinemaHype = { enabled: true, energy: 0, partyUntilMs: null, actions: [
+      { playerId, kind: 'QUAY', untilMs: Date.now() + 60_000 },
+    ] };
+    setCurrentMode('WAITING');
+    await page.setViewportSize({ width: 1_080, height: 1_920 });
+    await page.route('**/assets/chibi-clean-back/*.png*', (route) => route.fulfill({
+      status: 200, contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="273" height="640"><rect width="273" height="640" fill="#9b43c2"/></svg>',
+    }));
+    await intercept(page);
+    await page.goto('/?mock=lobby&cinema=1&phase=WAITING');
+
+    const frame = page.locator(`[data-testid="cinema-audience-slot"][data-player-id="${playerId}"]`);
+    const headImage = frame.locator('.cinema-person-head');
+    await expect(frame).toHaveAttribute('data-hype-dance', 'on');
+    await expect.poll(() => headImage.evaluate((node) => getComputedStyle(node).clipPath)).not.toBe('none');
+    const phaseMs = await frame.evaluate((node) => Number(node.getAnimations()
+      .find((animation) => Number(animation.effect?.getTiming().duration) === 950)?.currentTime ?? 0));
+    const phaseInCycleMs = ((phaseMs % 950) + 950) % 950;
+    let delayUntilExpiryMs = 950 - phaseInCycleMs + 250;
+    while (delayUntilExpiryMs < 1_800) delayUntilExpiryMs += 950;
+    const untilMs = Date.now() + delayUntilExpiryMs;
+    const updatedState = page.waitForResponse(async (response) => {
+      if (!response.url().includes('/api/cinema/state')) return false;
+      try {
+        const body = await response.json() as { cinema?: { hype?: CinemaHypeState } };
+        return body.cinema?.hype?.actions.some((action) => action.playerId === playerId && action.untilMs === untilMs) ?? false;
+      } catch { return false; }
+    });
+    activeCinemaHype = { ...activeCinemaHype, actions: [{ playerId, kind: 'QUAY', untilMs }] };
+    await updatedState;
+    await expect(frame).toHaveAttribute('data-hype-dance', 'off', { timeout: delayUntilExpiryMs + 1_000 });
+    await page.waitForTimeout(100);
+    expect(await headImage.evaluate((node) => getComputedStyle(node).clipPath)).not.toBe('none');
+    await expect.poll(() => headImage.evaluate((node) => getComputedStyle(node).clipPath), { timeout: 1_500 }).toBe('none');
+  } finally {
+    audienceCount = previousAudienceCount;
+    activeCinemaHype = previousHype;
+    activeAudienceSpriteIds = previousSpriteIds;
+  }
 });
 
 test('C-0830 polls Cinema at 500 ms and shows RESULT within 1000 ms without pushes', async ({ page }) => {
@@ -2731,11 +4178,12 @@ for (const kind of ['YOUTUBE', 'DRIVE'] as const) {
       activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, dimPercent: 0 };
       activeCinemaMc = { visible: false, text: null };
       activeCinemaTheme = 'default';
-      activeCinemaBackgroundMediaId = null;
+      activeCinemaBackgroundMediaId = 'cinema-bright-background';
       media = bright16x9Media;
       mediaDurationMs = 10_000;
       setCurrentMode('PLAYING');
       const remote = await openC0857RemotePlayer(page, kind);
+      const background = page.getByTestId('cinema-background-video');
       const player = remote.player;
       const originalPlayerId = kind === 'YOUTUBE' ? await page.locator('[data-c0857-player]').getAttribute('data-c0857-player') : null;
       if (kind === 'YOUTUBE') {
@@ -2750,6 +4198,11 @@ for (const kind of ['YOUTUBE', 'DRIVE'] as const) {
       await expect(page.getByTestId('cinema-idle-title')).toBeVisible();
       await expect(page.getByTestId('cinema-screen-retained-player')).toBeAttached();
       await expect(player).toBeHidden();
+      await expect(background).toBeVisible();
+      await waitVideoReady(background);
+      const backgroundTime = await background.evaluate((node: HTMLVideoElement) => node.currentTime);
+      await page.waitForTimeout(300);
+      expect(await background.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(backgroundTime);
       const pausedPosition = kind === 'YOUTUBE'
         ? await page.evaluate(() => (window as Window & { __c0857YtState?: { time: number } }).__c0857YtState?.time ?? 0)
         : await player.evaluate((node: HTMLVideoElement) => node.currentTime);
@@ -2761,6 +4214,10 @@ for (const kind of ['YOUTUBE', 'DRIVE'] as const) {
       await expect(page.getByTestId('cinema-idle-screen')).toBeVisible();
       await expect(page.getByTestId('cinema-idle-title')).toBeVisible();
       await expect(page.getByTestId('cinema-idle-subtitle')).toBeVisible();
+      await expect(background).toBeVisible();
+      const compactBackgroundTime = await background.evaluate((node: HTMLVideoElement) => node.currentTime);
+      await page.waitForTimeout(300);
+      expect(await background.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(compactBackgroundTime);
       await expect(page.getByTestId('cinema-screen-retained-player')).toBeAttached();
       await expect(player).toBeHidden();
       if (kind === 'YOUTUBE') {
@@ -2783,8 +4240,7 @@ for (const kind of ['YOUTUBE', 'DRIVE'] as const) {
       const pausedPollScreenshot = await page.screenshot({
         path: join(outputDirectory, `${kind.toLowerCase()}-paused-pollc-waiting-screen.png`), animations: 'disabled',
       });
-      const backgroundPixel = samplePngPixels(pausedPollScreenshot, [[540, 500]])[0]!;
-      expect(backgroundPixel, `${kind} paused POLLC giữ nền màn chờ, không để vùng player đen`).toEqual([6, 7, 14]);
+      expect(pausedPollScreenshot.length).toBeGreaterThan(0);
       expect(pausedPosition).toBeGreaterThan(2);
 
       remote.setPoll({ state: 'IDLE' });
@@ -2803,6 +4259,7 @@ for (const kind of ['YOUTUBE', 'DRIVE'] as const) {
       } else {
         await expect.poll(() => player.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(pausedPosition);
       }
+      await expect(background).toHaveCount(0);
     } finally {
       activeFx = savedFx;
       activeCinemaPoll = savedPoll;
@@ -2815,6 +4272,140 @@ for (const kind of ['YOUTUBE', 'DRIVE'] as const) {
     }
   });
 }
+
+test('C-0903 LOCAL pause shows a moving background, including compact poll, then resumes at its old position', async ({ page }) => {
+  test.setTimeout(45_000);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  const savedFx = activeFx;
+  const savedPoll = activeCinemaPoll;
+  const savedMode = currentMode;
+  const savedBackgroundMediaId = activeCinemaBackgroundMediaId;
+  const savedMedia = media;
+  const savedDuration = mediaDurationMs;
+  let paused = false;
+  let positionMs = 0;
+  let resumedAtServerMs = 0;
+  try {
+    activeFx = DEFAULT_CINEMA_FX;
+    activeCinemaPoll = { state: 'IDLE' };
+    activeCinemaBackgroundMediaId = 'cinema-bright-background';
+    media = bright16x9Media;
+    mediaDurationMs = 10_000;
+    setCurrentMode('PLAYING');
+    await intercept(page);
+    await page.route('**/api/cinema/state*', (route) => {
+      const base = stateFor('PLAYING');
+      return route.fulfill({ json: {
+        ...base,
+        cinema: {
+          ...base.cinema,
+          lighting: paused ? 'WAITING' : 'PLAYING',
+          media: {
+            ...base.cinema.media,
+            state: paused ? 'PAUSED' : 'PLAYING',
+            mediaId: 'cinema-p1-test',
+            kind: 'LOCAL',
+            positionMs,
+            startsAtServerMs: paused ? null : (resumedAtServerMs || playbackStartedAtServerMs),
+            paused,
+            durationMs: mediaDurationMs,
+          },
+        },
+      } });
+    });
+    await page.goto('/?mock=lobby&cinema=1');
+    const video = page.getByTestId('cinema-screen-video');
+    await expect(video).toBeVisible();
+    await waitVideoReady(video);
+    await expect.poll(() => video.evaluate((node: HTMLVideoElement) => !node.paused && node.currentTime > 0.5)).toBe(true);
+    positionMs = Math.floor((await video.evaluate((node: HTMLVideoElement) => node.currentTime)) * 1_000);
+    paused = true;
+
+    const background = page.getByTestId('cinema-background-video');
+    await expect(page.getByTestId('cinema-screen-idle')).toBeVisible();
+    await expect(video).toHaveCount(0);
+    await expect(background).toBeVisible();
+    await waitVideoReady(background);
+    const idleBackgroundTime = await background.evaluate((node: HTMLVideoElement) => node.currentTime);
+    await page.waitForTimeout(300);
+    expect(await background.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(idleBackgroundTime);
+
+    activeCinemaPoll = openPollFixture('COMPACT');
+    await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'POLLC');
+    await expect(page.getByTestId('cinema-poll-card')).toBeVisible();
+    await expect(background).toBeVisible();
+    const compactBackgroundTime = await background.evaluate((node: HTMLVideoElement) => node.currentTime);
+    await page.waitForTimeout(300);
+    expect(await background.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(compactBackgroundTime);
+
+    paused = false;
+    resumedAtServerMs = Date.now();
+    await expect(video).toBeVisible();
+    await expect(background).toHaveCount(0);
+    await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(positionMs / 1_000);
+  } finally {
+    activeFx = savedFx;
+    activeCinemaPoll = savedPoll;
+    setCurrentMode(savedMode);
+    activeCinemaBackgroundMediaId = savedBackgroundMediaId;
+    media = savedMedia;
+    mediaDurationMs = savedDuration;
+  }
+});
+
+test('C-0903 YouTube code 5 retries at the current server position and resumes', async ({ page }) => {
+  test.setTimeout(30_000);
+  const remote = await openC0857RemotePlayer(page, 'YOUTUBE');
+  const errorReports: Array<{ code?: number; positionMs?: number }> = [];
+  await page.route('**/api/cinema/media/*/player-error', async (route) => {
+    errorReports.push(route.request().postDataJSON() as { code?: number; positionMs?: number });
+    await route.fulfill({ status: 200, json: { ok: true, code: 'CINEMA_REMOTE_PLAYER_FAILED' } });
+  });
+  await page.evaluate(() => (window as Window & { __c0903TriggerYtError?: (code: number) => void }).__c0903TriggerYtError?.(5));
+  await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { loadStarts: number[]; playing: boolean } }).__c0857YtState?.loadStarts.length ?? 0)).toBe(1);
+  const retryStart = await page.evaluate(() => (window as Window & { __c0857YtState?: { loadStarts: number[] } }).__c0857YtState?.loadStarts[0] ?? 0);
+  expect(retryStart).toBeGreaterThan(2);
+  await expect.poll(() => page.evaluate(() => (window as Window & { __c0857YtState?: { playing: boolean } }).__c0857YtState?.playing ?? false)).toBe(true);
+  await expect(remote.player).toBeVisible();
+  expect(errorReports).toEqual([]);
+});
+
+test('C-0903 YouTube code 5 stops after exactly three retries and reports code plus position', async ({ page }) => {
+  test.setTimeout(45_000);
+  await openC0857RemotePlayer(page, 'YOUTUBE');
+  const errorReports: Array<{ code?: number; positionMs?: number }> = [];
+  await page.route('**/api/cinema/media/*/player-error', async (route) => {
+    errorReports.push(route.request().postDataJSON() as { code?: number; positionMs?: number });
+    await route.fulfill({ status: 200, json: { ok: true, code: 'CINEMA_REMOTE_PLAYER_FAILED' } });
+  });
+  const retryStarts = () => page.evaluate(() => (window as Window & { __c0857YtState?: { loadStarts: number[] } }).__c0857YtState?.loadStarts.length ?? 0);
+  for (let retry = 1; retry <= 3; retry += 1) {
+    await page.evaluate(() => (window as Window & { __c0903TriggerYtError?: (code: number) => void }).__c0903TriggerYtError?.(5));
+    await expect.poll(retryStarts).toBe(retry);
+  }
+  await page.evaluate(() => (window as Window & { __c0903TriggerYtError?: (code: number) => void }).__c0903TriggerYtError?.(5));
+  await expect.poll(() => errorReports.length).toBe(1);
+  expect(errorReports[0]?.code).toBe(5);
+  expect(errorReports[0]?.positionMs).toBeGreaterThan(0);
+  await page.waitForTimeout(2_100);
+  expect(await retryStarts()).toBe(3);
+});
+
+test('C-0903 YouTube code 150 fails immediately without retrying', async ({ page }) => {
+  test.setTimeout(15_000);
+  await openC0857RemotePlayer(page, 'YOUTUBE');
+  const errorReports: Array<{ code?: number; positionMs?: number }> = [];
+  await page.route('**/api/cinema/media/*/player-error', async (route) => {
+    errorReports.push(route.request().postDataJSON() as { code?: number; positionMs?: number });
+    await route.fulfill({ status: 200, json: { ok: true, code: 'CINEMA_REMOTE_PLAYER_FAILED' } });
+  });
+  await page.evaluate(() => (window as Window & { __c0903TriggerYtError?: (code: number) => void }).__c0903TriggerYtError?.(150));
+  await expect.poll(() => errorReports.length).toBe(1);
+  expect(errorReports[0]?.code).toBe(150);
+  expect(errorReports[0]?.positionMs).toBeGreaterThan(0);
+  const retryCount = await page.evaluate(() => (window as Window & { __c0857YtState?: { loadStarts: number[] } }).__c0857YtState?.loadStarts.length ?? 0);
+  expect(retryCount).toBe(0);
+});
 
 test('C-0857 overlay state polling times out a hanging request and resumes within four seconds', async ({ page }) => {
   test.setTimeout(15_000);
