@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 951,
-  "heartbeat": "2026-12-22T09:37:34+07:00",
+  "heartbeat": "2026-12-22T09:55:40+07:00",
   "state": "waiting",
   "task": "C-0953",
-  "note": "C-0966 đã giao coordinator lượt E2E cuối; patch test C-0953 chỉ ở worktree riêng, chưa chạy/chưa commit, không đụng worktree Codex1.",
+  "note": "C-0966 giao coordinator chạy lượt E2E cuối; chờ báo cáo/ca trượt, không build hay chạy E2E.",
   "done": [
     963,
     966
