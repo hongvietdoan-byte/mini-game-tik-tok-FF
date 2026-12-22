@@ -766,8 +766,10 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
   const driveRetryTimer = useRef<number | null>(null);
   const theme = useTheme();
   const [videoError, setVideoError] = useState(false);
+  const [liveRetrying, setLiveRetrying] = useState(false);
   const [needsAudioGesture, setNeedsAudioGesture] = useState(false);
   const media = state.cinema.media;
+  useEffect(() => setLiveRetrying(false), [media.mediaId]);
   const openPoll = state.cinema.poll.state === 'OPEN' ? state.cinema.poll : null;
   const pollTimer = openPoll
     ? cinemaPollTimerText(openPoll.closesAtMs, nowMs + clockOffsetMs)
@@ -814,7 +816,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
   const retainRemotePlayer = media.kind === 'YOUTUBE' || media.kind === 'DRIVE';
   const globalVideo = viewState === 'POLLC' && !retainRemotePlayer;
   const retainPausedRemotePlayer = media.state === 'PAUSED' && retainRemotePlayer;
-  const retainedPlayerHidden = retainPausedRemotePlayer || (!canShowVideo && media.state !== 'LOADING');
+  const retainedPlayerHidden = retainPausedRemotePlayer || (media.isLive && liveRetrying) || (!canShowVideo && media.state !== 'LOADING');
   const showPausedRemoteWaitingScreen = viewState === 'POLLC' && retainPausedRemotePlayer;
   const showPausedWaitingScreen = viewState === 'POLLC' && media.state === 'PAUSED';
   const retainedPlayerMuted = (isPlaying || showPausedRemoteWaitingScreen) && retainedPlayerHidden;
@@ -926,6 +928,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     key={media.mediaId}
     mediaId={media.mediaId}
     remoteId={media.remoteId}
+    isLive={media.isLive}
     state={media.state as 'LOADING' | 'PLAYING' | 'PAUSED'}
     positionMs={media.positionMs}
     durationMs={media.durationMs}
@@ -936,6 +939,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     mcVoiceActive={mcVoiceActive}
     isGlobal={globalVideo}
     onFailure={() => setVideoError(true)}
+    onRetryingChange={media.isLive ? setLiveRetrying : undefined}
   /> : drivePlayerVisible || (media.kind === 'LOCAL' && (isPlaying || media.state === 'LOADING') && source) ? <video
     ref={video}
     key={media.mediaId}
@@ -1000,8 +1004,22 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     ? <div className="cinema-screen-retained-player" data-testid="cinema-screen-retained-player" aria-hidden="true"
         style={{ visibility: retainedPlayerHidden ? 'hidden' : 'visible' }}>{videoElement}</div>
     : null;
+  const liveFallbackBackground = media.isLive && (liveRetrying || media.state === 'ENDED') && state.cinema.background?.mediaId
+    ? <CinemaIdleBackgroundVideo mediaId={state.cinema.background.mediaId} mediaState="PAUSED" pollState="IDLE" />
+    : null;
+  const liveRetryWaiting = media.isLive && liveRetrying && media.state === 'PLAYING'
+    && state.cinema.poll.state === 'IDLE' && viewState === 'PLAYING';
+  if (liveRetryWaiting) return <>
+    {retainedPlayer}
+    {liveFallbackBackground}
+    <div className={`cinema-screen-waiting ${hasWaitingImage ? 'has-waiting-image' : ''}`} data-layer="9" data-testid="cinema-screen-waiting">
+      {hasWaitingImage && <img src={hasWaitingImage} alt="" aria-hidden="true" />}
+      <span className="cinema-screen-waiting-status">{normalizeCinemaText(CINEMA_COPY.waitingRetry)}</span>
+    </div>
+  </>;
   if (viewState === 'IDLE') return <>
     {retainedPlayer}
+    {liveFallbackBackground}
     <div className="cinema-screen-idle" data-layer="9" data-testid="cinema-screen-idle">
     <i className="cinema-idle-screen" data-testid="cinema-idle-screen" aria-hidden="true" />
     <CinemaIdleBackgroundVideo mediaId={state.cinema.background?.mediaId ?? null} mediaState={media.state} pollState={state.cinema.poll.state} />
@@ -1015,6 +1033,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
   </>;
   if (shouldRenderCinemaResult(viewState, Boolean(pollResult), phase)) return <>
     {retainedPlayer}
+    {liveFallbackBackground}
     <div className={`cinema-screen-result ${mcVisible ? 'is-mc-visible' : ''}`} data-layer="9" data-testid="cinema-screen-result">
     <i className="cinema-screen-dim" data-testid="cinema-screen-dim" aria-hidden="true" />
     <div className="cinema-result-card" data-testid="cinema-result-card-shell">
@@ -1039,6 +1058,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
   </>;
   if (viewState === 'POLL' || viewState === 'POLLC') return <>
     {retainedPlayer}
+    {liveFallbackBackground}
     <div className={`cinema-screen-poll ${viewState === 'POLLC' ? 'is-compact' : ''} ${mcVisible ? 'is-mc-visible' : ''}`} data-layer="9" data-testid="cinema-screen-poll">
     {viewState === 'POLL' && <i className="cinema-screen-dim" data-testid="cinema-screen-dim" aria-hidden="true" />}
     {showPausedWaitingScreen && <>
@@ -1094,7 +1114,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     {audioButton}
     </div>
   </>;
-  if (isEnded) return <>
+  if (isEnded && !media.isLive) return <>
     {retainedPlayer}
     <div className="cinema-screen-ended" data-layer="9" data-testid="cinema-screen-ended">
     <span className="cinema-result-kicker">{normalizeCinemaText(CINEMA_COPY.endedKicker)}</span>
@@ -1104,6 +1124,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
   </>;
   return <>
     {retainedPlayer}
+    {liveFallbackBackground}
     <div className={`cinema-screen-waiting ${hasWaitingImage ? 'has-waiting-image' : ''}`} data-layer="9" data-testid="cinema-screen-waiting">
     {hasWaitingImage && !videoElement && <img src={hasWaitingImage} alt="" aria-hidden="true" />}
     <span className="cinema-screen-waiting-status">{normalizeCinemaText(videoError || media.state === 'ERROR' ? CINEMA_COPY.waitingRetry : isScheduled ? CINEMA_COPY.scheduled : CINEMA_COPY.waiting)}</span>

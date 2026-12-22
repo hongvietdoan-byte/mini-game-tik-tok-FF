@@ -285,7 +285,7 @@ test('C-0681 program Cinema phát giọng MC một lần, không phát ở previ
 
   state.revision += 1;
   state.cinema.media = {
-    state: 'PLAYING', mediaId: 'c0681-voice-duck-video', kind: 'LOCAL', remoteId: null, positionMs: 0, durationMs: 10_000,
+    state: 'PLAYING', mediaId: 'c0681-voice-duck-video', kind: 'LOCAL', remoteId: null, isLive: false, positionMs: 0, durationMs: 10_000,
     paused: false, startsAtServerMs: Date.now(), error: null,
   };
   state.cinema.lighting = 'PLAYING';

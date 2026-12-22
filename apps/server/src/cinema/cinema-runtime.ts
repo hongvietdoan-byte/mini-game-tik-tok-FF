@@ -375,13 +375,24 @@ export class CinemaRuntime {
       if (!this.media.mediaId) return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'CINEMA_MEDIA_EMPTY', message: 'Hãy chọn video trước khi phát.' });
       if (this.media.status === 'LOADING') return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'CINEMA_MEDIA_NOT_READY', message: 'Video đang khởi tạo. Hãy đợi trình phát sẵn sàng rồi thử lại.' });
       const record = this.library.get(this.media.mediaId);
+      const isLiveYoutube = record?.kind === 'YOUTUBE' && record.isLive;
       if (!record) next = transitionMedia(this.media, { type: 'ERROR', message: 'Không tìm thấy video đã chọn.' });
       else if (record.usage !== 'PLAYBACK') return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'CINEMA_MEDIA_BACKGROUND_ONLY', message: 'Video này thuộc mục video nền' });
-      else next = transitionMedia(next, { type: 'PLAY', startsAtServerMs: command.startsAtServerMs ?? Math.floor(this.now()) });
+      else if (this.media.durationMs !== null || isLiveYoutube)
+        next = transitionMedia(next, {
+          type: 'PLAY', startsAtServerMs: command.startsAtServerMs ?? Math.floor(this.now()), allowUnknownDuration: isLiveYoutube,
+        });
+      else return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'CINEMA_MEDIA_NOT_READY', message: 'Video đang khởi tạo. Hãy đợi trình phát sẵn sàng rồi thử lại.' });
     } else if (command.type === 'PAUSE') {
-      next = transitionMedia(next, { type: 'PAUSE', positionMs: command.positionMs ?? mediaPositionAt(this.media, this.now()) });
+      const selected = this.media.mediaId ? this.library.get(this.media.mediaId) : null;
+      next = transitionMedia(next, {
+        type: 'PAUSE', positionMs: command.positionMs ?? mediaPositionAt(this.media, this.now()),
+        allowUnknownDuration: selected?.kind === 'YOUTUBE' && selected.isLive,
+      });
     } else {
       if (this.media.status === 'LOADING') return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'CINEMA_MEDIA_NOT_READY', message: 'Video đang khởi tạo. Hãy đợi trình phát sẵn sàng rồi thử lại.' });
+      const selected = this.media.mediaId ? this.library.get(this.media.mediaId) : null;
+      if (selected?.kind === 'YOUTUBE' && selected.isLive) return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'CINEMA_LIVE_SEEK_UNSUPPORTED', message: 'Không thể tua video live.' });
       next = transitionMedia(next, {
         type: 'SEEK', positionMs: command.positionMs,
         ...(this.media.status === 'PLAYING' ? { startsAtServerMs: Math.floor(this.now()) } : {}),
@@ -414,18 +425,18 @@ export class CinemaRuntime {
     return validDuration;
   }
 
-  reportRemoteMediaReady(mediaId: string, durationMs: number): boolean {
+  reportRemoteMediaReady(mediaId: string, durationMs: number | null): boolean {
     const record = this.library.setRemoteDuration(mediaId, durationMs);
     if (!record || record.kind === 'LOCAL') return false;
     if (this.media.mediaId !== mediaId || this.media.status !== 'LOADING') return false;
-    const next = transitionMedia(this.media, { type: 'READY', durationMs });
+    const next = transitionMedia(this.media, { type: 'READY', durationMs, allowUnknownDuration: record.kind === 'YOUTUBE' && record.isLive });
     if (next === this.media) return false;
     this.media = next;
     this.currentRevision += 1;
     return true;
   }
 
-  reportRemotePlayerError(mediaId: string, errorCode?: number, reportedPositionMs?: number): boolean {
+  reportRemotePlayerError(mediaId: string, errorCode?: number, reportedPositionMs?: number, attemptCount = 1): boolean {
     const record = this.library.get(mediaId);
     if (!record || record.kind === 'LOCAL' || this.media.mediaId !== mediaId) return false;
     if (this.media.status === 'ERROR') return false;
@@ -439,8 +450,27 @@ export class CinemaRuntime {
         ? `YouTube dừng (mã ${errorCode}) ở ${minutes}:${seconds}.`
         : 'Trình phát video từ xa không thể khởi tạo hoặc phát video.';
     this.media = transitionMedia({ ...this.media, positionMs }, { type: 'ERROR', message });
-    console.warn('cinema remote player failed', JSON.stringify({ mediaId, errorCode: errorCode ?? null, positionMs }));
+    console.warn('cinema remote player failed', JSON.stringify({ mediaId, errorCode: errorCode ?? null, positionMs, attemptCount }));
     this.currentRevision += 1;
+    return true;
+  }
+
+  reportRemotePlayerRetry(mediaId: string, errorCode: number | undefined, attemptCount: number, event: 'ERROR' | 'RECONNECT'): boolean {
+    const record = this.library.get(mediaId);
+    if (!record || record.kind !== 'YOUTUBE' || !record.isLive || this.media.mediaId !== mediaId || this.media.status === 'ENDED') return false;
+    if (!Number.isSafeInteger(attemptCount) || attemptCount < 1) return false;
+    console.warn('cinema remote player retry', JSON.stringify({ mediaId, errorCode: errorCode ?? null, attemptCount, event }));
+    return true;
+  }
+
+  reportRemoteMediaEnded(mediaId: string): boolean {
+    const record = this.library.get(mediaId);
+    if (!record || record.kind !== 'YOUTUBE' || !record.isLive || this.media.mediaId !== mediaId || this.media.status === 'ENDED') return false;
+    this.media = transitionMedia({ ...this.media, error: 'Buổi live đã kết thúc' }, { type: 'ENDED', allowUnknownDuration: true });
+    this.resultLightingUntilMs = 0;
+    this.currentRevision += 1;
+    this.cancelMediaEndTimer();
+    console.info('cinema remote player ended', JSON.stringify({ mediaId }));
     return true;
   }
 
@@ -746,6 +776,7 @@ export class CinemaRuntime {
         mediaId: this.media.mediaId,
         kind: selectedMedia?.kind ?? null,
         remoteId: selectedMedia && selectedMedia.kind !== 'LOCAL' ? selectedMedia.remoteId : null,
+        isLive: selectedMedia?.kind === 'YOUTUBE' ? selectedMedia.isLive : false,
         positionMs: this.media.positionMs,
         durationMs: this.media.durationMs,
         paused: this.media.paused,

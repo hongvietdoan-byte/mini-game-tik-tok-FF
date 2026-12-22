@@ -79,7 +79,13 @@ function loadYoutubeApi(): Promise<YoutubeApi> {
   return youtubeApiPromise;
 }
 
-function reportReady(mediaId: string, durationSeconds: number) {
+function reportReady(mediaId: string, durationSeconds: number, isLive: boolean) {
+  if (isLive) {
+    void fetch(`/api/cinema/media/${encodeURIComponent(mediaId)}/ready`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ durationMs: null }),
+    }).catch(() => undefined);
+    return true;
+  }
   const durationMs = Math.round(durationSeconds * 1_000);
   if (!Number.isSafeInteger(durationMs) || durationMs < 1_000 || durationMs > 43_200_000) return false;
   void fetch(`/api/cinema/media/${encodeURIComponent(mediaId)}/ready`, {
@@ -88,8 +94,8 @@ function reportReady(mediaId: string, durationSeconds: number) {
   return true;
 }
 
-function reportError(mediaId: string, code?: number, positionMs?: number) {
-  const body = code === undefined ? {} : { code, positionMs };
+function reportError(mediaId: string, code?: number, positionMs?: number, attemptCount = 1) {
+  const body = { ...(code === undefined ? {} : { code, positionMs }), attemptCount };
   void fetch(`/api/cinema/media/${encodeURIComponent(mediaId)}/player-error`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   }).catch(() => undefined);
@@ -103,11 +109,13 @@ function serverPositionMs(current: { state: 'LOADING' | 'PLAYING' | 'PAUSED'; po
 }
 
 export function CinemaYoutubePlayer({
-  mediaId, remoteId, state, positionMs, durationMs, startsAtServerMs, clockOffsetMs, muted, volumePercent = 100,
+  mediaId, remoteId, isLive = false, state, positionMs, durationMs, startsAtServerMs, clockOffsetMs, muted, volumePercent = 100,
   mcVoiceActive = false, isGlobal = false, onFailure,
+  onRetryingChange,
 }: {
   mediaId: string;
   remoteId: string;
+  isLive?: boolean;
   state: 'LOADING' | 'PLAYING' | 'PAUSED';
   positionMs: number;
   durationMs: number | null;
@@ -118,6 +126,7 @@ export function CinemaYoutubePlayer({
   mcVoiceActive?: boolean;
   isGlobal?: boolean;
   onFailure: () => void;
+  onRetryingChange?: (retrying: boolean) => void;
 }) {
   const mount = useRef<HTMLDivElement>(null);
   const player = useRef<YoutubePlayer | null>(null);
@@ -126,6 +135,8 @@ export function CinemaYoutubePlayer({
   const reportedError = useRef(false);
   const failureCallback = useRef(onFailure);
   failureCallback.current = onFailure;
+  const retryingCallback = useRef(onRetryingChange);
+  retryingCallback.current = onRetryingChange;
   const playbackCommand = useRef<boolean | null>(null);
   const lastPlaybackStart = useRef<number | null>(null);
   const muteCommand = useRef<boolean | null>(null);
@@ -169,30 +180,70 @@ export function CinemaYoutubePlayer({
     let retryTimer = 0;
     let stableTimer = 0;
     let retryCount = 0;
+    let liveHasPlayed = false;
+    let liveStartedAtMs = 0;
+    let liveLatencyBaselineMs: number | null = null;
+    let liveLastCatchUpAtMs = Number.NEGATIVE_INFINITY;
+    let lastLiveTimeSeconds: number | null = null;
+    let lastLiveProgressAtMs = 0;
     playerReady.current = false;
     reportedReady.current = false;
     reportedError.current = false;
+    retryingCallback.current?.(false);
     muteCommand.current = null;
     volumeTarget.current = null;
     volumeValue.current = 100;
     if (volumeTimer.current) window.clearInterval(volumeTimer.current);
     volumeTimer.current = 0;
-    const fail = (errorCode?: number, positionMs = serverPositionMs(playbackState.current)) => {
+    const fail = (errorCode?: number, positionMs = serverPositionMs(playbackState.current), attemptCount = 1) => {
       if (!active || reportedError.current) return;
       reportedError.current = true;
       if (retryTimer) window.clearTimeout(retryTimer);
       retryTimer = 0;
       if (stableTimer) window.clearTimeout(stableTimer);
       stableTimer = 0;
-      reportError(mediaId, errorCode, positionMs);
+      reportError(mediaId, errorCode, positionMs, attemptCount);
       failureCallback.current();
+    };
+    const notifyRetry = (code: number | undefined, attemptCount: number, retryEvent: 'ERROR' | 'RECONNECT') => {
+      void fetch(`/api/cinema/media/${encodeURIComponent(mediaId)}/player-retry`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...(code === undefined ? {} : { code }), attemptCount, event: retryEvent }),
+      }).catch(() => undefined);
+    };
+    const liveEdgeSeconds = (instance: YoutubePlayer) => {
+      const seconds = instance.getDuration();
+      return Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+    };
+    const scheduleLiveRetry = (errorCode: number | undefined, instance: YoutubePlayer) => {
+      if (!active || retryTimer) return;
+      retryCount += 1;
+      const delayMs = retryCount === 1 ? 2_000 : retryCount === 2 ? 5_000 : retryCount === 3 ? 10_000 : 15_000;
+      retryingCallback.current?.(true);
+      notifyRetry(errorCode, retryCount, 'ERROR');
+      if (stableTimer) window.clearTimeout(stableTimer);
+      stableTimer = 0;
+      retryTimer = window.setTimeout(() => {
+        retryTimer = 0;
+        if (!active) return;
+        const current = playbackState.current;
+        notifyRetry(errorCode, retryCount, 'RECONNECT');
+        lastLiveTimeSeconds = null;
+        lastLiveProgressAtMs = Date.now();
+        instance.loadVideoById(remoteId, liveEdgeSeconds(instance));
+        if (current.state !== 'PLAYING') instance.pauseVideo();
+      }, delayMs);
     };
     const handleError = (event?: YoutubePlayerErrorEvent) => {
       if (!active) return;
       if (!event) { fail(); return; }
       const errorPositionMs = serverPositionMs(playbackState.current);
+      if (isLive && event.data === 5) {
+        scheduleLiveRetry(event.data, event.target);
+        return;
+      }
       if (event.data !== 5 || retryCount >= 3) {
-        fail(event.data, errorPositionMs);
+        fail(event.data, errorPositionMs, retryCount + 1);
         return;
       }
       if (retryTimer) return;
@@ -218,16 +269,24 @@ export function CinemaYoutubePlayer({
             applyMuteState(event.target, playbackState.current.muted);
             applyVolumeState(event.target, playbackState.current.volumePercent, playbackState.current.mcVoiceActive);
             const seconds = event.target.getDuration();
-            if (!reportedReady.current && Number.isFinite(seconds) && seconds > 0)
-              reportedReady.current = reportReady(mediaId, seconds);
+            if (!reportedReady.current && isLive)
+              reportedReady.current = reportReady(mediaId, seconds, true);
+            else if (!reportedReady.current && Number.isFinite(seconds) && seconds > 0)
+              reportedReady.current = reportReady(mediaId, seconds, false);
           },
           onError: handleError,
           onStateChange: (event) => {
+            if (isLive && event.data === 0) {
+              retryingCallback.current?.(false);
+              void fetch(`/api/cinema/media/${encodeURIComponent(mediaId)}/ended`, { method: 'POST' }).catch(() => undefined);
+              return;
+            }
             if (event.data !== 1) {
               if (stableTimer) window.clearTimeout(stableTimer);
               stableTimer = 0;
               return;
             }
+            if (isLive) retryingCallback.current?.(false);
             if (stableTimer) window.clearTimeout(stableTimer);
             stableTimer = window.setTimeout(() => {
               retryCount = 0;
@@ -241,7 +300,8 @@ export function CinemaYoutubePlayer({
         if (!playerReady.current) return;
         if (!reportedReady.current) {
           const seconds = instance.getDuration();
-          if (Number.isFinite(seconds) && seconds > 0) reportedReady.current = reportReady(mediaId, seconds);
+          if (isLive) reportedReady.current = reportReady(mediaId, seconds, true);
+          else if (Number.isFinite(seconds) && seconds > 0) reportedReady.current = reportReady(mediaId, seconds, false);
         }
         const current = playbackState.current;
         applyMuteState(instance, current.muted);
@@ -250,6 +310,47 @@ export function CinemaYoutubePlayer({
         const shouldPlay = current.state === 'PLAYING' && (current.startsAtServerMs ?? serverNow) <= serverNow;
         const elapsed = shouldPlay ? Math.max(0, serverNow - (current.startsAtServerMs ?? serverNow)) : 0;
         const targetMs = Math.min(current.durationMs ?? Number.MAX_SAFE_INTEGER, current.positionMs + elapsed);
+        if (isLive) {
+          const nowMs = Date.now();
+          const currentSeconds = instance.getCurrentTime();
+          if (shouldPlay) {
+            if (liveStartedAtMs === 0) liveStartedAtMs = nowMs;
+            if (lastLiveTimeSeconds === null || currentSeconds > lastLiveTimeSeconds + 0.05) lastLiveProgressAtMs = nowMs;
+            lastLiveTimeSeconds = currentSeconds;
+            const edgeSeconds = liveEdgeSeconds(instance);
+            const latencyMs = Math.max(0, (edgeSeconds - currentSeconds) * 1_000);
+            if (liveLatencyBaselineMs === null && nowMs - liveStartedAtMs >= 15_000 && edgeSeconds > 0)
+              liveLatencyBaselineMs = latencyMs;
+            else if (liveLatencyBaselineMs !== null && latencyMs - liveLatencyBaselineMs > 20_000
+              && nowMs - liveLastCatchUpAtMs >= 30_000 && edgeSeconds > 0) {
+              instance.seekTo(edgeSeconds, true);
+              liveLastCatchUpAtMs = nowMs;
+              lastLiveTimeSeconds = edgeSeconds;
+              lastLiveProgressAtMs = nowMs;
+            }
+            if (lastLiveProgressAtMs > 0 && nowMs - lastLiveProgressAtMs > 8_000 && !retryTimer)
+              scheduleLiveRetry(undefined, instance);
+          } else {
+            liveStartedAtMs = 0;
+            liveLatencyBaselineMs = null;
+            lastLiveTimeSeconds = null;
+            lastLiveProgressAtMs = 0;
+          }
+          const newPlaybackStart = shouldPlay && current.startsAtServerMs !== null
+            && lastPlaybackStart.current !== current.startsAtServerMs;
+          if (newPlaybackStart) {
+            const edgeSeconds = liveEdgeSeconds(instance);
+            if (liveHasPlayed && edgeSeconds > 0) instance.seekTo(edgeSeconds, true);
+            liveHasPlayed = true;
+            lastPlaybackStart.current = current.startsAtServerMs;
+          }
+          if (playbackCommand.current !== shouldPlay || newPlaybackStart) {
+            playbackCommand.current = shouldPlay;
+            if (shouldPlay) instance.playVideo();
+            else instance.pauseVideo();
+          }
+          return;
+        }
         const currentSeconds = instance.getCurrentTime();
         if (Number.isFinite(currentSeconds) && Math.abs(currentSeconds * 1_000 - targetMs) > 750)
           instance.seekTo(targetMs / 1_000, true);
@@ -281,13 +382,16 @@ export function CinemaYoutubePlayer({
       if (volumeTimer.current) window.clearInterval(volumeTimer.current);
       volumeTimer.current = 0;
       volumeTarget.current = null;
+      retryingCallback.current?.(false);
     };
-  }, [mediaId, remoteId]);
+  }, [isLive, mediaId, remoteId]);
 
   useEffect(() => {
     const instance = player.current;
     if (!instance || !playerReady.current) return;
     applyMuteState(instance, muted);
+    applyVolumeState(instance, volumePercent, mcVoiceActive);
+    if (isLive) return;
     const serverNow = Date.now() + clockOffsetMs;
     const shouldPlay = state === 'PLAYING' && (startsAtServerMs ?? serverNow) <= serverNow;
     const elapsed = shouldPlay ? Math.max(0, serverNow - (startsAtServerMs ?? serverNow)) : 0;
@@ -304,7 +408,7 @@ export function CinemaYoutubePlayer({
       }
       else instance.pauseVideo();
     }
-  }, [clockOffsetMs, durationMs, mcVoiceActive, muted, positionMs, startsAtServerMs, state, volumePercent]);
+  }, [clockOffsetMs, durationMs, isLive, mcVoiceActive, muted, positionMs, startsAtServerMs, state, volumePercent]);
 
   return <div className={`cinema-screen-youtube ${isGlobal ? 'is-global' : ''}`} data-testid="cinema-youtube-player" data-media-id={mediaId}>
     <div ref={mount} data-video-id={remoteId} />

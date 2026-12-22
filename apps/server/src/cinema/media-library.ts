@@ -56,7 +56,7 @@ async function ffprobe(path: string, signal?: AbortSignal): Promise<ProbeResult>
 type MediaRow = {
   id: string; label: string; file_rel_path: string; duration_ms: number | null;
   video_codec: string | null; audio_codec: string | null; size_bytes: number; source?: string;
-  kind?: string; usage?: string; remote_ref?: string | null;
+  kind?: string; usage?: string; remote_ref?: string | null; is_live?: number;
 };
 
 function toRecord(row: MediaRow): CinemaMediaRecord {
@@ -68,6 +68,7 @@ function toRecord(row: MediaRow): CinemaMediaRecord {
     if (!remoteId) throw new CinemaMediaError('Thông tin video từ xa không hợp lệ.', 500, 'CINEMA_REMOTE_UPSTREAM_FAILED');
     return {
       id: row.id, label: row.label, kind, usage: 'PLAYBACK', remoteId,
+      ...(kind === 'YOUTUBE' ? { isLive: row.is_live === 1 } : {}),
       fileName: null, mimeType: null, sizeBytes: 0,
       durationMs: row.duration_ms === null ? null : Number(row.duration_ms),
       videoCodec: null, audioCodec: null, warning: null, source: 'LINK',
@@ -116,7 +117,7 @@ export class CinemaMediaLibrary {
   }
 
   async list(): Promise<CinemaMediaRecord[]> {
-    const rows = this.store.raw.prepare('SELECT id, kind, usage, remote_ref, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes, source FROM cinema_media ORDER BY created_at_ms, id').all() as MediaRow[];
+    const rows = this.store.raw.prepare('SELECT id, kind, usage, remote_ref, is_live, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes, source FROM cinema_media ORDER BY created_at_ms, id').all() as MediaRow[];
     const records: CinemaMediaRecord[] = [];
     for (const row of rows) {
       if (row.kind === 'YOUTUBE' || row.kind === 'DRIVE') {
@@ -132,7 +133,7 @@ export class CinemaMediaLibrary {
   }
 
   get(mediaId: string): CinemaMediaRecord | null {
-    const row = this.store.raw.prepare('SELECT id, kind, usage, remote_ref, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes, source FROM cinema_media WHERE id = ?').get(mediaId) as MediaRow | undefined;
+    const row = this.store.raw.prepare('SELECT id, kind, usage, remote_ref, is_live, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes, source FROM cinema_media WHERE id = ?').get(mediaId) as MediaRow | undefined;
     return row ? toRecord(row) : null;
   }
 
@@ -144,7 +145,7 @@ export class CinemaMediaLibrary {
     return this.pathFor(record.fileName);
   }
 
-  addRemote(kind: Exclude<CinemaMediaKind, 'LOCAL'>, remoteId: string, labelInput?: string): CinemaMediaRecord {
+  addRemote(kind: Exclude<CinemaMediaKind, 'LOCAL'>, remoteId: string, labelInput?: string, isLive = false): CinemaMediaRecord {
     if (!remoteId || remoteId.length > 256 || /[^A-Za-z0-9_-]/u.test(remoteId))
       throw new CinemaMediaError('Mã video từ xa không hợp lệ.', 422, 'CINEMA_REMOTE_URL_INVALID');
     const requestedLabel = labelInput?.trim() ?? '';
@@ -156,17 +157,26 @@ export class CinemaMediaLibrary {
     const id = randomUUID();
     const now = Math.floor(this.now());
     this.store.raw.prepare(
-      `INSERT OR IGNORE INTO cinema_media (id, kind, usage, source, label, file_rel_path, remote_ref, duration_ms, codec_ok, video_codec, audio_codec, size_bytes, created_at_ms, updated_at_ms)
-       VALUES (?, ?, 'PLAYBACK', 'LINK', ?, ?, ?, NULL, 0, NULL, NULL, 0, ?, ?)`,
-    ).run(id, kind, label, fileRelPath, remoteRef, now, now);
-    const record = this.store.raw.prepare('SELECT id, kind, usage, remote_ref, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes, source FROM cinema_media WHERE remote_ref = ?').get(remoteRef) as MediaRow | undefined;
+      `INSERT OR IGNORE INTO cinema_media (id, kind, usage, source, is_live, label, file_rel_path, remote_ref, duration_ms, codec_ok, video_codec, audio_codec, size_bytes, created_at_ms, updated_at_ms)
+       VALUES (?, ?, 'PLAYBACK', 'LINK', ?, ?, ?, ?, NULL, 0, NULL, NULL, 0, ?, ?)`,
+    ).run(id, kind, kind === 'YOUTUBE' && isLive ? 1 : 0, label, fileRelPath, remoteRef, now, now);
+    if (kind === 'YOUTUBE' && isLive)
+      this.store.raw.prepare("UPDATE cinema_media SET is_live = 1, duration_ms = NULL, updated_at_ms = ? WHERE remote_ref = ?")
+        .run(now, remoteRef);
+    const record = this.store.raw.prepare('SELECT id, kind, usage, remote_ref, is_live, label, file_rel_path, duration_ms, video_codec, audio_codec, size_bytes, source FROM cinema_media WHERE remote_ref = ?').get(remoteRef) as MediaRow | undefined;
     if (!record) throw new CinemaMediaError('Không lưu được video từ xa.', 500, 'CINEMA_REMOTE_UPSTREAM_FAILED');
     return toRecord(record);
   }
 
-  setRemoteDuration(mediaId: string, durationMs: number): CinemaMediaRecord | null {
-    if (!Number.isSafeInteger(durationMs) || durationMs < 1_000 || durationMs > 43_200_000)
+  setRemoteDuration(mediaId: string, durationMs: number | null): CinemaMediaRecord | null {
+    if (durationMs !== null && (!Number.isSafeInteger(durationMs) || durationMs < 1_000 || durationMs > 43_200_000))
       throw new CinemaMediaError('Thời lượng video từ xa không hợp lệ.', 422, 'VALIDATION_FAILED');
+    const record = this.get(mediaId);
+    const isLiveYoutube = record?.kind === 'YOUTUBE' && record.isLive;
+    if (durationMs === null && !isLiveYoutube)
+      throw new CinemaMediaError('Chỉ video live được phép không khai báo thời lượng.', 422, 'VALIDATION_FAILED');
+    if (durationMs !== null && isLiveYoutube)
+      throw new CinemaMediaError('Video live không có thời lượng hữu hạn.', 422, 'VALIDATION_FAILED');
     this.store.raw.prepare(
       "UPDATE cinema_media SET duration_ms = ?, updated_at_ms = ? WHERE id = ? AND kind IN ('YOUTUBE', 'DRIVE')",
     ).run(durationMs, Math.floor(this.now()), mediaId);

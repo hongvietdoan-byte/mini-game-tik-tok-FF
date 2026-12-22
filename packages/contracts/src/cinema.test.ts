@@ -34,6 +34,7 @@ describe('Cinema P1 contracts', () => {
     }).success).toBe(true);
     expect(CinemaRemoteMediaRequestSchema.safeParse({ url: 'https://drive.google.com/file/d/drive-file-id/view' }).success).toBe(true);
     expect(CinemaRemoteMediaReadySchema.safeParse({ durationMs: 1_000 }).success).toBe(true);
+    expect(CinemaRemoteMediaReadySchema.safeParse({ durationMs: null }).success).toBe(true);
     expect(CinemaRemoteMediaReadySchema.safeParse({ durationMs: 43_200_001 }).success).toBe(false);
     expect(CinemaRemoteMediaErrorCodeSchema.safeParse('CINEMA_MEDIA_NOT_READY').success).toBe(true);
   });
@@ -165,8 +166,17 @@ describe('P3 Cinema poll and MC contracts', () => {
       ...media, kind: 'YOUTUBE', remoteId: 'youtube-video-id', fileName: null, mimeType: null, sizeBytes: 0,
       durationMs: null, videoCodec: null, audioCodec: null, warning: null, source: 'LINK',
     }).success).toBe(true);
+    expect(CinemaMediaRecordSchema.parse({
+      ...media, kind: 'YOUTUBE', remoteId: 'youtube-video-id', fileName: null, mimeType: null, sizeBytes: 0,
+      durationMs: null, videoCodec: null, audioCodec: null, warning: null, source: 'LINK',
+    })).toMatchObject({ isLive: false });
+    expect(CinemaMediaRecordSchema.parse({
+      ...media, kind: 'YOUTUBE', remoteId: 'youtube-video-id', isLive: true, fileName: null, mimeType: null, sizeBytes: 0,
+      durationMs: null, videoCodec: null, audioCodec: null, warning: null, source: 'LINK',
+    })).toMatchObject({ isLive: true });
     expect(CinemaMediaRecordSchema.safeParse({ ...media, usage: 'OTHER' }).success).toBe(false);
     expect(CinemaMediaLinkRequestSchema.parse({ url: 'https://media.example/clip.mp4' }).usage).toBe('PLAYBACK');
+    expect(CinemaRemoteMediaRequestSchema.parse({ url: 'https://youtu.be/abcdefghijk', live: true }).live).toBe(true);
     expect(CinemaMediaLinkRequestSchema.parse({ url: 'https://media.example/clip.mp4', usage: 'BACKGROUND' }).usage).toBe('BACKGROUND');
     expect(CinemaMediaLinkRequestSchema.safeParse({ url: 'https://media.example/clip.mp4', usage: 'OTHER' }).success).toBe(false);
     expect(CinemaMediaJobSchema.safeParse({
