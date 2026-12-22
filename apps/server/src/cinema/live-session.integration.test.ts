@@ -149,21 +149,19 @@ describe('app-owned LiveSession without a Quiz runtime', () => {
       await waitForImmediateTurns();
       state = await quiz.app.inject('/api/cinema/state');
       const initialHype = state.json().cinema.hype;
-      const sortedActions = initialHype.actions
-        .map(({ playerId, kind }: { playerId: string; kind: string }) => ({ playerId, kind }))
-        .sort((a: { playerId: string; kind: string }, b: { playerId: string; kind: string }) => `${a.playerId}:${a.kind}`.localeCompare(`${b.playerId}:${b.kind}`));
-      expect(sortedActions).toEqual([
-        { playerId: playerIds.A, kind: 'DEN' }, { playerId: playerIds.A, kind: 'QUAY' },
-        { playerId: playerIds.B, kind: 'DEN' }, { playerId: playerIds.B, kind: 'QUAY' },
-      ].sort((a, b) => `${a.playerId}:${a.kind}`.localeCompare(`${b.playerId}:${b.kind}`)));
       const actionsA = initialHype.actions.filter(({ playerId }: { playerId: string }) => playerId === playerIds.A);
       const actionsB = initialHype.actions.filter(({ playerId }: { playerId: string }) => playerId === playerIds.B);
       expect(actionsA.map(({ kind }: { kind: string }) => kind).sort()).toEqual(['DEN', 'QUAY']);
       expect(actionsB.map(({ kind }: { kind: string }) => kind).sort()).toEqual(['DEN', 'QUAY']);
+      // D is unseated, so one free seated character performs the substitute animation.
+      const substituteActions = initialHype.actions.filter(({ playerId }: { playerId: string }) => playerId !== playerIds.A && playerId !== playerIds.B);
+      expect(substituteActions).toHaveLength(2);
+      expect(new Set(substituteActions.map(({ playerId }: { playerId: string }) => playerId)).size).toBe(1);
+      expect(substituteActions.map(({ kind }: { kind: string }) => kind).sort()).toEqual(['DEN', 'QUAY']);
       expect(new Set(actionsA.map(({ untilMs }: { untilMs: number }) => untilMs)).size).toBe(1);
       expect(new Set(actionsB.map(({ untilMs }: { untilMs: number }) => untilMs)).size).toBe(1);
       expect(initialHype.actions.every(({ playerId }: { playerId: string }) => initialSlots.some(({ playerId: seatedId }: { playerId: string }) => seatedId === playerId))).toBe(true);
-      expect(initialHype.energy).toBe(30); // A, B và D; C chỉ gõ câu thường.
+      expect(initialHype.energy).toBe(60); // A, B và D; C chỉ gõ câu thường (5 người tối thiểu).
       const originalActions = initialHype.actions.map((action: { playerId: string; kind: string; untilMs: number }) => ({ ...action }));
       expect(JSON.stringify(state.json())).not.toContain('private-tiktok-hype-user-');
 
@@ -183,10 +181,10 @@ describe('app-owned LiveSession without a Quiz runtime', () => {
       chat('A', 'hype-v3-chat-A-den-first', 'đèn'); // Replayed proto-v3 msgId after reconnect.
       await waitForImmediateTurns();
       state = await quiz.app.inject('/api/cinema/state');
-      expect(state.json().cinema.hype.energy).toBe(30);
+      expect(state.json().cinema.hype.energy).toBe(60);
       expect(state.json().cinema.hype.actions).toEqual(originalActions);
 
-      scheduler.advance(5_000); // Let the original movement expire, then clear A's seat through the operator route.
+      scheduler.advance(9_000); // Let the original 10-second movement expire, then clear A's seat through the operator route.
       state = await quiz.app.inject('/api/cinema/state');
       const reset = await quiz.app.inject({ method: 'POST', url: '/api/cinema/likes/reset', headers: AUTH, payload: {
         commandId: 'hype-v3-seat-reset', expectedRevision: state.json().revision,
@@ -202,13 +200,15 @@ describe('app-owned LiveSession without a Quiz runtime', () => {
       scheduler.advance(5_000);
       state = await quiz.app.inject('/api/cinema/state');
       const rotatedSlots = state.json().cinema.audience.slots;
-      expect(rotatedSlots).not.toContainEqual(expect.objectContaining({ playerId: playerIds.A }));
+      // A's valid Hype comment now contributes ten likes through the same
+      // Cinema pipeline, so a post-reset comment can qualify A again.
+      expect(rotatedSlots).toContainEqual(expect.objectContaining({ playerId: playerIds.A, likeCount: 10 }));
       expect(rotatedSlots).toContainEqual(expect.objectContaining({ playerId: playerIds.E }));
       chat('E', 'hype-v3-chat-E-after-seat-gain', 'quẩy');
       await waitForImmediateTurns();
       state = await quiz.app.inject('/api/cinema/state');
       expect(state.json().cinema.hype.actions.map(({ playerId, kind }: { playerId: string; kind: string }) => ({ playerId, kind })))
-        .toEqual([{ playerId: playerIds.E, kind: 'QUAY' }]);
+        .toEqual([{ playerId: playerIds.E, kind: 'QUAY' }, { playerId: playerIds.E, kind: 'DEN' }]);
     } finally {
       await quiz.close();
       store.close();
@@ -401,7 +401,7 @@ describe('app-owned LiveSession without a Quiz runtime', () => {
           const pushedState = pushEnabled ? nextPositiveCinemaHypeState(socket!, 1_500) : null;
           adapter.emit({ userId: 'viewer-hype-delivery', displayName: 'Viewer', text: 'đèn', eventId: `hype-delivery-${pushEnabled}` });
           if (pushedState) {
-            expect(await pushedState).toBe(10);
+            expect(await pushedState).toBe(20);
           } else {
             let energy = 0;
             while (performance.now() - startedAt <= 1_500) {
@@ -410,7 +410,7 @@ describe('app-owned LiveSession without a Quiz runtime', () => {
               if (energy > 0) break;
               await new Promise((resolve) => setTimeout(resolve, 25));
             }
-            expect(energy).toBe(10);
+            expect(energy).toBe(20);
           }
           const elapsedMs = performance.now() - startedAt;
           expect(elapsedMs).toBeLessThanOrEqual(1_500);

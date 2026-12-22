@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { CinemaBackgroundSchema, CinemaFxSettingsSchema, CinemaSeatPaceSchema, DEFAULT_CINEMA_FX } from '@quiz/contracts';
-import type { AppMode, ChangeAppMode, CinemaAudioCommandRequest, CinemaAudioPlayback, CinemaAudioSequencedCommand, CinemaAudioStatus, CinemaBackground, CinemaBackgroundCommand, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaHypeCommand, CinemaHypeState, CinemaLighting, CinemaLikeLeader, CinemaLikeReset, CinemaLoopCommand, CinemaMediaCommand, CinemaPoll, CinemaPollDisplay, CinemaPollOpenRequest, CinemaPollTally, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot, LoadLevel, McDirectorState, McMode } from '@quiz/contracts';
-import { applyCinemaLikeEvent, CINEMA_CROWD_VARIANTS, CINEMA_LIKE_RULES, CINEMA_LAYOUT, CINEMA_MIN_SEAT_LIKES, CINEMA_SLOT_PRIORITY, DEFAULT_CINEMA_SEAT_PACE, cinemaHypeCommentKind, cinemaLikeScore, emptyCinemaHypeMemory, emptyCinemaLikeSeatState, emptyMediaState, ingestCinemaHypeComment, isMediaEpochCurrent, mediaPositionAt, setCinemaHypeEnabled, tickCinemaHype, transitionMedia, updateCinemaLikeSeats, type CinemaHypeMemory, type CinemaLikePlayer, type CinemaLikeSeat, type CinemaLikeSeatState, type MediaState, type ScoredCinemaLikePlayer } from '@quiz/cinema-core';
+import { CinemaBackgroundSchema, CinemaFxSettingsSchema, CinemaHypeLedSettingsSchema, CinemaSeatPaceSchema, DEFAULT_CINEMA_FX, DEFAULT_CINEMA_HYPE_LED } from '@quiz/contracts';
+import type { AppMode, ChangeAppMode, CinemaAudioCommandRequest, CinemaAudioPlayback, CinemaAudioSequencedCommand, CinemaAudioStatus, CinemaBackground, CinemaBackgroundCommand, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaHypeCommand, CinemaHypeLedCommand, CinemaHypeLedSettings, CinemaHypePartyCommand, CinemaHypeState, CinemaLighting, CinemaLikeLeader, CinemaLikeReset, CinemaLoopCommand, CinemaMediaCommand, CinemaPoll, CinemaPollDisplay, CinemaPollOpenRequest, CinemaPollTally, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot, LoadLevel, McDirectorState, McMode } from '@quiz/contracts';
+import { applyCinemaLikeEvent, CINEMA_CROWD_VARIANTS, CINEMA_HYPE_RULES, CINEMA_LIKE_RULES, CINEMA_LAYOUT, CINEMA_MIN_SEAT_LIKES, CINEMA_SLOT_PRIORITY, DEFAULT_CINEMA_SEAT_PACE, cinemaHypeCommentKind, cinemaLikeScore, emptyCinemaHypeMemory, emptyCinemaLikeSeatState, emptyMediaState, ingestCinemaHypeComment, isMediaEpochCurrent, mediaPositionAt, setCinemaHypeEnabled, startCinemaHypeParty, tickCinemaHype, transitionMedia, updateCinemaLikeSeats, type CinemaHypeMemory, type CinemaLikePlayer, type CinemaLikeSeat, type CinemaLikeSeatState, type MediaState, type ScoredCinemaLikePlayer } from '@quiz/cinema-core';
 import { CommentCounter, type CounterQuestion } from '@quiz/quiz-core';
 import { hashTikTokUserId, type LiveLike } from '@quiz/live-adapters';
 import type { Store } from '@quiz/persistence';
@@ -132,7 +132,10 @@ export class CinemaRuntime {
   private pollSnapshotTimer: unknown | null = null;
   private lastPollSnapshotAtMs: number | null = null;
   private hype: CinemaHypeState = { enabled: false, energy: 0, partyUntilMs: null, restUntilMs: null, actions: [] };
+  private hypeLed: CinemaHypeLedSettings = { ...DEFAULT_CINEMA_HYPE_LED };
   private readonly hypeMemory: CinemaHypeMemory = emptyCinemaHypeMemory();
+  /** Last successful ten-like Hype comment credit per user, kept in LRU order. */
+  private readonly hypeLikeCreditAtMs = new Map<string, number>();
   private hypeRefreshHandle: unknown | null = null;
   private lastHypeSnapshotAtMs: number | null = null;
   private hypeDirty = false;
@@ -169,6 +172,12 @@ export class CinemaRuntime {
     if (typeof storedLoop !== 'boolean') store.setJsonSetting('cinema_loop', this.loop, now());
     const storedFx = CinemaFxSettingsSchema.safeParse(store.getJsonSetting('cinema_fx'));
     this.fx = storedFx.success ? storedFx.data : DEFAULT_CINEMA_FX;
+    const storedHypeLed = CinemaHypeLedSettingsSchema.safeParse(store.getJsonSetting('cinema_hype_led'));
+    this.hypeLed = storedHypeLed.success ? storedHypeLed.data : { ...DEFAULT_CINEMA_HYPE_LED };
+    const resetTapOnBoot = this.hypeLed.tap !== null || this.hypeLed.speed === 'TAP';
+    if (resetTapOnBoot) this.hypeLed = { ...this.hypeLed, speed: this.hypeLed.speed === 'TAP' ? 'NORMAL' : this.hypeLed.speed, tap: null };
+    if (!storedHypeLed.success || resetTapOnBoot)
+      store.setJsonSetting('cinema_hype_led', this.hypeLed, now());
     this.audioCommandSeq = storedAudioCommandSeq(store.getJsonSetting('cinema_audio_command_seq'));
     const storedSeatPace = CinemaSeatPaceSchema.safeParse(store.getJsonSetting('cinema_seat_pace'));
     this.seatPace = storedSeatPace.success ? storedSeatPace.data : DEFAULT_CINEMA_SEAT_PACE;
@@ -192,6 +201,10 @@ export class CinemaRuntime {
     this.loadLevel = level;
     if (level === 'L3' && this.hype.actions.length > 0) {
       this.hype = { ...this.hype, actions: [] };
+      this.hypeMemory.lastActionAtMs.clear();
+      this.hypeMemory.substituteActorByCommenter.clear();
+      this.hypeMemory.substituteCommenterByActor.clear();
+      this.hypeMemory.lastSubstituteActorId = null;
       this.hypeDirty = true;
       this.scheduleHypeRefresh();
     }
@@ -318,6 +331,7 @@ export class CinemaRuntime {
     this.currentEpoch += 1;
     if (command.appMode === 'QUIZ' && this.hype.enabled) {
       this.hype = setCinemaHypeEnabled(this.hype, this.hypeMemory, false);
+      this.hypeLikeCreditAtMs.clear();
       this.stopHypeViewerCountTracking();
       this.hypeDirty = false;
       this.cancelHypeRefresh();
@@ -558,10 +572,34 @@ export class CinemaRuntime {
       else this.stopHypeViewerCountTracking();
       this.hypeDirty = false;
       if (!command.enabled) this.cancelHypeRefresh();
-      if (!command.enabled) this.clearPendingHypeComments();
+      if (!command.enabled) {
+        this.hypeLikeCreditAtMs.clear();
+        this.clearPendingHypeComments();
+      }
       this.currentRevision += 1;
     }
     return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
+  }
+
+  startHypeParty(command: CinemaHypePartyCommand): CinemaAck {
+    const duplicate = this.acknowledgements.get(command.commandId);
+    if (duplicate) return { ...duplicate, duplicate: true };
+    if (command.expectedRevision !== this.currentRevision)
+      return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'STALE_REVISION', message: 'Trạng thái Cinema đã thay đổi. Hãy tải lại trước khi bật cả rạp quẩy.' });
+    if (this.currentMode !== 'CINEMA')
+      return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'APP_MODE_NOT_CINEMA', message: 'Chuyển sang Cinema trước khi bật cả rạp quẩy.' });
+    if (!this.hype.enabled)
+      return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'HYPE_DISABLED', message: 'Bật Quẩy cùng MV trước khi bật cả rạp quẩy.' });
+    const nowMs = this.now();
+    if (this.hype.partyUntilMs !== null && nowMs < this.hype.partyUntilMs)
+      return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'HYPE_PARTY_ACTIVE', message: 'Cả rạp đang quẩy. Hãy chờ lượt hiện tại kết thúc.' });
+    this.hype = startCinemaHypeParty(this.hype, this.hypeMemory, nowMs);
+    this.hypeDirty = false;
+    this.lastHypeSnapshotAtMs = nowMs;
+    this.currentRevision += 1;
+    const ack = this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
+    this.scheduleHypeRefresh();
+    return ack;
   }
 
   setFx(command: CinemaFxCommand): CinemaAck {
@@ -573,6 +611,21 @@ export class CinemaRuntime {
     this.fx = { ...this.fx, ...patch };
     this.store.setJsonSetting('cinema_fx', this.fx, this.now());
     console.info('cinema fx changed', JSON.stringify(patch));
+    this.currentRevision += 1;
+    return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
+  }
+
+  setHypeLed(command: CinemaHypeLedCommand): CinemaAck {
+    const duplicate = this.acknowledgements.get(command.commandId);
+    if (duplicate) return { ...duplicate, duplicate: true };
+    if (command.expectedRevision !== this.currentRevision)
+      return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'STALE_REVISION', message: 'Thiết lập Đèn quẩy đã thay đổi. Hãy tải lại trước khi lưu.' });
+    const patch = Object.fromEntries(Object.entries(command).filter(([key]) => key !== 'commandId' && key !== 'expectedRevision')) as Partial<CinemaHypeLedSettings>;
+    const parsedSettings = CinemaHypeLedSettingsSchema.safeParse({ ...this.hypeLed, ...patch });
+    if (!parsedSettings.success)
+      return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'VALIDATION_FAILED', message: 'Thiết lập Đèn quẩy không hợp lệ.' });
+    this.hypeLed = parsedSettings.data;
+    this.store.setJsonSetting('cinema_hype_led', this.hypeLed, this.now());
     this.currentRevision += 1;
     return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
   }
@@ -625,6 +678,7 @@ export class CinemaRuntime {
     if (updated.countedLikes >= CINEMA_MIN_SEAT_LIKES) this.likeCandidateIds.add(updated.playerId);
     this.recentLikeIds.add(updated.playerId);
     this.scheduleLikeRefresh();
+    this.extendHypeActionsForLike(updated.playerId, like.receivedAtMs);
     return true;
   }
 
@@ -759,6 +813,7 @@ export class CinemaRuntime {
         ...this.hype,
         actions: this.loadLevel === 'L3' ? [] : this.hype.actions.map((action) => ({ ...action })),
       },
+      hypeLed: { ...this.hypeLed, tap: this.hypeLed.tap ? { ...this.hypeLed.tap } : null },
       mc: this.mcDirector?.snapshotState(now) ?? { visible: false, mode: 'AUTO', text: null, pose: 'IDLE', cueId: null, autoHideAfterMs: 4_000 },
       lighting,
       fx: this.fx,
@@ -1037,16 +1092,81 @@ export class CinemaRuntime {
     if (!this.hype.enabled) return;
     // Likes already use this opaque hash. Never place the provider's raw ID in the public Hype state.
     const playerId = comment.source === 'TIKTOK' ? hashTikTokUserId(comment.userId) : comment.userId;
+    const valid = kind !== undefined || cinemaHypeCommentKind(comment.text) !== null;
+    if (!valid || !playerId) return;
+    const eventId = comment.eventId ? `${comment.source}:${comment.eventId}` : undefined;
+    const duplicateEvent = eventId !== undefined && this.hypeMemory.seenEventIds.has(eventId);
+    const nowMs = this.now();
     const seatedPlayerIds = this.loadLevel === 'L3' || this.likeSeats.A.length === 0
       ? NO_CINEMA_SEATED_PLAYER_IDS : this.seatedPlayerIds();
+    const seatLastLikeAtMs = new Map([...seatedPlayerIds].map((seatPlayerId) => [
+      seatPlayerId, this.likePlayers.get(seatPlayerId)?.lastLikeAtMs ?? nowMs,
+    ] as const));
     const next = ingestCinemaHypeComment(this.hype, this.hypeMemory, {
       playerId,
       text: comment.text,
       ...(kind ? { kind } : {}),
-      ...(comment.eventId ? { eventId: `${comment.source}:${comment.eventId}` } : {}),
-    }, seatedPlayerIds, this.liveViewerCount, this.now());
+      ...(eventId ? { eventId } : {}),
+    }, seatedPlayerIds, this.liveViewerCount, nowMs, seatLastLikeAtMs);
     if (next !== this.hype) {
       this.hype = next;
+      this.hypeDirty = true;
+      this.scheduleHypeRefresh();
+    }
+    if (!duplicateEvent) this.applyHypeCommentLikeCredit(playerId, comment.displayName, nowMs);
+  }
+
+  private applyHypeCommentLikeCredit(playerId: string, displayName: string, nowMs: number): void {
+    const lastCreditAtMs = this.hypeLikeCreditAtMs.get(playerId);
+    if (lastCreditAtMs !== undefined && nowMs - lastCreditAtMs < 10_000) {
+      this.touchExistingLikePlayer(playerId, nowMs);
+      return;
+    }
+    if (!this.ingestLike({ playerId, displayName, likeCount: 10, receivedAtMs: nowMs })) {
+      this.touchExistingLikePlayer(playerId, nowMs);
+      return;
+    }
+    this.hypeLikeCreditAtMs.delete(playerId);
+    this.hypeLikeCreditAtMs.set(playerId, nowMs);
+    while (this.hypeLikeCreditAtMs.size > CINEMA_LIKE_RULES.maxPersistedPlayers) {
+      const oldestId = this.hypeLikeCreditAtMs.keys().next().value;
+      if (oldestId === undefined) break;
+      this.hypeLikeCreditAtMs.delete(oldestId);
+    }
+  }
+
+  /** A valid cooldown comment remains activity for an already-known player, without adding likes. */
+  private touchExistingLikePlayer(playerId: string, nowMs: number): void {
+    const current = this.likePlayers.get(playerId);
+    if (!current || !Number.isFinite(nowMs) || nowMs <= current.lastLikeAtMs) return;
+    const updated = { ...current, lastLikeAtMs: nowMs };
+    this.likePlayers.delete(playerId);
+    this.likePlayers.set(playerId, updated);
+    this.pendingLikeSnapshot = true;
+    if (updated.countedLikes >= CINEMA_MIN_SEAT_LIKES) this.likeCandidateIds.add(updated.playerId);
+    this.recentLikeIds.add(updated.playerId);
+    this.scheduleLikeRefresh();
+  }
+
+  /** Real likes extend only their owner's active Hype action and recent-person window. */
+  private extendHypeActionsForLike(playerId: string, receivedAtMs: number): void {
+    if (this.currentMode !== 'CINEMA' || !this.hype.enabled || !Number.isFinite(receivedAtMs)) return;
+    const hasOwnAction = this.hype.actions.some((action) => action.playerId === playerId);
+    if (!hasOwnAction) return;
+    const untilMs = receivedAtMs + CINEMA_HYPE_RULES.actionDurationMs;
+    let actionsChanged = false;
+    const actions = this.hype.actions.map((action) => {
+      if (action.playerId !== playerId || action.untilMs >= untilMs) return action;
+      actionsChanged = true;
+      return { ...action, untilMs };
+    });
+    if (this.hypeMemory.recentPeople.has(playerId)) {
+      const previousAtMs = this.hypeMemory.recentPeople.get(playerId)!;
+      this.hypeMemory.recentPeople.delete(playerId);
+      this.hypeMemory.recentPeople.set(playerId, Math.max(previousAtMs, receivedAtMs));
+    }
+    if (actionsChanged) {
+      this.hype = { ...this.hype, actions };
       this.hypeDirty = true;
       this.scheduleHypeRefresh();
     }
@@ -1115,7 +1235,8 @@ export class CinemaRuntime {
       this.hypeRefreshHandle = null;
       if (!this.hype.enabled || this.currentMode !== 'CINEMA') return;
       const before = this.hype;
-      this.hype = tickCinemaHype(this.hype, this.hypeMemory, this.liveViewerCount, this.now());
+      this.hype = tickCinemaHype(this.hype, this.hypeMemory, this.liveViewerCount, this.now(),
+        this.loadLevel === 'L3' ? NO_CINEMA_SEATED_PLAYER_IDS : this.seatedPlayerIds());
       if (this.hype !== before) this.hypeDirty = true;
       if (this.hypeDirty) {
         this.hypeDirty = false;
@@ -1123,7 +1244,7 @@ export class CinemaRuntime {
         // Like-channel snapshots do not revise admin commands, so busy chat cannot stale the toggle.
         this.onLikeSnapshot('likes');
       }
-      if (this.hype.actions.length > 0 || this.hype.partyUntilMs !== null || this.hypeMemory.recentPeople.size > 0)
+      if (this.hype.actions.length > 0 || this.hype.partyUntilMs !== null || this.hypeMemory.recentPeople.size > 0 || this.hypeMemory.partyQueued)
         this.scheduleHypeRefresh();
     }, delay);
     this.hypeRefreshHandle = handle;

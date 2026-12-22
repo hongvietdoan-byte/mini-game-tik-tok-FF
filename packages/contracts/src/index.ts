@@ -1366,6 +1366,46 @@ export const CinemaHypeCommandSchema = z.object({
 }).strict();
 export type CinemaHypeCommand = z.infer<typeof CinemaHypeCommandSchema>;
 
+export const CinemaHypePartyCommandSchema = z.object({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+}).strict();
+export type CinemaHypePartyCommand = z.infer<typeof CinemaHypePartyCommandSchema>;
+
+export const CinemaHypeLedColorModeSchema = z.enum(['AUTO', 'SINGLE', 'DUAL', 'PER_PERSON']);
+export const CinemaHypeLedPatternSchema = z.enum(['AUTO', 'STEADY', 'BLINK', 'ALT', 'WAVE', 'TWINKLE']);
+export const CinemaHypeLedSpeedSchema = z.enum(['SLOW', 'NORMAL', 'FAST', 'TAP']);
+export const CinemaHypeLedTapSchema = z.object({
+  periodMs: z.number().int().min(400).max(1_500),
+  anchorServerMs: z.number().int().nonnegative(),
+}).strict();
+export type CinemaHypeLedTap = z.infer<typeof CinemaHypeLedTapSchema>;
+
+const CinemaHypeLedSettingsObjectSchema = z.object({
+  colorMode: CinemaHypeLedColorModeSchema.default('AUTO'),
+  colorA: z.string().regex(/^#[0-9a-f]{6}$/).default('#ff2f9a'),
+  colorB: z.string().regex(/^#[0-9a-f]{6}$/).default('#12b8ff'),
+  pattern: CinemaHypeLedPatternSchema.default('AUTO'),
+  speed: CinemaHypeLedSpeedSchema.default('NORMAL'),
+  brightnessPercent: z.number().int().min(40).max(100).default(100),
+  tap: CinemaHypeLedTapSchema.nullable().default(null),
+}).strict();
+export const CinemaHypeLedSettingsSchema = CinemaHypeLedSettingsObjectSchema.superRefine((settings, context) => {
+  if (settings.speed === 'TAP' && settings.tap === null) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['tap'], message: 'Tốc độ TAP cần có mốc nhịp.' });
+  }
+});
+export type CinemaHypeLedSettings = z.infer<typeof CinemaHypeLedSettingsSchema>;
+export const DEFAULT_CINEMA_HYPE_LED: CinemaHypeLedSettings = {
+  colorMode: 'AUTO', colorA: '#ff2f9a', colorB: '#12b8ff', pattern: 'AUTO', speed: 'NORMAL',
+  brightnessPercent: 100, tap: null,
+};
+export const CinemaHypeLedCommandSchema = CinemaHypeLedSettingsObjectSchema.partial().extend({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+}).strict();
+export type CinemaHypeLedCommand = z.infer<typeof CinemaHypeLedCommandSchema>;
+
 export const CinemaSnapshotSchema = z.object({
   revision: z.number().int().nonnegative(),
   loop: z.boolean().default(false),
@@ -1395,6 +1435,7 @@ export const CinemaSnapshotSchema = z.object({
   }).strict(),
   likeRules: z.object({ audienceThreshold: z.number().int().min(50).max(1000) }).strict().default({ audienceThreshold: 100 }),
   hype: CinemaHypeStateSchema.default({ enabled: false, energy: 0, partyUntilMs: null, restUntilMs: null, actions: [] }),
+  hypeLed: CinemaHypeLedSettingsSchema.default(DEFAULT_CINEMA_HYPE_LED),
   mc: McDirectorStateSchema,
   lighting: CinemaLightingSchema,
   fx: CinemaFxSettingsSchema,
