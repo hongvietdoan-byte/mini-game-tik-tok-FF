@@ -7,6 +7,7 @@ import {
   emptyCinemaHypeMemory,
   ingestCinemaHypeComment,
   setCinemaHypeEnabled,
+  startCinemaHypeParty,
   tickCinemaHype,
 } from './hype';
 
@@ -137,6 +138,31 @@ describe('Cinema Hype', () => {
     expect(memory.lastActionAtMs.size).toBe(0);
     state = setCinemaHypeEnabled(state, memory, true);
     expect(state).toMatchObject({ restUntilMs: null, partyUntilMs: null });
+  });
+
+  it('starts a manual party during rest and clears queued energy and remembered people', () => {
+    const memory = emptyCinemaHypeMemory();
+    memory.recentPeople.set('viewer-1', 18_000);
+    memory.recentPeople.set('viewer-2', 19_000);
+    memory.partyQueued = true;
+    memory.partyCooldownUntilMs = 60_000;
+    const current = {
+      enabled: true,
+      energy: 100,
+      partyUntilMs: null,
+      restUntilMs: 50_000,
+      actions: [{ playerId: 'seat-1', kind: 'QUAY' as const, untilMs: 24_000 }],
+    };
+
+    const next = startCinemaHypeParty(current, memory, 20_000);
+
+    expect(next).toEqual({
+      enabled: true, energy: 0, partyUntilMs: 30_000, restUntilMs: 60_000,
+      actions: [{ playerId: 'seat-1', kind: 'QUAY', untilMs: 24_000 }],
+    });
+    expect(memory.recentPeople.size).toBe(0);
+    expect(memory.partyQueued).toBe(false);
+    expect(memory.partyCooldownUntilMs).toBe(60_000);
   });
 
   it('keeps the rest window until its exact end when energy fills during rest', () => {

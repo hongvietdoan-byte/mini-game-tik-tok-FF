@@ -587,6 +587,79 @@ describe('Cinema routes', () => {
     } finally { await app.close(); runtime.dispose(); store.close(); }
   });
 
+  it('guards, validates, starts the whole-rink party, allows it during rest and rejects a running party', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-hype-party-routes-'));
+    directories.push(directory);
+    const scheduler = new ManualScheduler(1_000);
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory, () => scheduler.now());
+    const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null, undefined, undefined,
+      (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+    const app = Fastify();
+    const broadcast = vi.fn();
+    const guard = vi.fn(() => true);
+    await registerCinemaRoutes({ app, runtime, library, sameOrigin: () => true, now: () => scheduler.now(), guard, broadcast, mockLikes: noMockLikes() });
+    try {
+      const invalid = await app.inject({ method: 'POST', url: '/api/cinema/hype/party', payload: {
+        commandId: 'party-invalid', expectedRevision: 0, enabled: true,
+      } });
+      expect(invalid.statusCode).toBe(422);
+
+      const wrongMode = await app.inject({ method: 'POST', url: '/api/cinema/hype/party', payload: {
+        commandId: 'party-wrong-mode', expectedRevision: runtime.revision,
+      } });
+      expect(wrongMode.statusCode).toBe(409);
+      expect(wrongMode.json()).toMatchObject({ code: 'APP_MODE_NOT_CINEMA', message: expect.any(String) });
+
+      await app.inject({ method: 'PATCH', url: '/api/cinema/mode', payload: {
+        commandId: 'party-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA',
+      } });
+      const disabled = await app.inject({ method: 'POST', url: '/api/cinema/hype/party', payload: {
+        commandId: 'party-disabled', expectedRevision: runtime.revision,
+      } });
+      expect(disabled.statusCode).toBe(409);
+      expect(disabled.json()).toMatchObject({ code: 'HYPE_DISABLED', message: expect.any(String) });
+
+      const enabled = await app.inject({ method: 'POST', url: '/api/cinema/hype', payload: {
+        commandId: 'party-hype-enable', expectedRevision: runtime.revision, enabled: true,
+      } });
+      expect(enabled.statusCode).toBe(200);
+      broadcast.mockClear();
+      const started = await app.inject({ method: 'POST', url: '/api/cinema/hype/party', payload: {
+        commandId: 'party-start', expectedRevision: runtime.revision,
+      } });
+      expect(started.statusCode).toBe(200);
+      expect(started.json()).toMatchObject({ ok: true, duplicate: false, revision: runtime.revision });
+      expect(runtime.snapshot().hype).toMatchObject({
+        enabled: true, energy: 0, partyUntilMs: scheduler.now() + 10_000, restUntilMs: scheduler.now() + 40_000,
+      });
+      expect(broadcast).toHaveBeenCalledExactlyOnceWith('state');
+
+      const duplicate = await app.inject({ method: 'POST', url: '/api/cinema/hype/party', payload: {
+        commandId: 'party-start', expectedRevision: 0,
+      } });
+      expect(duplicate.statusCode).toBe(200);
+      expect(duplicate.json().duplicate).toBe(true);
+      expect(broadcast).toHaveBeenCalledTimes(1);
+
+      const alreadyRunning = await app.inject({ method: 'POST', url: '/api/cinema/hype/party', payload: {
+        commandId: 'party-active-again', expectedRevision: runtime.revision,
+      } });
+      expect(alreadyRunning.statusCode).toBe(409);
+      expect(alreadyRunning.json()).toMatchObject({ code: 'HYPE_PARTY_ACTIVE', message: expect.any(String) });
+
+      scheduler.advance(10_000);
+      const duringRest = await app.inject({ method: 'POST', url: '/api/cinema/hype/party', payload: {
+        commandId: 'party-during-rest', expectedRevision: runtime.revision,
+      } });
+      expect(duringRest.statusCode).toBe(200);
+      expect(runtime.snapshot().hype).toMatchObject({
+        enabled: true, energy: 0, partyUntilMs: scheduler.now() + 10_000, restUntilMs: scheduler.now() + 40_000,
+      });
+      expect(guard).toHaveBeenCalledWith(expect.anything(), expect.anything(), true);
+    } finally { await app.close(); runtime.dispose(); store.close(); }
+  });
+
   it('serves full and partial bytes, rejects ranges beyond EOF, and ACKs mode changes idempotently', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-routes-'));
     directories.push(directory);

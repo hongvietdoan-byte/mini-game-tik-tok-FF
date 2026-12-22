@@ -152,6 +152,21 @@ export function setCinemaHypeEnabled(
   return { enabled, energy: 0, partyUntilMs: null, restUntilMs: null, actions: [] };
 }
 
+/** Starts a manually-triggered party, including while the automatic bar is resting. */
+export function startCinemaHypeParty(
+  current: CinemaHypeState,
+  memory: CinemaHypeMemory,
+  nowMs: number,
+): CinemaHypeState {
+  if (!Number.isFinite(nowMs)) return current;
+  const partyUntilMs = Math.max(0, Math.floor(nowMs)) + CINEMA_HYPE_RULES.partyDurationMs;
+  const restUntilMs = partyUntilMs + CINEMA_HYPE_RULES.partyRestMs;
+  memory.recentPeople.clear();
+  memory.partyQueued = false;
+  memory.partyCooldownUntilMs = restUntilMs;
+  return { ...current, energy: 0, partyUntilMs, restUntilMs };
+}
+
 export function ingestCinemaHypeComment(
   current: CinemaHypeState,
   memory: CinemaHypeMemory,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChangeAppModeSchema, CinemaAdminPushPayloadSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaBackgroundCommandSchema, CinemaBackgroundSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaHypeCommandSchema, CinemaHypeStateSchema, CinemaLoopCommandSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaLinkRequestSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaRemoteMediaErrorCodeSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaRemotePlayerErrorRequestSchema, CinemaSnapshotSchema, CinemaStatePushPayloadSchema, CinemaStateViewSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, LoadBoardSnapshotSchema, LoadLevelOverrideRequestSchema, McEventKeySchema, McVisibilityRequestSchema, WS_MESSAGE_TYPES } from './index';
+import { ChangeAppModeSchema, CinemaAdminPushPayloadSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaBackgroundCommandSchema, CinemaBackgroundSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaHypeCommandSchema, CinemaHypePartyCommandSchema, CinemaHypeStateSchema, CinemaLoopCommandSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaLinkRequestSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaRemoteMediaErrorCodeSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaRemotePlayerErrorRequestSchema, CinemaSnapshotSchema, CinemaStatePushPayloadSchema, CinemaStateViewSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, LoadBoardSnapshotSchema, LoadLevelOverrideRequestSchema, McEventKeySchema, McVisibilityRequestSchema, WS_MESSAGE_TYPES } from './index';
 
 const snapshot = {
   revision: 2,
@@ -85,6 +85,8 @@ describe('Cinema P1 contracts', () => {
     expect(CinemaHypeCommandSchema.safeParse({
       commandId: 'hype-1', expectedRevision: -1, enabled: true,
     }).success).toBe(false);
+    expect(CinemaHypePartyCommandSchema.safeParse({ commandId: 'party-1', expectedRevision: 3 }).success).toBe(true);
+    expect(CinemaHypePartyCommandSchema.safeParse({ commandId: 'party-1', expectedRevision: 3, extra: true }).success).toBe(false);
   });
 
   it('validates Cinema FX defaults, partial commands, and strict dim values', () => {

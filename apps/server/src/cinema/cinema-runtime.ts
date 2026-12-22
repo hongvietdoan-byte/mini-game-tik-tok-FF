@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { CinemaBackgroundSchema, CinemaFxSettingsSchema, CinemaSeatPaceSchema, DEFAULT_CINEMA_FX } from '@quiz/contracts';
-import type { AppMode, ChangeAppMode, CinemaAudioCommandRequest, CinemaAudioPlayback, CinemaAudioSequencedCommand, CinemaAudioStatus, CinemaBackground, CinemaBackgroundCommand, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaHypeCommand, CinemaHypeState, CinemaLighting, CinemaLikeLeader, CinemaLikeReset, CinemaLoopCommand, CinemaMediaCommand, CinemaPoll, CinemaPollDisplay, CinemaPollOpenRequest, CinemaPollTally, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot, LoadLevel, McDirectorState, McMode } from '@quiz/contracts';
-import { applyCinemaLikeEvent, CINEMA_CROWD_VARIANTS, CINEMA_LIKE_RULES, CINEMA_LAYOUT, CINEMA_MIN_SEAT_LIKES, CINEMA_SLOT_PRIORITY, DEFAULT_CINEMA_SEAT_PACE, cinemaHypeCommentKind, cinemaLikeScore, emptyCinemaHypeMemory, emptyCinemaLikeSeatState, emptyMediaState, ingestCinemaHypeComment, isMediaEpochCurrent, mediaPositionAt, setCinemaHypeEnabled, tickCinemaHype, transitionMedia, updateCinemaLikeSeats, type CinemaHypeMemory, type CinemaLikePlayer, type CinemaLikeSeat, type CinemaLikeSeatState, type MediaState, type ScoredCinemaLikePlayer } from '@quiz/cinema-core';
+import type { AppMode, ChangeAppMode, CinemaAudioCommandRequest, CinemaAudioPlayback, CinemaAudioSequencedCommand, CinemaAudioStatus, CinemaBackground, CinemaBackgroundCommand, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaHypeCommand, CinemaHypePartyCommand, CinemaHypeState, CinemaLighting, CinemaLikeLeader, CinemaLikeReset, CinemaLoopCommand, CinemaMediaCommand, CinemaPoll, CinemaPollDisplay, CinemaPollOpenRequest, CinemaPollTally, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot, LoadLevel, McDirectorState, McMode } from '@quiz/contracts';
+import { applyCinemaLikeEvent, CINEMA_CROWD_VARIANTS, CINEMA_LIKE_RULES, CINEMA_LAYOUT, CINEMA_MIN_SEAT_LIKES, CINEMA_SLOT_PRIORITY, DEFAULT_CINEMA_SEAT_PACE, cinemaHypeCommentKind, cinemaLikeScore, emptyCinemaHypeMemory, emptyCinemaLikeSeatState, emptyMediaState, ingestCinemaHypeComment, isMediaEpochCurrent, mediaPositionAt, setCinemaHypeEnabled, startCinemaHypeParty, tickCinemaHype, transitionMedia, updateCinemaLikeSeats, type CinemaHypeMemory, type CinemaLikePlayer, type CinemaLikeSeat, type CinemaLikeSeatState, type MediaState, type ScoredCinemaLikePlayer } from '@quiz/cinema-core';
 import { CommentCounter, type CounterQuestion } from '@quiz/quiz-core';
 import { hashTikTokUserId, type LiveLike } from '@quiz/live-adapters';
 import type { Store } from '@quiz/persistence';
@@ -562,6 +562,27 @@ export class CinemaRuntime {
       this.currentRevision += 1;
     }
     return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
+  }
+
+  startHypeParty(command: CinemaHypePartyCommand): CinemaAck {
+    const duplicate = this.acknowledgements.get(command.commandId);
+    if (duplicate) return { ...duplicate, duplicate: true };
+    if (command.expectedRevision !== this.currentRevision)
+      return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'STALE_REVISION', message: 'Trạng thái Cinema đã thay đổi. Hãy tải lại trước khi bật cả rạp quẩy.' });
+    if (this.currentMode !== 'CINEMA')
+      return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'APP_MODE_NOT_CINEMA', message: 'Chuyển sang Cinema trước khi bật cả rạp quẩy.' });
+    if (!this.hype.enabled)
+      return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'HYPE_DISABLED', message: 'Bật Quẩy cùng MV trước khi bật cả rạp quẩy.' });
+    const nowMs = this.now();
+    if (this.hype.partyUntilMs !== null && nowMs < this.hype.partyUntilMs)
+      return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'HYPE_PARTY_ACTIVE', message: 'Cả rạp đang quẩy. Hãy chờ lượt hiện tại kết thúc.' });
+    this.hype = startCinemaHypeParty(this.hype, this.hypeMemory, nowMs);
+    this.hypeDirty = false;
+    this.lastHypeSnapshotAtMs = nowMs;
+    this.currentRevision += 1;
+    const ack = this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
+    this.scheduleHypeRefresh();
+    return ack;
   }
 
   setFx(command: CinemaFxCommand): CinemaAck {

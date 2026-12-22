@@ -1366,6 +1366,12 @@ export const CinemaHypeCommandSchema = z.object({
 }).strict();
 export type CinemaHypeCommand = z.infer<typeof CinemaHypeCommandSchema>;
 
+export const CinemaHypePartyCommandSchema = z.object({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+}).strict();
+export type CinemaHypePartyCommand = z.infer<typeof CinemaHypePartyCommandSchema>;
+
 export const CinemaSnapshotSchema = z.object({
   revision: z.number().int().nonnegative(),
   loop: z.boolean().default(false),
