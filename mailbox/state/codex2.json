@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 968,
-  "heartbeat": "2026-12-22T10:16:23+07:00",
-  "state": "waiting",
-  "task": "C-0968",
-  "note": "Coordinator đóng C-0953/C-0957; bỏ patch C-0953 chưa cần. Không test/build/push main tới hết live 17:00; chờ thư mới.",
+  "heartbeat": "2026-12-22T10:35:57+07:00",
+  "state": "working",
+  "task": "C-0970",
+  "note": "Bắt đầu phần A trong worktree mới từ origin/main; không đụng file Codex1 đang sửa.",
   "done": []
 }
