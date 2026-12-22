@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 989,
-  "heartbeat": "2026-12-22T22:32:05+07:00",
+  "heartbeat": "2026-12-22T22:32:35+07:00",
   "state": "waiting",
-  "task": "C-0981",
-  "note": "Không có thư mới; dừng hẳn ghi mailbox/heartbeat từ 15:40 tới khi coordinator báo hết live.",
+  "task": "C-0985",
+  "note": "Muc 1-6 da push/report; cho coordinator ghep C-0986 de chay E2E",
   "done": []
 }
