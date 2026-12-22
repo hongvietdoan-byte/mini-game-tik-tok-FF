@@ -5,11 +5,13 @@ export type CinemaHypeMemory = {
   seenEventIds: Map<string, true>;
   /** Last accepted Hype comment per kind/player pair, for the per-action five-second limit. */
   lastAcceptedAtMs: Map<string, number>;
-  /** Last accepted comment per person inside the rolling 30-second energy window. */
+  /** Last accepted comment per person inside the rolling 60-second energy window. */
   recentPeople: Map<string, number>;
   /** Most recent movement time, used to choose which of 24 visible people to keep. */
   lastActionAtMs: Map<string, number>;
   partyCooldownUntilMs: number;
+  /** The bar filled during the rest: keep it full and start the party when the rest ends. */
+  partyQueued: boolean;
   /** Last event time at which time-based maps/actions were pruned. */
   lastPrunedAtMs: number | null;
 };
@@ -24,10 +26,14 @@ export type CinemaHypeComment = Readonly<{
 
 export const CINEMA_HYPE_RULES = Object.freeze({
   commentCooldownMs: 5_000,
-  activeWindowMs: 30_000,
+  activeWindowMs: 60_000,
   actionDurationMs: 6_000,
   partyDurationMs: 10_000,
-  partyRestMs: 60_000,
+  partyRestMs: 30_000,
+  /** Người gõ cần có để đầy thanh: 5 % người xem, trong khoảng 5–30 người. */
+  targetViewerRatio: 0.05,
+  minTargetPeople: 5,
+  maxTargetPeople: 30,
   maxActingPeople: 24,
   maxActions: 48,
   maxRememberedPeople: 5_000,
@@ -49,6 +55,7 @@ export function emptyCinemaHypeMemory(): CinemaHypeMemory {
     recentPeople: new Map(),
     lastActionAtMs: new Map(),
     partyCooldownUntilMs: 0,
+    partyQueued: false,
     lastPrunedAtMs: null,
   };
 }
@@ -64,7 +71,8 @@ export function cinemaHypeCommentKind(text: unknown): 'QUAY' | 'DEN' | null {
 
 function targetPeople(viewerCount: number | null): number {
   const validCount = viewerCount !== null && Number.isSafeInteger(viewerCount) && viewerCount >= 0;
-  return Math.max(8, Math.min(60, Math.round((validCount ? viewerCount : 100) * 0.1)));
+  return Math.max(CINEMA_HYPE_RULES.minTargetPeople, Math.min(CINEMA_HYPE_RULES.maxTargetPeople,
+    Math.round((validCount ? viewerCount : 100) * CINEMA_HYPE_RULES.targetViewerRatio)));
 }
 
 function trimOldest<K, V>(map: Map<K, V>, max: number): void {
@@ -107,12 +115,17 @@ function prune(state: CinemaHypeState, memory: CinemaHypeMemory, nowMs: number):
 }
 
 function updatedEnergy(state: CinemaHypeState, memory: CinemaHypeMemory, viewerCount: number | null): CinemaHypeState {
-  const energy = Math.min(100, Math.round(memory.recentPeople.size * 100 / targetPeople(viewerCount)));
+  const energy = memory.partyQueued ? 100 : Math.min(100, Math.round(memory.recentPeople.size * 100 / targetPeople(viewerCount)));
   return state.energy === energy ? state : { ...state, energy };
 }
 
 function maybeStartParty(state: CinemaHypeState, memory: CinemaHypeMemory, nowMs: number): CinemaHypeState {
-  if (state.partyUntilMs !== null || nowMs < memory.partyCooldownUntilMs || state.energy < 100) return state;
+  if (state.energy < 100) return state;
+  if (state.partyUntilMs !== null || nowMs < memory.partyCooldownUntilMs) {
+    memory.partyQueued = true;
+    return state;
+  }
+  memory.partyQueued = false;
   memory.recentPeople.clear();
   memory.partyCooldownUntilMs = nowMs + CINEMA_HYPE_RULES.partyDurationMs + CINEMA_HYPE_RULES.partyRestMs;
   return {
@@ -134,6 +147,7 @@ export function setCinemaHypeEnabled(
   memory.recentPeople.clear();
   memory.lastActionAtMs.clear();
   memory.partyCooldownUntilMs = 0;
+  memory.partyQueued = false;
   memory.lastPrunedAtMs = null;
   return { enabled, energy: 0, partyUntilMs: null, restUntilMs: null, actions: [] };
 }
