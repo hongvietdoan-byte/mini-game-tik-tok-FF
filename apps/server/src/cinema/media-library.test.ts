@@ -32,6 +32,22 @@ describe('Cinema media library', () => {
     } finally { store.close(); }
   });
 
+  it('defaults remote YouTube to non-live and persists only explicit live state', () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused', () => 12_000);
+    try {
+      const ordinary = library.addRemote('YOUTUBE', 'ordinary_123');
+      const live = library.addRemote('YOUTUBE', 'live_123456', undefined, true);
+      expect(ordinary).toMatchObject({ kind: 'YOUTUBE', isLive: false });
+      expect(live).toMatchObject({ kind: 'YOUTUBE', isLive: true, durationMs: null });
+      expect(library.setRemoteDuration(live.id, null)).toMatchObject({ isLive: true, durationMs: null });
+      expect(() => library.setRemoteDuration(live.id, 12_000)).toThrowError(expect.objectContaining({ code: 'VALIDATION_FAILED' }));
+      expect(() => library.setRemoteDuration(ordinary.id, null)).toThrowError(expect.objectContaining({ code: 'VALIDATION_FAILED' }));
+      expect(store.raw.prepare('SELECT is_live FROM cinema_media ORDER BY id').all().map((row) => Number((row as { is_live: number }).is_live)).sort())
+        .toEqual([0, 1]);
+    } finally { store.close(); }
+  });
+
   it('stores usage for local files while remote sources always remain playback', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cinema-media-usage-'));
     directories.push(directory);

@@ -16,11 +16,11 @@ export * from './hype';
 
 export type MediaEvent =
   | { type: 'LOAD'; mediaId: string }
-  | { type: 'READY'; durationMs: number }
-  | { type: 'PLAY'; startsAtServerMs: number }
-  | { type: 'PAUSE'; positionMs?: number }
+  | { type: 'READY'; durationMs: number | null; allowUnknownDuration?: boolean }
+  | { type: 'PLAY'; startsAtServerMs: number; allowUnknownDuration?: boolean }
+  | { type: 'PAUSE'; positionMs?: number; allowUnknownDuration?: boolean }
   | { type: 'SEEK'; positionMs: number; startsAtServerMs?: number }
-  | { type: 'ENDED' }
+  | { type: 'ENDED'; allowUnknownDuration?: boolean }
   | { type: 'ERROR'; message: string }
   | { type: 'CLEAR' };
 
@@ -59,10 +59,16 @@ export function transitionMedia(state: MediaState, event: MediaEvent): MediaStat
       });
     }
     case 'READY':
-      if (state.status !== 'LOADING' || !Number.isFinite(event.durationMs) || event.durationMs <= 0) return state;
+      if (state.status !== 'LOADING') return state;
+      if (event.durationMs === null) {
+        if (!event.allowUnknownDuration) return state;
+        return changed(state, { status: 'READY', durationMs: null, positionMs: 0, error: null });
+      }
+      if (!Number.isFinite(event.durationMs) || event.durationMs <= 0) return state;
       return changed(state, { status: 'READY', durationMs: Math.floor(event.durationMs), positionMs: 0, error: null });
     case 'PLAY':
-      if (!['READY', 'PAUSED', 'PLAYING', 'ENDED'].includes(state.status) || state.durationMs === null) return state;
+      if (!['READY', 'PAUSED', 'PLAYING', 'ENDED'].includes(state.status)
+        || (state.durationMs === null && !event.allowUnknownDuration)) return state;
       return changed(state, {
         status: 'PLAYING', paused: false,
         positionMs: state.status === 'ENDED' ? 0 : state.positionMs,
@@ -70,10 +76,11 @@ export function transitionMedia(state: MediaState, event: MediaEvent): MediaStat
         error: null,
       });
     case 'PAUSE':
-      if (state.status !== 'PLAYING' || state.durationMs === null) return state;
+      if (state.status !== 'PLAYING' || (state.durationMs === null && !event.allowUnknownDuration)) return state;
       return changed(state, {
         status: 'PAUSED', paused: true,
-        positionMs: event.positionMs === undefined ? state.positionMs : clampPosition(event.positionMs, state.durationMs),
+        positionMs: event.positionMs === undefined ? state.positionMs
+          : state.durationMs === null ? Math.max(0, Math.floor(event.positionMs)) : clampPosition(event.positionMs, state.durationMs),
         startsAtServerMs: null,
       });
     case 'SEEK':
@@ -86,8 +93,9 @@ export function transitionMedia(state: MediaState, event: MediaEvent): MediaStat
           ? Math.floor(event.startsAtServerMs) : null,
       });
     case 'ENDED':
-      if (!['PLAYING', 'PAUSED', 'READY'].includes(state.status) || state.durationMs === null) return state;
-      return changed(state, { status: 'ENDED', paused: false, positionMs: state.durationMs, startsAtServerMs: null });
+      if (!['PLAYING', 'PAUSED', 'READY'].includes(state.status)
+        || (state.durationMs === null && !event.allowUnknownDuration)) return state;
+      return changed(state, { status: 'ENDED', paused: false, positionMs: state.durationMs ?? state.positionMs, startsAtServerMs: null });
   }
 }
 

@@ -69,6 +69,7 @@ function p3State(): CinemaStateResponse {
     mediaId: p3Fixture.scene === 1 ? null : p3SelectedMediaId,
     kind: 'LOCAL',
     remoteId: null,
+    isLive: false,
     positionMs: p3Fixture.scene === 2 ? 12_000 : 0,
     durationMs: p3Fixture.scene === 1 ? null : Number.isFinite(p3DurationMs) && p3DurationMs > 0 ? p3DurationMs : 192_000,
     paused: p3Fixture.scene !== 2 && p3Fixture.scene !== 4,
@@ -153,7 +154,7 @@ export const cinemaApi = {
         p3SelectedMediaId = p3Fixture.media[0]?.id ?? null;
         p3Playback = p3SelectedMediaId
           ? { ...current, state: 'READY', mediaId: p3SelectedMediaId, positionMs: 0, startsAtServerMs: null, paused: true, error: null }
-          : { state: 'EMPTY', mediaId: null, kind: null, remoteId: null, positionMs: 0, durationMs: null, paused: true, startsAtServerMs: null, error: null };
+          : { state: 'EMPTY', mediaId: null, kind: null, remoteId: null, isLive: false, positionMs: 0, durationMs: null, paused: true, startsAtServerMs: null, error: null };
       }
       if (p3BackgroundMediaId === mediaId) p3BackgroundMediaId = null;
       p3Revision += 1;
@@ -170,32 +171,49 @@ export const cinemaApi = {
     }
     return p3Request<{ ok: true; job: CinemaMediaJob }>('/api/cinema/media/link', token, { method: 'POST', body: JSON.stringify({ url }) });
   },
-  addRemoteMedia(token: string, url: string) {
+  addRemoteMedia(token: string, url: string, live = false) {
     if (p3Mock && p3Fixture) {
       const parsed = new URL(url);
       const kind = parsed.hostname === 'drive.google.com' ? 'DRIVE' : 'YOUTUBE';
       const segments = parsed.pathname.split('/').filter(Boolean);
       if (kind === 'DRIVE' && segments[0] === 'drive' && segments[1] === 'folders')
         throw new ApiError('Chỉ hỗ trợ liên kết tệp Google Drive; thư mục không được hỗ trợ.', 422, 'CINEMA_REMOTE_SOURCE_UNSUPPORTED');
-      const marker = segments.findIndex((segment) => ['d', 'shorts', 'embed'].includes(segment));
+      const marker = segments.findIndex((segment) => ['d', 'shorts', 'embed', 'live'].includes(segment));
       const remoteId = kind === 'DRIVE'
         ? parsed.searchParams.get('id') ?? (marker >= 0 ? segments[marker + 1] : null)
         : parsed.hostname === 'youtu.be' ? segments[0] ?? null : parsed.searchParams.get('v') ?? (marker >= 0 ? segments[marker + 1] : null);
       if (!remoteId) throw new ApiError('Link từ xa không hợp lệ.', 400, 'CINEMA_REMOTE_MEDIA_INVALID');
+      const liveLink = kind === 'YOUTUBE' && (live || segments[0] === 'live');
       const existing = p3Fixture.media.find((item) => item.kind === kind && item.remoteId === remoteId);
-      if (existing) return Promise.resolve({ ok: true as const, media: existing });
-      const media: CinemaMediaRecord = {
-        id: `p3-${kind.toLowerCase()}-${remoteId}`, label: `${kind === 'YOUTUBE' ? 'YouTube' : 'Google Drive'} · ${remoteId}`,
-        kind, usage: 'PLAYBACK', remoteId, fileName: null, mimeType: null, sizeBytes: 0, durationMs: null,
+      if (existing) {
+        if (liveLink && existing.kind === 'YOUTUBE' && !existing.isLive) {
+          const upgraded = { ...existing, isLive: true, durationMs: null };
+          p3Fixture.media = p3Fixture.media.map((item) => item.id === existing.id ? upgraded : item);
+          p3Revision += 1;
+          return Promise.resolve({ ok: true as const, media: upgraded });
+        }
+        return Promise.resolve({ ok: true as const, media: existing });
+      }
+      const media: CinemaMediaRecord = kind === 'YOUTUBE' ? {
+        id: `p3-youtube-${remoteId}`, label: `YouTube · ${remoteId}`,
+        kind: 'YOUTUBE', usage: 'PLAYBACK', remoteId, isLive: liveLink,
+        fileName: null, mimeType: null, sizeBytes: 0, durationMs: null,
+        videoCodec: null, audioCodec: null, warning: null, source: 'LINK',
+      } : {
+        id: `p3-drive-${remoteId}`, label: `Google Drive · ${remoteId}`,
+        kind: 'DRIVE', usage: 'PLAYBACK', remoteId,
+        fileName: null, mimeType: null, sizeBytes: 0, durationMs: null,
         videoCodec: null, audioCodec: null, warning: null, source: 'LINK',
       };
       p3Fixture.media = [...p3Fixture.media, media];
       p3Revision += 1;
       return Promise.resolve({ ok: true as const, media });
     }
-    return p3Request<{ ok: true; media: CinemaMediaRecord }>('/api/cinema/media/remote', token, { method: 'POST', body: JSON.stringify({ url }) });
+    return p3Request<{ ok: true; media: CinemaMediaRecord }>('/api/cinema/media/remote', token, {
+      method: 'POST', body: JSON.stringify({ url, ...(live ? { live: true } : {}) }),
+    });
   },
-  reportRemoteMediaReady(mediaId: string, durationMs: number) {
+  reportRemoteMediaReady(mediaId: string, durationMs: number | null) {
     return request<{ ok: true }>(`/api/cinema/media/${encodeURIComponent(mediaId)}/ready`, null, {
       method: 'POST', body: JSON.stringify({ durationMs }),
     });

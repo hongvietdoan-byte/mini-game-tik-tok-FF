@@ -20,6 +20,7 @@ describe('Cinema P1 migration', () => {
          VALUES ('legacy-media', 'Old video', 'legacy.mp4', 1, 1, 1)`,
       ).run();
       expect(store.raw.prepare('SELECT source FROM cinema_media WHERE id = ?').get('legacy-media')).toEqual({ source: 'FILE' });
+      expect(store.raw.prepare('SELECT is_live FROM cinema_media WHERE id = ?').get('legacy-media')).toEqual({ is_live: 0 });
     } finally {
       store.close();
     }
@@ -41,7 +42,8 @@ describe('Cinema P1 migration', () => {
       store = null;
 
       const legacy = new Database(path);
-      legacy.exec('ALTER TABLE cinema_media DROP COLUMN usage');
+      legacy.exec('ALTER TABLE cinema_media DROP COLUMN is_live; ALTER TABLE cinema_media DROP COLUMN usage');
+      legacy.prepare('DELETE FROM __drizzle_migrations WHERE created_at = (SELECT MAX(created_at) FROM __drizzle_migrations)').run();
       legacy.prepare('DELETE FROM __drizzle_migrations WHERE created_at = (SELECT MAX(created_at) FROM __drizzle_migrations)').run();
       legacy.close();
 
@@ -49,6 +51,10 @@ describe('Cinema P1 migration', () => {
       expect(store.raw.prepare('SELECT id, usage FROM cinema_media ORDER BY id').all()).toEqual([
         { id: 'legacy-background', usage: 'BACKGROUND' },
         { id: 'legacy-playback', usage: 'PLAYBACK' },
+      ]);
+      expect(store.raw.prepare('SELECT id, is_live FROM cinema_media ORDER BY id').all()).toEqual([
+        { id: 'legacy-background', is_live: 0 },
+        { id: 'legacy-playback', is_live: 0 },
       ]);
     } finally {
       store?.close();
