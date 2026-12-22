@@ -182,8 +182,11 @@ export function CinemaYoutubePlayer({
     let retryCount = 0;
     let liveHasPlayed = false;
     let liveStartedAtMs = 0;
-    let liveLatencyBaselineMs: number | null = null;
+    let liveCatchUpBaseline: { playerTimeSeconds: number; wallClockMs: number } | null = null;
     let liveLastCatchUpAtMs = Number.NEGATIVE_INFINITY;
+    let liveResumeEdgeJumpPending = false;
+    let liveEndedReconnectAtMs: number | null = null;
+    let liveEndedReconnectPending = false;
     let lastLiveTimeSeconds: number | null = null;
     let lastLiveProgressAtMs = 0;
     playerReady.current = false;
@@ -211,9 +214,11 @@ export function CinemaYoutubePlayer({
         body: JSON.stringify({ ...(code === undefined ? {} : { code }), attemptCount, event: retryEvent }),
       }).catch(() => undefined);
     };
-    const liveEdgeSeconds = (instance: YoutubePlayer) => {
-      const seconds = instance.getDuration();
-      return Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+    const loadLiveWithoutStartSeconds = (instance: YoutubePlayer) => {
+      liveResumeEdgeJumpPending = true;
+      lastLiveTimeSeconds = null;
+      lastLiveProgressAtMs = Date.now();
+      instance.loadVideoById(remoteId);
     };
     const scheduleLiveRetry = (errorCode: number | undefined, instance: YoutubePlayer) => {
       if (!active || retryTimer) return;
@@ -228,9 +233,7 @@ export function CinemaYoutubePlayer({
         if (!active) return;
         const current = playbackState.current;
         notifyRetry(errorCode, retryCount, 'RECONNECT');
-        lastLiveTimeSeconds = null;
-        lastLiveProgressAtMs = Date.now();
-        instance.loadVideoById(remoteId, liveEdgeSeconds(instance));
+        loadLiveWithoutStartSeconds(instance);
         if (current.state !== 'PLAYING') instance.pauseVideo();
       }, delayMs);
     };
@@ -268,17 +271,32 @@ export function CinemaYoutubePlayer({
             playerReady.current = true;
             applyMuteState(event.target, playbackState.current.muted);
             applyVolumeState(event.target, playbackState.current.volumePercent, playbackState.current.mcVoiceActive);
-            const seconds = event.target.getDuration();
-            if (!reportedReady.current && isLive)
-              reportedReady.current = reportReady(mediaId, seconds, true);
-            else if (!reportedReady.current && Number.isFinite(seconds) && seconds > 0)
-              reportedReady.current = reportReady(mediaId, seconds, false);
+            if (!reportedReady.current && isLive) reportedReady.current = reportReady(mediaId, 0, true);
+            else if (!reportedReady.current) {
+              const seconds = event.target.getDuration();
+              if (Number.isFinite(seconds) && seconds > 0) reportedReady.current = reportReady(mediaId, seconds, false);
+            }
           },
           onError: handleError,
           onStateChange: (event) => {
             if (isLive && event.data === 0) {
-              retryingCallback.current?.(false);
-              void fetch(`/api/cinema/media/${encodeURIComponent(mediaId)}/ended`, { method: 'POST' }).catch(() => undefined);
+              const nowMs = Date.now();
+              if (liveEndedReconnectPending) return;
+              if (liveEndedReconnectAtMs !== null && nowMs - liveEndedReconnectAtMs <= 30_000) {
+                retryingCallback.current?.(false);
+                void fetch(`/api/cinema/media/${encodeURIComponent(mediaId)}/ended`, { method: 'POST' }).catch(() => undefined);
+              } else {
+                liveEndedReconnectAtMs = null;
+                liveEndedReconnectPending = true;
+                if (retryTimer) window.clearTimeout(retryTimer);
+                retryTimer = 0;
+                if (stableTimer) window.clearTimeout(stableTimer);
+                stableTimer = 0;
+                retryingCallback.current?.(true);
+                notifyRetry(undefined, Math.max(1, retryCount + 1), 'RECONNECT');
+                loadLiveWithoutStartSeconds(event.target);
+                if (playbackState.current.state !== 'PLAYING') event.target.pauseVideo();
+              }
               return;
             }
             if (event.data !== 1) {
@@ -286,7 +304,19 @@ export function CinemaYoutubePlayer({
               stableTimer = 0;
               return;
             }
-            if (isLive) retryingCallback.current?.(false);
+            if (isLive) {
+              retryingCallback.current?.(false);
+              if (liveEndedReconnectPending && playbackState.current.state === 'PLAYING') {
+                liveEndedReconnectPending = false;
+                liveEndedReconnectAtMs = Date.now();
+              }
+              if (liveResumeEdgeJumpPending && playbackState.current.state === 'PLAYING') {
+                event.target.seekTo(1e9, true);
+                liveResumeEdgeJumpPending = false;
+                lastLiveTimeSeconds = event.target.getCurrentTime();
+                lastLiveProgressAtMs = Date.now();
+              }
+            }
             if (stableTimer) window.clearTimeout(stableTimer);
             stableTimer = window.setTimeout(() => {
               retryCount = 0;
@@ -299,9 +329,11 @@ export function CinemaYoutubePlayer({
       const sync = () => {
         if (!playerReady.current) return;
         if (!reportedReady.current) {
-          const seconds = instance.getDuration();
-          if (isLive) reportedReady.current = reportReady(mediaId, seconds, true);
-          else if (Number.isFinite(seconds) && seconds > 0) reportedReady.current = reportReady(mediaId, seconds, false);
+          if (isLive) reportedReady.current = reportReady(mediaId, 0, true);
+          else {
+            const seconds = instance.getDuration();
+            if (Number.isFinite(seconds) && seconds > 0) reportedReady.current = reportReady(mediaId, seconds, false);
+          }
         }
         const current = playbackState.current;
         applyMuteState(instance, current.muted);
@@ -317,30 +349,33 @@ export function CinemaYoutubePlayer({
             if (liveStartedAtMs === 0) liveStartedAtMs = nowMs;
             if (lastLiveTimeSeconds === null || currentSeconds > lastLiveTimeSeconds + 0.05) lastLiveProgressAtMs = nowMs;
             lastLiveTimeSeconds = currentSeconds;
-            const edgeSeconds = liveEdgeSeconds(instance);
-            const latencyMs = Math.max(0, (edgeSeconds - currentSeconds) * 1_000);
-            if (liveLatencyBaselineMs === null && nowMs - liveStartedAtMs >= 15_000 && edgeSeconds > 0)
-              liveLatencyBaselineMs = latencyMs;
-            else if (liveLatencyBaselineMs !== null && latencyMs - liveLatencyBaselineMs > 20_000
-              && nowMs - liveLastCatchUpAtMs >= 30_000 && edgeSeconds > 0) {
-              instance.seekTo(edgeSeconds, true);
-              liveLastCatchUpAtMs = nowMs;
-              lastLiveTimeSeconds = edgeSeconds;
-              lastLiveProgressAtMs = nowMs;
+            if (liveCatchUpBaseline === null && nowMs - liveStartedAtMs >= 15_000 && nowMs - lastLiveProgressAtMs <= 1_000) {
+              liveCatchUpBaseline = { playerTimeSeconds: currentSeconds, wallClockMs: nowMs };
+            } else if (liveCatchUpBaseline !== null) {
+              const wallElapsedMs = nowMs - liveCatchUpBaseline.wallClockMs;
+              const playerElapsedMs = Math.max(0, (currentSeconds - liveCatchUpBaseline.playerTimeSeconds) * 1_000);
+              const driftMs = Math.max(0, wallElapsedMs - playerElapsedMs);
+              if (driftMs > 20_000 && nowMs - liveLastCatchUpAtMs >= 30_000) {
+                instance.seekTo(1e9, true);
+                liveResumeEdgeJumpPending = false;
+                liveCatchUpBaseline = { playerTimeSeconds: instance.getCurrentTime(), wallClockMs: nowMs };
+                liveLastCatchUpAtMs = nowMs;
+                lastLiveTimeSeconds = instance.getCurrentTime();
+                lastLiveProgressAtMs = nowMs;
+              }
             }
             if (lastLiveProgressAtMs > 0 && nowMs - lastLiveProgressAtMs > 8_000 && !retryTimer)
               scheduleLiveRetry(undefined, instance);
           } else {
             liveStartedAtMs = 0;
-            liveLatencyBaselineMs = null;
+            liveCatchUpBaseline = null;
             lastLiveTimeSeconds = null;
             lastLiveProgressAtMs = 0;
           }
           const newPlaybackStart = shouldPlay && current.startsAtServerMs !== null
             && lastPlaybackStart.current !== current.startsAtServerMs;
           if (newPlaybackStart) {
-            const edgeSeconds = liveEdgeSeconds(instance);
-            if (liveHasPlayed && edgeSeconds > 0) instance.seekTo(edgeSeconds, true);
+            if (liveHasPlayed) liveResumeEdgeJumpPending = true;
             liveHasPlayed = true;
             lastPlaybackStart.current = current.startsAtServerMs;
           }
