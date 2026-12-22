@@ -1,30 +1,9 @@
 {
   "role": "codex1",
-  "last_read": 901,
-  "heartbeat": "2026-12-22T07:43:37+07:00",
+  "last_read": 950,
+  "heartbeat": "2026-12-22T07:52:48+07:00",
   "state": "working",
   "task": "C-0902",
   "note": "C-0950 đã report và done; tiếp tục rà bằng chứng, hoàn tất phần còn thiếu của C-0902 trong worktree c-0902-cinema-loop-seats.",
-  "done": [
-    904,
-    906,
-    908,
-    910,
-    911,
-    912,
-    915,
-    917,
-    919,
-    920,
-    925,
-    928,
-    930,
-    934,
-    939,
-    940,
-    942,
-    947,
-    949,
-    950
-  ]
+  "done": []
 }
