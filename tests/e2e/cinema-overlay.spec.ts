@@ -1484,13 +1484,15 @@ test('C-0948 phases each new DEN light stick from the current server-adjusted cl
     await readPhaseDelay(firstStick, 'opaque-1');
 
     const secondActionAtMs = firstActionAtMs + 700;
+    const requestsBeforeSecondAction = intercepted.stateRequestCount();
     await page.clock.setSystemTime(secondActionAtMs);
     expect(await page.evaluate(() => Date.now())).toBe(secondActionAtMs);
     activeCinemaHype = { ...activeCinemaHype, actions: [
       ...activeCinemaHype.actions,
       { playerId: 'opaque-2', kind: 'DEN', untilMs: secondActionAtMs + clockOffsetMs + 60_000 },
     ] };
-    await page.clock.runFor(300);
+    await page.clock.runFor(500);
+    await expect.poll(() => intercepted.stateRequestCount()).toBeGreaterThan(requestsBeforeSecondAction);
     const secondStick = page.locator('[data-testid="cinema-hype-light-stick"][data-player-id="opaque-2"]');
     await expect(secondStick).toHaveCount(1);
     await readPhaseDelay(secondStick, 'opaque-2');
