@@ -1,11 +1,12 @@
 {
   "role": "codex1",
   "last_read": 989,
-  "heartbeat": "2026-12-23T01:26:13+07:00",
+  "heartbeat": "2026-12-23T01:38:40+07:00",
   "state": "working",
   "task": "C-0994",
   "note": "C-0996 đã push d306acc3 và report; quay lại C-0994 trong worktree riêng, WIP c6379069 đã lưu.",
   "done": [
+    994,
     996
   ]
 }
