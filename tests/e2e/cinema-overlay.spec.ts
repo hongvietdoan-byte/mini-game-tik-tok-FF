@@ -1457,7 +1457,7 @@ test('C-0948 phases each new DEN light stick from the current server-adjusted cl
     await page.goto('/?mock=lobby&cinema=1&phase=WAITING');
     await expect.poll(() => intercepted.stateRequestCount()).toBeGreaterThan(0);
     await expect(page.locator('.cinema-hype-person .cinema-person-head')).toHaveCount(50);
-    await page.clock.pauseAt(await page.evaluate(() => Date.now()));
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 10_000));
     await expect(page.getByTestId('cinema-hype-light-stick')).toHaveCount(0);
 
     await page.clock.setSystemTime(startedAtMs + 30_000);
