@@ -518,7 +518,13 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     setBusy(true);
     setMessage('');
     try {
-      const ack = await cinemaApi.startHypeParty(token, state.revision);
+      const ack = await sendWithSingleStaleRevisionRetry(
+        state.revision,
+        (revision) => cinemaApi.startHypeParty(token, revision),
+        () => cinemaApi.getState(),
+        (fresh) => acceptCinemaState(fresh, Date.now()),
+        (error) => error instanceof ApiError && error.code === 'STALE_REVISION',
+      );
       if (!ack.ok) throw new Error(ack.message ?? 'Không thể bật cả rạp quẩy.');
       notify('Đã nhận lệnh cả rạp quẩy.');
       await refresh();
