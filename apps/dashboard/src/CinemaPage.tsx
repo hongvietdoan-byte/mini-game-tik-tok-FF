@@ -39,6 +39,7 @@ const CINEMA_TABS = [
 ] as const;
 type CinemaTabId = typeof CINEMA_TABS[number]['id'];
 type PendingTikTokSwitch = { username: string; sessionId: string | null };
+const SHOW_CINEMA_TIKTOK_SOURCE_CONTROL = import.meta.env.VITE_CINEMA_TIKTOK_SOURCE_CONTROL === 'true';
 
 function storedCinemaTab(): CinemaTabId {
   try {
@@ -746,10 +747,10 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
           <div className="cinema-card-title">
             <div><span className="eyebrow">ĐIỀU KHIỂN PHÁT</span><h2>{selected?.label ?? 'Chưa chọn video'}</h2></div>
             <div className="cinema-hype-control" data-testid="cinema-hype-control">
-              <div className="cinema-hype-copy"><b>Quẩy cùng MV</b><small data-testid="cinema-hype-help">Người xem gõ đúng "quẩy" hoặc "đèn" · tự tắt khi hết video</small></div>
+              <div className="cinema-hype-copy"><b>Quẩy cùng MV</b><small data-testid="cinema-hype-help">Người xem gõ đúng "quẩy" hoặc "đèn" · bật tới khi bạn tắt</small></div>
               <button className="cinema-hype-toggle" type="button" role="switch" aria-label="Quẩy cùng MV"
                 aria-checked={hype.enabled} data-testid="cinema-hype-toggle" disabled={!canControl}
-                title="Người xem gõ đúng quẩy hoặc đèn để thay đổi hiệu ứng; tự tắt khi hết video."
+                title="Người xem gõ đúng quẩy hoặc đèn để thay đổi hiệu ứng; bật tới khi bạn tắt."
                 onClick={() => void updateHype(!hype.enabled)}>{hype.enabled ? 'ĐANG BẬT' : 'ĐANG TẮT'}</button>
               <span className="cinema-hype-energy" data-testid="cinema-hype-energy">Độ cháy <b>{hype.energy} %</b></span>
             </div>
@@ -924,7 +925,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
           </section>
 
           <section className="cinema-tab-panel" role="tabpanel" tabIndex={0} id="cinema-panel-system" aria-labelledby="cinema-tab-system" data-testid="cinema-system-panel" hidden={activeTab !== 'system'}>
-            <section className="cinema-card cinema-tiktok-connection" data-testid="cinema-tiktok-connection" aria-labelledby="cinema-tiktok-title">
+            {SHOW_CINEMA_TIKTOK_SOURCE_CONTROL && <section className="cinema-card cinema-tiktok-connection" data-testid="cinema-tiktok-connection" aria-labelledby="cinema-tiktok-title">
               <div className="cinema-tiktok-heading">
                 <span className="eyebrow">NGUỒN BÌNH LUẬN</span>
                 <h2 id="cinema-tiktok-title">TikTok LIVE</h2>
@@ -941,7 +942,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
                 <b>{tiktokStatus === 'CONNECTED' ? 'Đang kết nối' : tiktokStatus === 'CONNECTING' ? 'Đang kết nối…' : tiktokStatus === 'RECONNECTING' ? 'Đang kết nối lại…' : tiktokStatus === 'BLOCKED' ? 'Bị chặn' : tiktokStatus === 'IN_USE' ? 'Đang được phiên khác sử dụng' : 'Chưa kết nối'}</b>
                 {activeTikTokUsername && <span>{displayTikTokUsername(activeTikTokUsername)}</span>}
               </p>
-            </section>
+            </section>}
             <section className="cinema-card">
               <div className="cinema-card-title"><div><span className="eyebrow">KẾT NỐI</span><h2>Trạng thái hệ thống</h2></div></div>
               <dl className="cinema-system-status">

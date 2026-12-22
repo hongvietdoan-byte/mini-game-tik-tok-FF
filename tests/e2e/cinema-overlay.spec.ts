@@ -154,7 +154,7 @@ function stateFor(
         };
       }) },
       mc: activeCinemaMc,
-      hype: mode === 'ENDED' ? { enabled: false, energy: 0, partyUntilMs: null, actions: [] } : activeCinemaHype,
+      hype: activeCinemaHype,
       lighting: mode === 'PLAYING' || mode === 'MISSING' ? 'PLAYING' : mode === 'RESULT' ? 'RESULT' : 'WAITING',
       fx: activeFx,
       ...(audienceThreshold === null ? {} : { likeRules: { audienceThreshold } }),
@@ -716,7 +716,7 @@ test('keeps Cinema MC bust crop stable when the image frame changes', async ({ p
   await expectCinemaMcCropToSurviveFrameChange(page);
 });
 
-test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to overlays, expires, and hides at ENDED', async ({ page, browser }) => {
+test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to overlays, expires, and stays on at ENDED', async ({ page, browser }) => {
   test.setTimeout(60_000);
   const previousAudienceCount = audienceCount;
   const previousHype = activeCinemaHype;
@@ -1051,14 +1051,51 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
     activeCinemaHype = { enabled: true, energy: 25, partyUntilMs: null, actions: [] };
     await expect(bar).toBeVisible();
     setCurrentMode('ENDED');
-    await expect(page.getByTestId('cinema-hype-bar')).toHaveCount(0);
     await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-media-state', 'ENDED');
+    await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-hype', 'on');
+    await expect(page.getByTestId('cinema-hype-bar')).toBeVisible();
   } finally {
     audienceCount = previousAudienceCount;
     activeCinemaHype = previousHype;
     activeCinemaHypeSeatSwap = previousSeatSwap;
     activeCinemaMc = previousMc;
     activeCinemaPoll = previousPoll;
+  }
+});
+
+test('C-0955 keeps the real Cinema overlay enabled between MV 1 and MV 2, then animates the seated viewer', async ({ page }) => {
+  const previousAudienceCount = audienceCount;
+  const previousHype = activeCinemaHype;
+  const previousSprites = activeAudienceSpriteIds;
+  const playerId = 'opaque-1';
+  try {
+    audienceCount = 50;
+    activeAudienceSpriteIds = { ...previousSprites, [playerId]: 'chibi-002-a124' };
+    activeCinemaHype = { enabled: true, energy: 25, partyUntilMs: null, actions: [] };
+    setCurrentMode('ENDED');
+    await page.setViewportSize({ width: 1_080, height: 1_920 });
+    await intercept(page);
+    await page.goto('/?mock=lobby&cinema=1');
+    const stage = page.getByTestId('cinema-stage');
+    await expect(stage).toHaveAttribute('data-media-state', 'ENDED');
+    await expect(stage).toHaveAttribute('data-hype', 'on');
+
+    // A new MV starts without another toggle command; a mapped QUAY action from
+    // a seated viewer is reflected on that viewer's actual overlay node.
+    setCurrentMode('PLAYING');
+    activeCinemaHype = { ...activeCinemaHype, actions: [{ playerId, kind: 'QUAY', untilMs: Date.now() + 30_000 }] };
+    await expect(stage).toHaveAttribute('data-media-state', 'PLAYING');
+    await expect(stage).toHaveAttribute('data-hype', 'on');
+    const seatedViewer = page.locator(`[data-testid="cinema-audience-slot"][data-player-id="${playerId}"]`);
+    await expect(seatedViewer).toHaveAttribute('data-hype-dance', 'on');
+    await expect(seatedViewer).toHaveAttribute('data-sprite-id', 'chibi-002-a124');
+    const outputDirectory = 'E:/temp/c-0955';
+    mkdirSync(outputDirectory, { recursive: true });
+    await page.screenshot({ path: join(outputDirectory, 'mv2-hype-after-mv1-ended.png'), animations: 'disabled' });
+  } finally {
+    audienceCount = previousAudienceCount;
+    activeCinemaHype = previousHype;
+    activeAudienceSpriteIds = previousSprites;
   }
 });
 

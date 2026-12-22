@@ -54,7 +54,7 @@ test('C-0907 exposes the Quẩy cùng MV switch and energy on the Video tab at b
     await expect(toggle).toHaveAttribute('aria-checked', 'false');
     await expect(toggle).toHaveText('ĐANG TẮT');
     expect(await toggle.evaluate((node) => Number.parseFloat(getComputedStyle(node).fontSize))).toBeGreaterThanOrEqual(13);
-    await expect(help).toHaveText('Người xem gõ đúng "quẩy" hoặc "đèn" · tự tắt khi hết video');
+    await expect(help).toHaveText('Người xem gõ đúng "quẩy" hoặc "đèn" · bật tới khi bạn tắt');
     const helpMetrics = await help.evaluate((node) => ({
       fontSize: Number.parseFloat(getComputedStyle(node).fontSize),
       lineHeight: Number.parseFloat(getComputedStyle(node).lineHeight),

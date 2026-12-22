@@ -11,9 +11,12 @@ const screenshotDirectory = 'E:/temp/c-0688/p3-responsive';
 const backgroundUiScreenshotDirectory = resolve(process.env.CINEMA_BACKGROUND_UI_OUTPUT_DIR?.trim() || 'E:/temp/c-0826-ui');
 let dashboardUrl = '';
 let dashboardServer: ViteDevServer | undefined;
+let originalCinemaTikTokFlag: string | undefined;
 const e2eServerUrl = getE2eServerUrl();
 
 test.beforeAll(async ({}, workerInfo) => {
+  originalCinemaTikTokFlag = process.env.VITE_CINEMA_TIKTOK_SOURCE_CONTROL;
+  process.env.VITE_CINEMA_TIKTOK_SOURCE_CONTROL = 'true';
   const dashboardRoot = resolve(process.cwd(), 'apps/dashboard');
   const dashboardPort = 30_000 + (process.pid % 10_000) + workerInfo.workerIndex;
   dashboardServer = await createServer({ root: dashboardRoot, configFile: resolve(dashboardRoot, 'vite.config.ts'), server: {
@@ -34,7 +37,11 @@ test.beforeAll(async ({}, workerInfo) => {
   mkdirSync(backgroundUiScreenshotDirectory, { recursive: true });
 });
 
-test.afterAll(async () => { await dashboardServer?.close(); });
+test.afterAll(async () => {
+  await dashboardServer?.close();
+  if (originalCinemaTikTokFlag === undefined) delete process.env.VITE_CINEMA_TIKTOK_SOURCE_CONTROL;
+  else process.env.VITE_CINEMA_TIKTOK_SOURCE_CONTROL = originalCinemaTikTokFlag;
+});
 
 test('upload nền đi vào đúng khối, không lẫn video phát; có thể bật làm nền và chữ không tràn', async ({ page }) => {
   const backgroundRecord = {

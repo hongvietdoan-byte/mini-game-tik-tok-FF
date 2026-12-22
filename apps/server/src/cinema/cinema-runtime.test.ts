@@ -407,10 +407,114 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
 
       expect(changes).toEqual(['state']);
       expect(runtime.snapshot().media.positionMs).toBe(2_000);
-      expect(runtime.snapshot().hype.enabled).toBe(false);
-      expect(stopHypeViewerCountTracking).toHaveBeenCalledOnce();
+      expect(runtime.snapshot().hype.enabled).toBe(true);
+      expect(stopHypeViewerCountTracking).not.toHaveBeenCalled();
     } finally {
       runtime.dispose();
+      store.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('C-0955 keeps Hype enabled across consecutive ended videos and only clears it on an explicit dashboard off', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-runtime-hype-consecutive-'));
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(50_000);
+    const adapter = createTikTokTestAdapter();
+    const live = new LiveSession(adapter.adapter, { now: () => scheduler.now() });
+    const library = new CinemaMediaLibrary(store, directory, () => scheduler.now(),
+      async () => ({ durationMs: 2_000, videoCodec: 'h264', audioCodec: 'aac' }));
+    const first = await library.addFromStream('first.mp4', Readable.from([Buffer.from('first')]));
+    const second = await library.addFromStream('second.mp4', Readable.from([Buffer.from('second')]));
+    const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null,
+      undefined, undefined, (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+    const rawUserId = 'consecutive-video-seated-viewer';
+    const playerId = hashTikTokUserId(rawUserId);
+    const addSeat = async (id: string, nickname: string) => {
+      const like = mapTikTokLike({ user: { id, nickname }, likeCount: 100 }, scheduler.now());
+      if (!like) throw new Error('TikTok like mapping failed.');
+      adapter.emitLike(like);
+      scheduler.advance(5_000);
+      await waitForImmediateTurns(1);
+      expect(runtime.snapshot().audience.slots.some((slot) => slot.playerId === hashTikTokUserId(id))).toBe(true);
+    };
+    const sendComment = async (eventId: string, id: string, text: string) => {
+      const mapped = mapTikTokChat({ common: { msgId: eventId }, user: { id, nickname: id }, content: text });
+      if (!mapped) throw new Error('TikTok chat mapping failed.');
+      const { createTimeMs: _createTimeMs, ...comment } = mapped;
+      adapter.emitComment({ source: 'TIKTOK', ...comment });
+      await waitForImmediateTurns(1);
+    };
+    try {
+      await live.connect();
+      runtime.attachLiveSession(live);
+      runtime.changeMode({ commandId: 'c0955-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      await addSeat(rawUserId, 'Người có ghế');
+      runtime.setHype({ commandId: 'c0955-hype-on', expectedRevision: runtime.revision, enabled: true });
+
+      await runtime.changeMedia({ commandId: 'c0955-select-first', expectedRevision: runtime.revision, type: 'SELECT', mediaId: first.id });
+      await runtime.changeMedia({ commandId: 'c0955-play-first', expectedRevision: runtime.revision, type: 'PLAY', startsAtServerMs: scheduler.now() });
+      await sendComment('c0955-a-quay', rawUserId, 'quẩy');
+      await sendComment('c0955-a-den', rawUserId, 'Đèn');
+      expect(runtime.snapshot().hype.actions).toEqual([
+        { playerId, kind: 'QUAY', untilMs: scheduler.now() + 6_000 },
+        { playerId, kind: 'DEN', untilMs: scheduler.now() + 6_000 },
+      ]);
+
+      const energyBeforeUnseatedComment = runtime.snapshot().hype.energy;
+      await sendComment('c0955-b-unseated', 'consecutive-unseated-viewer', 'đèn');
+      expect(runtime.snapshot().audience.slots.some((slot) => slot.playerId === hashTikTokUserId('consecutive-unseated-viewer'))).toBe(false);
+      expect(runtime.snapshot().hype.actions).toHaveLength(2);
+      expect(runtime.snapshot().hype.energy).toBeGreaterThan(energyBeforeUnseatedComment);
+
+      scheduler.advance(2_050);
+      await vi.waitFor(() => expect(runtime.snapshot().media.state).toBe('ENDED'));
+      expect(runtime.snapshot().hype).toMatchObject({ enabled: true, energy: expect.any(Number) });
+      expect(runtime.snapshot().hype.actions).toHaveLength(2);
+      scheduler.advance(3_950);
+      expect(runtime.snapshot().hype.actions).toEqual([]);
+
+      await runtime.changeMedia({ commandId: 'c0955-select-second', expectedRevision: runtime.revision, type: 'SELECT', mediaId: second.id });
+      await runtime.changeMedia({ commandId: 'c0955-play-second', expectedRevision: runtime.revision, type: 'PLAY', startsAtServerMs: scheduler.now() });
+      expect(runtime.snapshot().hype.enabled).toBe(true);
+      await sendComment('c0955-c-second-video', rawUserId, 'quẩy');
+      expect(runtime.snapshot().hype.actions).toContainEqual({ playerId, kind: 'QUAY', untilMs: scheduler.now() + 6_000 });
+
+      scheduler.advance(2_050);
+      await vi.waitFor(() => expect(runtime.snapshot().media.state).toBe('ENDED'));
+      await sendComment('c0955-d-after-ended', rawUserId, 'đèn');
+      expect(runtime.snapshot().hype.enabled).toBe(true);
+      expect(runtime.snapshot().hype.actions).toContainEqual({ playerId, kind: 'DEN', untilMs: scheduler.now() + 6_000 });
+
+      scheduler.advance(6_000);
+      const seatedActionCountBeforeParty = runtime.snapshot().hype.actions.length;
+      expect(seatedActionCountBeforeParty).toBe(0);
+      for (let index = 0; index < 10; index += 1) {
+        await sendComment(`c0955-e-unseated-${index}`, `unseated-party-${index}`, index % 2 ? 'quẩy' : 'đèn');
+      }
+      expect(runtime.snapshot().hype.enabled).toBe(true);
+      expect(runtime.snapshot().hype.partyUntilMs).toBeGreaterThan(scheduler.now());
+      expect(runtime.snapshot().hype.actions).toEqual([]);
+
+      runtime.resetLikes({ commandId: 'c0955-f-reset-seats', expectedRevision: runtime.revision });
+      await sendComment('c0955-f-lost-seat', rawUserId, 'quẩy');
+      expect(runtime.snapshot().audience.slots.some((slot) => slot.playerId === playerId)).toBe(false);
+      expect(runtime.snapshot().hype.actions).toEqual([]);
+      expect(runtime.snapshot().hype.energy).toBeGreaterThan(0);
+      const newlySeatedId = 'c0955-newly-seated-viewer';
+      await addSeat(newlySeatedId, 'Người vừa lên ghế');
+      await sendComment('c0955-f-new-seat-action', newlySeatedId, 'đèn');
+      expect(runtime.snapshot().hype.actions).toContainEqual({
+        playerId: hashTikTokUserId(newlySeatedId), kind: 'DEN', untilMs: scheduler.now() + 6_000,
+      });
+
+      await runtime.changeMedia({ commandId: 'c0955-replay-second', expectedRevision: runtime.revision, type: 'PLAY', startsAtServerMs: scheduler.now() });
+      expect(runtime.snapshot().media.state).toBe('PLAYING');
+      runtime.setHype({ commandId: 'c0955-manual-off', expectedRevision: runtime.revision, enabled: false });
+      expect(runtime.snapshot().hype).toEqual({ enabled: false, energy: 0, partyUntilMs: null, actions: [] });
+    } finally {
+      runtime.dispose();
+      await live.dispose();
       store.close();
       await rm(directory, { recursive: true, force: true });
     }

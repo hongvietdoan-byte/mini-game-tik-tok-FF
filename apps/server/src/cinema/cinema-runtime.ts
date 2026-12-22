@@ -484,13 +484,6 @@ export class CinemaRuntime {
           return true;
         }
         this.media = transitionMedia(current, { type: 'ENDED' });
-        if (this.hype.enabled) {
-          this.hype = setCinemaHypeEnabled(this.hype, this.hypeMemory, false);
-          this.stopHypeViewerCountTracking();
-          this.hypeDirty = false;
-          this.cancelHypeRefresh();
-          this.clearPendingHypeComments();
-        }
         this.resultLightingUntilMs = this.now() + 8_000;
         this.saveTop100Snapshot();
         this.currentRevision += 1;
