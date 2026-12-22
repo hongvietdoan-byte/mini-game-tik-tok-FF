@@ -130,7 +130,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     } finally { runtime.dispose(); store.close(); }
   });
 
-  it('uses the same opaque TikTok player ID for mapped likes, seat slots, and Hype comments', async () => {
+  it('uses the opaque TikTok ID for Hype comments and feeds their like credits through the normal path', async () => {
     const store = new Store(':memory:');
     const scheduler = new ManualScheduler(1_000);
     const adapter = createTikTokTestAdapter();
@@ -151,19 +151,69 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       expect(runtime.snapshot().audience.slots.some((slot) => slot.playerId === playerId)).toBe(true);
 
       runtime.setHype({ commandId: 'hype-tiktok-enable', expectedRevision: runtime.revision, enabled: true });
-      const mapped = mapTikTokChat({
-        common: { msgId: 'hype-tiktok-comment' },
-        user: { id: rawUserId, nickname: 'Người xem' }, content: 'quẩy',
-      });
-      if (!mapped) throw new Error('TikTok comment mapping failed.');
-      const { createTimeMs: _createTimeMs, ...comment } = mapped;
-      adapter.emitComment({ source: 'TIKTOK', ...comment });
+      const likePlayers = (runtime as unknown as { likePlayers: Map<string, CinemaLikePlayer> }).likePlayers;
+      const hypeMemory = (runtime as unknown as { hypeMemory: { recentPeople: Map<string, number> } }).hypeMemory;
+      const sendHypeComment = async (eventId: string) => {
+        const mapped = mapTikTokChat({
+          common: { msgId: eventId },
+          user: { id: rawUserId, nickname: 'Người xem' }, content: 'quẩy',
+        });
+        if (!mapped) throw new Error('TikTok comment mapping failed.');
+        const { createTimeMs: _createTimeMs, ...comment } = mapped;
+        adapter.emitComment({ source: 'TIKTOK', ...comment });
+        await waitForImmediateTurns(1);
+      };
+      const baseLikes = likePlayers.get(playerId)?.countedLikes ?? 0;
+      await sendHypeComment('hype-tiktok-comment');
       await waitForImmediateTurns(1);
       const hype = runtime.snapshot().hype;
       expect(hype.actions).toEqual([
         { playerId, kind: 'QUAY', untilMs: scheduler.now() + 10_000 },
         { playerId, kind: 'DEN', untilMs: scheduler.now() + 10_000 },
       ]);
+      expect(likePlayers.get(playerId)?.countedLikes).toBe(baseLikes + 10);
+      expect(likePlayers.get(playerId)?.lastLikeAtMs).toBe(scheduler.now());
+
+      // LiveSession marks repeated source/event IDs as duplicate before runtime ingestion.
+      await sendHypeComment('hype-tiktok-comment');
+      expect(likePlayers.get(playerId)?.countedLikes).toBe(baseLikes + 10);
+
+      scheduler.advance(6_000);
+      await sendHypeComment('hype-tiktok-comment-cooldown');
+      expect(likePlayers.get(playerId)?.countedLikes).toBe(baseLikes + 10);
+      expect(likePlayers.get(playerId)?.lastLikeAtMs).toBe(scheduler.now());
+
+      // A real like extends both actions and refreshes this user's Hype window.
+      scheduler.advance(1_000);
+      const mappedRealLike = mapTikTokLike({ user: { id: rawUserId, nickname: 'Người xem' }, likeCount: 1 }, scheduler.now());
+      if (!mappedRealLike) throw new Error('TikTok like mapping failed.');
+      adapter.emitLike(mappedRealLike);
+      expect(likePlayers.get(playerId)?.countedLikes).toBe(baseLikes + 11);
+      expect(runtime.snapshot().hype.actions).toEqual([
+        { playerId, kind: 'QUAY', untilMs: scheduler.now() + 10_000 },
+        { playerId, kind: 'DEN', untilMs: scheduler.now() + 10_000 },
+      ]);
+      expect(hypeMemory.recentPeople.get(playerId)).toBe(scheduler.now());
+
+      // A like without a Hype comment never creates actions or energy membership.
+      const otherRawUserId = 'provider-user-private-0910';
+      const otherId = hashTikTokUserId(otherRawUserId);
+      const mappedOtherLike = mapTikTokLike({ user: { id: otherRawUserId, nickname: 'Người khác' }, likeCount: 1 }, scheduler.now());
+      if (!mappedOtherLike) throw new Error('Second TikTok like mapping failed.');
+      adapter.emitLike(mappedOtherLike);
+      expect(runtime.snapshot().hype.actions.every((action) => action.playerId === playerId)).toBe(true);
+      expect(hypeMemory.recentPeople.has(otherId)).toBe(false);
+
+      // The separate ten-second credit window allows another comment credit later.
+      scheduler.advance(5_000);
+      await sendHypeComment('hype-tiktok-comment-after-credit-window');
+      expect(likePlayers.get(playerId)?.countedLikes).toBe(baseLikes + 21);
+
+      runtime.setHype({ commandId: 'hype-tiktok-disable', expectedRevision: runtime.revision, enabled: false });
+      const beforeDisabledComment = likePlayers.get(playerId)?.countedLikes;
+      await sendHypeComment('hype-tiktok-comment-while-disabled');
+      expect(likePlayers.get(playerId)?.countedLikes).toBe(beforeDisabledComment);
+      expect(runtime.snapshot().hype.actions).toEqual([]);
       expect(JSON.stringify(hype)).not.toContain(rawUserId);
     } finally {
       runtime.dispose();

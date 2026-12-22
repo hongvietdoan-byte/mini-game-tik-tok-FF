@@ -202,7 +202,9 @@ describe('app-owned LiveSession without a Quiz runtime', () => {
       scheduler.advance(5_000);
       state = await quiz.app.inject('/api/cinema/state');
       const rotatedSlots = state.json().cinema.audience.slots;
-      expect(rotatedSlots).not.toContainEqual(expect.objectContaining({ playerId: playerIds.A }));
+      // A's valid Hype comment now contributes ten likes through the same
+      // Cinema pipeline, so a post-reset comment can qualify A again.
+      expect(rotatedSlots).toContainEqual(expect.objectContaining({ playerId: playerIds.A, likeCount: 10 }));
       expect(rotatedSlots).toContainEqual(expect.objectContaining({ playerId: playerIds.E }));
       chat('E', 'hype-v3-chat-E-after-seat-gain', 'quẩy');
       await waitForImmediateTurns();

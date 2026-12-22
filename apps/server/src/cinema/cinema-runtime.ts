@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { CinemaBackgroundSchema, CinemaFxSettingsSchema, CinemaSeatPaceSchema, DEFAULT_CINEMA_FX } from '@quiz/contracts';
 import type { AppMode, ChangeAppMode, CinemaAudioCommandRequest, CinemaAudioPlayback, CinemaAudioSequencedCommand, CinemaAudioStatus, CinemaBackground, CinemaBackgroundCommand, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaHypeCommand, CinemaHypePartyCommand, CinemaHypeState, CinemaLighting, CinemaLikeLeader, CinemaLikeReset, CinemaLoopCommand, CinemaMediaCommand, CinemaPoll, CinemaPollDisplay, CinemaPollOpenRequest, CinemaPollTally, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot, LoadLevel, McDirectorState, McMode } from '@quiz/contracts';
-import { applyCinemaLikeEvent, CINEMA_CROWD_VARIANTS, CINEMA_LIKE_RULES, CINEMA_LAYOUT, CINEMA_MIN_SEAT_LIKES, CINEMA_SLOT_PRIORITY, DEFAULT_CINEMA_SEAT_PACE, cinemaHypeCommentKind, cinemaLikeScore, emptyCinemaHypeMemory, emptyCinemaLikeSeatState, emptyMediaState, ingestCinemaHypeComment, isMediaEpochCurrent, mediaPositionAt, setCinemaHypeEnabled, startCinemaHypeParty, tickCinemaHype, transitionMedia, updateCinemaLikeSeats, type CinemaHypeMemory, type CinemaLikePlayer, type CinemaLikeSeat, type CinemaLikeSeatState, type MediaState, type ScoredCinemaLikePlayer } from '@quiz/cinema-core';
+import { applyCinemaLikeEvent, CINEMA_CROWD_VARIANTS, CINEMA_HYPE_RULES, CINEMA_LIKE_RULES, CINEMA_LAYOUT, CINEMA_MIN_SEAT_LIKES, CINEMA_SLOT_PRIORITY, DEFAULT_CINEMA_SEAT_PACE, cinemaHypeCommentKind, cinemaLikeScore, emptyCinemaHypeMemory, emptyCinemaLikeSeatState, emptyMediaState, ingestCinemaHypeComment, isMediaEpochCurrent, mediaPositionAt, setCinemaHypeEnabled, startCinemaHypeParty, tickCinemaHype, transitionMedia, updateCinemaLikeSeats, type CinemaHypeMemory, type CinemaLikePlayer, type CinemaLikeSeat, type CinemaLikeSeatState, type MediaState, type ScoredCinemaLikePlayer } from '@quiz/cinema-core';
 import { CommentCounter, type CounterQuestion } from '@quiz/quiz-core';
 import { hashTikTokUserId, type LiveLike } from '@quiz/live-adapters';
 import type { Store } from '@quiz/persistence';
@@ -133,6 +133,8 @@ export class CinemaRuntime {
   private lastPollSnapshotAtMs: number | null = null;
   private hype: CinemaHypeState = { enabled: false, energy: 0, partyUntilMs: null, restUntilMs: null, actions: [] };
   private readonly hypeMemory: CinemaHypeMemory = emptyCinemaHypeMemory();
+  /** Last successful ten-like Hype comment credit per user, kept in LRU order. */
+  private readonly hypeLikeCreditAtMs = new Map<string, number>();
   private hypeRefreshHandle: unknown | null = null;
   private lastHypeSnapshotAtMs: number | null = null;
   private hypeDirty = false;
@@ -318,6 +320,7 @@ export class CinemaRuntime {
     this.currentEpoch += 1;
     if (command.appMode === 'QUIZ' && this.hype.enabled) {
       this.hype = setCinemaHypeEnabled(this.hype, this.hypeMemory, false);
+      this.hypeLikeCreditAtMs.clear();
       this.stopHypeViewerCountTracking();
       this.hypeDirty = false;
       this.cancelHypeRefresh();
@@ -558,7 +561,10 @@ export class CinemaRuntime {
       else this.stopHypeViewerCountTracking();
       this.hypeDirty = false;
       if (!command.enabled) this.cancelHypeRefresh();
-      if (!command.enabled) this.clearPendingHypeComments();
+      if (!command.enabled) {
+        this.hypeLikeCreditAtMs.clear();
+        this.clearPendingHypeComments();
+      }
       this.currentRevision += 1;
     }
     return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
@@ -646,6 +652,7 @@ export class CinemaRuntime {
     if (updated.countedLikes >= CINEMA_MIN_SEAT_LIKES) this.likeCandidateIds.add(updated.playerId);
     this.recentLikeIds.add(updated.playerId);
     this.scheduleLikeRefresh();
+    this.extendHypeActionsForLike(updated.playerId, like.receivedAtMs);
     return true;
   }
 
@@ -1058,16 +1065,78 @@ export class CinemaRuntime {
     if (!this.hype.enabled) return;
     // Likes already use this opaque hash. Never place the provider's raw ID in the public Hype state.
     const playerId = comment.source === 'TIKTOK' ? hashTikTokUserId(comment.userId) : comment.userId;
+    const valid = kind !== undefined || cinemaHypeCommentKind(comment.text) !== null;
+    if (!valid || !playerId) return;
+    const eventId = comment.eventId ? `${comment.source}:${comment.eventId}` : undefined;
+    const duplicateEvent = eventId !== undefined && this.hypeMemory.seenEventIds.has(eventId);
+    const nowMs = this.now();
     const seatedPlayerIds = this.loadLevel === 'L3' || this.likeSeats.A.length === 0
       ? NO_CINEMA_SEATED_PLAYER_IDS : this.seatedPlayerIds();
     const next = ingestCinemaHypeComment(this.hype, this.hypeMemory, {
       playerId,
       text: comment.text,
       ...(kind ? { kind } : {}),
-      ...(comment.eventId ? { eventId: `${comment.source}:${comment.eventId}` } : {}),
-    }, seatedPlayerIds, this.liveViewerCount, this.now());
+      ...(eventId ? { eventId } : {}),
+    }, seatedPlayerIds, this.liveViewerCount, nowMs);
     if (next !== this.hype) {
       this.hype = next;
+      this.hypeDirty = true;
+      this.scheduleHypeRefresh();
+    }
+    if (!duplicateEvent) this.applyHypeCommentLikeCredit(playerId, comment.displayName, nowMs);
+  }
+
+  private applyHypeCommentLikeCredit(playerId: string, displayName: string, nowMs: number): void {
+    const lastCreditAtMs = this.hypeLikeCreditAtMs.get(playerId);
+    if (lastCreditAtMs !== undefined && nowMs - lastCreditAtMs < 10_000) {
+      this.touchExistingLikePlayer(playerId, nowMs);
+      return;
+    }
+    if (!this.ingestLike({ playerId, displayName, likeCount: 10, receivedAtMs: nowMs })) {
+      this.touchExistingLikePlayer(playerId, nowMs);
+      return;
+    }
+    this.hypeLikeCreditAtMs.delete(playerId);
+    this.hypeLikeCreditAtMs.set(playerId, nowMs);
+    while (this.hypeLikeCreditAtMs.size > CINEMA_LIKE_RULES.maxPersistedPlayers) {
+      const oldestId = this.hypeLikeCreditAtMs.keys().next().value;
+      if (oldestId === undefined) break;
+      this.hypeLikeCreditAtMs.delete(oldestId);
+    }
+  }
+
+  /** A valid cooldown comment remains activity for an already-known player, without adding likes. */
+  private touchExistingLikePlayer(playerId: string, nowMs: number): void {
+    const current = this.likePlayers.get(playerId);
+    if (!current || !Number.isFinite(nowMs) || nowMs <= current.lastLikeAtMs) return;
+    const updated = { ...current, lastLikeAtMs: nowMs };
+    this.likePlayers.delete(playerId);
+    this.likePlayers.set(playerId, updated);
+    this.pendingLikeSnapshot = true;
+    if (updated.countedLikes >= CINEMA_MIN_SEAT_LIKES) this.likeCandidateIds.add(updated.playerId);
+    this.recentLikeIds.add(updated.playerId);
+    this.scheduleLikeRefresh();
+  }
+
+  /** Real likes extend only their owner's active Hype action and recent-person window. */
+  private extendHypeActionsForLike(playerId: string, receivedAtMs: number): void {
+    if (this.currentMode !== 'CINEMA' || !this.hype.enabled || !Number.isFinite(receivedAtMs)) return;
+    const hasOwnAction = this.hype.actions.some((action) => action.playerId === playerId);
+    if (!hasOwnAction) return;
+    const untilMs = receivedAtMs + CINEMA_HYPE_RULES.actionDurationMs;
+    let actionsChanged = false;
+    const actions = this.hype.actions.map((action) => {
+      if (action.playerId !== playerId || action.untilMs >= untilMs) return action;
+      actionsChanged = true;
+      return { ...action, untilMs };
+    });
+    if (this.hypeMemory.recentPeople.has(playerId)) {
+      const previousAtMs = this.hypeMemory.recentPeople.get(playerId)!;
+      this.hypeMemory.recentPeople.delete(playerId);
+      this.hypeMemory.recentPeople.set(playerId, Math.max(previousAtMs, receivedAtMs));
+    }
+    if (actionsChanged) {
+      this.hype = { ...this.hype, actions };
       this.hypeDirty = true;
       this.scheduleHypeRefresh();
     }
