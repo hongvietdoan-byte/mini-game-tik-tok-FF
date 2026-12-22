@@ -281,6 +281,38 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     }
   });
 
+  it('keeps the Hype scheduler alive for a queued party when recent people are empty', () => {
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(20_000);
+    const runtime = new CinemaRuntime(store, new CinemaMediaLibrary(store, 'unused'), () => scheduler.now(), () => null,
+      undefined, undefined, (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+    try {
+      runtime.changeMode({ commandId: 'queued-party-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      runtime.setHype({ commandId: 'queued-party-enable', expectedRevision: runtime.revision, enabled: true });
+      const internals = runtime as unknown as {
+        hype: { enabled: boolean; energy: number; partyUntilMs: number | null; restUntilMs: number | null; actions: [] };
+        hypeMemory: { partyQueued: boolean; partyCooldownUntilMs: number; recentPeople: Map<string, number> };
+        lastHypeSnapshotAtMs: number | null;
+        scheduleHypeRefresh: () => void;
+        hypeRefreshHandle: unknown;
+      };
+      internals.hype = { enabled: true, energy: 100, partyUntilMs: null, restUntilMs: 50_000, actions: [] };
+      internals.hypeMemory.partyQueued = true;
+      internals.hypeMemory.partyCooldownUntilMs = 50_000;
+      internals.hypeMemory.recentPeople.clear();
+      internals.lastHypeSnapshotAtMs = scheduler.now();
+      internals.scheduleHypeRefresh();
+
+      scheduler.advance(0);
+      expect(internals.hypeMemory.recentPeople.size).toBe(0);
+      expect(internals.hypeMemory.partyQueued).toBe(true);
+      expect(internals.hypeRefreshHandle).not.toBeNull();
+    } finally {
+      runtime.dispose();
+      store.close();
+    }
+  });
+
   it('keeps Hype-only words out of an open poll while Hype is on and preserves Other voting when off', async () => {
     const store = new Store(':memory:');
     const scheduler = new ManualScheduler(10_000);

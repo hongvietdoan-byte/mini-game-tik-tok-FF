@@ -1221,7 +1221,7 @@ export class CinemaRuntime {
         // Like-channel snapshots do not revise admin commands, so busy chat cannot stale the toggle.
         this.onLikeSnapshot('likes');
       }
-      if (this.hype.actions.length > 0 || this.hype.partyUntilMs !== null || this.hypeMemory.recentPeople.size > 0)
+      if (this.hype.actions.length > 0 || this.hype.partyUntilMs !== null || this.hypeMemory.recentPeople.size > 0 || this.hypeMemory.partyQueued)
         this.scheduleHypeRefresh();
     }, delay);
     this.hypeRefreshHandle = handle;

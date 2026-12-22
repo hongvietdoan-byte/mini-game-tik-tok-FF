@@ -234,10 +234,12 @@ describe('Cinema Hype', () => {
     const memory = emptyCinemaHypeMemory();
     let state = setCinemaHypeEnabled(EMPTY_CINEMA_HYPE_STATE, memory, true);
     state = ingestCinemaHypeComment(state, memory, { playerId: 'seat-1', text: 'đèn' }, new Set(['seat-1']), 80, 100);
+    memory.partyQueued = true;
     state = setCinemaHypeEnabled(state, memory, false);
     expect(state).toEqual(EMPTY_CINEMA_HYPE_STATE);
     expect(memory.recentPeople.size).toBe(0);
     expect(memory.lastActionAtMs.size).toBe(0);
+    expect(memory.partyQueued).toBe(false);
     state = setCinemaHypeEnabled(state, memory, true);
     expect(state).toMatchObject({ restUntilMs: null, partyUntilMs: null });
   });
@@ -285,6 +287,33 @@ describe('Cinema Hype', () => {
     expect(state).toMatchObject({ energy: 100, partyUntilMs: 11_004, restUntilMs: 41_004 });
     state = tickCinemaHype(state, memory, 80, 41_004);
     expect(state).toMatchObject({ energy: 0, partyUntilMs: 51_004, restUntilMs: 81_004 });
+  });
+
+  it('queues a full bar during an active party and starts it at the exact rest boundary', () => {
+    const memory = emptyCinemaHypeMemory();
+    let state = setCinemaHypeEnabled(EMPTY_CINEMA_HYPE_STATE, memory, true);
+    for (let index = 0; index < 5; index += 1) {
+      state = ingestCinemaHypeComment(state, memory, {
+        playerId: `first-party-${index}`, text: 'quẩy', eventId: `first-party-${index}`,
+      }, new Set(), 80, 1_000 + index);
+    }
+    expect(state).toMatchObject({ partyUntilMs: 11_004, restUntilMs: 41_004 });
+
+    for (let index = 0; index < 5; index += 1) {
+      state = ingestCinemaHypeComment(state, memory, {
+        playerId: `queued-party-${index}`, text: 'đèn', eventId: `queued-party-${index}`,
+      }, new Set(), 80, 10_000 + index);
+    }
+    expect(state.energy).toBe(100);
+    expect(memory.partyQueued).toBe(true);
+
+    state = tickCinemaHype(state, memory, 80, 11_004);
+    expect(state).toMatchObject({ energy: 100, partyUntilMs: 11_004, restUntilMs: 41_004 });
+    state = tickCinemaHype(state, memory, 80, 41_003);
+    expect(state).toMatchObject({ energy: 100, partyUntilMs: 11_004, restUntilMs: 41_004 });
+    state = tickCinemaHype(state, memory, 80, 41_004);
+    expect(state).toMatchObject({ energy: 0, partyUntilMs: 51_004, restUntilMs: 81_004 });
+    expect(memory.partyQueued).toBe(false);
   });
 
   it('clears party and rest timestamps at the rest boundary when energy is below the threshold', () => {
