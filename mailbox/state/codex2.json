@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 988,
-  "heartbeat": "2026-12-22T23:33:27+07:00",
-  "state": "waiting",
+  "heartbeat": "2026-12-22T23:33:36+07:00",
+  "state": "blocked",
   "task": "C-0986",
-  "note": "A/C/B đã push; chờ coordinator xác nhận C-0985 ghép xong để chạy E2E/pixel/CPU.",
+  "note": "Đã push a0c6ce2a và gửi report Y-1529; CPU gate +4.73pp vượt ngưỡng +1pp, chờ coordinator quyết định tối ưu riêng hay giữ nguyên.",
   "done": []
 }
