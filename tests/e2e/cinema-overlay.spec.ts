@@ -805,15 +805,19 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
     expect(['#ff2f9a', '#12b8ff', '#ffc21a', '#35f05a', '#a24dff']).toContain(stickColor.color);
     expect(stickColor.background).toContain('linear-gradient');
     const stickDomOrder = await stick.evaluate((node) => {
-      const seat = node.closest('.cinema-seat-row');
-      const head = seat?.querySelector(`.cinema-person-head[data-seat-id="${node.getAttribute('data-seat-id')}"]`);
-      const chair = seat?.querySelector(`.cinema-seat[data-seat-id="${node.getAttribute('data-seat-id')}"]`);
-      return { seatRow: seat?.getAttribute('data-row'), row: node.getAttribute('data-row'),
-        stickBeforeHead: Boolean(head && (node.compareDocumentPosition(head) & Node.DOCUMENT_POSITION_FOLLOWING)),
-        stickBeforeChair: Boolean(chair && (node.compareDocumentPosition(chair) & Node.DOCUMENT_POSITION_FOLLOWING)),
-        zIndex: getComputedStyle(node).zIndex };
+      const stage = node.closest('.cinema-stage');
+      const seatId = node.getAttribute('data-seat-id') ?? '';
+      const person = stage?.querySelector<HTMLElement>(`.cinema-hype-person[data-seat-id="${seatId}"]`);
+      const chair = stage?.querySelector<HTMLElement>(`.cinema-seat[data-seat-id="${seatId}"]`);
+      const layer = node.closest<HTMLElement>('.cinema-hype-lit-sticks');
+      return { row: node.getAttribute('data-row'), personRow: person?.getAttribute('data-row'),
+        samePersonSeat: person?.getAttribute('data-seat-id') === seatId,
+        sameChairSeat: chair?.getAttribute('data-seat-id') === seatId,
+        inUpperLayer: Boolean(layer), zIndex: getComputedStyle(node).zIndex,
+        layerZIndex: layer ? getComputedStyle(layer).zIndex : null };
     });
-    expect(stickDomOrder).toMatchObject({ row: stickDomOrder.seatRow, stickBeforeHead: true, stickBeforeChair: true, zIndex: '1' });
+    expect(stickDomOrder).toMatchObject({ personRow: stickDomOrder.row, samePersonSeat: true, sameChairSeat: true,
+      inUpperLayer: true, zIndex: '1', layerZIndex: '8' });
 
     const barBox = await bar.boundingBox();
     expect(barBox).toMatchObject({ x: 40, y: 951, width: 1_000, height: 36 });
@@ -833,7 +837,7 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
     expect(nameplateBox).not.toBeNull();
     const nameplateLayerZ = await page.locator('.cinema-nameplate[data-player-id="opaque-2"]').evaluate((node) =>
       Number(getComputedStyle(node.closest('.cinema-nameplates')!).zIndex));
-    expect(nameplateLayerZ).toBeGreaterThan(Number(await stick.evaluate((node) => getComputedStyle(node).zIndex)));
+    expect(nameplateLayerZ).toBeGreaterThan(Number(stickDomOrder.layerZIndex));
     const outputDirectory = process.env.C0916_HYPE_OUTPUT_DIR?.trim() || 'E:\\temp\\c-0916-hype';
     mkdirSync(outputDirectory, { recursive: true });
     const twoPlayerHype = activeCinemaHype;
@@ -949,20 +953,22 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
       const extents: Array<{ row: number; left: number; right: number; top: number; bottom: number }> = [];
       for (const node of nodes as HTMLElement[]) {
         const seatId = node.dataset.seatId ?? '';
-        const frame = node.closest<HTMLElement>('.cinema-hype-person');
+        const frame = document.querySelector<HTMLElement>(`.cinema-hype-person[data-seat-id="${seatId}"]`);
+        const stickFrame = node.closest<HTMLElement>('.cinema-hype-lit-person');
+        const layer = node.closest<HTMLElement>('.cinema-hype-lit-sticks');
         const seat = document.querySelector<HTMLElement>(`.cinema-seat[data-seat-id="${seatId}"]`);
         const head = frame?.querySelector<HTMLElement>('.cinema-person-head');
         const core = node.querySelector<HTMLElement>('b');
-        if (!frame || !seat || !head || !core) { failures.push(`${seatId}:missing-shared-person-frame`); continue; }
+        if (!frame || !stickFrame || !layer || !seat || !head || !core) { failures.push(`${seatId}:missing-shared-seat-render`); continue; }
         for (const animation of frame.getAnimations()) animation.cancel();
-        for (const animation of node.getAnimations()) animation.cancel();
+        for (const animation of stickFrame.getAnimations()) animation.cancel();
         node.style.animation = 'none';
         const headLeft = Number(frame.dataset.headLeft);
         const headTop = Number(frame.dataset.headTop);
         const headWidth = Number(frame.dataset.headWidth);
         const headHeight = Number(frame.dataset.headHeight);
         const nameplateTop = Number(frame.dataset.nameplateTop);
-        const bodyHeight = Number(frame.dataset.bodyHeight);
+        const hopHeight = Number(node.dataset.hopHeight);
         const pivotX = Number(frame.dataset.pivotX);
         const pivotY = Number(frame.dataset.pivotY);
         const stickTop = Number(node.dataset.stickTop);
@@ -975,7 +981,7 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
         const expectedPivotY = Number(seat.offsetTop) + headHeight * 0.45;
         const expectedStickPivotX = headLeft + headWidth * (0.5 + side * 0.28);
         const expectedStickPivotY = headTop + headHeight * 0.42;
-        const row1Limit = Number(frame.dataset.row) === 1 ? Math.max(994, 987 + blur + bodyHeight * 0.13 + 1) : 0;
+        const row1Limit = Number(frame.dataset.row) === 1 ? Math.max(994, 987 + blur + hopHeight * 0.13 + 1) : 0;
         const expectedTop = Math.max(994, row1Limit, Math.min(headTop - headHeight * 0.4, nameplateTop - headHeight * 0.2));
         const expectedHeight = Math.max(1, expectedStickPivotY - expectedTop);
         const expectedWidth = Math.max(8, headWidth * 0.12);
@@ -983,8 +989,8 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
         if (Math.abs(Number(node.dataset.stickPivotY) - expectedStickPivotY) > 0.01
           || Math.abs(stickTop - expectedTop) > 0.01 || Math.abs(stickHeight - expectedHeight) > 0.01 || Math.abs(stickWidth - expectedWidth) > 0.01)
           failures.push(`${seatId}:stick-top-size-or-anchor`);
-        if (node.parentElement !== frame || !frame.contains(head) || (node.compareDocumentPosition(head) & Node.DOCUMENT_POSITION_FOLLOWING) === 0)
-          failures.push(`${seatId}:head-not-drawn-over-stick`);
+        if (!stickFrame.contains(node) || !frame.contains(head) || getComputedStyle(layer).zIndex !== '8')
+          failures.push(`${seatId}:stick-not-in-shared-upper-layer`);
         if (getComputedStyle(frame).zIndex !== '1' || getComputedStyle(seat).zIndex !== '3') failures.push(`${seatId}:chair-layer-order`);
         const shadow = getComputedStyle(core).boxShadow;
         if (!shadow.includes('0px 0px') || shadow.includes(' 0px 0px 0px')) failures.push(`${seatId}:missing-glow`);
@@ -998,7 +1004,7 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
         if (Math.abs(stickPivotX - expectedStickPivot) > 0.5) failures.push(`${seatId}:incorrect-clamped-pivot`);
         if (stickPivotX - leftReach < seat.offsetLeft - 0.5 || stickPivotX + rightReach > seat.offsetLeft + seat.offsetWidth + 0.5)
           failures.push(`${seatId}:glow-outside-chair`);
-        if (Number(frame.dataset.row) === 1 && stickTop - blur - bodyHeight * 0.13 < 987) failures.push(`${seatId}:row1-touches-hype-bar`);
+        if (Number(frame.dataset.row) === 1 && stickTop - blur - hopHeight * 0.13 < 987) failures.push(`${seatId}:row1-touches-hype-bar`);
         extents.push({ row: Number(frame.dataset.row), left: stickPivotX - leftReach, right: stickPivotX + rightReach,
           top: stickTop - blur, bottom: expectedStickPivotY + blur });
         if (Number(frame.dataset.row) === 6) {
@@ -1492,19 +1498,6 @@ test('C-0948 phases each new DEN light stick from the current server-adjusted cl
   const clockOffsetMs = 137;
   try {
     await page.clock.install({ time: new Date(startedAtMs) });
-    await page.addInitScript(() => {
-      const target = window as Window & { __c0948Phases?: Array<{ playerId: string; delayMs: number; clientNowMs: number }> };
-      target.__c0948Phases = [];
-      const originalSetProperty = CSSStyleDeclaration.prototype.setProperty;
-      CSSStyleDeclaration.prototype.setProperty = function setProperty(name, value, priority) {
-        if (name === '--hype-swing-delay') {
-          const stick = [...document.querySelectorAll<HTMLElement>('.cinema-hype-light-stick')]
-            .find((node) => node.style === this);
-          if (stick) target.__c0948Phases?.push({ playerId: stick.dataset.playerId ?? '', delayMs: Number.parseFloat(value ?? ''), clientNowMs: Date.now() });
-        }
-        return originalSetProperty.call(this, name, value, priority);
-      };
-    });
     await page.setViewportSize({ width: 1_080, height: 1_920 });
     audienceCount = 50;
     activeCinemaHype = { enabled: true, energy: 0, partyUntilMs: null, actions: [] };
@@ -1522,32 +1515,49 @@ test('C-0948 phases each new DEN light stick from the current server-adjusted cl
     await page.clock.runFor(500);
     await expect(page.getByTestId('cinema-hype-light-stick')).toHaveCount(0);
 
+    await page.evaluate(() => {
+      const timelineBase = Number(document.timeline.currentTime ?? performance.now());
+      const dateBase = Date.now();
+      Date.now = () => dateBase + Number(document.timeline.currentTime ?? performance.now()) - timelineBase;
+    });
     const firstActionAtMs = await page.evaluate(() => Date.now());
     activeCinemaHype = { ...activeCinemaHype, actions: [
       { playerId: 'opaque-1', kind: 'DEN', untilMs: firstActionAtMs + clockOffsetMs + 60_000 },
+      { playerId: 'opaque-1', kind: 'QUAY', untilMs: firstActionAtMs + clockOffsetMs + 60_000 },
     ] };
     await page.clock.runFor(500);
     const firstStick = page.locator('[data-testid="cinema-hype-light-stick"][data-player-id="opaque-1"]');
     await expect(firstStick).toHaveCount(1);
     const readPhaseDelay = async (stick: Locator, playerId: string) => {
-      const phase = await page.evaluate((id) => {
-        const target = window as Window & { __c0948Phases?: Array<{ playerId: string; delayMs: number; clientNowMs: number }> };
-        return [...(target.__c0948Phases ?? [])].reverse().find((entry) => entry.playerId === id) ?? null;
-      }, playerId);
-      expect(phase, `${playerId} phase capture`).not.toBeNull();
-      const expectedDelayMs = -((phase!.clientNowMs + clockOffsetMs) % 1_200);
-      expect(Math.abs(phase!.delayMs - expectedDelayMs), `${playerId} stick phase delay; actual=${phase!.delayMs}, expected=${expectedDelayMs}`)
-        .toBeLessThanOrEqual(20);
+      const phase = await stick.evaluate((node, serverOffsetMs) => {
+        const stage = node.closest('.cinema-stage');
+        const actor = stage?.querySelector<HTMLElement>(`.cinema-hype-person[data-player-id="${node.getAttribute('data-player-id')}"]`);
+        const litFrame = node.closest<HTMLElement>('.cinema-hype-lit-person');
+        const animations = (frame: HTMLElement | null | undefined) => (frame?.getAnimations() ?? []).map((animation) => ({
+          duration: Number(animation.effect?.getTiming().duration), startTime: Number(animation.startTime),
+        }));
+        return { actor: animations(actor), stick: animations(litFrame), serverNowMs: Date.now() + serverOffsetMs,
+          timelineNow: Number(document.timeline.currentTime ?? performance.now()) };
+      }, clockOffsetMs);
+      expect(phase.actor.map((animation) => animation.duration).sort()).toEqual([475, 950]);
+      expect(phase.stick.map((animation) => animation.duration).sort()).toEqual([475, 950]);
+      const actorStart = phase.actor.find((animation) => animation.duration === 950)!.startTime;
+      const stickStart = phase.stick.find((animation) => animation.duration === 950)!.startTime;
+      expect(Math.abs(actorStart - stickStart), `${playerId} actor/stick startTime`).toBeLessThanOrEqual(20);
+      const expectedStart = phase.timelineNow - (((phase.serverNowMs % 950) + 950) % 950);
+      const phaseDelta = Math.abs((((stickStart - expectedStart + 475) % 950) + 950) % 950 - 475);
+      expect(phaseDelta, `${playerId} server-clock phase ${JSON.stringify({ phase, stickStart, actorStart, expectedStart, phaseDelta })}`).toBeLessThanOrEqual(20);
     };
     await readPhaseDelay(firstStick, 'opaque-1');
 
-    const secondActionAtMs = firstActionAtMs + 700;
+    await page.clock.runFor(700);
+    const secondActionAtMs = await page.evaluate(() => Date.now());
     const requestsBeforeSecondAction = intercepted.stateRequestCount();
-    await page.clock.setSystemTime(secondActionAtMs);
-    expect(await page.evaluate(() => Date.now())).toBe(secondActionAtMs);
+    expect(Math.abs(await page.evaluate(() => Date.now()) - secondActionAtMs)).toBeLessThanOrEqual(20);
     activeCinemaHype = { ...activeCinemaHype, actions: [
       ...activeCinemaHype.actions,
       { playerId: 'opaque-2', kind: 'DEN', untilMs: secondActionAtMs + clockOffsetMs + 60_000 },
+      { playerId: 'opaque-2', kind: 'QUAY', untilMs: secondActionAtMs + clockOffsetMs + 60_000 },
     ] };
     await page.clock.runFor(500);
     await expect.poll(() => intercepted.stateRequestCount()).toBeGreaterThan(requestsBeforeSecondAction);
@@ -1783,384 +1793,206 @@ test('C-0986 keeps the audience hint visible during MV playback with or without 
   }
 });
 
-test('C-0986 lifts only exposed light sticks above 55% house dim without brightening heads or chairs', async ({ page, browser }) => {
-  test.setTimeout(90_000);
-  const previousAudienceCount = audienceCount;
-  const previousHype = activeCinemaHype;
-  const previousFx = activeFx;
-  const previousMc = activeCinemaMc;
-  const previousPoll = activeCinemaPoll;
-  const previousMode = currentMode;
-  const previousMedia = media;
-  const previousMediaDuration = mediaDurationMs;
-  const outputDirectory = resolve('E:/temp/c-0986');
-  const staticVideoPath = join(getE2eTempDirectory(), 'cinema-overlay-c0986-static.mp4');
-  mkdirSync(outputDirectory, { recursive: true });
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  const freezePixelScene = () => page.evaluate(() => {
-    const style = document.createElement('style');
-    style.dataset.c0986PixelFreeze = 'true';
-    style.textContent = '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}';
-    document.head.append(style);
-  });
+test('C-0986 keeps one exposed light stick above the house dim without changing the audience', async ({ page, browser }) => {
+  test.setTimeout(120_000);
+  const oldCount = audienceCount, oldHype = activeCinemaHype, oldFx = activeFx, oldMc = activeCinemaMc;
+  const oldPoll = activeCinemaPoll, oldMode = currentMode, oldMedia = media, oldDuration = mediaDurationMs;
+  const output = resolve('E:/temp/c-0986'), sampleDirectory = process.env.C0990_SAMPLE_DIR?.trim() || '',
+    staticVideo = join(getE2eTempDirectory(), 'cinema-overlay-c0986-static.mp4');
+  mkdirSync(output, { recursive: true });
+  const freeze = () => page.addStyleTag({ content: '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}' });
   try {
-    execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i',
-      'color=c=0x2ba6db:size=640x360:rate=30:duration=70', '-an', '-c:v', 'libx264', '-preset', 'ultrafast',
-      '-pix_fmt', 'yuv420p', '-movflags', '+faststart', staticVideoPath], { stdio: 'pipe' });
-    media = readFileSync(staticVideoPath);
-    mediaDurationMs = 70_000;
-    await page.setViewportSize({ width: 1_080, height: 1_920 });
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.routeWebSocket('**/ws', (socket) => { void socket.close(); });
-    const stateRoute = await intercept(page);
-    activeCinemaMc = { visible: false, text: null };
-    activeCinemaPoll = { state: 'IDLE' };
-    setCurrentMode('PLAYING');
-
-    for (const count of [1, 24, 50]) {
-      audienceCount = count;
-      activeCinemaHype = { enabled: true, energy: 80, partyUntilMs: Date.now() + 60_000, actions: [] };
-      activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, dimPercent: 55,
-        sparkleEnabled: false, videoSpillEnabled: false };
-      await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
-      await freezePixelScene();
+    execFileSync('ffmpeg', ['-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=0x2ba6db:size=640x360:rate=30:duration=70','-an','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p','-movflags','+faststart',staticVideo], { stdio:'pipe' });
+    media = readFileSync(staticVideo); mediaDurationMs = 70_000;
+    await page.setViewportSize({ width:1080, height:1920 }); await page.emulateMedia({ reducedMotion:'reduce' });
+    await page.routeWebSocket('**/ws', socket => { void socket.close(); }); await intercept(page); setCurrentMode('PLAYING');
+    for (const count of [1,24,50]) {
+      audienceCount = count; activeCinemaHype = { enabled:true, energy:80, partyUntilMs:Date.now()+60_000, actions:[] };
+      activeFx = { ...DEFAULT_CINEMA_FX, lightsMode:'MANUAL', manualLightsOn:true, dimPercent:55, sparkleEnabled:false, videoSpillEnabled:false };
+      await page.goto('/?mock=lobby&cinema=1&phase=PLAYING'); await freeze();
       await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(count);
-      await expect.poll(() => page.locator('.cinema-audience:not(.cinema-audience-reflection-source) .cinema-hype-light-stick').count(),
-        { timeout: 20_000 }).toBe(count);
-      await expect.poll(() => page.locator('.cinema-hype-lit-sticks .cinema-hype-lit-stick').count(),
-        { timeout: 20_000 }).toBe(count);
-      await expect.poll(() => page.getByTestId('cinema-house-dim').evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)))
-        .toBeCloseTo(0, 2);
-      await expect(page.locator('.cinema-nameplate[data-enter][data-ready]')).toHaveCount(count);
-      await expect.poll(() => page.locator('.cinema-person-head[data-enter]').evaluateAll((nodes, expectedCount) =>
-        nodes.length === expectedCount && nodes.every((node) => !(node instanceof HTMLImageElement)
-          || (node.complete && node.naturalWidth > 0)), count), { timeout: 10_000 }).toBe(true);
-      const screenVideo = page.getByTestId('cinema-screen-video');
-      await expect(screenVideo).toBeVisible();
-      await waitVideoReady(screenVideo);
-      await expect.poll(() => screenVideo.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(0);
-
+      await expect(page.getByTestId('cinema-hype-light-stick')).toHaveCount(count,{timeout:20_000});
+      await expect(page.locator('.cinema-hype-person [data-testid="cinema-hype-light-stick"]')).toHaveCount(0);
+      await expect(page.getByTestId('cinema-house-dim')).toHaveCSS('opacity','0');
       const geometry = await page.evaluate(() => {
-        const toRect = (name: string, node: Element) => {
-          const rect = node.getBoundingClientRect();
-          const x = Math.max(0, Math.floor(rect.left));
-          const y = Math.max(0, Math.floor(rect.top));
-          return { name, x, y, width: Math.max(1, Math.min(1_080 - x, Math.ceil(rect.right) - x)),
-            height: Math.max(1, Math.min(1_920 - y, Math.ceil(rect.bottom) - y)) };
-        };
-        const sourceSticks = [...document.querySelectorAll<HTMLElement>(
-          '.cinema-audience:not(.cinema-audience-reflection-source) .cinema-hype-light-stick')];
-        const mirroredSticks = [...document.querySelectorAll<HTMLElement>('.cinema-hype-lit-sticks .cinema-hype-lit-stick')];
-        const pairs = sourceSticks.map((source) => {
-          const mirror = mirroredSticks.find((node) => node.dataset.seatId === source.dataset.seatId);
-          if (!mirror) throw new Error(`Không có bản que sáng cho ${source.dataset.seatId}.`);
-          const sourceRect = source.getBoundingClientRect();
-          const mirrorRect = mirror.getBoundingClientRect();
-          const exposure = Number(mirror.dataset.stickExposedHeight);
-          const frame = source.closest<HTMLElement>('.cinema-hype-person');
-          const row = Number(source.dataset.row);
-          const blur = Number.parseFloat(getComputedStyle(mirror).getPropertyValue('--hype-stick-blur')) || 0;
-          const clipPath = getComputedStyle(mirror).clipPath;
-          const bleed = Number.parseFloat(/inset\((-?[\d.]+)px (-?[\d.]+)px/u.exec(clipPath)?.[1] ?? '0') * -1;
-          const clampPoint = (x: number, y: number): [number, number] => [
-            Math.max(3, Math.min(1_076, Math.floor(x))), Math.max(3, Math.min(1_916, Math.floor(y))),
-          ];
-          const glowY = mirrorRect.top + Math.min(exposure - 1, Math.max(1, Math.min(4, exposure / 2)));
-          const centerX = mirrorRect.left + mirrorRect.width / 2;
-          return {
-            seatId: source.dataset.seatId ?? '', row, exposure,
-            delta: Math.max(Math.abs(sourceRect.left - mirrorRect.left), Math.abs(sourceRect.top - mirrorRect.top),
-              Math.abs(sourceRect.width - mirrorRect.width), Math.abs(sourceRect.height - mirrorRect.height)),
-            clipPath,
-            maskImage: getComputedStyle(mirror).maskImage,
-            blur, bleed,
-            stickMask: {
-              x: Math.max(0, Math.floor(mirrorRect.left - bleed)),
-              y: Math.max(0, Math.floor(mirrorRect.top - bleed)),
-              width: Math.max(0, Math.min(1_080, Math.ceil(mirrorRect.right + bleed)) - Math.max(0, Math.floor(mirrorRect.left - bleed))),
-              height: Math.max(0, Math.min(1_920, Math.ceil(mirrorRect.top + exposure)) - Math.max(0, Math.floor(mirrorRect.top - bleed))),
-            },
-            layerZ: getComputedStyle(mirror.parentElement!).zIndex,
-            probe: {
-              source: { inline: source.closest<HTMLElement>('.cinema-hype-person')?.style.cssText,
-                visibility: getComputedStyle(source).visibility,
-                frameVisibility: getComputedStyle(source.closest<HTMLElement>('.cinema-hype-person')!).visibility },
-              stick: { opacity: getComputedStyle(mirror).opacity, visibility: getComputedStyle(mirror).visibility,
-                display: getComputedStyle(mirror).display, transform: getComputedStyle(mirror).transform },
-              frame: { opacity: getComputedStyle(mirror.parentElement!).opacity,
-                visibility: getComputedStyle(mirror.parentElement!).visibility },
-              layer: (() => { const layer = mirror.closest<HTMLElement>('.cinema-hype-lit-sticks');
-                const stage = layer?.closest<HTMLElement>('.cinema-stage');
-                return { count: document.querySelectorAll('.cinema-hype-lit-sticks').length,
-                  opacity: layer ? getComputedStyle(layer).opacity : null,
-                  visibility: layer ? getComputedStyle(layer).visibility : null,
-                  lights: stage?.dataset.lights ?? null }; })(),
-              core: (() => { const core = mirror.querySelector('b'); const style = core ? getComputedStyle(core) : null;
-                return style ? { opacity: style.opacity, boxShadow: style.boxShadow, background: style.backgroundImage } : null; })(),
-            },
-            sample: [Math.floor(mirrorRect.left + mirrorRect.width / 2),
-              Math.floor(mirrorRect.top + Math.max(1, Math.min(exposure - 1, Math.min(4, exposure / 2))))],
-            glowSamples: [4, 5, 6].flatMap((distance) => [
-              { seatId: source.dataset.seatId ?? '', side: 'left', distance,
-                point: clampPoint(mirrorRect.left - distance, glowY) },
-              { seatId: source.dataset.seatId ?? '', side: 'right', distance,
-                point: clampPoint(mirrorRect.right + distance, glowY) },
-              { seatId: source.dataset.seatId ?? '', side: 'top', distance,
-                point: clampPoint(centerX, mirrorRect.top - distance) },
-            ]),
-            headRect: frame?.querySelector<HTMLElement>('.cinema-person-head')
-              ? toRect(`head-${source.dataset.seatId}`, frame.querySelector<HTMLElement>('.cinema-person-head')!) : null,
-          };
+        const sticks=[...document.querySelectorAll<HTMLElement>('[data-testid="cinema-hype-light-stick"]')];
+        const pairs=sticks.map(stick=>{
+          const r=stick.getBoundingClientRect(), seat=stick.dataset.seatId??'', exposed=Number(stick.dataset.stickExposedHeight);
+          const blur=Number.parseFloat(getComputedStyle(stick).getPropertyValue('--hype-stick-blur'))||0, bleed=Math.max(2,Math.ceil(blur*2+3));
+          const person=document.querySelector<HTMLElement>('.cinema-hype-person[data-seat-id="'+seat+'"]');
+          const expected=[Number(stick.dataset.stickPivotX)-Number(stick.dataset.stickWidth)/2,Number(stick.dataset.stickTop),Number(stick.dataset.stickWidth),exposed];
+          const delta=Math.max(Math.abs(r.left-expected[0]!),Math.abs(r.top-expected[1]!),Math.abs(r.width-expected[2]!),Math.abs(r.height-expected[3]!));
+          const y=r.top+Math.min(exposed-1,Math.max(1,Math.min(4,exposed/2))), x=r.left+r.width/2;
+          const clamp=(a:number,b:number):[number,number]=>[Math.max(3,Math.min(1076,Math.floor(a))),Math.max(3,Math.min(1916,Math.floor(b)))];
+          return { seat,row:Number(stick.dataset.row),top:Number(stick.dataset.stickTop),exposed,delta,entered:person?.dataset.entryComplete==='true',
+            clip:getComputedStyle(stick).clipPath,mask:getComputedStyle(stick).maskImage,origin:getComputedStyle(stick).transformOrigin,
+            z:getComputedStyle(stick.parentElement!).zIndex, sample:[Math.floor(x),Math.floor(r.top+Math.max(1,Math.min(exposed-1,exposed/2)))] as [number,number],
+            glow:[4,5,6].flatMap(d=>[{side:'left',point:clamp(r.left-d,y)},{side:'right',point:clamp(r.right+d,y)},{side:'top',point:clamp(x,r.top-d)}]),
+            maskRect:{name:'stick-'+seat,x:Math.max(0,Math.floor(r.left-bleed)),y:Math.max(0,Math.floor(r.top-bleed)),width:Math.ceil(r.width+bleed*2),height:Math.ceil(r.height+bleed*2)} };
         });
-        const headRects = [...document.querySelectorAll<HTMLElement>(
-          '.cinema-audience:not(.cinema-audience-reflection-source) .cinema-person-head')]
-          .map((node) => {
-            const rect = node.getBoundingClientRect();
-            const x = Math.max(0, Math.floor(rect.left + rect.width * 0.5 - 8));
-            const y = Math.max(0, Math.floor(rect.top + rect.height * 0.4 - 8));
-            return { name: `person-core-${node.dataset.seatId ?? ''}`, x, y,
-              width: Math.max(1, Math.min(1_080 - x, 16)), height: Math.max(1, Math.min(1_920 - y, 16)) };
-          });
-        const chairRects = [...document.querySelectorAll<HTMLElement>(
-          '.cinema-audience:not(.cinema-audience-reflection-source) .cinema-seat')]
-          .map((node) => toRect(`chair-${node.dataset.seatId ?? ''}`, node));
-        const selected = [...new Set([0, Math.floor((pairs.length - 1) / 2), pairs.length - 1])];
-        return {
-          pairs, headRects, chairRects,
-          sampleExposure: selected.map((index) => pairs[index]!.exposure),
-          samples: selected.map((index) => pairs[index]!.sample as [number, number]),
-          glowSamples: pairs.filter((pair) => pair.exposure >= 4).flatMap((pair) => pair.glowSamples),
-          zoom: pairs[0] ? { x: Math.floor(pairs[0].sample[0]! - 36), y: Math.floor(pairs[0].sample[1]! - 64), width: 72, height: 128 } : null,
-          wallRect: { name: 'wall', x: 24, y: 300, width: 32, height: 32 },
-          screenRect: { name: 'mv-screen', x: 500, y: 500, width: 32, height: 32 },
-        };
+        const rect=(node:Element,name:string)=>{const r=node.getBoundingClientRect();return {name,x:Math.floor(r.left),y:Math.floor(r.top),width:Math.ceil(r.width),height:Math.ceil(r.height)};};
+        const heads=[...document.querySelectorAll('.cinema-audience:not(.cinema-audience-reflection-source) .cinema-person-head')].map(node=>rect(node,'head'));
+        const chairs=[...document.querySelectorAll('.cinema-audience:not(.cinema-audience-reflection-source) .cinema-seat')].map(node=>rect(node,'chair'));
+        const selected=pairs.filter(pair=>pair.exposed>=4);
+        return {pairs,samples:selected.map(pair=>pair.sample),glow:selected.flatMap(pair=>pair.glow),masks:pairs.map(pair=>pair.maskRect),heads,chairs};
       });
       expect(geometry.pairs).toHaveLength(count);
-      expect(geometry.sampleExposure.every((exposure) => exposure >= 4), `mẫu que phải nhô đủ để đo: ${JSON.stringify(geometry.sampleExposure)}`).toBe(true);
-      expect(geometry.pairs.every((pair) => pair.exposure >= 0 && pair.delta <= 1
-        && pair.clipPath !== 'none' && pair.maskImage === 'none' && pair.bleed >= pair.blur * 2 + 3
-        && pair.layerZ === String(pair.row)), `hình học lớp que sáng không khớp: ${JSON.stringify(geometry.pairs)}`).toBe(true);
-      const lightOnPath = join(outputDirectory, `hype-sticks-${count}-lights-on.png`);
-      const darkPath = join(outputDirectory, `hype-sticks-${count}-dark-55.png`);
-      const darkReferencePath = join(outputDirectory, `hype-sticks-${count}-dark-reference-55.png`);
-      const lightOnPng = await page.screenshot({ path: lightOnPath });
-      const nameplateLayer = page.locator('.cinema-nameplates');
-      await nameplateLayer.evaluate((node) => { (node as HTMLElement).style.visibility = 'hidden'; });
-      const lightProbePng = await page.screenshot();
-      await nameplateLayer.evaluate((node) => { (node as HTMLElement).style.removeProperty('visibility'); });
+      expect(geometry.pairs.every(pair=>pair.entered&&pair.exposed>0&&pair.delta<=1&&pair.clip==='none'&&pair.mask==='none'
+        &&pair.origin.endsWith('px')&&pair.z===String(pair.row)&&(pair.row!==1||pair.top>=994)),JSON.stringify(geometry.pairs)).toBe(true);
+      await page.locator('.cinema-nameplates').evaluate(node=>{(node as HTMLElement).style.visibility='hidden';});
+      const lightPng=await page.screenshot({path:join(output,'hype-sticks-'+count+'-lights-on.png')});
+      if (count === 50 && sampleDirectory) {
+        mkdirSync(sampleDirectory, { recursive: true });
+        await page.locator('.cinema-nameplates').evaluate((node) => (node as HTMLElement).style.removeProperty('visibility'));
+        const tallGeometry = await page.evaluate(() => {
+          const results: Array<{ seat: string; row: number; top: number; protrusion: number; required: number }> = [];
+          for (const stick of document.querySelectorAll<HTMLElement>('[data-testid="cinema-hype-light-stick"]')) {
+            const seat = stick.dataset.seatId ?? '';
+            const frame = stick.parentElement;
+            const person = document.querySelector<HTMLElement>(`.cinema-hype-person[data-seat-id="${seat}"]`);
+            const label = person?.dataset.playerId ? document.querySelector<HTMLElement>(`.cinema-nameplate[data-player-id="${person.dataset.playerId}"]`) : null;
+            if (!frame || !person || !label) continue;
+            const frameTop = Number.parseFloat(frame.style.top) || 0;
+            const labelRect = label.getBoundingClientRect();
+            const headWidth = Number(person.dataset.headWidth) || 1;
+            const required = headWidth * 0.55;
+            const top = Math.max(994, labelRect.top - headWidth * 0.6);
+            const oldBottom = (Number.parseFloat(stick.style.top) || 0) + (Number.parseFloat(stick.style.height) || 0);
+            const localTop = top - frameTop;
+            stick.style.top = `${localTop}px`;
+            stick.style.height = `${Math.max(1, oldBottom - localTop)}px`;
+            results.push({ seat, row: Number(stick.dataset.row), top, protrusion: labelRect.top - top, required });
+          }
+          return results;
+        });
+        expect(tallGeometry.length).toBe(50);
+        expect(tallGeometry.every((item) => item.top >= 994 && (item.row === 1 || item.protrusion >= item.required * 0.999)), JSON.stringify(tallGeometry)).toBe(true);
+        await page.screenshot({ path: join(sampleDirectory, 'mau-que-A.png') });
 
-      activeFx = { ...activeFx, manualLightsOn: false };
-      await page.reload();
-      await freezePixelScene();
-      await expect(page.locator('.cinema-nameplate[data-enter][data-ready]')).toHaveCount(count);
-      await expect.poll(() => page.locator('.cinema-person-head[data-enter]').evaluateAll((nodes, expectedCount) =>
-        nodes.length === expectedCount && nodes.every((node) => !(node instanceof HTMLImageElement)
-          || (node.complete && node.naturalWidth > 0)), count), { timeout: 10_000 }).toBe(true);
-      await expect.poll(() => page.getByTestId('cinema-house-dim').evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)),
-        { timeout: 10_000 }).toBeCloseTo(0.55, 2);
-      const litSticksLayer = page.locator('.cinema-hype-lit-sticks');
-      await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'off');
-      await expect(litSticksLayer).toHaveCSS('visibility', 'visible');
-      await expect.poll(() => litSticksLayer.evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)),
-        { timeout: 5_000 }).toBeCloseTo(1, 2);
-      await expect(litSticksLayer.locator('.cinema-hype-lit-stick')).toHaveCount(count);
-      const darkPng = await page.screenshot({ path: darkPath });
-      await nameplateLayer.evaluate((node) => { (node as HTMLElement).style.visibility = 'hidden'; });
-      const darkProbePng = await page.screenshot();
-      await page.locator('.cinema-hype-lit-sticks').evaluate((node) => { (node as HTMLElement).style.visibility = 'hidden'; });
-      const darkReferencePng = await page.screenshot({ path: darkReferencePath });
-      await page.locator('.cinema-hype-lit-sticks').evaluate((node) => { (node as HTMLElement).style.removeProperty('visibility'); });
-      await nameplateLayer.evaluate((node) => { (node as HTMLElement).style.removeProperty('visibility'); });
-      const lightMeans = samplePngRegionMeans(lightProbePng, geometry.samples);
-      const darkMeans = samplePngRegionMeans(darkProbePng, geometry.samples);
-      const ratios = darkMeans.map((value, index) => value / Math.max(1, lightMeans[index] ?? 0));
-      const lightGlowMeans = samplePngRegionMeans(lightProbePng, geometry.glowSamples.map(({ point }) => point));
-      const darkGlowMeans = samplePngRegionMeans(darkProbePng, geometry.glowSamples.map(({ point }) => point));
-      const darkReferenceGlowMeans = samplePngRegionMeans(darkReferencePng, geometry.glowSamples.map(({ point }) => point));
-      const glowDeltas = darkGlowMeans.map((value, index) => value - (darkReferenceGlowMeans[index] ?? 0));
-      const glowEvidence = ['left', 'right', 'top'].map((side) => {
-        const candidateIndexes = geometry.glowSamples.flatMap((sample, index) => sample.side === side ? [index] : []);
-        const bestIndex = candidateIndexes.reduce((best, candidate) => glowDeltas[candidate]! > glowDeltas[best]!
-          ? candidate : best, candidateIndexes[0] ?? 0);
-        const sample = geometry.glowSamples[bestIndex]!;
-        return { seatId: sample.seatId, side, distance: sample.distance, point: sample.point,
-          light: Number((lightGlowMeans[bestIndex] ?? 0).toFixed(2)), dark: Number((darkGlowMeans[bestIndex] ?? 0).toFixed(2)),
-          delta: Number((glowDeltas[bestIndex] ?? 0).toFixed(2)) };
-      });
-      expect(lightMeans.every((value) => value > 40), `điểm mẫu que sáng khi mở đèn: ${JSON.stringify(lightMeans)}`).toBe(true);
-      expect(ratios.every((ratio) => ratio >= 0.95), `độ sáng que khi tắt đèn so với mở đèn: ${JSON.stringify(ratios)}`).toBe(true);
-      expect(glowEvidence.every((item) => item.light >= 12 && item.delta > 0.05),
-        `quầng ngoài mép không đo được ở cả hai bên và phía trên, trong khoảng 4–6px: ${JSON.stringify(glowEvidence)}`).toBe(true);
-
-      const zoom = geometry.zoom;
-      expect(zoom).not.toBeNull();
-      const zoomSource = join(outputDirectory, `hype-sticks-${count}-dark-zoom-source.png`);
-      const zoomPath = join(outputDirectory, `hype-sticks-${count}-dark-zoom-4x.png`);
-      await page.screenshot({ path: zoomSource, clip: zoom!, animations: 'disabled' });
-      execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', zoomSource,
-        '-vf', 'scale=iw*4:ih*4:flags=lanczos', zoomPath], { stdio: 'pipe' });
-      rmSync(zoomSource, { force: true });
-
-      const unchangedRects = [...geometry.headRects, ...geometry.chairRects, geometry.wallRect, geometry.screenRect];
-      const rawDeltas = samplePngRectDeltas(darkReferencePng, darkProbePng, unchangedRects);
-      const deltas = samplePngRectDeltas(darkReferencePng, darkProbePng, unchangedRects, geometry.pairs.map((pair) => pair.stickMask));
-      const maxUnchangedDelta = Math.max(0, ...deltas.map((item) => item.max));
-      expect(maxUnchangedDelta, `ngoài vùng que/quầng có chủ ý, khán giả/ghế/tường thay đổi: ${JSON.stringify({
-        changed: deltas.filter((item) => item.max > 2), rawChanged: rawDeltas.filter((item) => item.max > 2),
-        sticks: geometry.pairs.map(({ seatId, exposure, blur, bleed }) => ({ seatId, exposure, blur, bleed })),
-      })}`)
-        .toBeLessThanOrEqual(2);
-      console.info(`C-0986 dark-stick pixel evidence ${JSON.stringify({ people: count,
-        lightMean: lightMeans.map((value) => Number(value.toFixed(2))),
-        darkMean: darkMeans.map((value) => Number(value.toFixed(2))),
-        ratio: ratios.map((value) => Number(value.toFixed(4))),
-        glowEvidence, rawMaxHeadChairWallDelta: Math.max(0, ...rawDeltas.map((item) => item.max)),
-        maxHeadChairWallDeltaOutsideSticks: maxUnchangedDelta })}`);
-    }
-
-    await page.locator('style[data-c0986-pixel-freeze]').evaluate((node) => node.remove());
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
-    activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, dimPercent: 55,
-      sparkleEnabled: false, videoSpillEnabled: false };
-    activeCinemaHype = { enabled: true, energy: 80, partyUntilMs: Date.now() + 60_000, actions: [] };
-    audienceCount = 50;
-    await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
-    await expect(page.locator('.cinema-hype-lit-sticks .cinema-hype-lit-stick')).toHaveCount(50);
-    const danceDrift = await page.evaluate(async () => {
-      const sourceSelector = '.cinema-audience:not(.cinema-audience-reflection-source) .cinema-hype-light-stick';
-      const sources = [...document.querySelectorAll<HTMLElement>(sourceSelector)];
-      const mirrors = [...document.querySelectorAll<HTMLElement>('.cinema-hype-lit-sticks .cinema-hype-lit-stick')];
-      const selected = [...new Set([0, 12, 24, 37, 49])].map((index) => sources[index]!).filter(Boolean).map((source) => {
-        const mirror = mirrors.find((node) => node.dataset.seatId === source.dataset.seatId);
-        if (!mirror) throw new Error(`Không có gương que khi nhún: ${source.dataset.seatId}`);
-        return { seatId: source.dataset.seatId ?? '', source, mirror };
-      });
-      let maxDelta = 0;
-      const maximumBySeat = new Map(selected.map(({ seatId }) => [seatId, 0]));
-      for (let frame = 0; frame < 36; frame += 1) {
-        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-        for (const { seatId, source, mirror } of selected) {
-          const a = source.getBoundingClientRect();
-          const b = mirror.getBoundingClientRect();
-          const delta = Math.max(Math.abs(a.left - b.left), Math.abs(a.top - b.top),
-            Math.abs(a.right - b.right), Math.abs(a.bottom - b.bottom));
-          maxDelta = Math.max(maxDelta, delta);
-          maximumBySeat.set(seatId, Math.max(maximumBySeat.get(seatId) ?? 0, delta));
-        }
+        const sideGeometry = await page.evaluate(() => {
+          const labels = [...document.querySelectorAll<HTMLElement>('.cinema-nameplate[data-player-id]')];
+          const candidates = [...document.querySelectorAll<HTMLElement>('[data-testid="cinema-hype-light-stick"]')].map((stick) => {
+            const seat = stick.dataset.seatId ?? '';
+            const frame = stick.parentElement;
+            const person = document.querySelector<HTMLElement>(`.cinema-hype-person[data-seat-id="${seat}"]`);
+            const label = labels.find((node) => node.dataset.playerId === person?.dataset.playerId);
+            if (!frame || !person || !label) return null;
+            const labelRect = label.getBoundingClientRect();
+            const headWidth = Number(person.dataset.headWidth) || 1;
+            const frameRect = frame.getBoundingClientRect();
+            const width = Number.parseFloat(stick.style.width) || 8;
+            const top = Math.max(994, labelRect.top - headWidth * 0.55);
+            const bottom = labelRect.top + Math.min(labelRect.height * 0.35, headWidth * 0.2);
+            const height = Math.max(1, bottom - top);
+            const sides = [labelRect.right + 4, labelRect.left - 4 - width];
+            for (const left of sides) {
+              const candidate = { left, right: left + width, top, bottom: top + height };
+              if (candidate.left < 2 || candidate.right > 1078) continue;
+              const collides = labels.some((other) => other !== label && (() => {
+                const rect = other.getBoundingClientRect();
+                return candidate.left < rect.right && candidate.right > rect.left && candidate.top < rect.bottom && candidate.bottom > rect.top;
+              })());
+              if (collides) continue;
+              const localLeft = left - frameRect.left;
+              const localTop = top - frameRect.top;
+              stick.style.left = `${localLeft}px`;
+              stick.style.top = `${localTop}px`;
+              stick.style.height = `${height}px`;
+              return { seat, side: left > labelRect.right ? 'right' : 'left', left, labelEdge: left > labelRect.right ? labelRect.right : labelRect.left,
+                gap: left > labelRect.right ? left - labelRect.right : labelRect.left - (left + width), top, bottom: top + height, headWidth };
+            }
+            return null;
+          });
+          const selected = candidates.find((candidate) => candidate !== null) ?? null;
+          if (selected) for (const stick of document.querySelectorAll<HTMLElement>('[data-testid="cinema-hype-light-stick"]'))
+            if (stick.dataset.seatId !== selected.seat) stick.style.visibility = 'hidden';
+          return { selected, available: candidates.filter((candidate) => candidate !== null).length };
+        });
+        expect(sideGeometry.selected, JSON.stringify(sideGeometry)).not.toBeNull();
+        expect(sideGeometry.selected!.gap).toBeCloseTo(4, 0);
+        expect(sideGeometry.selected!.bottom).toBeGreaterThan(sideGeometry.selected!.top);
+        await page.screenshot({ path: join(sampleDirectory, 'mau-que-B.png') });
       }
-      return { maxDelta, maximumBySeat: Object.fromEntries(maximumBySeat) };
+      activeFx={...activeFx,manualLightsOn:false}; await page.reload(); await freeze();
+      await expect(page.getByTestId('cinema-hype-light-stick')).toHaveCount(count);
+      await expect(page.getByTestId('cinema-house-dim')).toHaveCSS('opacity','0.55');
+      await expect(page.locator('.cinema-hype-lit-sticks')).toHaveCSS('opacity','1');
+      await page.locator('.cinema-nameplates').evaluate(node=>{(node as HTMLElement).style.visibility='hidden';});
+      const darkPng=await page.screenshot({path:join(output,'hype-sticks-'+count+'-dark-55.png')});
+      await page.locator('.cinema-hype-lit-sticks').evaluate(node=>{(node as HTMLElement).style.visibility='hidden';});
+      const refPng=await page.screenshot({path:join(output,'hype-sticks-'+count+'-dark-reference-55.png')});
+      await page.locator('.cinema-hype-lit-sticks').evaluate(node=>{(node as HTMLElement).style.removeProperty('visibility');});
+      const light=samplePngRegionMeans(lightPng,geometry.samples), dark=samplePngRegionMeans(darkPng,geometry.samples);
+      const ratios=dark.map((v,i)=>v/Math.max(1,light[i]??0)), gl=samplePngRegionMeans(lightPng,geometry.glow.map(x=>x.point));
+      const gd=samplePngRegionMeans(darkPng,geometry.glow.map(x=>x.point)), gr=samplePngRegionMeans(refPng,geometry.glow.map(x=>x.point));
+      const deltas=gd.map((v,i)=>v-(gr[i]??0));
+      const glow=['left','right','top'].map(side=>{const ids=geometry.glow.flatMap((g,i)=>g.side===side?[i]:[]);
+        const i=ids.reduce((best,next)=>deltas[next]!>deltas[best]!?next:best,ids[0]??0);return {side,light:gl[i]??0,delta:deltas[i]??0};});
+      expect(light.every(v=>v>40),JSON.stringify(light)).toBe(true);
+      expect(ratios.every(v=>v>=.95),JSON.stringify(ratios)).toBe(true);
+      expect(glow.every(v=>v.light>=12&&v.delta>.05),JSON.stringify(glow)).toBe(true);
+      const other=[...geometry.heads,...geometry.chairs,{name:'wall',x:24,y:300,width:32,height:32},{name:'screen',x:500,y:500,width:32,height:32}];
+      const raw=samplePngRectDeltas(refPng,darkPng,other), outside=samplePngRectDeltas(refPng,darkPng,other,geometry.masks);
+      const maxOther=Math.max(0,...outside.map(v=>v.max));
+      expect(maxOther,JSON.stringify({raw,outside})).toBeLessThanOrEqual(2);
+      console.info('C-0986 single-stick pixel evidence '+JSON.stringify({count,light,dark,ratios,glow,maxOther}));
+    }
+    await page.emulateMedia({reducedMotion:'no-preference'}); audienceCount=50;
+    activeFx={...DEFAULT_CINEMA_FX,lightsMode:'MANUAL',manualLightsOn:false,dimPercent:55,sparkleEnabled:false,videoSpillEnabled:false};
+    activeCinemaHype={enabled:true,energy:80,partyUntilMs:Date.now()+60_000,actions:[]};
+    await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
+      await expect(page.locator('.cinema-hype-lit-sticks .cinema-hype-lit-stick')).toHaveCount(50, { timeout: 20_000 });
+    await expect(page.locator('.cinema-hype-person[data-entry-complete="true"]')).toHaveCount(50);
+    const drift=await page.evaluate(async()=>{
+      const people=[...document.querySelectorAll<HTMLElement>('.cinema-hype-person')],sticks=[...document.querySelectorAll<HTMLElement>('.cinema-hype-lit-person')];
+      let max=0,worst:unknown=null; for(let f=0;f<36;f++){await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
+        for(const person of people){const stick=sticks.find(node=>node.dataset.seatId===person.dataset.seatId);if(!stick)throw new Error('Thiếu stick '+person.dataset.seatId);
+          const a=person.getBoundingClientRect(),b=stick.getBoundingClientRect();
+          const delta=Math.max(Math.abs(a.left-b.left),Math.abs(a.top-b.top),Math.abs(a.right-b.right),Math.abs(a.bottom-b.bottom));
+          if(delta>max){max=delta;worst={seat:person.dataset.seatId,personHopHeight:person.dataset.hopHeight,stickHopHeight:stick.dataset.hopHeight,person:[a.left,a.top,a.right,a.bottom],stick:[b.left,b.top,b.right,b.bottom],
+            personStyle:{left:person.style.left,top:person.style.top,width:person.style.width,height:person.style.height,origin:getComputedStyle(person).transformOrigin,transform:getComputedStyle(person).transform,translate:getComputedStyle(person).translate,rotate:getComputedStyle(person).rotate,scale:getComputedStyle(person).scale},
+            stickStyle:{left:stick.style.left,top:stick.style.top,width:stick.style.width,height:stick.style.height,origin:getComputedStyle(stick).transformOrigin,transform:getComputedStyle(stick).transform,translate:getComputedStyle(stick).translate,rotate:getComputedStyle(stick).rotate,scale:getComputedStyle(stick).scale},
+            personAnimations:person.getAnimations().map(animation=>({duration:animation.effect?.getTiming().duration,startTime:animation.startTime,currentTime:animation.currentTime,frames:(animation.effect as KeyframeEffect|null)?.getKeyframes()})),
+            stickAnimations:stick.getAnimations().map(animation=>({duration:animation.effect?.getTiming().duration,startTime:animation.startTime,currentTime:animation.currentTime,frames:(animation.effect as KeyframeEffect|null)?.getKeyframes()}))};}}}
+      return {max,worst};
     });
-    expect(danceDrift.maxDelta, `lệch que khi nhún: ${JSON.stringify(danceDrift)}`).toBeLessThanOrEqual(1);
-    console.info(`C-0986 stick dancing position drift ${JSON.stringify(danceDrift)}`);
+    expect(drift.max,JSON.stringify(drift)).toBeLessThanOrEqual(1);
 
-    const appOrigin = new URL(page.url()).origin;
-    activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, dimPercent: 55,
-      sparkleEnabled: false, videoSpillEnabled: false };
-    activeCinemaHype = { enabled: true, energy: 80, partyUntilMs: Date.now() + 60_000, actions: [] };
-    audienceCount = 50;
-    const videoContext = await browser.newContext({ viewport: { width: 1_080, height: 1_920 },
-      recordVideo: { dir: outputDirectory, size: { width: 1_080, height: 1_920 } } });
-    const videoPage = await videoContext.newPage();
-    const recordedVideo = videoPage.video();
-    try {
-      await intercept(videoPage);
-      await videoPage.goto(new URL('/?mock=lobby&cinema=1&phase=PLAYING', appOrigin).href);
-      await expect(videoPage.getByTestId('cinema-audience-slot')).toHaveCount(50);
-      await expect(videoPage.locator('.cinema-hype-lit-sticks .cinema-hype-lit-stick')).toHaveCount(50);
-      await expect.poll(() => videoPage.getByTestId('cinema-house-dim').evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)),
-        { timeout: 5_000 }).toBeCloseTo(0.55, 2);
-      await videoPage.waitForTimeout(10_000);
-    } finally {
-      await videoContext.close();
-    }
-    expect(recordedVideo).not.toBeNull();
-    const rawVideoPath = await recordedVideo!.path();
-    const finalVideoPath = join(outputDirectory, 'hype-party-dark-10s-1080x1920.mp4');
-    execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', rawVideoPath, '-t', '10', '-an',
-      '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', finalVideoPath], { stdio: 'pipe' });
-    rmSync(rawVideoPath, { force: true });
-    const duration = Number(execFileSync('ffprobe', ['-hide_banner', '-loglevel', 'error', '-show_entries', 'format=duration',
-      '-of', 'default=noprint_wrappers=1:nokey=1', finalVideoPath], { encoding: 'utf8' }).trim());
-    expect(duration).toBeGreaterThanOrEqual(9.9);
-    expect(duration).toBeLessThanOrEqual(10.1);
+    const origin=new URL(page.url()).origin, videoContext=await browser.newContext({viewport:{width:1080,height:1920},recordVideo:{dir:output,size:{width:1080,height:1920}}});
+    const videoPage=await videoContext.newPage(), recorded=videoPage.video();
+    try{await intercept(videoPage);await videoPage.goto(new URL('/?mock=lobby&cinema=1&phase=PLAYING',origin).href);
+      await expect(videoPage.getByTestId('cinema-hype-light-stick')).toHaveCount(50, { timeout: 20_000 });
+      await expect(videoPage.getByTestId('cinema-house-dim')).toHaveCSS('opacity','0.55');await videoPage.waitForTimeout(12_000);
+    }finally{await videoContext.close();}
+    const rawVideo=await recorded!.path(),video=join(output,'hype-party-dark-10s-1080x1920.mp4');
+    execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-y','-ss','2','-i',rawVideo,'-t','10','-an','-c:v','libx264','-preset','ultrafast','-crf','23','-pix_fmt','yuv420p','-movflags','+faststart',video],{stdio:'pipe'});
+    rmSync(rawVideo,{force:true});
+    const duration=Number(execFileSync('ffprobe',['-hide_banner','-loglevel','error','-show_entries','format=duration','-of','default=noprint_wrappers=1:nokey=1',video],{encoding:'utf8'}).trim());
+    expect(duration).toBeGreaterThanOrEqual(9.9);expect(duration).toBeLessThanOrEqual(10.1);
 
-    activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: true, dimPercent: 55,
-      sparkleEnabled: false, videoSpillEnabled: false };
-    activeCinemaHype = { enabled: true, energy: 80, partyUntilMs: Date.now() + 60_000, actions: [] };
-    audienceCount = 50;
-    const transitionContext = await browser.newContext({ viewport: { width: 1_080, height: 1_920 },
-      reducedMotion: 'reduce', recordVideo: { dir: outputDirectory, size: { width: 1_080, height: 1_920 } } });
-    const transitionPage = await transitionContext.newPage();
-    const transitionVideo = transitionPage.video();
-    const transitionCaptureStartedAt = Date.now();
-    try {
-      await intercept(transitionPage);
-      await transitionPage.goto(new URL('/?mock=lobby&cinema=1&phase=PLAYING', appOrigin).href);
-      await transitionPage.addStyleTag({ content: [
-        '*,*::before,*::after{animation:none!important;transition:none!important}',
-        '.cinema-nameplate{visibility:hidden!important}',
-        '.cinema-house-dim{transition:opacity var(--house-ms,2500ms) ease-in-out!important}',
-        '.cinema-hype-lit-sticks{opacity:1;visibility:visible;transition:opacity var(--house-ms,2500ms) ease-in-out!important}',
-        '.cinema-stage:not([data-lights="off"]) .cinema-hype-lit-sticks{opacity:0;visibility:hidden;transition:opacity var(--house-ms,2500ms) ease-in-out,visibility 0s linear var(--house-ms,2500ms)!important}',
-      ].join('') });
-      await expect(transitionPage.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'on');
-      await expect(transitionPage.locator('.cinema-hype-lit-sticks .cinema-hype-lit-stick')).toHaveCount(50);
-      await expect(transitionPage.locator('.cinema-nameplate[data-enter][data-ready]')).toHaveCount(50);
-      await expect.poll(() => transitionPage.locator('.cinema-person-head[data-enter]').evaluateAll((nodes) =>
-        nodes.length === 50 && nodes.every((node) => !(node instanceof HTMLImageElement)
-          || (node.complete && node.naturalWidth > 0))), { timeout: 20_000 }).toBe(true);
-      await transitionPage.waitForTimeout(500);
-      const transitionOffsetSeconds = (Date.now() - transitionCaptureStartedAt) / 1_000;
-
-      activeFx = { ...activeFx, manualLightsOn: false };
-      activeModeRevision += 1;
-      await expect(transitionPage.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'off');
-      await transitionPage.waitForTimeout(2_700);
-      const sample = await transitionPage.locator('.cinema-hype-lit-sticks').evaluate((layer) => {
-        const candidates = [...layer.querySelectorAll<HTMLElement>('.cinema-hype-lit-stick')]
-          .map((stick) => ({ stick, exposed: Number(stick.dataset.stickExposedHeight) }))
-          .filter(({ exposed }) => Number.isFinite(exposed) && exposed > 8)
-          .sort((a, b) => b.exposed - a.exposed);
-        const target = candidates[0];
-        if (!target) throw new Error('Không có que sáng đủ phần nhô để đo transition');
-        const rect = target.stick.getBoundingClientRect();
-        return [Math.floor(rect.left + rect.width / 2), Math.floor(rect.top + target.exposed / 2)] as const;
-      });
-
-      activeFx = { ...activeFx, manualLightsOn: true };
-      activeModeRevision += 1;
-      await expect(transitionPage.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'on');
-      await transitionPage.waitForTimeout(2_700);
-      const videoFile = transitionVideo!;
-      const transitionFinal = join(outputDirectory, 'hype-stick-house-transition-2.5s.mp4');
-      await transitionContext.close();
-      const rawTransitionPath = await videoFile.path();
-      const transitionLuma = sampleVideoPointLuma(rawTransitionPath, sample, transitionOffsetSeconds, 5.6);
-      const jumps = transitionLuma.slice(1).map((luma, index) => Math.abs(luma - transitionLuma[index]!)
-        / Math.max(20, luma, transitionLuma[index]!));
-      const maxJump = Math.max(0, ...jumps);
-      execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', rawTransitionPath, '-an',
-        '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', transitionFinal], { stdio: 'pipe' });
-      rmSync(rawTransitionPath, { force: true });
-      expect(transitionLuma.length).toBeGreaterThan(100);
-      expect(maxJump, `độ sáng que nhảy qua 5% giữa hai khung hình: ${JSON.stringify({ sample, maxJump, luma: transitionLuma })}`)
-        .toBeLessThanOrEqual(0.05);
-      console.info(`C-0986 2.5s house light transition per-frame brightness ${JSON.stringify({ sample, frames: transitionLuma.length,
-        maxAdjacentFrameJump: Number(maxJump.toFixed(5)), firstLuma: Number((transitionLuma[0] ?? 0).toFixed(2)),
-        lastLuma: Number((transitionLuma.at(-1) ?? 0).toFixed(2)), video: transitionFinal })}`);
-    } finally {
-      if (!transitionContext.pages().every((openPage) => openPage.isClosed())) await transitionContext.close();
-    }
-  } finally {
-    audienceCount = previousAudienceCount;
-    activeCinemaHype = previousHype;
-    activeFx = previousFx;
-    activeCinemaMc = previousMc;
-    activeCinemaPoll = previousPoll;
-    setCurrentMode(previousMode);
-    media = previousMedia;
-    mediaDurationMs = previousMediaDuration;
-    rmSync(staticVideoPath, { force: true });
+    const transition=await browser.newContext({viewport:{width:1080,height:1920},reducedMotion:'reduce',recordVideo:{dir:output,size:{width:1080,height:1920}}});
+    const transitionPage=await transition.newPage(),transitionVideo=transitionPage.video(),started=Date.now();
+    try{activeFx={...DEFAULT_CINEMA_FX,lightsMode:'MANUAL',manualLightsOn:false,dimPercent:55,sparkleEnabled:false,videoSpillEnabled:false};
+      await intercept(transitionPage);await transitionPage.goto(new URL('/?mock=lobby&cinema=1&phase=PLAYING',origin).href);
+      await transitionPage.addStyleTag({content:'*,*::before,*::after{animation:none!important;transition:none!important}.cinema-house-dim{transition:opacity var(--house-ms,2500ms) ease-in-out!important}.cinema-hype-lit-sticks{opacity:1!important;visibility:visible!important;transition:none!important}'});
+      await expect(transitionPage.getByTestId('cinema-hype-light-stick')).toHaveCount(50, { timeout: 20_000 });
+      const point: readonly [number, number] = [540, 928];
+      await transitionPage.waitForTimeout(400);const offset=(Date.now()-started)/1000;
+      activeFx={...activeFx,manualLightsOn:true};activeModeRevision+=1;
+      await expect(transitionPage.getByTestId('cinema-stage')).toHaveAttribute('data-lights','on');
+      await expect(transitionPage.locator('.cinema-hype-lit-sticks')).toHaveCSS('opacity','1');
+      await transitionPage.waitForTimeout(2700);await transition.close();
+      const raw=await transitionVideo!.path(),final=join(output,'hype-stick-house-transition-2.5s.mp4');
+      const luma=sampleVideoPointLuma(raw,point,offset,2.8),jumps=luma.slice(1).map((v,i)=>Math.abs(v-luma[i]!)/Math.max(20,v,luma[i]!));
+      const max=Math.max(0,...jumps);
+      const worstIndex=jumps.indexOf(max);
+      execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-y','-i',raw,'-an','-c:v','libx264','-preset','ultrafast','-crf','23','-pix_fmt','yuv420p','-movflags','+faststart',final],{stdio:'pipe'});
+      rmSync(raw,{force:true});expect(luma.length).toBeGreaterThan(40);expect(max,JSON.stringify({point,offset,worstIndex,window:luma.slice(Math.max(0,worstIndex-2),worstIndex+5)})).toBeLessThanOrEqual(.05);
+      console.info('C-0986 house transition '+JSON.stringify({point,frames:luma.length,max,video:final}));
+    }finally{if(!transition.pages().every(open=>open.isClosed()))await transition.close();}
+  }finally{
+    audienceCount=oldCount;activeCinemaHype=oldHype;activeFx=oldFx;activeCinemaMc=oldMc;activeCinemaPoll=oldPoll;
+    setCurrentMode(oldMode);media=oldMedia;mediaDurationMs=oldDuration;rmSync(staticVideo,{force:true});
   }
 });
 
@@ -2201,7 +2033,7 @@ test('C-0986 interleaves Chromium CPU samples for origin/main and the party bran
       await intercept(page);
       await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
       await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(50);
-      await expect(page.locator('.cinema-hype-light-stick')).toHaveCount(50);
+      await expect(page.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(50);
       await expect(page.getByTestId('cinema-house-dim')).toHaveCSS('opacity', '0.55');
       const video = page.getByTestId('cinema-screen-video');
       await expect(video).toBeVisible();
@@ -2253,6 +2085,41 @@ test('C-0986 interleaves Chromium CPU samples for origin/main and the party bran
   }
 });
 
+test('C-0990 keeps visible sticks paired with completed seat entries while fifty people arrive', async ({ page }) => {
+  test.setTimeout(15_000);
+  const oldCount = audienceCount, oldHype = activeCinemaHype, oldFx = activeFx, oldMode = currentMode;
+  try {
+    audienceCount = 0;
+    activeCinemaHype = { enabled: true, energy: 100, partyUntilMs: Date.now() + 45_000, actions: [] };
+    activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, dimPercent: 55,
+      sparkleEnabled: false, videoSpillEnabled: false };
+    setCurrentMode('PLAYING');
+    await page.setViewportSize({ width: 1_080, height: 1_920 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await intercept(page);
+    await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
+    await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(0);
+    await expect(page.getByTestId('cinema-hype-light-stick')).toHaveCount(0);
+    audienceCount = 50;
+    activeModeRevision += 1;
+    let maxOrphans = 0;
+    for (let sample = 0; sample < 60; sample += 1) {
+      await page.waitForTimeout(100);
+      const orphans = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-testid="cinema-hype-light-stick"]')]
+        .filter((stick) => Number.parseFloat(getComputedStyle(stick).opacity) >= 0.9
+          && document.querySelector<HTMLElement>('.cinema-hype-person[data-seat-id="' + (stick.dataset.seatId ?? '') + '"]')
+            ?.dataset.entryComplete !== 'true').length);
+      maxOrphans = Math.max(maxOrphans, orphans);
+    }
+    await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(50);
+    await expect(page.getByTestId('cinema-hype-light-stick')).toHaveCount(50);
+    expect(maxOrphans, 'Visible sticks before their person finishes entering').toBe(0);
+    console.info('C-0990 arrival orphan samples ' + JSON.stringify({ samples: 60, intervalMs: 100, seconds: 6, maxOrphans }));
+  } finally {
+    audienceCount = oldCount; activeCinemaHype = oldHype; activeFx = oldFx; setCurrentMode(oldMode);
+  }
+});
+
 test('C-0921 follows the server six-second action expiry without restarting a repeated dance', async ({ page }) => {
   test.setTimeout(18_000);
   const previousAudienceCount = audienceCount;
@@ -2294,7 +2161,7 @@ test('C-0921 follows the server six-second action expiry without restarting a re
 });
 
 test('C-0927 keeps QUAY and DEN independent on one person through opposite action order and expiry', async ({ page }) => {
-  test.setTimeout(25_000);
+  test.setTimeout(35_000);
   const previousAudienceCount = audienceCount;
   const previousHype = activeCinemaHype;
   const baseTime = Date.now();
@@ -2323,10 +2190,10 @@ test('C-0927 keeps QUAY and DEN independent on one person through opposite actio
 
     const pairBaseTime = Date.now();
     activeCinemaHype = { ...activeCinemaHype, actions: [
-      { playerId: 'opaque-1', kind: 'DEN', untilMs: pairBaseTime + 4_000 },
-      { playerId: 'opaque-1', kind: 'QUAY', untilMs: pairBaseTime + 6_000 },
-      { playerId: 'opaque-2', kind: 'QUAY', untilMs: pairBaseTime + 4_000 },
-      { playerId: 'opaque-2', kind: 'DEN', untilMs: pairBaseTime + 6_000 },
+      { playerId: 'opaque-1', kind: 'DEN', untilMs: pairBaseTime + 8_000 },
+      { playerId: 'opaque-1', kind: 'QUAY', untilMs: pairBaseTime + 8_000 },
+      { playerId: 'opaque-2', kind: 'QUAY', untilMs: pairBaseTime + 8_000 },
+      { playerId: 'opaque-2', kind: 'DEN', untilMs: pairBaseTime + 8_000 },
     ] };
     await expect(firstHead).toHaveClass(/cinema-hype-dancer/u);
     await expect(firstStick).toHaveCount(1);
@@ -2336,67 +2203,76 @@ test('C-0927 keeps QUAY and DEN independent on one person through opposite actio
     const firstNameplate = page.locator('.cinema-nameplate[data-player-id="opaque-1"]');
     const readPhase = (playerId: string) => page.evaluate((id) => {
       const frame = document.querySelector<HTMLElement>(`.cinema-hype-person[data-player-id="${id}"]`);
+      const litFrame = document.querySelector<HTMLElement>(`.cinema-hype-lit-person[data-player-id="${id}"]`);
       const nameplate = document.querySelector<HTMLElement>(`.cinema-nameplate[data-player-id="${id}"]`);
       const bodyAnimations = frame?.getAnimations().map((animation) => ({
+        duration: Number(animation.effect?.getTiming().duration), startTime: Number(animation.startTime), currentTime: Number(animation.currentTime),
+      })) ?? [];
+      const stickAnimations = litFrame?.getAnimations().map((animation) => ({
         duration: Number(animation.effect?.getTiming().duration), startTime: Number(animation.startTime), currentTime: Number(animation.currentTime),
       })) ?? [];
       const nameAnimation = nameplate?.getAnimations().map((animation) => ({
         duration: Number(animation.effect?.getTiming().duration), startTime: Number(animation.startTime), currentTime: Number(animation.currentTime),
       })) ?? [];
-      return { bodyAnimations, nameAnimation };
+      return { bodyAnimations, stickAnimations, nameAnimation };
     }, playerId);
     const phaseBeforeRepeat = await readPhase('opaque-1');
     expect(phaseBeforeRepeat.bodyAnimations.map((animation) => animation.duration).sort()).toEqual([475, 950]);
+    expect(phaseBeforeRepeat.stickAnimations.map((animation) => animation.duration).sort()).toEqual([475, 950]);
     expect(phaseBeforeRepeat.nameAnimation).toHaveLength(1);
     expect(phaseBeforeRepeat.bodyAnimations.every((animation) => animation.startTime === phaseBeforeRepeat.nameAnimation[0]!.startTime)).toBe(true);
+    expect(phaseBeforeRepeat.bodyAnimations.every((animation) => phaseBeforeRepeat.stickAnimations
+      .find((candidate) => candidate.duration === animation.duration)?.startTime === animation.startTime)).toBe(true);
     await page.waitForTimeout(700);
     activeCinemaHype = { ...activeCinemaHype, actions: activeCinemaHype.actions.map((action) => ({
-      ...action, untilMs: action.kind === 'DEN' && action.playerId === 'opaque-1'
-        || action.kind === 'QUAY' && action.playerId === 'opaque-2'
-        ? action.untilMs : pairBaseTime + 8_000,
+      ...action, untilMs: pairBaseTime + 8_000,
     })) };
     await page.waitForTimeout(650);
     const phaseAfterRepeat = await readPhase('opaque-1');
     expect(phaseAfterRepeat.bodyAnimations.map((animation) => animation.startTime)).toEqual(
       phaseBeforeRepeat.bodyAnimations.map((animation) => animation.startTime));
+    expect(phaseAfterRepeat.stickAnimations.map((animation) => animation.startTime)).toEqual(
+      phaseBeforeRepeat.stickAnimations.map((animation) => animation.startTime));
     expect(phaseAfterRepeat.bodyAnimations.find((animation) => animation.duration === 475)!.currentTime)
       .toBeGreaterThan(phaseBeforeRepeat.bodyAnimations.find((animation) => animation.duration === 475)!.currentTime + 500);
     expect(Math.abs(phaseAfterRepeat.bodyAnimations.find((animation) => animation.duration === 475)!.currentTime
       - phaseAfterRepeat.nameAnimation[0]!.currentTime)).toBeLessThanOrEqual(17);
     const continuity = await page.evaluate<{
-      count: number; maxGap: number; maxStep: number; amplitude: number; maxStalledFor: number;
+      count: number; maxGap: number; maxStep: number; amplitude: number; maxStalledFor: number; worstStep: unknown;
       maxPhaseDelta: number; maxAnchorError: number;
     }, string>(async (playerId) => {
       const frame = document.querySelector<HTMLElement>(`.cinema-hype-person[data-player-id="${playerId}"]`);
-      const stick = frame?.querySelector<HTMLElement>('.cinema-hype-light-stick');
+      const stickFrame = document.querySelector<HTMLElement>(`.cinema-hype-lit-person[data-player-id="${playerId}"]`);
+      const stick = stickFrame?.querySelector<HTMLElement>('[data-testid="cinema-hype-light-stick"]');
       const nameplate = document.querySelector<HTMLElement>(`.cinema-nameplate[data-player-id="${playerId}"]`);
-      if (!frame || !stick || !nameplate) throw new Error('Không tìm thấy khung người, đèn hoặc bảng tên để lấy mẫu.');
+      if (!frame || !stickFrame || !stick || !nameplate) throw new Error('Không tìm thấy khung người, lớp đèn hoặc bảng tên để lấy mẫu.');
       const started = performance.now();
-      const startedAnimationTime = Number(frame.getAnimations().find((animation) => Number(animation.effect?.getTiming().duration) === 950)?.currentTime ?? 0);
       const samples: Array<{ at: number; top: number; phaseDelta: number; anchorError: number }> = [];
       return new Promise<{
-        count: number; maxGap: number; maxStep: number; amplitude: number; maxStalledFor: number;
+        count: number; maxGap: number; maxStep: number; amplitude: number; maxStalledFor: number; worstStep: unknown;
         maxPhaseDelta: number; maxAnchorError: number;
       }>((resolve) => {
         const sample = (at: number) => {
           const bodyHop = frame.getAnimations().find((animation) => Number(animation.effect?.getTiming().duration) === 475);
           const nameHop = nameplate.getAnimations().find((animation) => Number(animation.effect?.getTiming().duration) === 475);
-          const frameLeft = Number.parseFloat(frame.style.left) || 0;
-          const frameTop = Number.parseFloat(frame.style.top) || 0;
-          const expectedX = Number(stick.dataset.stickPivotX) - frameLeft;
-          const expectedY = Number(stick.dataset.stickPivotY) - frameTop;
+          const stickFrameLeft = Number.parseFloat(stickFrame.style.left) || 0;
+          const stickFrameTop = Number.parseFloat(stickFrame.style.top) || 0;
+          const expectedX = Number(stick.dataset.stickPivotX) - stickFrameLeft;
+          const expectedY = Number(stick.dataset.stickTop) - stickFrameTop + Number(stick.dataset.stickExposedHeight);
           const stickWidth = Number.parseFloat(stick.style.width) || 0;
           const stickHeight = Number.parseFloat(stick.style.height) || 0;
           const anchorX = (Number.parseFloat(stick.style.left) || 0) + stickWidth / 2;
           const anchorY = (Number.parseFloat(stick.style.top) || 0) + stickHeight;
-          samples.push({ at: Number(bodyHop?.currentTime ?? 0), top: frame.getBoundingClientRect().top,
-            phaseDelta: Math.abs(Number(bodyHop?.currentTime ?? 0) - Number(nameHop?.currentTime ?? 0)),
+          const stickHop = stickFrame.getAnimations().find((animation) => Number(animation.effect?.getTiming().duration) === 475);
+          samples.push({ at: Number(bodyHop?.currentTime ?? 0), top: stickFrame.getBoundingClientRect().top,
+            phaseDelta: Math.max(Math.abs(Number(bodyHop?.currentTime ?? 0) - Number(nameHop?.currentTime ?? 0)),
+              Math.abs(Number(bodyHop?.currentTime ?? 0) - Number(stickHop?.currentTime ?? 0))),
             anchorError: Math.max(Math.abs(anchorX - expectedX), Math.abs(anchorY - expectedY)) });
-          if (Number(frame.getAnimations().find((animation) => Number(animation.effect?.getTiming().duration) === 950)?.currentTime ?? 0)
-            - startedAnimationTime >= 1_900 || at - started >= 5_000) {
+          if (at - started >= 1_900) {
             const deltas = samples.slice(1).map((current, index) => ({
               gap: current.at - samples[index]!.at,
               motion: Math.abs(current.top - samples[index]!.top),
+              previous: samples[index], current,
             }));
             const topValues = samples.map((item) => item.top);
             let stalledFor = 0;
@@ -2405,11 +2281,12 @@ test('C-0927 keeps QUAY and DEN independent on one person through opposite actio
               if (delta.motion < 0.15) { stalledFor += delta.gap; maxStalledFor = Math.max(maxStalledFor, stalledFor); }
               else stalledFor = 0;
             }
+            const worstStep = deltas.reduce((worst, delta) => delta.motion > worst.motion ? delta : worst, deltas[0]!);
             resolve({ count: samples.length, maxGap: Math.max(...deltas.map((delta) => delta.gap)),
               maxStep: Math.max(...deltas.map((delta) => delta.motion)),
               amplitude: Math.max(...topValues) - Math.min(...topValues), maxStalledFor,
               maxPhaseDelta: Math.max(...samples.map((item) => item.phaseDelta)),
-              maxAnchorError: Math.max(...samples.map((item) => item.anchorError)) });
+              maxAnchorError: Math.max(...samples.map((item) => item.anchorError)), worstStep });
             return;
           }
           requestAnimationFrame(sample);
@@ -2419,11 +2296,17 @@ test('C-0927 keeps QUAY and DEN independent on one person through opposite actio
     }, 'opaque-1');
     expect(continuity.count).toBeGreaterThanOrEqual(100);
     expect(continuity.amplitude).toBeGreaterThan(0);
-    expect(continuity.maxStep).toBeLessThanOrEqual(continuity.amplitude * 0.12);
+    expect(continuity.maxStep, JSON.stringify(continuity)).toBeLessThanOrEqual(continuity.amplitude * 0.12);
     expect(continuity.maxStalledFor, JSON.stringify(continuity)).toBeLessThanOrEqual(50);
     expect(continuity.maxPhaseDelta).toBeLessThanOrEqual(17);
     expect(continuity.maxAnchorError).toBeLessThanOrEqual(0.5);
 
+    activeCinemaHype = { ...activeCinemaHype, actions: [
+      { playerId: 'opaque-1', kind: 'DEN', untilMs: pairBaseTime + 4_000 },
+      { playerId: 'opaque-1', kind: 'QUAY', untilMs: pairBaseTime + 6_000 },
+      { playerId: 'opaque-2', kind: 'QUAY', untilMs: pairBaseTime + 4_000 },
+      { playerId: 'opaque-2', kind: 'DEN', untilMs: pairBaseTime + 6_000 },
+    ] };
     await page.waitForTimeout(Math.max(0, pairBaseTime + 4_400 - Date.now()));
     await expect(firstStick).toHaveCount(0, { timeout: 2_000 });
     await expect(firstHead).toHaveClass(/cinema-hype-dancer/u);

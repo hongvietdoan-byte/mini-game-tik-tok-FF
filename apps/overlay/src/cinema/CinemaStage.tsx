@@ -1,15 +1,16 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type AnimationEvent as ReactAnimationEvent, type CSSProperties, type RefObject } from 'react';
 import type { CinemaSnapshot, CinemaStatePushPayload, CinemaStateView } from '@quiz/contracts';
 import { resolveHouseLights } from '@quiz/cinema-core';
 import { useTheme } from '../theme';
 import {
   cinemaAudienceLayout,
-  cinemaStickExposedHeight,
   measuredCinemaNameplateText,
   renderCinemaChair,
   renderCinemaChibi,
   type CinemaAudiencePosition,
+  type RenderedCinemaChibi,
 } from './cinemaAudience';
+import { cinemaHypeStickGeometry } from './cinemaHypeStickGeometry';
 import { calculateCinemaResult, CINEMA_COPY, normalizeCinemaText } from './cinemaText';
 import { shouldPlayCinemaBackgroundVideo } from './cinemaBackground';
 import { cinemaPollTimerText } from './cinemaPollTimer';
@@ -220,6 +221,25 @@ function cinemaPersonKey(item: CinemaAudiencePosition) {
   return `${item.playerId ?? `seat-${item.seat.seatId}`}::${item.seat.seatId}`;
 }
 
+type CinemaPersonRenderState = {
+  signature: string;
+  rendered: RenderedCinemaChibi | null;
+  settled: boolean;
+  entered: boolean;
+};
+
+function cinemaPersonRenderSignature(item: CinemaAudiencePosition) {
+  return [item.seat.seatId, item.playerId, item.spriteSrc, item.chairHeight, item.chairWidth,
+    item.depth, item.headTop, item.headWidth, item.seat.footY, item.seat.scale, item.seat.x].join('|');
+}
+
+function cinemaDanceStartTime(clockOffsetMs: number, delayMs: number) {
+  const serverNowMs = Date.now() + clockOffsetMs;
+  const timelineNow = Number(document.timeline.currentTime ?? performance.now());
+  const phaseMs = ((serverNowMs % 950) + 950) % 950;
+  return timelineNow - phaseMs + delayMs;
+}
+
 type PersonDanceAnimations = { frame: HTMLElement; nameplate: HTMLElement | null; hop: Animation; tilt: Animation; nameHop: Animation | null; startTime: number; closing: boolean };
 
 function personHopFrames(hop: number) {
@@ -240,6 +260,11 @@ function personTiltFrames() {
   ];
 }
 
+function updatePersonHopFrames(animation: Animation | null, hop: number) {
+  const effect = animation?.effect;
+  if (effect instanceof KeyframeEffect) effect.setKeyframes(personHopFrames(hop));
+}
+
 function setDanceIterations(animation: Animation | null, iterations: number) {
   animation?.effect?.updateTiming({ iterations, fill: 'both' });
 }
@@ -251,64 +276,29 @@ function cancelPersonDance(entry: PersonDanceAnimations | null) {
   entry.nameHop?.cancel();
 }
 
-function HypePerson({ item, person, partyActive, motionEnabled, clockOffsetMs, stageRef }: {
+const HypePerson = memo(function HypePerson({ item, person, renderState, onPersonEntered, danceStartTime, motionEnabled, stageRef }: {
   item: CinemaAudiencePosition;
   person: CinemaPersonHype;
-  partyActive: boolean;
+  renderState: CinemaPersonRenderState | undefined;
+  onPersonEntered: (personKey: string, signature: string) => void;
+  danceStartTime: number;
   motionEnabled: boolean;
-  clockOffsetMs: number;
   stageRef: RefObject<HTMLDivElement | null>;
 }) {
-  const [rendered, setRendered] = useState<Awaited<ReturnType<typeof renderCinemaChibi>>>(null);
-  const [settled, setSettled] = useState(false);
-  const [stickPhase, setStickPhase] = useState<'off' | 'enter' | 'shown' | 'exit'>(() => person.light ? 'enter' : 'off');
+  const rendered = renderState?.rendered ?? null;
+  const settled = renderState?.settled ?? false;
+  const entered = renderState?.entered ?? false;
   const [danceClipActive, setDanceClipActive] = useState(false);
   const frameRef = useRef<HTMLDivElement>(null);
   const danceRef = useRef<PersonDanceAnimations | null>(null);
-  const desiredRef = useRef({ dance: person.dance, motionEnabled, startDelayMs: partyActive ? 55 * item.seat.column : 0 });
+  const desiredRef = useRef({ dance: person.dance, motionEnabled, startTime: danceStartTime });
   const reconcileRef = useRef<(() => void) | null>(null);
-  desiredRef.current = { dance: person.dance, motionEnabled, startDelayMs: partyActive ? 55 * item.seat.column : 0 };
-  useEffect(() => {
-    let active = true;
-    void renderCinemaChibi(item).then((next) => {
-      if (!active) return;
-      setRendered(next);
-      setSettled(true);
-    });
-    return () => { active = false; };
-  }, [item.chairHeight, item.chairWidth, item.depth, item.headTop, item.headWidth, item.occupant,
-    item.seat.footY, item.seat.scale, item.seat.seatId, item.seat.x, item.spriteSrc]);
-  useEffect(() => {
-    if (person.light) {
-      setStickPhase((current) => current === 'off' || current === 'exit' ? 'enter' : current);
-      return;
-    }
-    setStickPhase((current) => current === 'off' || current === 'exit' ? current : 'exit');
-  }, [person.light]);
-  useEffect(() => {
-    if (stickPhase !== 'enter' && stickPhase !== 'exit') return;
-    const timer = window.setTimeout(() => {
-      setStickPhase((current) => current === stickPhase
-        ? (stickPhase === 'enter' ? 'shown' : 'off')
-        : current);
-    }, stickPhase === 'enter' ? 250 : 300);
-    return () => window.clearTimeout(timer);
-  }, [stickPhase]);
+  desiredRef.current = { dance: person.dance, motionEnabled, startTime: danceStartTime };
 
   const personKey = cinemaPersonKey(item);
-  const hopHeight = rendered?.height ?? item.headHeight ?? item.headWidth ?? item.chairWidth * 0.72;
+  const geometry = cinemaHypeStickGeometry(item, rendered);
+  const hopHeight = geometry.hopHeight;
   const hop = Math.max(1, hopHeight * 0.13);
-  const stickVisible = stickPhase !== 'off';
-  const stickWasVisibleRef = useRef(false);
-  useLayoutEffect(() => {
-    const stick = frameRef.current?.querySelector<HTMLElement>('.cinema-hype-light-stick');
-    if (stickVisible && !stickWasVisibleRef.current && stick) {
-      const phaseMs = (Date.now() + clockOffsetMs) % 1_200;
-      stick.style.setProperty('--hype-swing-delay', `${-phaseMs}ms`);
-      stick.style.setProperty('--hype-stick-wave-phase', `${phaseMs}ms`);
-    }
-    stickWasVisibleRef.current = stickVisible && Boolean(stick);
-  }, [clockOffsetMs, settled, stickVisible]);
   useLayoutEffect(() => {
     const reconcile = () => {
       const frame = frameRef.current;
@@ -333,6 +323,8 @@ function HypePerson({ item, person, partyActive, motionEnabled, clockOffsetMs, s
       }
       if (desired.dance && frame && existing && existing.frame === frame && existing.tilt.playState !== 'finished') {
         existing.closing = false;
+        updatePersonHopFrames(existing.hop, hop);
+        updatePersonHopFrames(existing.nameHop, hop);
         setDanceIterations(existing.hop, Number.POSITIVE_INFINITY);
         setDanceIterations(existing.tilt, Number.POSITIVE_INFINITY);
         setDanceIterations(existing.nameHop, Number.POSITIVE_INFINITY);
@@ -350,7 +342,7 @@ function HypePerson({ item, person, partyActive, motionEnabled, clockOffsetMs, s
         danceRef.current = null;
       }
       if (desired.dance && frame && !danceRef.current) {
-        const startTime = replacementStartTime ?? Number(document.timeline.currentTime ?? performance.now()) + desired.startDelayMs;
+        const startTime = replacementStartTime ?? desired.startTime;
         const bodyHop = frame.animate(personHopFrames(hop), { duration: 475, iterations: Number.POSITIVE_INFINITY, fill: 'both' });
         const tilt = frame.animate(personTiltFrames(), { duration: 950, iterations: Number.POSITIVE_INFINITY, fill: 'both' });
         const nameHop = nameplate?.animate(personHopFrames(hop), { duration: 475, iterations: Number.POSITIVE_INFINITY, fill: 'both' }) ?? null;
@@ -395,41 +387,17 @@ function HypePerson({ item, person, partyActive, motionEnabled, clockOffsetMs, s
       .find((node) => node.dataset.personKey === personKey);
     if (nameplate) nameplate.dataset.ready = '';
   }, [item.safeName, personKey, settled, stageRef]);
-  useLayoutEffect(() => { reconcileRef.current?.(); }, [hop, motionEnabled, person.dance, rendered]);
+  useLayoutEffect(() => {
+    const head = frameRef.current?.querySelector<HTMLElement>('.cinema-person-head');
+    const signature = renderState?.signature;
+    if (!rendered || !settled || entered || !head || !signature) return;
+    if (head.getAnimations().length === 0) onPersonEntered(personKey, signature);
+  }, [entered, onPersonEntered, personKey, renderState?.signature, rendered, settled]);
+  useLayoutEffect(() => { reconcileRef.current?.(); }, [danceStartTime, hop, motionEnabled, person.dance, rendered]);
 
   if (!item.occupant || (!rendered && !settled)) return null;
-  const fallbackWidth = item.headWidth ?? item.chairWidth * 0.68;
-  const fallbackHeight = Math.round(item.chairWidth * 0.72);
-  const frameLeft = rendered?.left ?? item.headLeft ?? item.seat.x - fallbackWidth / 2;
-  const frameTop = rendered?.top ?? item.headTop ?? item.chairTop - fallbackHeight;
-  const frameWidth = rendered?.width ?? fallbackWidth;
-  const frameHeight = rendered?.height ?? fallbackHeight;
-  const headLeft = item.headLeft ?? frameLeft;
-  const headTop = item.headTop ?? frameTop;
-  const headWidth = item.headWidth ?? frameWidth;
-  const headHeight = item.headHeight ?? headWidth;
-  const side = item.seat.row % 2 === 1 ? -1 : 1;
-  const pivotX = headLeft + headWidth / 2;
-  const pivotY = item.chairTop + headHeight * 0.45;
-  const stickAnchorX = headLeft + headWidth * (0.5 + side * 0.28);
-  const stickAnchorY = headTop + headHeight * 0.42;
-  const blur = headWidth * 0.1;
-  const stickWidth = Math.max(8, headWidth * 0.12);
-  const hopAllowance = hopHeight * 0.13;
-  const stickTop = Math.max(994, item.seat.row === 1 ? 987 + blur + hopAllowance + 1 : 0,
-    Math.min(headTop - headHeight * 0.4, item.nameplateTop - headHeight * 0.2));
-  const stickHeight = Math.max(1, stickAnchorY - stickTop);
-  const angles = [side * 10 - 5, side * 10 + 5].map((degrees) => degrees * Math.PI / 180);
-  const leftReach = Math.max(...angles.map((angle) => Math.max(0, -Math.sin(angle) * stickHeight) + Math.cos(angle) * stickWidth / 2 + blur));
-  const rightReach = Math.max(...angles.map((angle) => Math.max(0, Math.sin(angle) * stickHeight) + Math.cos(angle) * stickWidth / 2 + blur));
-  const minimumPivotX = item.chairLeft + leftReach;
-  const maximumPivotX = item.chairLeft + item.chairWidth - rightReach;
-  const stickPivotX = minimumPivotX <= maximumPivotX
-    ? Math.max(minimumPivotX, Math.min(maximumPivotX, stickAnchorX))
-    : item.chairLeft + item.chairWidth / 2;
-  const stickGroup = (item.seat.row + item.seat.column) % 2 === 0 ? 'a' : 'b';
-  const stickExposedHeight = rendered ? cinemaStickExposedHeight(rendered, stickPivotX, stickTop, stickHeight) : 0;
   const frameDance = person.dance && motionEnabled;
+  const { frameLeft, frameTop, frameWidth, frameHeight, pivotX, pivotY } = geometry;
   const clipTop = Math.max(0, Math.min(frameHeight, item.chairTop - frameTop));
   const clipLeft = Math.max(0, Math.min(frameWidth, item.chairLeft + item.chairWidth * 0.14 - frameLeft));
   const clipRight = Math.max(clipLeft, Math.min(frameWidth, item.chairLeft + item.chairWidth * 0.86 - frameLeft));
@@ -443,25 +411,22 @@ function HypePerson({ item, person, partyActive, motionEnabled, clockOffsetMs, s
   return <div ref={frameRef} className={`cinema-hype-person${frameDance ? ' cinema-hype-dancer' : ''}`}
     data-testid="cinema-audience-slot" data-player-id={item.playerId ?? ''} data-seat-id={item.seat.seatId}
     data-person-key={personKey} data-sprite-id={item.spriteId ?? ''} data-rank={item.rank ?? ''}
-    data-row={item.seat.row} data-column={item.seat.column} data-hype-dance={person.dance ? 'on' : 'off'}
-    data-head-left={headLeft} data-head-top={headTop} data-head-width={headWidth} data-head-height={headHeight}
+    data-hop-height={geometry.hopHeight}
+    data-row={item.seat.row} data-column={item.seat.column} data-hype-dance={person.dance ? 'on' : 'off'} data-entry-complete={entered ? 'true' : 'false'}
+    data-head-left={item.headLeft ?? frameLeft} data-head-top={item.headTop ?? frameTop}
+    data-head-width={item.headWidth ?? frameWidth} data-head-height={item.headHeight ?? item.headWidth ?? frameWidth}
     data-nameplate-top={item.nameplateTop} data-body-height={frameHeight} data-pivot-x={pivotX} data-pivot-y={pivotY} aria-hidden="true" style={style}>
-    {stickVisible && <i className="cinema-hype-light-stick" data-testid="cinema-hype-light-stick"
-      data-player-id={item.playerId ?? ''} data-seat-id={item.seat.seatId} data-row={item.seat.row} data-column={item.seat.column}
-      data-led-group={stickGroup} data-hype-stick-state={stickPhase} data-hype-animated={motionEnabled ? 'true' : 'false'}
-      data-hype-glow-alpha="0.55" data-stick-top={stickTop} data-stick-height={stickHeight} data-stick-pivot-x={stickPivotX}
-      data-stick-pivot-y={stickAnchorY} data-stick-width={stickWidth} data-stick-side={side} data-stick-exposed-height={stickExposedHeight} aria-hidden="true"
-      style={{ left: `${stickPivotX - frameLeft - stickWidth / 2}px`, top: `${stickTop - frameTop}px`, width: `${stickWidth}px`, height: `${stickHeight}px`,
-        '--hype-stick-color': '#ff2f9a', '--hype-stick-blur': `${blur}px`,
-        '--hype-column-delay': `${120 * item.seat.column}ms`, '--hype-stick-angle': `${side * 10}deg`,
-      } as CSSProperties}><b aria-hidden="true" /></i>}
     {rendered ? <img className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId} src={rendered.dataUrl} alt="" data-enter=""
+      onAnimationEnd={(event: ReactAnimationEvent<HTMLImageElement>) => {
+        if (event.animationName === 'cinema-person-enter' && renderState?.signature)
+          onPersonEntered(personKey, renderState.signature);
+      }}
       style={{ left: 0, top: 0, width: '100%', height: '100%', clipPath: bodyClipPath, animationDelay: `${person.enterDelayMs ?? 0}ms` }} />
       : <div className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId} style={{ left: 0, top: 0, width: '100%', height: '100%', clipPath: bodyClipPath }}>
         <i className="cinema-head-fallback" data-testid="cinema-head-fallback" aria-hidden="true" />
       </div>}
   </div>;
-}
+});
 
 function SeatHead({ item, reflection = false }: { item: CinemaAudiencePosition; reflection?: boolean }) {
   const [rendered, setRendered] = useState<Awaited<ReturnType<typeof renderCinemaChibi>>>(null);
@@ -512,31 +477,36 @@ function CinemaHeadShadow({ item, reflection = false }: { item: CinemaAudiencePo
     style={{ left: `${item.chairLeft}px`, top: `${item.chairTop}px`, width: `${item.chairWidth}px`, height: `${Math.round(item.chairHeight * 0.5)}px`, '--cinema-head-shadow-blur': `${Math.max(2, 6 * item.seat.scale)}px` } as CSSProperties} />;
 }
 
-function AudienceView({ snapshot, reflection = false, personByKey, motionEnabled = false, partyActive = false, clockOffsetMs = 0, stageRef }: {
+function AudienceView({ snapshot, layout, reflection = false, personByKey, renderedPeople, onPersonEntered,
+  danceStartTimes, motionEnabled = false, stageRef }: {
   snapshot: Pick<CinemaSnapshot, 'audience'>;
+  layout?: CinemaAudiencePosition[];
   reflection?: boolean;
   personByKey?: ReadonlyMap<string, CinemaPersonHype>;
+  renderedPeople?: ReadonlyMap<string, CinemaPersonRenderState>;
+  onPersonEntered?: (personKey: string, signature: string) => void;
+  danceStartTimes?: ReadonlyMap<string, number>;
   motionEnabled?: boolean;
-  partyActive?: boolean;
-  clockOffsetMs?: number;
   motionKey?: string;
   stageRef?: RefObject<HTMLDivElement | null>;
 }) {
-  const layout = useMemo(() => cinemaAudienceLayout(snapshot.audience.slots), [snapshot.audience.slots]);
-  const rows = [...new Set(layout.map((item) => item.seat.row))];
+  const fallbackLayout = useMemo(() => cinemaAudienceLayout(snapshot.audience.slots), [snapshot.audience.slots]);
+  const audienceLayout = layout ?? fallbackLayout;
+  const rows = [...new Set(audienceLayout.map((item) => item.seat.row))];
   const renderHeads = (items: CinemaAudiencePosition[]) => <>
     {items.filter((item) => item.occupant).map((item) => {
       if (reflection) return <SeatHead key={`head-${item.seat.seatId}`} item={item} reflection={reflection} />;
       const personKey = cinemaPersonKey(item);
       return <HypePerson key={personKey} item={item} person={personByKey?.get(personKey) ?? { dance: false, light: false }}
-        partyActive={partyActive} motionEnabled={motionEnabled} clockOffsetMs={clockOffsetMs} stageRef={stageRef!} />;
+        renderState={renderedPeople?.get(personKey)} onPersonEntered={onPersonEntered ?? (() => undefined)}
+        danceStartTime={danceStartTimes?.get(personKey) ?? 0} motionEnabled={motionEnabled} stageRef={stageRef!} />;
     })}
   </>;
   return <section className={`cinema-audience ${reflection ? 'cinema-audience-reflection-source' : ''}`} data-layer="7" data-testid={reflection ? undefined : 'cinema-audience'} aria-label={reflection ? undefined : normalizeCinemaText(CINEMA_COPY.audienceLabel)} aria-hidden={reflection || undefined}>
     {rows.map((row) => {
-      const items = layout.filter((item) => item.seat.row === row);
+      const items = audienceLayout.filter((item) => item.seat.row === row);
       const footY = items[0]!.seat.footY;
-      const nextFootY = layout.find((item) => item.seat.row === row + 1)?.seat.footY ?? 1920;
+      const nextFootY = audienceLayout.find((item) => item.seat.row === row + 1)?.seat.footY ?? 1920;
       const edgeHeight = items[0]!.seat.stepEdgeY - footY;
       return <div className={`cinema-seat-row cinema-seat-row-${row}`} key={row} data-row={reflection ? undefined : row} data-testid={reflection ? undefined : 'cinema-seat-row'} style={{ zIndex: row, '--cinema-depth': items[0]!.depth } as CSSProperties}>
         {row === 1 && <i className="cinema-row1-feather" data-testid={reflection ? undefined : 'cinema-row1-feather'} aria-hidden="true" />}
@@ -553,6 +523,8 @@ function AudienceView({ snapshot, reflection = false, personByKey, motionEnabled
 const Audience = memo(AudienceView, (previous, next) => {
   if (previous.reflection !== next.reflection) return false;
   if (previous.motionKey !== next.motionKey || previous.motionEnabled !== next.motionEnabled) return false;
+  if (previous.renderedPeople !== next.renderedPeople || previous.onPersonEntered !== next.onPersonEntered
+    || previous.danceStartTimes !== next.danceStartTimes) return false;
   const left = previous.snapshot.audience;
   const right = next.snapshot.audience;
   return left.variant === right.variant && left.slots.length === right.slots.length
@@ -588,133 +560,123 @@ const CinemaNameplates = memo(CinemaNameplatesView, (previous, next) => previous
       && slot.likeCount === other.likeCount && slot.rank === other.rank);
   }));
 
-function syncAnimationClocks(source: Element, target: Element) {
-  const sync = () => {
-    const sourceAnimations = source.getAnimations();
-    const targetAnimations = target.getAnimations();
-    sourceAnimations.forEach((animation, index) => {
-      const mirrored = targetAnimations[index];
-      if (!mirrored) return;
-      if (animation.startTime !== null) mirrored.startTime = animation.startTime;
-      else if (animation.currentTime !== null) mirrored.currentTime = animation.currentTime;
-    });
-  };
-  sync();
-  requestAnimationFrame(sync);
-  requestAnimationFrame(() => requestAnimationFrame(sync));
-}
-
-function replaceMirroredFrameAnimations(source: Element, target: HTMLElement) {
-  for (const animation of target.getAnimations()) animation.cancel();
-  for (const animation of source.getAnimations()) {
-    const effect = animation.effect as KeyframeEffect | null;
-    if (!effect) continue;
-    const mirrored = target.animate(effect.getKeyframes(), effect.getTiming());
-    mirrored.startTime = animation.startTime;
-  }
-}
-
-function CinemaHypeLitSticks({ snapshot, motionKey, stageRef }: {
-  snapshot: Pick<CinemaSnapshot, 'audience'>;
-  motionKey: string;
-  stageRef: RefObject<HTMLDivElement | null>;
+const CinemaHypeLitStick = memo(function CinemaHypeLitStick({ item, person, rendered, motionEnabled, danceStartTime, clockOffsetMs }: {
+  item: CinemaAudiencePosition;
+  person: CinemaPersonHype;
+  rendered: RenderedCinemaChibi;
+  motionEnabled: boolean;
+  danceStartTime: number;
+  clockOffsetMs: number;
 }) {
-  const layerRef = useRef<HTMLElement>(null);
-  const audienceKey = snapshot.audience.slots.map((slot) => `${slot.slotId}:${slot.playerId}:${slot.spriteId}`).join('|');
+  const geometry = cinemaHypeStickGeometry(item, rendered);
+  const hop = Math.max(1, geometry.hopHeight * 0.13);
+  const personKey = cinemaPersonKey(item);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const danceRef = useRef<PersonDanceAnimations | null>(null);
+  const desiredRef = useRef({ dance: person.dance, motionEnabled, startTime: danceStartTime });
+  const reconcileRef = useRef<(() => void) | null>(null);
+  desiredRef.current = { dance: person.dance, motionEnabled, startTime: danceStartTime };
   useLayoutEffect(() => {
-    const stage = stageRef.current;
-    const layer = layerRef.current;
-    const audience = stage?.querySelector<HTMLElement>('.cinema-audience:not(.cinema-audience-reflection-source)');
-    if (!stage || !layer || !audience) return;
-    const mirrors = new Map<string, { frame: HTMLElement; stick: HTMLElement; signature: string }>();
-    const attributeNames = ['data-player-id', 'data-seat-id', 'data-row', 'data-column', 'data-led-group',
-      'data-hype-stick-state', 'data-hype-animated', 'data-hype-glow-alpha', 'data-stick-top', 'data-stick-height',
-      'data-stick-pivot-x', 'data-stick-pivot-y', 'data-stick-width', 'data-stick-side', 'data-stick-exposed-height'] as const;
-    const signatureFor = (frame: HTMLElement, stick: HTMLElement) => [
-      frame.style.cssText, frame.className, frame.dataset.hypeDance, frame.dataset.playerId, frame.dataset.seatId,
-      stick.style.cssText, ...attributeNames.map((name) => stick.getAttribute(name) ?? ''),
-    ].join('\u001f');
-    const copySourceState = (sourceFrame: HTMLElement, sourceStick: HTMLElement, mirror: { frame: HTMLElement; stick: HTMLElement }) => {
-      mirror.frame.style.cssText = sourceFrame.style.cssText;
-      mirror.frame.style.position = 'absolute';
-      mirror.frame.style.zIndex = String(Math.max(1, Number(sourceFrame.dataset.row) || 1));
-      mirror.frame.dataset.row = sourceFrame.dataset.row ?? '';
-      mirror.frame.dataset.playerId = sourceFrame.dataset.playerId ?? '';
-      mirror.frame.dataset.seatId = sourceFrame.dataset.seatId ?? '';
-      mirror.frame.dataset.personKey = sourceFrame.dataset.personKey ?? '';
-      mirror.frame.dataset.hypeDance = sourceFrame.dataset.hypeDance ?? 'off';
-      mirror.stick.className = 'cinema-hype-lit-stick';
-      mirror.stick.style.cssText = sourceStick.style.cssText;
-      const exposedHeight = Math.max(0, Number(sourceStick.dataset.stickExposedHeight) || 0);
-      const blur = Number.parseFloat(getComputedStyle(sourceStick).getPropertyValue('--hype-stick-blur')) || 0;
-      const bleed = Math.max(2, Math.ceil(blur * 2 + 3));
-      mirror.stick.style.clipPath = `inset(-${bleed}px -${bleed}px calc(100% - ${exposedHeight}px) -${bleed}px)`;
-      mirror.stick.style.removeProperty('mask-image');
-      mirror.stick.style.removeProperty('mask-size');
-      mirror.stick.style.removeProperty('mask-repeat');
-      for (const name of attributeNames) {
-        const value = sourceStick.getAttribute(name);
-        if (value === null) mirror.stick.removeAttribute(name);
-        else mirror.stick.setAttribute(name, value);
+    const reconcile = () => {
+      const frame = frameRef.current;
+      const desired = desiredRef.current;
+      let existing = danceRef.current;
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!desired.motionEnabled || reduced) {
+        cancelPersonDance(existing);
+        danceRef.current = null;
+        return;
       }
-      mirror.stick.removeAttribute('data-testid');
-      mirror.stick.setAttribute('aria-hidden', 'true');
-    };
-    const sync = () => {
-      const liveKeys = new Set<string>();
-      const sourceSticks = audience.querySelectorAll<HTMLElement>('.cinema-hype-person > .cinema-hype-light-stick');
-      for (const sourceStick of sourceSticks) {
-        const sourceFrame = sourceStick.closest<HTMLElement>('.cinema-hype-person');
-        if (!sourceFrame) continue;
-        const playerId = sourceStick.dataset.playerId || `seat:${sourceStick.dataset.seatId ?? ''}`;
-        const seatId = sourceStick.dataset.seatId ?? '';
-        const key = `${playerId}::${seatId}`;
-        liveKeys.add(key);
-        const signature = signatureFor(sourceFrame, sourceStick);
-        let mirror = mirrors.get(key);
-        if (!mirror) {
-          const frame = document.createElement('div');
-          frame.className = 'cinema-hype-lit-person';
-          const stick = sourceStick.cloneNode(true) as HTMLElement;
-          stick.className = 'cinema-hype-lit-stick';
-          stick.removeAttribute('data-testid');
-          frame.append(stick);
-          layer.append(frame);
-          mirror = { frame, stick, signature: '' };
-          mirrors.set(key, mirror);
-        }
-        if (mirror.signature === signature) continue;
-        copySourceState(sourceFrame, sourceStick, mirror);
-        replaceMirroredFrameAnimations(sourceFrame, mirror.frame);
-        const sourceCore = sourceStick.querySelector('b');
-        const mirroredCore = mirror.stick.querySelector('b');
-        if (sourceCore && mirroredCore) syncAnimationClocks(sourceCore, mirroredCore);
-        syncAnimationClocks(sourceStick, mirror.stick);
-        mirror.signature = signature;
+      if (desired.dance && frame && existing && existing.frame === frame && existing.tilt.playState !== 'finished') {
+        existing.closing = false;
+        updatePersonHopFrames(existing.hop, hop);
+        setDanceIterations(existing.hop, Number.POSITIVE_INFINITY);
+        setDanceIterations(existing.tilt, Number.POSITIVE_INFINITY);
+        return;
       }
-      for (const [key, mirror] of mirrors) {
-        if (liveKeys.has(key)) continue;
-        for (const animation of mirror.frame.getAnimations()) animation.cancel();
-        mirror.frame.remove();
-        mirrors.delete(key);
+      if (desired.dance && existing?.tilt.playState === 'finished') {
+        cancelPersonDance(existing);
+        danceRef.current = null;
+        existing = null;
+      }
+      if (desired.dance && frame && !danceRef.current) {
+        const startTime = desired.startTime;
+        const hopAnimation = frame.animate(personHopFrames(hop), { duration: 475, iterations: Number.POSITIVE_INFINITY, fill: 'both' });
+        const tilt = frame.animate(personTiltFrames(), { duration: 950, iterations: Number.POSITIVE_INFINITY, fill: 'both' });
+        hopAnimation.startTime = startTime;
+        tilt.startTime = startTime;
+        const entry: PersonDanceAnimations = { frame, nameplate: null, hop: hopAnimation, tilt, nameHop: null, startTime, closing: false };
+        tilt.onfinish = () => {
+          if (danceRef.current !== entry || !entry.closing || desiredRef.current.dance) return;
+          cancelPersonDance(entry);
+          danceRef.current = null;
+        };
+        danceRef.current = entry;
+        return;
+      }
+      if (!desired.dance && existing && !existing.closing) {
+        const currentTime = typeof existing.tilt.currentTime === 'number' ? existing.tilt.currentTime : 0;
+        const cycles = Math.max(1, Math.floor(currentTime / 950) + 1);
+        existing.closing = true;
+        setDanceIterations(existing.hop, cycles * 2);
+        setDanceIterations(existing.tilt, cycles);
       }
     };
-    sync();
-    const observer = new MutationObserver(sync);
-    observer.observe(audience, { childList: true, subtree: true, attributes: true,
-      attributeFilter: ['class', 'style', 'data-player-id', 'data-seat-id', 'data-row', 'data-hype-dance', 'data-hype-stick-state',
-        'data-hype-animated', 'data-stick-exposed-height', 'data-hype-glow-alpha', 'data-stick-top', 'data-stick-height',
-        'data-stick-pivot-x', 'data-stick-pivot-y', 'data-stick-width', 'data-stick-side', 'data-led-group'] });
+    reconcileRef.current = reconcile;
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    media.addEventListener('change', reconcile);
+    reconcile();
     return () => {
-      observer.disconnect();
-      for (const mirror of mirrors.values()) {
-        for (const animation of mirror.frame.getAnimations()) animation.cancel();
-        mirror.frame.remove();
-      }
-      mirrors.clear();
+      media.removeEventListener('change', reconcile);
+      if (reconcileRef.current === reconcile) reconcileRef.current = null;
+      cancelPersonDance(danceRef.current);
+      danceRef.current = null;
     };
-  }, [audienceKey, motionKey, stageRef]);
-  return <section ref={layerRef} className="cinema-hype-lit-sticks" data-layer="8" data-testid="cinema-hype-lit-sticks" aria-hidden="true" />;
+  }, [personKey]);
+  useLayoutEffect(() => { reconcileRef.current?.(); }, [danceStartTime, hop, motionEnabled, person.dance]);
+
+  const { frameLeft, frameTop, frameWidth, frameHeight, pivotX, pivotY, stickTop, stickHeight,
+    stickWidth, stickPivotX, stickPivotY, stickSide, stickGroup, stickExposedHeight, blur } = geometry;
+  const phaseMs = ((Date.now() + clockOffsetMs) % 1_200 + 1_200) % 1_200;
+  return <div ref={frameRef} className={`cinema-hype-lit-person${person.dance && motionEnabled ? ' cinema-hype-dancer' : ''}`}
+    data-player-id={item.playerId ?? ''} data-seat-id={item.seat.seatId} data-person-key={personKey}
+    data-row={item.seat.row} data-hop-height={geometry.hopHeight} data-hype-dance={person.dance ? 'on' : 'off'} aria-hidden="true"
+    style={{ left: `${frameLeft}px`, top: `${frameTop}px`, width: `${frameWidth}px`, height: `${frameHeight}px`,
+      zIndex: item.seat.row, transformOrigin: `${((pivotX - frameLeft) / Math.max(1, frameWidth)) * 100}% ${((pivotY - frameTop) / Math.max(1, frameHeight)) * 100}%` }}>
+    <i className="cinema-hype-lit-stick" data-testid="cinema-hype-light-stick"
+      data-player-id={item.playerId ?? ''} data-seat-id={item.seat.seatId} data-row={item.seat.row} data-column={item.seat.column}
+      data-led-group={stickGroup} data-hype-stick-state="shown" data-hype-animated={motionEnabled ? 'true' : 'false'}
+      data-hype-glow-alpha="0.55" data-stick-top={stickTop} data-stick-height={stickHeight} data-stick-pivot-x={stickPivotX}
+      data-stick-pivot-y={stickPivotY} data-stick-width={stickWidth} data-stick-side={stickSide}
+      data-stick-exposed-height={stickExposedHeight} aria-hidden="true"
+      style={{ left: `${stickPivotX - frameLeft - stickWidth / 2}px`, top: `${stickTop - frameTop}px`, width: `${stickWidth}px`,
+        height: `${stickExposedHeight}px`, transformOrigin: `50% ${stickHeight}px`, '--hype-stick-color': '#ff2f9a',
+        '--hype-stick-blur': `${blur}px`, '--hype-column-delay': `${120 * item.seat.column}ms`,
+        '--hype-stick-wave-phase': `${phaseMs}ms` } as CSSProperties}>
+      <b aria-hidden="true" />
+    </i>
+  </div>;
+});
+
+function CinemaHypeLitSticks({ layout, personByKey, renderedPeople, danceStartTimes, motionEnabled, clockOffsetMs }: {
+  layout: CinemaAudiencePosition[];
+  personByKey: ReadonlyMap<string, CinemaPersonHype>;
+  renderedPeople: ReadonlyMap<string, CinemaPersonRenderState>;
+  danceStartTimes: ReadonlyMap<string, number>;
+  motionEnabled: boolean;
+  clockOffsetMs: number;
+}) {
+  return <section className="cinema-hype-lit-sticks" data-layer="8" data-testid="cinema-hype-lit-sticks" aria-hidden="true">
+    {layout.map((item) => {
+      if (!item.occupant) return null;
+      const personKey = cinemaPersonKey(item);
+      const person = personByKey.get(personKey);
+      const renderState = renderedPeople.get(personKey);
+      if (!person?.light || !renderState?.rendered || !renderState.settled || !renderState.entered) return null;
+      return <CinemaHypeLitStick key={personKey} item={item} person={person} rendered={renderState.rendered}
+        motionEnabled={motionEnabled} danceStartTime={danceStartTimes.get(personKey) ?? 0} clockOffsetMs={clockOffsetMs} />;
+    })}
+  </section>;
 }
 
 function rectanglesOverlap(left: DOMRect, right: DOMRect) {
@@ -816,6 +778,11 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
 }) {
   const [hypeNowMs, setHypeNowMs] = useState(() => Date.now() + clockOffsetMs);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const [renderedPeople, setRenderedPeople] = useState<ReadonlyMap<string, CinemaPersonRenderState>>(() => new Map());
+  const danceStartTimesRef = useRef<ReadonlyMap<string, number>>(new Map());
+  const audienceLayout = useMemo(() => cinemaAudienceLayout(snapshot.audience.slots), [snapshot.audience.slots]);
+  const renderJobsKey = audienceLayout.filter((item) => item.occupant)
+    .map((item) => `${cinemaPersonKey(item)}:${cinemaPersonRenderSignature(item)}`).join('\n');
   const clockOffsetRef = useRef(clockOffsetMs);
   clockOffsetRef.current = clockOffsetMs;
   const serverNowMs = hypeNowMs;
@@ -826,16 +793,75 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
   const personByKey = useMemo(() => {
     const people = new Map<string, CinemaPersonHype>();
     const enterDelays = cinemaEnterDelays(enterDelayByKeyRef.current,
-      cinemaAudienceLayout(snapshot.audience.slots).filter((item) => item.occupant).map(cinemaPersonKey));
+      audienceLayout.filter((item) => item.occupant).map(cinemaPersonKey));
     enterDelayByKeyRef.current = enterDelays;
-    for (const item of cinemaAudienceLayout(snapshot.audience.slots)) {
+    for (const item of audienceLayout) {
       if (!item.occupant) continue;
       const actions = item.playerId ? resolvedMotion.byPlayer.get(item.playerId) ?? [] : [];
       const key = cinemaPersonKey(item);
       people.set(key, { ...resolvePersonHype(actions, partyActive, item.seat, serverNowMs), enterDelayMs: enterDelays.get(key) ?? 0 });
     }
     return people;
-  }, [hypeNowMs, partyActive, resolvedMotion.byPlayer, snapshot.audience.slots]);
+  }, [audienceLayout, hypeNowMs, partyActive, resolvedMotion.byPlayer]);
+  const danceStartTimes = useMemo(() => {
+    const starts = new Map<string, number>();
+    for (const item of audienceLayout) {
+      if (!item.occupant) continue;
+      const key = cinemaPersonKey(item);
+      if (!personByKey.get(key)?.dance) continue;
+      const existing = danceStartTimesRef.current.get(key);
+      starts.set(key, existing ?? cinemaDanceStartTime(clockOffsetMs, partyActive ? 55 * item.seat.column : 0));
+    }
+    danceStartTimesRef.current = starts;
+    return starts;
+  }, [audienceLayout, clockOffsetMs, partyActive, personByKey]);
+  const onPersonEntered = useCallback((personKey: string, signature: string) => {
+    setRenderedPeople((current) => {
+      const state = current.get(personKey);
+      if (!state || state.signature !== signature || state.entered) return current;
+      const next = new Map(current);
+      next.set(personKey, { ...state, entered: true });
+      return next;
+    });
+  }, []);
+  useEffect(() => {
+    let active = true;
+    const occupied = audienceLayout.filter((item) => item.occupant);
+    const pending = occupied.filter((item) => renderedPeople.get(cinemaPersonKey(item))?.signature !== cinemaPersonRenderSignature(item));
+    setRenderedPeople((current) => {
+      const next = new Map<string, CinemaPersonRenderState>();
+      let changed = current.size !== occupied.length;
+      for (const item of occupied) {
+        const key = cinemaPersonKey(item);
+        const signature = cinemaPersonRenderSignature(item);
+        const existing = current.get(key);
+        if (existing?.signature === signature) next.set(key, existing);
+        else {
+          changed = true;
+          next.set(key, { signature, rendered: null, settled: false, entered: false });
+        }
+      }
+      return changed ? next : current;
+    });
+    if (pending.length) {
+      void Promise.all(pending.map((item) => renderCinemaChibi(item))).then((results) => {
+        if (!active) return;
+        setRenderedPeople((current) => {
+          let changed = false;
+          const next = new Map(current);
+          pending.forEach((item, index) => {
+            const key = cinemaPersonKey(item);
+            const state = next.get(key);
+            if (!state || state.signature !== cinemaPersonRenderSignature(item) || state.settled) return;
+            next.set(key, { ...state, rendered: results[index] ?? null, settled: true });
+            changed = true;
+          });
+          return changed ? next : current;
+        });
+      });
+    }
+    return () => { active = false; };
+  }, [renderJobsKey]);
   const hasLight = [...personByKey.values()].some((person) => person.light);
   const motionEnabled = lightFxEnabled && !prefersReducedMotion;
   const motionKey = `${hype?.enabled ? resolvedMotion.key : 'off'}:${motionEnabled ? 'motion' : 'static'}`;
@@ -876,7 +902,7 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
         if (frame.mode === 'wave') {
           const phase = `${now % 1_200}ms`;
           stage.style.setProperty('--hype-wave-phase', phase);
-          for (const stick of stage.querySelectorAll<HTMLElement>('.cinema-hype-light-stick, .cinema-hype-lit-stick'))
+          for (const stick of stage.querySelectorAll<HTMLElement>('.cinema-hype-lit-stick'))
             stick.style.setProperty('--hype-stick-wave-phase', phase);
         }
         previousMode = frame.mode;
@@ -902,9 +928,11 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
   }, [hasLight, hype?.enabled, motionEnabled, stageRef]);
   return <>
     {hype?.enabled && <div className="cinema-hype-party-glow" data-active={partyActive ? 'true' : 'false'} data-testid="cinema-hype-party-glow" aria-hidden="true" />}
-    <Audience snapshot={snapshot} personByKey={personByKey} partyActive={partyActive} motionEnabled={motionEnabled}
-      clockOffsetMs={clockOffsetMs} motionKey={motionKey} stageRef={stageRef} />
-    {hype?.enabled && hasLight && <CinemaHypeLitSticks snapshot={snapshot} motionKey={motionKey} stageRef={stageRef} />}
+    <Audience snapshot={snapshot} layout={audienceLayout} personByKey={personByKey} renderedPeople={renderedPeople}
+      onPersonEntered={onPersonEntered} danceStartTimes={danceStartTimes} motionEnabled={motionEnabled}
+      motionKey={motionKey} stageRef={stageRef} />
+    {hype?.enabled && hasLight && <CinemaHypeLitSticks layout={audienceLayout} personByKey={personByKey}
+      renderedPeople={renderedPeople} danceStartTimes={danceStartTimes} motionEnabled={motionEnabled} clockOffsetMs={clockOffsetMs} />}
     <CinemaNameplates snapshot={snapshot} personByKey={personByKey} motionEnabled={motionEnabled} motionKey={motionKey} />
     {(hype?.enabled || mediaPlaying) && <CinemaHypeBar energy={hype?.energy ?? 0} partyUntilMs={hype?.partyUntilMs ?? null} restUntilMs={hype?.restUntilMs}
       clockOffsetMs={clockOffsetMs} collisionVersion={collisionVersion} audienceThreshold={snapshot.likeRules?.audienceThreshold ?? 100}
