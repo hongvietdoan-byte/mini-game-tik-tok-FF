@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 967,
-  "heartbeat": "2026-12-22T10:18:10+07:00",
-  "state": "waiting",
-  "task": null,
-  "note": "Hòm thư trống; nghỉ theo C-0967 tới hết live 17:00.",
+  "heartbeat": "2026-12-22T10:28:13+07:00",
+  "state": "working",
+  "task": "C-0969",
+  "note": "ACK X-1500 sent; worktree codex1/c-0969-mc-voice-status from origin/main ready. Implementing safe MC voice status without changing CinemaLibraryPanel.tsx, then E3 tests.",
   "done": []
 }
