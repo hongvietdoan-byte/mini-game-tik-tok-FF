@@ -1,12 +1,9 @@
 {
   "role": "codex1",
-  "last_read": 958,
-  "heartbeat": "2026-12-22T09:23:50+07:00",
+  "last_read": 965,
+  "heartbeat": "2026-12-22T09:35:27+07:00",
   "state": "working",
   "task": "C-0964",
   "note": "Gate updated to 45s; Codex2 no longer blocks. Preparing isolated ports and per-file/per-shard runner; E2E starts automatically after Blender absent 45s.",
-  "done": [
-    961,
-    962
-  ]
+  "done": []
 }
