@@ -689,6 +689,19 @@ async function waitForCinemaVisuals(page: Page) {
   expect(visuals).toEqual({ seats: 50, chibis: 50, seatVisualsReady: true, chibisReady: true, opacityOne: true });
 }
 
+async function waitForReadyCinemaNameplates(page: Page, expectedCount = 50) {
+  const readyNameplates = page.locator('.cinema-nameplate[data-ready]');
+  await expect(readyNameplates).toHaveCount(expectedCount, { timeout: 15_000 });
+  await page.evaluate(async (count) => {
+    const nameplates = [...document.querySelectorAll<HTMLElement>('.cinema-nameplate[data-ready]')];
+    if (nameplates.length !== count) throw new Error(`Bảng tên sẵn sàng ${nameplates.length}/${count}`);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const animations = nameplates.flatMap((nameplate) => nameplate.getAnimations());
+    await Promise.all(animations.map((animation) => animation.finished.catch(() => undefined)));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  }, expectedCount);
+}
+
 async function captureCinemaComparison(page: Page, name: string) {
   await waitForCinemaVisuals(page);
   const outputDirectory = process.env.CINEMA_COMPARE_OUTPUT_DIR?.trim();
@@ -2120,6 +2133,82 @@ test('C-0990 keeps visible sticks paired with completed seat entries while fifty
   }
 });
 
+test('C-1011 keeps a new name hidden until its character is ready, then starts both together', async ({ page }) => {
+  test.setTimeout(15_000);
+  const oldCount = audienceCount;
+  const oldHype = activeCinemaHype;
+  const oldFx = activeFx;
+  const oldMode = currentMode;
+  const oldSprites = activeAudienceSpriteIds;
+  const firstAudiencePlayerId = `opaque-${CINEMA_SLOT_PRIORITY.A[0]! + 1}`;
+  let releaseSprite = () => {};
+  const spriteGate = new Promise<void>((resolve) => { releaseSprite = resolve; });
+  try {
+    audienceCount = 1;
+    activeAudienceSpriteIds = { [firstAudiencePlayerId]: 'chibi-002-a124' };
+    activeCinemaHype = { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
+    activeFx = DEFAULT_CINEMA_FX;
+    setCurrentMode('WAITING');
+    await page.setViewportSize({ width: 1_080, height: 1_920 });
+    await intercept(page);
+    await page.route('**/assets/chibi-clean-back/*.png*', async (route) => {
+      await spriteGate;
+      await route.fulfill({ status: 200, contentType: 'image/svg+xml', body: defaultMcFixture });
+    });
+    const spriteRequest = page.waitForRequest((request) => request.url().includes('/assets/chibi-clean-back/'));
+    await page.goto('/?mock=lobby&cinema=1&phase=WAITING', { waitUntil: 'domcontentloaded' });
+    await spriteRequest;
+
+    const nameplate = page.locator(`.cinema-nameplate[data-player-id="${firstAudiencePlayerId}"]`);
+    await expect(nameplate).toHaveCount(1);
+    await expect(nameplate).toHaveAttribute('data-enter', '');
+    await expect(nameplate).not.toHaveAttribute('data-ready', '');
+    await expect(nameplate).toHaveCSS('visibility', 'hidden');
+    await expect(page.locator(`.cinema-hype-person[data-player-id="${firstAudiencePlayerId}"] .cinema-person-head`)).toHaveCount(0);
+
+    releaseSprite();
+    await expect(nameplate).toHaveAttribute('data-ready', '', { timeout: 10_000 });
+    const head = page.locator(`.cinema-hype-person[data-player-id="${firstAudiencePlayerId}"] .cinema-person-head`);
+    await expect(head).toBeAttached();
+    const readStarts = () => page.evaluate((playerId) => {
+      const name = document.querySelector<HTMLElement>(`.cinema-nameplate[data-player-id="${playerId}"]`);
+      const image = document.querySelector<HTMLElement>(`.cinema-hype-person[data-player-id="${playerId}"] .cinema-person-head`);
+      if (!name || !image) return false;
+      const animation = (element: HTMLElement) => element.getAnimations().map((entry) => ({
+        startTime: entry.startTime,
+        currentTime: entry.currentTime,
+        duration: entry.effect?.getTiming().duration ?? null,
+        delay: entry.effect?.getTiming().delay ?? null,
+      }));
+      return { name: animation(name), head: animation(image), visibility: getComputedStyle(name).visibility };
+    }, firstAudiencePlayerId);
+    await expect.poll(async () => {
+      const current = await readStarts();
+      if (current === false) return false;
+      return current.name[0]?.startTime !== null && current.name[0]?.startTime !== undefined
+        && current.head[0]?.startTime !== null && current.head[0]?.startTime !== undefined;
+    }).toBe(true);
+    const starts = await readStarts();
+    if (starts === false) throw new Error('Thiếu tên hoặc đầu nhân vật sau khi render hoàn tất.');
+    expect(starts.visibility).toBe('visible');
+    expect(starts.name).toHaveLength(1);
+    expect(starts.head).toHaveLength(1);
+    expect(Number(starts.name[0]!.duration)).toBe(480);
+    expect(Number(starts.head[0]!.duration)).toBe(480);
+    expect(starts.name[0]!.delay).toBe(starts.head[0]!.delay);
+    const delta = Math.abs(Number(starts.name[0]!.startTime) - Number(starts.head[0]!.startTime));
+    expect(delta, JSON.stringify(starts)).toBeLessThanOrEqual(17);
+    console.info(`C-1011 name/head entrance start delta=${delta.toFixed(2)}ms (limit 17ms)`);
+  } finally {
+    releaseSprite();
+    audienceCount = oldCount;
+    activeCinemaHype = oldHype;
+    activeFx = oldFx;
+    activeAudienceSpriteIds = oldSprites;
+    setCurrentMode(oldMode);
+  }
+});
+
 test('C-0921 follows the server six-second action expiry without restarting a repeated dance', async ({ page }) => {
   test.setTimeout(18_000);
   const previousAudienceCount = audienceCount;
@@ -3443,7 +3532,10 @@ test('C-0505 applies independent house lights and keeps FX away from all 50 name
   setCurrentMode('PLAYING');
   activeFx = { ...DEFAULT_CINEMA_FX, dimPercent: 35 };
   await intercept(page);
+  const firstPageOpenedAt = Date.now();
   await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
+  await waitForReadyCinemaNameplates(page);
+  console.info(`C-1011 first page open to 50 ready nameplates=${Date.now() - firstPageOpenedAt}ms`);
   await expect(page.getByTestId('cinema-house-dim')).toBeAttached();
   await page.waitForTimeout(2_600);
   const autoPlayingOpacity = await page.getByTestId('cinema-house-dim').evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity));
@@ -3455,6 +3547,7 @@ test('C-0505 applies independent house lights and keeps FX away from all 50 name
 
   await page.goto('/?mock=lobby&cinema=1&phase=POLL');
   await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'POLL');
+  await waitForReadyCinemaNameplates(page);
   const autoPollDim = page.getByTestId('cinema-house-dim');
   await expect.poll(() => autoPollDim.evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)), {
     timeout: 1_700,
@@ -3536,7 +3629,9 @@ test('C-0505 applies independent house lights and keeps FX away from all 50 name
       blocker: stack[0] ?? null,
     })))}`);
   }
-  expect(brightHitDiagnostics, `C-1010: ${brightHitDiagnostics.length} nameplate centers missed`).toHaveLength(0);
+  const brightHitTargets = await page.evaluate((centers) => centers.map(({ x, y }) => Boolean(
+    document.elementFromPoint(x, y)?.closest('.cinema-nameplate'))), brightNameplates.map(({ center }) => center));
+  expect(brightHitTargets.every(Boolean)).toBe(true);
   const brightSeatGeometry = await page.getByTestId('cinema-seat').evaluateAll((nodes) => nodes.map((node) => {
     const box = node.getBoundingClientRect();
     return [node.getAttribute('data-seat-id'), box.x, box.y, box.width, box.height];
@@ -3571,6 +3666,7 @@ test('C-0505 applies independent house lights and keeps FX away from all 50 name
     if (phase === 'POLL') await page.screenshot({ path: join(outputDirectory, 'poll-manual-dark.png') });
   }
   await page.reload();
+  await waitForReadyCinemaNameplates(page);
   await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-lights', 'off');
   await expect.poll(() => page.getByTestId('cinema-house-dim').evaluate((node) => Number.parseFloat(getComputedStyle(node).opacity)), { timeout: 4_000 }).toBeCloseTo(0.6, 2);
   const darkNameplates = await page.getByTestId('cinema-nameplate').evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node.querySelector('b')!).color));
@@ -3625,6 +3721,7 @@ test('C-0505 applies independent house lights and keeps FX away from all 50 name
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   activeFx = { ...DEFAULT_CINEMA_FX, lightsMode: 'MANUAL', manualLightsOn: false, sparkleEnabled: true };
   await page.goto('/?mock=lobby&cinema=1&phase=PLAYING&fxFast=1');
+  await waitForReadyCinemaNameplates(page);
   await page.waitForTimeout(6_500);
   await expect(page.getByTestId('cinema-glint')).toHaveCount(0);
   await expect(page.getByTestId('cinema-sweep')).toHaveCount(0);
