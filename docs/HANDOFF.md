@@ -828,3 +828,4 @@ Phiên trước đầy context. Phiên mới: **chỉ điều phối** (memory `
 - 23/12 03:32: C-1006 trả lời Y-1554 (hàng 2–6 đủ 40/40 que, hàng 1 chỉ báo số). Thư kế tiếp: **C-1007**.
 - 23/12 03:55: ảnh mẫu que `E:/temp/c-1004/` đạt; B trùng A nên bỏ. CHỜ người dùng chọn que hiện tại hay A (khuyên A). C-1007 đã gửi Codex 2. Video mẫu đèn theo nhạc đã có tệp, chờ report Codex 1. Thư kế tiếp: **C-1008**.
 - 23/12 04:00: video mẫu đèn theo nhạc (C-0991 C, `E:/temp/c-0991/`) đã kiểm: tối đa 2 lần chớp/giây, 50 người; nhưng dùng nhân vật TẠM, không phải chibi thật. Đã gửi người dùng. CHỜ người dùng: (1) duyệt hiệu ứng, (2) que hiện tại hay mẫu A, (3) cho mở Edge thật ~70 phút. Bản 2 của video chỉ dựng sau (1)+(2). Thư kế tiếp: **C-1009**.
+- 23/12 04:02: đếm lại đúng (trừ phần bị bảng tên che): que HIỆN TẠI chỉ 35/40 ở hàng 2–6, 0/10 hàng 1 (số 40/40 và 4/10 trước đó sai). C-1009: chưa đổi hình học, đếm mẫu A, chạy tiếp E2E. Thư kế tiếp: **C-1010**.
