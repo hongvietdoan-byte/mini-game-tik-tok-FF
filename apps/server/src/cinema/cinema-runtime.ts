@@ -174,8 +174,9 @@ export class CinemaRuntime {
     this.fx = storedFx.success ? storedFx.data : DEFAULT_CINEMA_FX;
     const storedHypeLed = CinemaHypeLedSettingsSchema.safeParse(store.getJsonSetting('cinema_hype_led'));
     this.hypeLed = storedHypeLed.success ? storedHypeLed.data : { ...DEFAULT_CINEMA_HYPE_LED };
-    if (this.hypeLed.speed === 'TAP') this.hypeLed = { ...this.hypeLed, speed: 'NORMAL', tap: null };
-    if (!storedHypeLed.success || storedHypeLed.data.speed === 'TAP')
+    const resetTapOnBoot = this.hypeLed.tap !== null || this.hypeLed.speed === 'TAP';
+    if (resetTapOnBoot) this.hypeLed = { ...this.hypeLed, speed: this.hypeLed.speed === 'TAP' ? 'NORMAL' : this.hypeLed.speed, tap: null };
+    if (!storedHypeLed.success || resetTapOnBoot)
       store.setJsonSetting('cinema_hype_led', this.hypeLed, now());
     this.audioCommandSeq = storedAudioCommandSeq(store.getJsonSetting('cinema_audio_command_seq'));
     const storedSeatPace = CinemaSeatPaceSchema.safeParse(store.getJsonSetting('cinema_seat_pace'));

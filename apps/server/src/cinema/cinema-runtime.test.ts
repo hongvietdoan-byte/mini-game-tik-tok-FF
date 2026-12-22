@@ -169,8 +169,18 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
         speed: 'NORMAL', tap: null,
       } });
       expect(store.getJsonSetting('cinema_hype_led')).toEqual(restarted.snapshot().hypeLed);
+      expect(restarted.setHypeLed({ commandId: 'hype-led-normal-with-tap', expectedRevision: restarted.revision,
+        speed: 'NORMAL', tap: { periodMs: 800, anchorServerMs: 2_000 }, })).toMatchObject({ ok: true });
     } finally {
       restarted.dispose();
+    }
+
+    const restartedAgain = new CinemaRuntime(store, library, () => 3_000, () => null);
+    try {
+      expect(restartedAgain.snapshot().hypeLed).toMatchObject({ speed: 'NORMAL', tap: null });
+      expect(store.getJsonSetting('cinema_hype_led')).toEqual(restartedAgain.snapshot().hypeLed);
+    } finally {
+      restartedAgain.dispose();
       store.close();
     }
   });
