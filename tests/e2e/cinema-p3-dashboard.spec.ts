@@ -96,6 +96,22 @@ async function openScene(page: Page, scene: number, viewport: [number, number] =
   await expect(page.getByTestId('cinema-dashboard')).toBeVisible();
 }
 
+async function readP3CurrentSession(page: Page): Promise<string | null> {
+  return page.evaluate(async () => {
+    const moduleUrl = new URL('/src/api/mockClient.ts', window.location.origin).href;
+    const loaded = await import(/* @vite-ignore */ moduleUrl) as { mockClient: { currentSession: () => Promise<string | null> } };
+    return loaded.mockClient.currentSession();
+  });
+}
+
+async function readP3MediaId(page: Page): Promise<string | null> {
+  return page.evaluate(async () => {
+    const moduleUrl = new URL('/src/cinemaApi.ts', window.location.origin).href;
+    const loaded = await import(/* @vite-ignore */ moduleUrl) as { cinemaApi: { getState: () => Promise<{ cinema: { media: { mediaId: string | null } } }> } };
+    return (await loaded.cinemaApi.getState()).cinema.media.mediaId;
+  });
+}
+
 test('loop switch and explicit status stay visible at 1920 and 1360 dashboard widths', async ({ page }) => {
   const output = 'E:/temp/c-0902-loop-switch';
   mkdirSync(output, { recursive: true });
@@ -284,6 +300,8 @@ test('hàng tua và âm lượng không cắt chữ, giữ đủ bề rộng sli
 
 test('đổi nguồn TikTok ngay ở Cinema sau khi xác nhận dừng phiên, giữ video đang chọn', async ({ page }) => {
   await openScene(page, 1, [1920, 1080], 'p3LiveSource=former_account');
+  const sessionBefore = await readP3CurrentSession(page);
+  expect(sessionBefore).not.toBeNull();
   await page.getByRole('tab', { name: 'Hệ thống' }).click();
   const connection = page.getByTestId('cinema-tiktok-connection');
   await expect(connection).toContainText('@former_account');
@@ -299,6 +317,7 @@ test('đổi nguồn TikTok ngay ở Cinema sau khi xác nhận dừng phiên, g
 
   await expect(connection).toContainText('@next_account');
   await expect(connection).toContainText('Đang kết nối');
+  await expect.poll(() => readP3CurrentSession(page)).toBeNull();
   await expect(page.getByRole('switch', { name: 'Đổi giữa Quiz và Cinema' })).toHaveAttribute('aria-checked', 'true');
   await expect(page.locator('[data-testid="cinema-playback-card"] h2')).toHaveText(selectedVideo ?? '');
   await page.screenshot({ path: join(backgroundUiScreenshotDirectory, 'cinema-tiktok-source-connected.png'), fullPage: true, animations: 'disabled' });
@@ -330,6 +349,41 @@ test('đổi nguồn TikTok ngay ở Cinema sau khi xác nhận dừng phiên, g
     expect(layout.formStatusOverlap, `${width}×${height} form/status overlap`).toBe(false);
     expect(layout.clippedText, `${width}×${height} clipped text`).toEqual([]);
   }
+});
+
+test('huỷ xác nhận nguồn LIVE đang dùng giữ nguyên phiên Quiz và nguồn TikTok', async ({ page }) => {
+  await openScene(page, 1, [1920, 1080], 'p3LiveSource=former_account');
+  const sessionBefore = await readP3CurrentSession(page);
+  expect(sessionBefore).not.toBeNull();
+  await page.getByRole('tab', { name: 'Hệ thống' }).click();
+  const connection = page.getByTestId('cinema-tiktok-connection');
+  await page.getByTestId('cinema-tiktok-username').fill('@next_account');
+  await connection.getByRole('button', { name: 'Kết nối' }).click();
+
+  const confirmation = page.getByRole('dialog', { name: 'Xác nhận thao tác' });
+  await expect(confirmation).toContainText('dừng phiên Quiz đang chạy');
+  await confirmation.getByRole('button', { name: 'Huỷ', exact: true }).click();
+
+  await expect(confirmation).toHaveCount(0);
+  await expect.poll(() => readP3CurrentSession(page)).toBe(sessionBefore);
+  await expect(connection).toContainText('Đang được phiên khác sử dụng');
+  await expect(connection).toContainText('@former_account');
+});
+
+test('giữ nguyên mediaId khác null sau khi xác nhận đổi nguồn LIVE', async ({ page }) => {
+  await openScene(page, 2, [1920, 1080], 'p3LiveSource=former_account');
+  const mediaIdBefore = await readP3MediaId(page);
+  expect(mediaIdBefore).toBe('p3-file-awards');
+  await page.getByRole('tab', { name: 'Hệ thống' }).click();
+  const connection = page.getByTestId('cinema-tiktok-connection');
+  await page.getByTestId('cinema-tiktok-username').fill('@next_account');
+  await connection.getByRole('button', { name: 'Kết nối' }).click();
+
+  const confirmation = page.getByRole('dialog', { name: 'Xác nhận thao tác' });
+  await expect(confirmation).toContainText('dừng phiên Quiz đang chạy');
+  await confirmation.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
+  await expect(connection).toContainText('@next_account');
+  await expect.poll(() => readP3MediaId(page)).toBe(mediaIdBefore);
 });
 
 test('1440×900 dùng bố cục linh hoạt dưới breakpoint Cinema 16:9', async ({ page }) => {

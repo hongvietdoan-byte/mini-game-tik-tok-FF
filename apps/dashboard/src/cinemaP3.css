@@ -1,6 +1,9 @@
 .cinema-dashboard-grid { grid-template-columns: 564px 762px; align-items: start; }
 .cinema-p3-col { display: grid; gap: 18px; align-content: start; min-width: 0; }
 .cinema-p3-col > .cinema-card { align-self: start; }
+.cinema-mc-voice-status { box-sizing: border-box; margin: 0; padding: 9px 12px; border: 1px solid #4a463b; border-radius: 8px; color: #f4c86a; background: #211d13; font-size: 13px; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
+.cinema-mc-voice-status.is-ready { border-color: #3f6a52; color: #8fdcb0; background: #18231b; }
+.cinema-mc-voice-status.is-checking { color: #c8c2b6; background: #1c1d18; }
 .cinema-p3-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .cinema-p3-library-title { margin: 0; color: #f1eee7; font-size: 18px; font-weight: 700; line-height: 1.3; }
 .cinema-p3-head .cinema-p3-library-title { margin-top: 6px; }

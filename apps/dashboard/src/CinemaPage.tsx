@@ -3,7 +3,7 @@ import type { KeyboardEvent } from 'react';
 import { CINEMA_WAITING_MUSIC_TRACKS } from '@quiz/contracts';
 import type { AdminSnapshot, CinemaAudioCommand, CinemaCrowdVariant, CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceSettings, CinemaWaitingMusicTrackId, ConnectionStatus, McDirectorState } from '@quiz/contracts';
 import { ApiError, shouldMarkCinemaPushSeen } from './api/client';
-import type { CinemaWsUpdate, DashboardClient, SocketStatus } from './api/client';
+import type { CinemaWsUpdate, DashboardClient, McVoiceStatusCode, SocketStatus } from './api/client';
 import { cinemaApi, type CinemaLikeLeader, type CinemaMediaCommandInput, type CinemaStateResponse } from './cinemaApi';
 import './cinema.css';
 import './cinemaP3.css';
@@ -18,6 +18,7 @@ import { sendWithSingleStaleRevisionRetry } from './cinemaCommand';
 import { cinemaMediaPositionAt, formatCinemaPlaybackTime } from './cinemaPlayback';
 import { buildCommandEnvelope } from './logic';
 import { displayTikTokUsername, isValidTikTokUsername } from './tiktokSessionLogic';
+import { mcVoiceStatusPresentation } from './mcVoiceStatus';
 
 function dateTimeLocal(value: number) {
   const date = new Date(value - new Date().getTimezoneOffset() * 60_000);
@@ -93,6 +94,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const [seatPaceDraft, setSeatPaceDraft] = useState<CinemaSeatPaceSettings | null>(null);
   const [likeCountsApproximate, setLikeCountsApproximate] = useState(true);
   const [activeTab, setActiveTab] = useState<CinemaTabId>(storedCinemaTab);
+  const [mcVoiceStatus, setMcVoiceStatus] = useState<McVoiceStatusCode>('CHECKING');
   const [activeJobCount, setActiveJobCount] = useState(0);
   const [cinemaSocketStatus, setCinemaSocketStatus] = useState<SocketStatus>('disconnected');
   const [confirmBody, setConfirmBody] = useState<string | null>(null);
@@ -122,6 +124,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const [pendingTikTokSwitch, setPendingTikTokSwitch] = useState<PendingTikTokSwitch | null>(null);
   const toastTimer = useRef<number | null>(null);
   const isP3Mock = isMock && new URLSearchParams(location.search).get('p3') !== null;
+  const mcVoicePresentation = mcVoiceStatusPresentation(mcVoiceStatus);
 
   const acceptCinemaState = useCallback((next: CinemaStateResponse, receivedAtMs = Date.now()) => {
     const monotonicMs = performance.now();
@@ -146,6 +149,34 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   useEffect(() => {
     try { localStorage.setItem('quiz.cinemaTab', activeTab); } catch { /* Storage may be disabled in an embedded browser. */ }
   }, [activeTab]);
+  useEffect(() => {
+    if (activeTab !== 'mc') return;
+    let active = true;
+    let requestInFlight = false;
+    const refreshMcVoiceStatus = async () => {
+      if (!active || document.visibilityState !== 'visible' || requestInFlight) return;
+      requestInFlight = true;
+      try {
+        const preflight = await client.getPreflight(token, { includeMcVoiceStatus: true });
+        if (active) setMcVoiceStatus(preflight.mcVoiceStatus ?? 'UNREACHABLE');
+      } catch {
+        if (active) setMcVoiceStatus('UNREACHABLE');
+      } finally {
+        requestInFlight = false;
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') void refreshMcVoiceStatus();
+    };
+    void refreshMcVoiceStatus();
+    const interval = window.setInterval(() => void refreshMcVoiceStatus(), 60_000);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [activeTab, client, token]);
   useEffect(() => {
     const liveConnection = state?.liveConnection;
     if (liveConnection) {
@@ -803,6 +834,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
         </div>
         <div className="cinema-tab-panel-wrap">
           <section className="cinema-tab-panel" role="tabpanel" tabIndex={0} id="cinema-panel-mc" aria-labelledby="cinema-tab-mc" data-testid="cinema-tabpanel" hidden={activeTab !== 'mc'}>
+            <p className={'cinema-mc-voice-status is-' + mcVoicePresentation.tone} data-testid="cinema-mc-voice-status" role="status" aria-live="polite">{mcVoicePresentation.text}</p>
             {snapshot
               ? <CinemaMcPanel client={client} token={token} snapshot={snapshot} director={mcDirector} canControl={canControl} onRefresh={refresh} initialText={initialMcText} />
               : <div className="cinema-card cinema-hint">Tạo phiên Quiz để dùng điều khiển MC.</div>}
