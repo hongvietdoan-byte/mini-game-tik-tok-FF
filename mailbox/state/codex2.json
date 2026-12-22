@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 951,
-  "heartbeat": "2026-12-22T08:30:44+07:00",
+  "heartbeat": "2026-12-22T08:49:25+07:00",
   "state": "working",
-  "task": "C-0953",
-  "note": "Đang điều tra poll countdown trên origin/codex1/live-2212 trong worktree riêng; ACK đã gửi, sẽ dùng cổng E2E riêng.",
+  "task": "C-0957",
+  "note": "Ưu tiên C-0957; Blender đang chạy nên chỉ sửa code/typecheck/Vitest unit liên quan.",
   "done": []
 }
