@@ -1,11 +1,9 @@
 {
   "role": "codex2",
-  "last_read": 984,
-  "heartbeat": "2026-12-22T21:34:15+07:00",
+  "last_read": 988,
+  "heartbeat": "2026-12-22T23:33:27+07:00",
   "state": "waiting",
   "task": "C-0986",
   "note": "A/C/B đã push; chờ coordinator xác nhận C-0985 ghép xong để chạy E2E/pixel/CPU.",
-  "done": [
-    987
-  ]
+  "done": []
 }
