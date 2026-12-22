@@ -1,6 +1,6 @@
 # Kế hoạch chạy thử: link YouTube đang live trong khung video Cinema
 
-Trạng thái: CHỜ người dùng đồng ý chạy (23/12/2026). Chỉ chạy trên máy này, không phát lên TikTok, không gộp main.
+Trạng thái: người dùng ĐỒNG Ý chạy 23/12/2026; B1, B2 xong. Chỉ chạy trên máy này, không phát lên TikTok, không gộp main.
 
 ## Vướng mắc đọc được từ code main (chưa chạy)
 1. `CinemaYoutubePlayer.tsx` `reportReady`: bỏ thời lượng > 12 giờ. Với luồng live, `getDuration()` là thời gian từ lúc bắt đầu phát, nên kênh 24/7 kẹt ở LOADING.
@@ -22,3 +22,11 @@ Tự nối lại 3/3 lần, trong ≤ 15 s sau khi có mạng; không lần nào
 Không đạt → YouTube chỉ làm dự phòng, chuyển sang thử máy chủ trung chuyển.
 
 Cổng máy C-0806; B1 và B4 chạy khi codex2 không đo CPU.
+
+## Kết quả 23/12 (B1, B2)
+- **B1, Chromium headless:** 4/4 luồng live dừng với mã 5 sau 44-47 s phát; video thường (Big Buck Bunny) dừng sau 44 s; localhost và youtube-nocookie cũng vậy (49 s). Độ trễ 17-21 s, 0 quảng cáo trong lúc phát.
+- **B1, trình duyệt thường (khung trình duyệt của app Claude, navigator.webdriver = false):** 1 luồng live + 1 video thường chạy qua mốc trên, không lỗi.
+- **Nghi vấn chính cho lỗi 21/12:** `tools/open-game-windows.ps1` mở cửa sổ program bằng `--remote-debugging-port=0`; Chromium (`content/child/runtime_features.cc`) và MDN ghi cờ này làm `navigator.webdriver = true`. Log 21/12: PLAY 16:41:03, tới 16:42:27 video đã ở trạng thái lỗi. CHƯA chứng minh bằng Edge thật. Cổng gỡ lỗi chỉ dùng để chỉnh cỡ cửa sổ 1080x1920.
+- Lần tái hiện 43 s hôm 21/12 cũng dùng trình duyệt tự động nên không chứng minh được lỗi nằm ở YouTube hay ở video.
+- **B2, main hiện tại:** 2/2 link live kẹt LOADING, PLAY trả CINEMA_MEDIA_NOT_READY.
+- B3 giao Codex 1: C-0994. B4 phải chạy trong trình duyệt thường, không headless.
