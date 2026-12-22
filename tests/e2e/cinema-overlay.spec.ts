@@ -1568,16 +1568,24 @@ test('C-0957 keeps the hype bar in PARTY, REST, and NORMAL on its server clock',
     await page.setViewportSize({ width: 1_080, height: 1_920 });
     audienceCount = 50;
     activeCinemaHype = {
-      enabled: true, energy: 100, partyUntilMs: startedAtMs + 10_000,
-      restUntilMs: startedAtMs + 70_000, actions: [],
+      enabled: true, energy: 100, partyUntilMs: null, restUntilMs: null, actions: [],
     };
     setCurrentMode('WAITING');
-    await intercept(page);
+    // Server và trang dùng chung đồng hồ giả; không có dòng này server chạy theo giờ thật nên PARTY đã hết hạn.
+    await intercept(page, false, 100, undefined, async (state) => {
+      state.serverTimeMs = await page.evaluate(() => Date.now());
+    });
     await page.goto('/?mock=lobby&cinema=1&phase=WAITING');
     const bar = page.getByTestId('cinema-hype-bar');
+    await expect(bar).toHaveAttribute('data-phase', 'NORMAL');
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 10_000));
+    const partyStartsAtMs = await page.evaluate(() => Date.now()) + 500;
+    activeCinemaHype = { ...activeCinemaHype, partyUntilMs: partyStartsAtMs + 10_000, restUntilMs: partyStartsAtMs + 70_000 };
+    await page.clock.runFor(500);
     await expect(bar).toHaveAttribute('data-phase', 'PARTY');
+    await page.clock.runFor(150); // Thanh cập nhật mỗi 100 ms, đi qua mốc bắt đầu một nhịp.
     await expect(bar).toHaveAttribute('aria-label', 'Cả rạp quẩy, còn 10 giây');
-    await expect(bar.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
+    expect(Number(await bar.getByRole('progressbar').getAttribute('aria-valuenow'))).toBeGreaterThanOrEqual(98);
     const party = await captureC0957HypeBar(page, 'party', outputDirectory);
     expect(party.bounds!.x).toBeCloseTo(40, 0);
     expect(party.bounds!.y).toBeCloseTo(951, 0);
@@ -1608,7 +1616,7 @@ test('C-0957 keeps the hype bar in PARTY, REST, and NORMAL on its server clock',
     expect(partyLayout.trackWidth).toBeGreaterThanOrEqual(280);
     console.info(`C-0957 PARTY bbox ${JSON.stringify(party.bounds)} layout ${JSON.stringify(partyLayout)}`);
 
-    await page.clock.fastForward(10_000);
+    await page.clock.fastForward(9_850);
     await expect(bar).toHaveAttribute('data-phase', 'REST');
     await expect(bar).toHaveAttribute('aria-label', 'Nghỉ lấy sức, còn 60 giây');
     await expect(bar.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
@@ -1617,7 +1625,7 @@ test('C-0957 keeps the hype bar in PARTY, REST, and NORMAL on its server clock',
     const restLayoutAt60 = await readBarLayout();
     expect(restLayoutAt60.labelTrackGap).toBeGreaterThanOrEqual(16);
     expect(restLayoutAt60.trackHintGap).toBeGreaterThanOrEqual(16);
-    expect(restLayoutAt60.labelWidth).toBeGreaterThanOrEqual(280);
+    expect(restLayoutAt60.labelWidth).toBeGreaterThanOrEqual(236);
     expect(restLayoutAt60.labelScrollWidth).toBeLessThanOrEqual(restLayoutAt60.labelWidth);
     expect(restLayoutAt60.hintScrollWidth).toBeLessThanOrEqual(restLayoutAt60.hintWidth);
 

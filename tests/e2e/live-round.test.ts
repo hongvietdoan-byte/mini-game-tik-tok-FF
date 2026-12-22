@@ -252,7 +252,13 @@ test('C-0262: dashboard gửi chat MC và overlay hiện đúng chữ khi MC b�
 
 test('C-0934: Cinema kết nối TikTok giả không cần phiên Quiz và ghế hiện trên overlay thật', async ({ page }) => {
   test.setTimeout(90_000);
-  const running = await boot(true);
+  // C-0956: ô TikTok ở trang Cinema mặc định ẩn, chỉ bật cho riêng ca này. Vite đọc biến môi trường lúc khởi động.
+  const originalFlag = process.env.VITE_CINEMA_TIKTOK_SOURCE_CONTROL;
+  process.env.VITE_CINEMA_TIKTOK_SOURCE_CONTROL = 'true';
+  const running = await boot(true).finally(() => {
+    if (originalFlag === undefined) delete process.env.VITE_CINEMA_TIKTOK_SOURCE_CONTROL;
+    else process.env.VITE_CINEMA_TIKTOK_SOURCE_CONTROL = originalFlag;
+  });
   await page.addInitScript((token) => {
     localStorage.setItem('quiz.setupDone', '1');
     sessionStorage.setItem('quiz.adminToken', token);

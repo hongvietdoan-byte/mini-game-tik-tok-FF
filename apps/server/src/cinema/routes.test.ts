@@ -571,7 +571,7 @@ describe('Cinema routes', () => {
       } });
       expect(enabled.statusCode).toBe(200);
       expect((await app.inject({ url: '/api/cinema/state' })).json().cinema.hype).toEqual({
-        enabled: true, energy: 0, partyUntilMs: null, actions: [],
+        enabled: true, energy: 0, partyUntilMs: null, restUntilMs: null, actions: [],
       });
       const duplicate = await app.inject({ method: 'POST', url: '/api/cinema/hype', payload: {
         commandId: 'hype-enable-route', expectedRevision: 0, enabled: true,
