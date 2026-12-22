@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CINEMA_LAYOUT, CINEMA_SLOT_PRIORITY } from '@quiz/cinema-core';
-import { CINEMA_NAMEPLATE_FONT_SIZES, CINEMA_NAMEPLATE_HEIGHTS, cinemaAudienceLayout, cinemaSpriteSource, measuredCinemaNameplateText, truncateCinemaName } from './cinemaAudience';
+import { CINEMA_NAMEPLATE_FONT_SIZES, CINEMA_NAMEPLATE_HEIGHTS, cinemaAudienceLayout, cinemaSpriteSource, cinemaStickExposedHeight, measuredCinemaNameplateText, truncateCinemaName } from './cinemaAudience';
 
 function slots(count: number, name = 'Nguyễn Thị Minh Anh vô địch giải đấu Free Fire') {
   return Array.from({ length: count }, (_, index) => ({
@@ -15,6 +15,14 @@ function slots(count: number, name = 'Nguyễn Thị Minh Anh vô địch giải
 }
 
 describe('Cinema Seated 50 audience geometry', () => {
+  it('cuts a high-layer stick at the actual sprite alpha boundary at the stick x coordinate', () => {
+    const sprite = { left: 100, top: 200, alphaTopByX: [-1, 6, 9, 12, 8, -1] };
+    expect(cinemaStickExposedHeight(sprite, 102, 204, 40)).toBe(5);
+    expect(cinemaStickExposedHeight(sprite, 100, 204, 40)).toBe(2);
+    expect(cinemaStickExposedHeight(sprite, 140, 204, 40)).toBe(0);
+    expect(cinemaStickExposedHeight(sprite, 102, 204, -1)).toBe(0);
+  });
+
   it('maps manifest ids to the matching back/front image filenames without local assets', () => {
     const manifestSample = [
       { id: 'chibi-002-a124-back', file: 'chibi-clean-back/chibi-002-a124.png' },
