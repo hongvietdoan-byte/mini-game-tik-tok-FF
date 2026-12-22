@@ -7,7 +7,7 @@ import { getE2eServerUrl } from './server-config';
 let dashboardUrl = '';
 let dashboardServer: ViteDevServer | undefined;
 const e2eServerUrl = getE2eServerUrl();
-const outputDirectory = process.env.C0916_HYPE_OUTPUT_DIR?.trim() || 'E:\\temp\\c-0916-hype';
+const outputDirectory = process.env.C0986_OUTPUT_DIR?.trim() || 'E:\\temp\\c-0986';
 
 test.beforeAll(async ({}, workerInfo) => {
   const dashboardRoot = resolve(process.cwd(), 'apps/dashboard');
@@ -90,6 +90,7 @@ test('C-0986 exposes the Quẩy switch and one fixed-width party button at four 
     expect(activeColor).toBe('rgb(255, 227, 125)');
     await expect(energy).toContainText('45 %');
     await expect(party).toBeEnabled();
+    await expect(party).toHaveAttribute('title', 'Bật cả rạp quẩy trong 10 giây');
     const partyDimensions = await party.evaluate((node) => ({
       width: node.getBoundingClientRect().width,
       height: node.getBoundingClientRect().height,
@@ -105,9 +106,10 @@ test('C-0986 exposes the Quẩy switch and one fixed-width party button at four 
     expect(partyDimensions.withinControl).toBe(true);
     await party.click();
     await expect(party).toBeDisabled();
-    await expect(party).toHaveText(/Đang quẩy · [1-7]s/u);
+    await expect(party).toHaveAttribute('title', /Đang quẩy · (?:10|[1-9])s/u);
+    await expect(party).toHaveText(/Đang quẩy · (?:10|[1-9])s/u);
     expect(await party.evaluate((node) => node.scrollWidth)).toBeLessThanOrEqual(126);
-    await page.clock.runFor(7_100);
+    await page.clock.runFor(10_100);
     await expect(party).toBeEnabled();
     await expect(party).toHaveText('Cả rạp quẩy');
     await page.screenshot({

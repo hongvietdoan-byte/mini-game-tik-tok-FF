@@ -67,7 +67,7 @@ describe('Cinema API: hype party', () => {
 
   it('preserves a 409 message returned by the party endpoint', async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({
-      code: 'CINEMA_HYPE_PARTY_ACTIVE', message: 'Đang quẩy · 4s',
+      code: 'HYPE_PARTY_ACTIVE', message: 'Đang quẩy · 4s',
     }), { status: 409, headers: { 'Content-Type': 'application/json' } }));
     vi.stubGlobal('fetch', fetchMock);
 

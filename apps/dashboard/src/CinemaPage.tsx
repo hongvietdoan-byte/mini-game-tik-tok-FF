@@ -913,7 +913,8 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
                   onClick={() => void updateHype(!hype.enabled)}>{hype.enabled ? 'ĐANG BẬT' : 'ĐANG TẮT'}</button>
                 <button className="cinema-hype-party-button" type="button" data-testid="cinema-hype-party"
                   disabled={!canControl || !hype.enabled || hypePartySecondsRemaining > 0}
-                  title={!hype.enabled ? 'Bật Quẩy trước' : hypePartySecondsRemaining > 0 ? 'Đang quẩy' : 'Bật cả rạp quẩy trong 7 giây'}
+                  title={!hype.enabled ? 'Bật Quẩy trước' : hypePartySecondsRemaining > 0
+                    ? `Đang quẩy · ${hypePartySecondsRemaining}s` : 'Bật cả rạp quẩy trong 10 giây'}
                   onClick={() => void startHypeParty()}>
                   {hypePartySecondsRemaining > 0 ? `Đang quẩy · ${hypePartySecondsRemaining}s` : 'Cả rạp quẩy'}
                 </button>

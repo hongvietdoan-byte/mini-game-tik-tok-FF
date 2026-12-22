@@ -384,12 +384,12 @@ export const cinemaApi = {
     const command = { commandId: crypto.randomUUID(), expectedRevision: revision };
     if (p3Mock) {
       if (revision !== p3Revision) throw new ApiError('Trạng thái Cinema vừa thay đổi. Hãy thử lại.', 409, 'STALE_REVISION');
-      if (!p3HypeEnabled) throw new ApiError('Bật Quẩy trước.', 409, 'CINEMA_HYPE_DISABLED');
+      if (!p3HypeEnabled) throw new ApiError('Bật Quẩy trước.', 409, 'HYPE_DISABLED');
       const now = Date.now();
       if (p3HypePartyUntilMs !== null && p3HypePartyUntilMs > now)
-        throw new ApiError(`Đang quẩy · ${Math.ceil((p3HypePartyUntilMs - now) / 1_000)}s`, 409, 'CINEMA_HYPE_PARTY_ACTIVE');
-      p3HypePartyUntilMs = now + 7_000;
-      p3HypeRestUntilMs = now + 67_000;
+        throw new ApiError(`Đang quẩy · ${Math.ceil((p3HypePartyUntilMs - now) / 1_000)}s`, 409, 'HYPE_PARTY_ACTIVE');
+      p3HypePartyUntilMs = now + 10_000;
+      p3HypeRestUntilMs = now + 40_000;
       p3Revision += 1;
       return Promise.resolve(p3Ack());
     }

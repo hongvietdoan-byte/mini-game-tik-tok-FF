@@ -589,12 +589,19 @@ const CinemaNameplates = memo(CinemaNameplatesView, (previous, next) => previous
   }));
 
 function syncAnimationClocks(source: Element, target: Element) {
-  const sourceAnimations = source.getAnimations();
-  const targetAnimations = target.getAnimations();
-  sourceAnimations.forEach((animation, index) => {
-    const mirrored = targetAnimations[index];
-    if (mirrored) mirrored.startTime = animation.startTime;
-  });
+  const sync = () => {
+    const sourceAnimations = source.getAnimations();
+    const targetAnimations = target.getAnimations();
+    sourceAnimations.forEach((animation, index) => {
+      const mirrored = targetAnimations[index];
+      if (!mirrored) return;
+      if (animation.startTime !== null) mirrored.startTime = animation.startTime;
+      else if (animation.currentTime !== null) mirrored.currentTime = animation.currentTime;
+    });
+  };
+  sync();
+  requestAnimationFrame(sync);
+  requestAnimationFrame(() => requestAnimationFrame(sync));
 }
 
 function replaceMirroredFrameAnimations(source: Element, target: HTMLElement) {
@@ -617,7 +624,7 @@ function CinemaHypeLitSticks({ snapshot, motionKey, stageRef }: {
   useLayoutEffect(() => {
     const stage = stageRef.current;
     const layer = layerRef.current;
-    const audience = stage?.querySelector<HTMLElement>('.cinema-audience');
+    const audience = stage?.querySelector<HTMLElement>('.cinema-audience:not(.cinema-audience-reflection-source)');
     if (!stage || !layer || !audience) return;
     const mirrors = new Map<string, { frame: HTMLElement; stick: HTMLElement; signature: string }>();
     const attributeNames = ['data-player-id', 'data-seat-id', 'data-row', 'data-column', 'data-led-group',
@@ -639,10 +646,12 @@ function CinemaHypeLitSticks({ snapshot, motionKey, stageRef }: {
       mirror.stick.className = 'cinema-hype-lit-stick';
       mirror.stick.style.cssText = sourceStick.style.cssText;
       const exposedHeight = Math.max(0, Number(sourceStick.dataset.stickExposedHeight) || 0);
-      mirror.stick.style.clipPath = `inset(0 0 calc(100% - ${exposedHeight}px) 0)`;
-      mirror.stick.style.maskImage = 'linear-gradient(to bottom, #000 0, #000 calc(100% - 1px), transparent 100%)';
-      mirror.stick.style.maskSize = `100% ${exposedHeight}px`;
-      mirror.stick.style.maskRepeat = 'no-repeat';
+      const blur = Number.parseFloat(getComputedStyle(sourceStick).getPropertyValue('--hype-stick-blur')) || 0;
+      const bleed = Math.max(2, Math.ceil(blur * 2 + 3));
+      mirror.stick.style.clipPath = `inset(-${bleed}px -${bleed}px calc(100% - ${exposedHeight}px) -${bleed}px)`;
+      mirror.stick.style.removeProperty('mask-image');
+      mirror.stick.style.removeProperty('mask-size');
+      mirror.stick.style.removeProperty('mask-repeat');
       for (const name of attributeNames) {
         const value = sourceStick.getAttribute(name);
         if (value === null) mirror.stick.removeAttribute(name);
@@ -712,7 +721,7 @@ function rectanglesOverlap(left: DOMRect, right: DOMRect) {
   return left.left < right.right && left.right > right.left && left.top < right.bottom && left.bottom > right.top;
 }
 
-function CinemaHypeBar({ energy, partyUntilMs, restUntilMs, clockOffsetMs, collisionVersion, audienceThreshold, enabled = true }: {
+function CinemaHypeBar({ energy, partyUntilMs, restUntilMs, clockOffsetMs, collisionVersion, audienceThreshold, enabled = true, mediaPlaying }: {
   energy: number;
   partyUntilMs: number | null;
   restUntilMs: number | null | undefined;
@@ -720,6 +729,7 @@ function CinemaHypeBar({ energy, partyUntilMs, restUntilMs, clockOffsetMs, colli
   collisionVersion: string;
   audienceThreshold: number;
   enabled?: boolean;
+  mediaPlaying: boolean;
 }) {
   const barRef = useRef<HTMLElement>(null);
   const [yielded, setYielded] = useState(false);
@@ -768,10 +778,10 @@ function CinemaHypeBar({ energy, partyUntilMs, restUntilMs, clockOffsetMs, colli
   }, [clockOffsetMs, energy, partyUntilMs, restUntilMs]);
   useEffect(() => {
     setHintIndex(0);
-    if (!enabled) return;
+    if (!enabled || !mediaPlaying) return;
     const timer = window.setInterval(() => setHintIndex((current) => current === 0 ? 1 : 0), 8_000);
     return () => window.clearInterval(timer);
-  }, [enabled]);
+  }, [enabled, mediaPlaying]);
   const view = resolveCinemaHypeBarView({ energy, partyUntilMs, restUntilMs }, barNowMs);
   const hints = cinemaHypeHintText(audienceThreshold);
   const label = view.phase === 'PARTY' ? 'CẢ RẠP QUẨY!'
@@ -897,7 +907,8 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
     {hype?.enabled && hasLight && <CinemaHypeLitSticks snapshot={snapshot} motionKey={motionKey} stageRef={stageRef} />}
     <CinemaNameplates snapshot={snapshot} personByKey={personByKey} motionEnabled={motionEnabled} motionKey={motionKey} />
     {(hype?.enabled || mediaPlaying) && <CinemaHypeBar energy={hype?.energy ?? 0} partyUntilMs={hype?.partyUntilMs ?? null} restUntilMs={hype?.restUntilMs}
-      clockOffsetMs={clockOffsetMs} collisionVersion={collisionVersion} audienceThreshold={snapshot.likeRules?.audienceThreshold ?? 100} enabled={hype?.enabled ?? false} />}
+      clockOffsetMs={clockOffsetMs} collisionVersion={collisionVersion} audienceThreshold={snapshot.likeRules?.audienceThreshold ?? 100}
+      enabled={hype?.enabled ?? false} mediaPlaying={mediaPlaying} />}
   </>;
 }
 

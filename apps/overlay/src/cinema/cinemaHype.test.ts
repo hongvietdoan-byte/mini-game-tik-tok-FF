@@ -32,6 +32,13 @@ describe('resolveCinemaHypeBarView', () => {
     expect(resolveCinemaHypeBarView(hype, 70_000)).toMatchObject({ phase: 'NORMAL', energy: 100, secondsRemaining: null });
   });
 
+  it('uses the 10-second party plus 30-second rest window', () => {
+    const hype = { energy: 100, partyUntilMs: 10_000, restUntilMs: 40_000 };
+    expect(resolveCinemaHypeBarView(hype, 0)).toMatchObject({ phase: 'PARTY', secondsRemaining: 10 });
+    expect(resolveCinemaHypeBarView(hype, 10_000)).toMatchObject({ phase: 'REST', secondsRemaining: 30 });
+    expect(resolveCinemaHypeBarView(hype, 11_000)).toMatchObject({ phase: 'REST', secondsRemaining: 29 });
+  });
+
   it('uses normal energy for a legacy payload with no rest timestamp', () => {
     expect(resolveCinemaHypeBarView({ energy: 45, partyUntilMs: null }, 1_000))
       .toEqual({ phase: 'NORMAL', energy: 45, secondsRemaining: null });
