@@ -5,7 +5,7 @@ import { Readable } from 'node:stream';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { describe, expect, it, vi } from 'vitest';
 import { Store } from '@quiz/persistence';
-import { CinemaSnapshotSchema, DEFAULT_CINEMA_FX, type ConnectionStatus, type RawComment } from '@quiz/contracts';
+import { CinemaSnapshotSchema, DEFAULT_CINEMA_FX, DEFAULT_CINEMA_HYPE_LED, type ConnectionStatus, type RawComment } from '@quiz/contracts';
 import { CINEMA_LAYOUT, DEFAULT_CINEMA_SEAT_PACE, type CinemaLikePlayer, type CinemaLikeSeat } from '@quiz/cinema-core';
 import { hashTikTokUserId, mapTikTokChat, mapTikTokLike, ManualScheduler, MockAdapter, type LiveAdapter, type LiveLike } from '@quiz/live-adapters';
 import { CinemaRuntime, updateCinemaTopTiers } from './cinema-runtime';
@@ -128,6 +128,51 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       expect(restarted.snapshot().hype).toEqual({ enabled: false, energy: 0, partyUntilMs: null, restUntilMs: null, actions: [] });
       restarted.dispose();
     } finally { runtime.dispose(); store.close(); }
+  });
+
+  it('persists Hype LED settings across Hype toggles and resets TAP rhythm on restart', () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused');
+    store.setJsonSetting('cinema_hype_led', { ...DEFAULT_CINEMA_HYPE_LED, colorA: '#FF2F9A', invalid: true }, 1_000);
+    const runtime = new CinemaRuntime(store, library, () => 1_000, () => null);
+    try {
+      expect(runtime.snapshot().hypeLed).toEqual(DEFAULT_CINEMA_HYPE_LED);
+      expect(store.getJsonSetting('cinema_hype_led')).toEqual(DEFAULT_CINEMA_HYPE_LED);
+      const configured = {
+        ...DEFAULT_CINEMA_HYPE_LED,
+        colorMode: 'PER_PERSON' as const,
+        colorA: '#abcdef',
+        pattern: 'WAVE' as const,
+        speed: 'TAP' as const,
+        brightnessPercent: 73,
+        tap: { periodMs: 900, anchorServerMs: 1_000 },
+      };
+      expect(runtime.setHypeLed({ commandId: 'hype-led-store', expectedRevision: runtime.revision,
+        colorMode: configured.colorMode, colorA: configured.colorA, pattern: configured.pattern,
+        speed: configured.speed, brightnessPercent: configured.brightnessPercent, tap: configured.tap,
+      })).toMatchObject({ ok: true, revision: 1 });
+      expect(runtime.snapshot().hypeLed).toEqual(configured);
+      expect(store.getJsonSetting('cinema_hype_led')).toEqual(configured);
+
+      runtime.changeMode({ commandId: 'hype-led-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      runtime.setHype({ commandId: 'hype-led-on', expectedRevision: runtime.revision, enabled: true });
+      runtime.setHype({ commandId: 'hype-led-off', expectedRevision: runtime.revision, enabled: false });
+      expect(runtime.snapshot().hypeLed).toEqual(configured);
+    } finally {
+      runtime.dispose();
+    }
+
+    const restarted = new CinemaRuntime(store, library, () => 2_000, () => null);
+    try {
+      expect(restarted.snapshot().hypeLed).toEqual({ ...DEFAULT_CINEMA_HYPE_LED, ...{
+        colorMode: 'PER_PERSON', colorA: '#abcdef', pattern: 'WAVE', brightnessPercent: 73,
+        speed: 'NORMAL', tap: null,
+      } });
+      expect(store.getJsonSetting('cinema_hype_led')).toEqual(restarted.snapshot().hypeLed);
+    } finally {
+      restarted.dispose();
+      store.close();
+    }
   });
 
   it('uses the opaque TikTok ID for Hype comments and feeds their like credits through the normal path', async () => {

@@ -10,7 +10,7 @@ import { ManualScheduler } from '@quiz/live-adapters';
 import { CinemaRuntime } from './cinema-runtime';
 import { CinemaMediaLibrary } from './media-library';
 import { DriveMediaProxy } from './drive-media-proxy';
-import type { CinemaLiveConnection, CinemaMediaJob } from '@quiz/contracts';
+import { DEFAULT_CINEMA_HYPE_LED, type CinemaLiveConnection, type CinemaMediaJob } from '@quiz/contracts';
 import type { CinemaMediaLinkJobs } from './media-link-jobs';
 import type { CinemaMockLikesStartResult, CinemaMockLikesState } from './mock-like-load';
 import { registerCinemaRoutes } from './routes';
@@ -510,6 +510,70 @@ describe('Cinema routes', () => {
       expect(valid.json()).toMatchObject({ ok: true, revision: 1 });
       expect((await app.inject({ url: '/api/cinema/state' })).json().cinema.fx).toMatchObject({ mainVideoVolumePercent: 40 });
       expect(runtime.modeEpoch).toBe(initialModeEpoch);
+      expect(broadcast).toHaveBeenCalledTimes(1);
+    } finally {
+      await app.close();
+      runtime.dispose();
+      store.close();
+    }
+  });
+
+  it('guards, validates, revision-checks, persists, and broadcasts Hype LED patches while Hype is off', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-hype-led-routes-'));
+    directories.push(directory);
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory);
+    const runtime = new CinemaRuntime(store, library, () => 1000, () => null);
+    const app = Fastify();
+    const broadcast = vi.fn();
+    const guard = vi.fn((request, reply, mutating) => {
+      if (mutating && request.headers.authorization === 'Bearer test-token') return true;
+      reply.code(401).send({ ok: false, code: 'UNAUTHORIZED' });
+      return false;
+    });
+    await registerCinemaRoutes({ app, runtime, library, now: () => 1000, sameOrigin: () => true,
+      guard, broadcast, mockLikes: noMockLikes() });
+    try {
+      const unauthorized = await app.inject({ method: 'POST', url: '/api/cinema/hype/led', payload: {
+        commandId: 'hype-led-unauthorized', expectedRevision: 0, colorA: '#abcdef',
+      } });
+      expect(unauthorized.statusCode).toBe(401);
+      const headers = { authorization: 'Bearer test-token' };
+      const invalidTap = await app.inject({ method: 'POST', url: '/api/cinema/hype/led', headers, payload: {
+        commandId: 'hype-led-invalid-tap', expectedRevision: 0, speed: 'TAP', tap: null,
+      } });
+      expect(invalidTap.statusCode).toBe(422);
+      expect(invalidTap.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.any(String) });
+      const invalidPatch = await app.inject({ method: 'POST', url: '/api/cinema/hype/led', headers, payload: {
+        commandId: 'hype-led-invalid-patch', expectedRevision: 0, brightnessPercent: 101,
+      } });
+      expect(invalidPatch.statusCode).toBe(422);
+
+      const valid = await app.inject({ method: 'POST', url: '/api/cinema/hype/led', headers, payload: {
+        commandId: 'hype-led-valid', expectedRevision: 0, colorMode: 'DUAL', colorA: '#001122',
+        pattern: 'ALT', speed: 'TAP', tap: { periodMs: 1_200, anchorServerMs: 123_000 }, brightnessPercent: 82,
+      } });
+      expect(valid.statusCode).toBe(200);
+      expect(valid.json()).toMatchObject({ ok: true, duplicate: false, revision: 1 });
+      const expectedSettings = {
+        ...DEFAULT_CINEMA_HYPE_LED,
+        colorMode: 'DUAL', colorA: '#001122', pattern: 'ALT', speed: 'TAP',
+        tap: { periodMs: 1_200, anchorServerMs: 123_000 }, brightnessPercent: 82,
+      };
+      expect((await app.inject({ url: '/api/cinema/state' })).json().cinema.hypeLed).toEqual(expectedSettings);
+      expect(store.getJsonSetting('cinema_hype_led')).toEqual(expectedSettings);
+
+      const duplicate = await app.inject({ method: 'POST', url: '/api/cinema/hype/led', headers, payload: {
+        commandId: 'hype-led-valid', expectedRevision: 0, colorA: '#ff00ff',
+      } });
+      expect(duplicate.statusCode).toBe(200);
+      expect(duplicate.json()).toMatchObject({ ok: true, duplicate: true, revision: 1 });
+      const stale = await app.inject({ method: 'POST', url: '/api/cinema/hype/led', headers, payload: {
+        commandId: 'hype-led-stale', expectedRevision: 0, colorB: '#abcdef',
+      } });
+      expect(stale.statusCode).toBe(409);
+      expect(stale.json()).toMatchObject({ ok: false, code: 'STALE_REVISION', message: expect.any(String) });
+      expect(guard).toHaveBeenCalledWith(expect.anything(), expect.anything(), true);
       expect(broadcast).toHaveBeenCalledTimes(1);
     } finally {
       await app.close();

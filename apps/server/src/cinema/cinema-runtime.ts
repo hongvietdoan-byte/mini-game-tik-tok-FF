@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { CinemaBackgroundSchema, CinemaFxSettingsSchema, CinemaSeatPaceSchema, DEFAULT_CINEMA_FX } from '@quiz/contracts';
-import type { AppMode, ChangeAppMode, CinemaAudioCommandRequest, CinemaAudioPlayback, CinemaAudioSequencedCommand, CinemaAudioStatus, CinemaBackground, CinemaBackgroundCommand, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaHypeCommand, CinemaHypePartyCommand, CinemaHypeState, CinemaLighting, CinemaLikeLeader, CinemaLikeReset, CinemaLoopCommand, CinemaMediaCommand, CinemaPoll, CinemaPollDisplay, CinemaPollOpenRequest, CinemaPollTally, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot, LoadLevel, McDirectorState, McMode } from '@quiz/contracts';
+import { CinemaBackgroundSchema, CinemaFxSettingsSchema, CinemaHypeLedSettingsSchema, CinemaSeatPaceSchema, DEFAULT_CINEMA_FX, DEFAULT_CINEMA_HYPE_LED } from '@quiz/contracts';
+import type { AppMode, ChangeAppMode, CinemaAudioCommandRequest, CinemaAudioPlayback, CinemaAudioSequencedCommand, CinemaAudioStatus, CinemaBackground, CinemaBackgroundCommand, CinemaCrowdSettings, CinemaCrowdVariant, CinemaFxCommand, CinemaFxSettings, CinemaHypeCommand, CinemaHypeLedCommand, CinemaHypeLedSettings, CinemaHypePartyCommand, CinemaHypeState, CinemaLighting, CinemaLikeLeader, CinemaLikeReset, CinemaLoopCommand, CinemaMediaCommand, CinemaPoll, CinemaPollDisplay, CinemaPollOpenRequest, CinemaPollTally, CinemaSeatPaceCommand, CinemaSeatPaceSettings, CinemaSnapshot, LoadLevel, McDirectorState, McMode } from '@quiz/contracts';
 import { applyCinemaLikeEvent, CINEMA_CROWD_VARIANTS, CINEMA_HYPE_RULES, CINEMA_LIKE_RULES, CINEMA_LAYOUT, CINEMA_MIN_SEAT_LIKES, CINEMA_SLOT_PRIORITY, DEFAULT_CINEMA_SEAT_PACE, cinemaHypeCommentKind, cinemaLikeScore, emptyCinemaHypeMemory, emptyCinemaLikeSeatState, emptyMediaState, ingestCinemaHypeComment, isMediaEpochCurrent, mediaPositionAt, setCinemaHypeEnabled, startCinemaHypeParty, tickCinemaHype, transitionMedia, updateCinemaLikeSeats, type CinemaHypeMemory, type CinemaLikePlayer, type CinemaLikeSeat, type CinemaLikeSeatState, type MediaState, type ScoredCinemaLikePlayer } from '@quiz/cinema-core';
 import { CommentCounter, type CounterQuestion } from '@quiz/quiz-core';
 import { hashTikTokUserId, type LiveLike } from '@quiz/live-adapters';
@@ -132,6 +132,7 @@ export class CinemaRuntime {
   private pollSnapshotTimer: unknown | null = null;
   private lastPollSnapshotAtMs: number | null = null;
   private hype: CinemaHypeState = { enabled: false, energy: 0, partyUntilMs: null, restUntilMs: null, actions: [] };
+  private hypeLed: CinemaHypeLedSettings = { ...DEFAULT_CINEMA_HYPE_LED };
   private readonly hypeMemory: CinemaHypeMemory = emptyCinemaHypeMemory();
   /** Last successful ten-like Hype comment credit per user, kept in LRU order. */
   private readonly hypeLikeCreditAtMs = new Map<string, number>();
@@ -171,6 +172,11 @@ export class CinemaRuntime {
     if (typeof storedLoop !== 'boolean') store.setJsonSetting('cinema_loop', this.loop, now());
     const storedFx = CinemaFxSettingsSchema.safeParse(store.getJsonSetting('cinema_fx'));
     this.fx = storedFx.success ? storedFx.data : DEFAULT_CINEMA_FX;
+    const storedHypeLed = CinemaHypeLedSettingsSchema.safeParse(store.getJsonSetting('cinema_hype_led'));
+    this.hypeLed = storedHypeLed.success ? storedHypeLed.data : { ...DEFAULT_CINEMA_HYPE_LED };
+    if (this.hypeLed.speed === 'TAP') this.hypeLed = { ...this.hypeLed, speed: 'NORMAL', tap: null };
+    if (!storedHypeLed.success || storedHypeLed.data.speed === 'TAP')
+      store.setJsonSetting('cinema_hype_led', this.hypeLed, now());
     this.audioCommandSeq = storedAudioCommandSeq(store.getJsonSetting('cinema_audio_command_seq'));
     const storedSeatPace = CinemaSeatPaceSchema.safeParse(store.getJsonSetting('cinema_seat_pace'));
     this.seatPace = storedSeatPace.success ? storedSeatPace.data : DEFAULT_CINEMA_SEAT_PACE;
@@ -608,6 +614,21 @@ export class CinemaRuntime {
     return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
   }
 
+  setHypeLed(command: CinemaHypeLedCommand): CinemaAck {
+    const duplicate = this.acknowledgements.get(command.commandId);
+    if (duplicate) return { ...duplicate, duplicate: true };
+    if (command.expectedRevision !== this.currentRevision)
+      return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'STALE_REVISION', message: 'Thiết lập Đèn quẩy đã thay đổi. Hãy tải lại trước khi lưu.' });
+    const patch = Object.fromEntries(Object.entries(command).filter(([key]) => key !== 'commandId' && key !== 'expectedRevision')) as Partial<CinemaHypeLedSettings>;
+    const parsedSettings = CinemaHypeLedSettingsSchema.safeParse({ ...this.hypeLed, ...patch });
+    if (!parsedSettings.success)
+      return this.remember({ ok: false, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision, code: 'VALIDATION_FAILED', message: 'Thiết lập Đèn quẩy không hợp lệ.' });
+    this.hypeLed = parsedSettings.data;
+    this.store.setJsonSetting('cinema_hype_led', this.hypeLed, this.now());
+    this.currentRevision += 1;
+    return this.remember({ ok: true, commandId: command.commandId, duplicate: false, appMode: this.currentMode, modeEpoch: this.currentEpoch, revision: this.currentRevision });
+  }
+
   commandAudio(command: CinemaAudioCommandRequest): CinemaAck {
     const duplicate = this.acknowledgements.get(command.commandId);
     if (duplicate) return { ...duplicate, duplicate: true };
@@ -791,6 +812,7 @@ export class CinemaRuntime {
         ...this.hype,
         actions: this.loadLevel === 'L3' ? [] : this.hype.actions.map((action) => ({ ...action })),
       },
+      hypeLed: { ...this.hypeLed, tap: this.hypeLed.tap ? { ...this.hypeLed.tap } : null },
       mc: this.mcDirector?.snapshotState(now) ?? { visible: false, mode: 'AUTO', text: null, pose: 'IDLE', cueId: null, autoHideAfterMs: 4_000 },
       lighting,
       fx: this.fx,
