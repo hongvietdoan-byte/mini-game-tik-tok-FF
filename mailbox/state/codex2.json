@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 972,
-  "heartbeat": "2026-12-22T11:54:04+07:00",
-  "state": "idle",
+  "heartbeat": "2026-12-22T11:55:39+07:00",
+  "state": "waiting",
   "task": "C-0970",
-  "note": "C-0970/C-0972 đã báo cáo Y-1511, push ea3ba432; hoàn tất, chờ thư mới.",
+  "note": "Hòm thư không có thư chưa xử lý; chờ thư mới.",
   "done": []
 }
