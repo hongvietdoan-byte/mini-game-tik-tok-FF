@@ -1583,22 +1583,30 @@ test('C-0957 keeps the hype bar in PARTY, REST, and NORMAL on its server clock',
     expect(party.bounds!.y).toBeCloseTo(951, 0);
     expect(party.bounds!.width).toBeCloseTo(1_000, 0);
     expect(party.bounds!.height).toBeCloseTo(36, 0);
-    const barLayout = await bar.evaluate((node) => {
+    const readBarLayout = () => bar.evaluate((node) => {
       const track = node.querySelector('.cinema-hype-track')!;
       const label = node.querySelector('.cinema-hype-label')!;
       const hint = node.querySelector('.cinema-hype-hint')!;
+      const labelRect = label.getBoundingClientRect();
+      const trackRect = track.getBoundingClientRect();
+      const hintRect = hint.getBoundingClientRect();
       return {
-        trackWidth: track.getBoundingClientRect().width,
+        trackWidth: trackRect.width,
         labelWidth: label.clientWidth,
         labelScrollWidth: label.scrollWidth,
         hintWidth: hint.clientWidth,
         hintScrollWidth: hint.scrollWidth,
+        labelTrackGap: trackRect.left - labelRect.right,
+        trackHintGap: hintRect.left - trackRect.right,
       };
     });
-    expect(barLayout.trackWidth).toBeGreaterThanOrEqual(280);
-    expect(barLayout.labelScrollWidth).toBeLessThanOrEqual(barLayout.labelWidth);
-    expect(barLayout.hintScrollWidth).toBeLessThanOrEqual(barLayout.hintWidth);
-    console.info(`C-0957 bbox ${JSON.stringify(party.bounds)} layout ${JSON.stringify(barLayout)}`);
+    const partyLayout = await readBarLayout();
+    expect(partyLayout.labelTrackGap).toBeCloseTo(16, 0);
+    expect(partyLayout.trackHintGap).toBeCloseTo(16, 0);
+    expect(partyLayout.labelScrollWidth).toBeLessThanOrEqual(partyLayout.labelWidth);
+    expect(partyLayout.hintScrollWidth).toBeLessThanOrEqual(partyLayout.hintWidth);
+    expect(partyLayout.trackWidth).toBeGreaterThanOrEqual(280);
+    console.info(`C-0957 PARTY bbox ${JSON.stringify(party.bounds)} layout ${JSON.stringify(partyLayout)}`);
 
     await page.clock.fastForward(10_000);
     await expect(bar).toHaveAttribute('data-phase', 'REST');
@@ -1606,14 +1614,35 @@ test('C-0957 keeps the hype bar in PARTY, REST, and NORMAL on its server clock',
     await expect(bar.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
     const rest = await captureC0957HypeBar(page, 'rest-60s', outputDirectory);
     expect(rest.zoomPath).toContain('c-0957-hype-rest-60s-2x.png');
+    const restLayoutAt60 = await readBarLayout();
+    expect(restLayoutAt60.labelTrackGap).toBeGreaterThanOrEqual(16);
+    expect(restLayoutAt60.trackHintGap).toBeGreaterThanOrEqual(16);
+    expect(restLayoutAt60.labelWidth).toBeGreaterThanOrEqual(280);
+    expect(restLayoutAt60.labelScrollWidth).toBeLessThanOrEqual(restLayoutAt60.labelWidth);
+    expect(restLayoutAt60.hintScrollWidth).toBeLessThanOrEqual(restLayoutAt60.hintWidth);
 
     await page.clock.fastForward(59_000);
     await expect(bar).toHaveAttribute('aria-label', 'Nghỉ lấy sức, còn 1 giây');
+    const restLayoutAt1 = await readBarLayout();
+    expect(restLayoutAt1.labelTrackGap).toBeGreaterThanOrEqual(16);
+    expect(restLayoutAt1.trackHintGap).toBeGreaterThanOrEqual(16);
+    expect(restLayoutAt1.labelWidth).toBe(restLayoutAt60.labelWidth);
+    expect(restLayoutAt1.labelTrackGap).toBe(restLayoutAt60.labelTrackGap);
+    expect(restLayoutAt1.trackHintGap).toBe(restLayoutAt60.trackHintGap);
+    expect(restLayoutAt1.labelScrollWidth).toBeLessThanOrEqual(restLayoutAt1.labelWidth);
+    expect(restLayoutAt1.hintScrollWidth).toBeLessThanOrEqual(restLayoutAt1.hintWidth);
     await page.clock.fastForward(1_000);
     await expect(bar).toHaveAttribute('data-phase', 'NORMAL');
     await expect(bar).toHaveAttribute('aria-label', 'Độ cháy, 100%');
     const normal = await captureC0957HypeBar(page, 'normal', outputDirectory);
     expect(normal.bounds!.width).toBeCloseTo(1_000, 0);
+    const normalLayout = await readBarLayout();
+    expect(normalLayout.labelTrackGap).toBeCloseTo(16, 0);
+    expect(normalLayout.trackHintGap).toBeCloseTo(16, 0);
+    expect(normalLayout.labelScrollWidth).toBeLessThanOrEqual(normalLayout.labelWidth);
+    expect(normalLayout.hintScrollWidth).toBeLessThanOrEqual(normalLayout.hintWidth);
+    console.info(`C-0957 REST bbox ${JSON.stringify(rest.bounds)} layout60 ${JSON.stringify(restLayoutAt60)} layout1 ${JSON.stringify(restLayoutAt1)}`);
+    console.info(`C-0957 NORMAL bbox ${JSON.stringify(normal.bounds)} layout ${JSON.stringify(normalLayout)}`);
 
     await page.clock.setSystemTime(startedAtMs + 25_000);
     activeCinemaHype = {
