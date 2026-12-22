@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChangeAppModeSchema, CinemaAdminPushPayloadSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaBackgroundCommandSchema, CinemaBackgroundSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaHypeCommandSchema, CinemaHypePartyCommandSchema, CinemaHypeStateSchema, CinemaLoopCommandSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaLinkRequestSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaRemoteMediaErrorCodeSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaRemotePlayerErrorRequestSchema, CinemaSnapshotSchema, CinemaStatePushPayloadSchema, CinemaStateViewSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, LoadBoardSnapshotSchema, LoadLevelOverrideRequestSchema, McEventKeySchema, McVisibilityRequestSchema, WS_MESSAGE_TYPES } from './index';
+import { ChangeAppModeSchema, CinemaAdminPushPayloadSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaBackgroundCommandSchema, CinemaBackgroundSchema, CinemaFxCommandSchema, CinemaFxSettingsSchema, CinemaHypeCommandSchema, CinemaHypeLedCommandSchema, CinemaHypeLedSettingsSchema, CinemaHypeLedTapSchema, CinemaHypePartyCommandSchema, CinemaHypeStateSchema, CinemaLoopCommandSchema, CinemaMediaCommandSchema, CinemaMediaJobSchema, CinemaMediaLinkRequestSchema, CinemaMediaRecordSchema, CinemaPollOpenRequestSchema, CinemaPollSchema, CinemaRemoteMediaErrorCodeSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaRemotePlayerErrorRequestSchema, CinemaSnapshotSchema, CinemaStatePushPayloadSchema, CinemaStateViewSchema, CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_FX, DEFAULT_CINEMA_HYPE_LED, LoadBoardSnapshotSchema, LoadLevelOverrideRequestSchema, McEventKeySchema, McVisibilityRequestSchema, WS_MESSAGE_TYPES } from './index';
 
 const snapshot = {
   revision: 2,
@@ -87,6 +87,32 @@ describe('Cinema P1 contracts', () => {
     }).success).toBe(false);
     expect(CinemaHypePartyCommandSchema.safeParse({ commandId: 'party-1', expectedRevision: 3 }).success).toBe(true);
     expect(CinemaHypePartyCommandSchema.safeParse({ commandId: 'party-1', expectedRevision: 3, extra: true }).success).toBe(false);
+  });
+
+  it('defaults and validates strict Hype LED settings, patch commands, and tap boundaries', () => {
+    expect(DEFAULT_CINEMA_HYPE_LED).toEqual({
+      colorMode: 'AUTO', colorA: '#ff2f9a', colorB: '#12b8ff', pattern: 'AUTO', speed: 'NORMAL',
+      brightnessPercent: 100, tap: null,
+    });
+    expect(CinemaHypeLedSettingsSchema.parse({})).toEqual(DEFAULT_CINEMA_HYPE_LED);
+    expect(CinemaSnapshotSchema.parse(snapshot).hypeLed).toEqual(DEFAULT_CINEMA_HYPE_LED);
+    expect(CinemaHypeLedSettingsSchema.safeParse({ ...DEFAULT_CINEMA_HYPE_LED, speed: 'TAP', tap: null }).success).toBe(false);
+    expect(CinemaHypeLedSettingsSchema.safeParse({ ...DEFAULT_CINEMA_HYPE_LED, colorMode: 'SINGLE', colorA: '#0000aa', speed: 'TAP', tap: { periodMs: 400, anchorServerMs: 0 } }).success).toBe(true);
+    expect(CinemaHypeLedSettingsSchema.safeParse({ ...DEFAULT_CINEMA_HYPE_LED, colorA: '#FF2F9A' }).success).toBe(false);
+    expect(CinemaHypeLedSettingsSchema.safeParse({ ...DEFAULT_CINEMA_HYPE_LED, colorB: '#12345g' }).success).toBe(false);
+    expect(CinemaHypeLedSettingsSchema.safeParse({ ...DEFAULT_CINEMA_HYPE_LED, colorMode: 'RAINBOW' }).success).toBe(false);
+    expect(CinemaHypeLedSettingsSchema.safeParse({ ...DEFAULT_CINEMA_HYPE_LED, pattern: 'CHASE' }).success).toBe(false);
+    expect(CinemaHypeLedSettingsSchema.safeParse({ ...DEFAULT_CINEMA_HYPE_LED, speed: 'MEDIUM' }).success).toBe(false);
+    for (const brightnessPercent of [39, 101, 80.5])
+      expect(CinemaHypeLedSettingsSchema.safeParse({ ...DEFAULT_CINEMA_HYPE_LED, brightnessPercent }).success).toBe(false);
+    for (const periodMs of [399, 1_501, 900.5])
+      expect(CinemaHypeLedTapSchema.safeParse({ periodMs, anchorServerMs: 0 }).success).toBe(false);
+    expect(CinemaHypeLedTapSchema.safeParse({ periodMs: 400, anchorServerMs: 0 }).success).toBe(true);
+    expect(CinemaHypeLedTapSchema.safeParse({ periodMs: 1_500, anchorServerMs: 1_234 }).success).toBe(true);
+    expect(CinemaHypeLedTapSchema.safeParse({ periodMs: 900, anchorServerMs: -1 }).success).toBe(false);
+    expect(CinemaHypeLedSettingsSchema.safeParse({ ...DEFAULT_CINEMA_HYPE_LED, unexpected: true }).success).toBe(false);
+    expect(CinemaHypeLedCommandSchema.safeParse({ commandId: 'hype-led-1', expectedRevision: 2, speed: 'TAP' }).success).toBe(true);
+    expect(CinemaHypeLedCommandSchema.safeParse({ commandId: 'hype-led-1', expectedRevision: 2, tap: null, extra: true }).success).toBe(false);
   });
 
   it('validates Cinema FX defaults, partial commands, and strict dim values', () => {
