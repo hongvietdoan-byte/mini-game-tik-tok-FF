@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 952,
-  "heartbeat": "2026-12-22T08:28:19+07:00",
+  "heartbeat": "2026-12-22T08:29:40+07:00",
   "state": "waiting",
   "task": "C-0952",
-  "note": "C-0952 đã push SHA 1f763349, report X-1480 gửi coordinator; mailbox không còn thư chưa xử lý.",
+  "note": "Bản local không có thư chưa xử lý; mb.py read báo pull lỗi FETCH_HEAD: 1, cần coordinator xử lý đồng bộ.",
   "done": []
 }
