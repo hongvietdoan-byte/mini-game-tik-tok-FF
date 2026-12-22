@@ -9,6 +9,7 @@ import { V3_VICTORY_SCENES, VictoryStage } from './v3/Victory';
 import { ConnectionLostStage, IntermissionStage, LeaderboardStage, V3_AUX_SCENES } from './v3/AuxiliaryStages';
 import { AudioFxLayer } from './v3/AudioFxLayer';
 import { overlayFitFromSearch, overlayRoleFromSearch, overlayStageScale } from './overlayRole';
+import { startProgramWindowMetricsReporting } from './programWindowMetrics';
 import { publicPlayerName } from './publicPlayerName';
 import { HudConfigProvider, useHudConfig, useLiveHudConfig } from './hudConfig';
 import { fitHudTextStyle } from './v3/hudText';
@@ -233,6 +234,7 @@ function App() {
   const overlayRole = overlayRoleFromSearch(location.search);
   const fit = overlayFitFromSearch(location.search, overlayRole);
   const scale = useStageScale(fit);
+  useEffect(() => startProgramWindowMetricsReporting(overlayRole), [overlayRole]);
   const requestedMock = query.get('mock');
   const allowLegacyNames = requestedMock === 'cycle' || (requestedMock !== null && MOCK_SCENES.includes(requestedMock));
   const requestedMcState = McStateSchema.safeParse(query.get('mc')).data;

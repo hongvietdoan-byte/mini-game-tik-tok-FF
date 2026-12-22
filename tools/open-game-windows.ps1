@@ -1,53 +1,36 @@
 param(
   [Parameter(Mandatory = $true)]
   [string]$Root,
-
   [string]$EdgePath = '',
-
   [int]$Width = 0,
-
   [int]$Height = 0,
-
   [string]$ServerBaseUrl = 'http://127.0.0.1:8787',
-
   [int]$ServerPid = 0,
-
   [int]$TimeoutSeconds = 1200
 )
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'program-window.psm1') -Force
 
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
-
 public static class QuizWindowNative {
   [StructLayout(LayoutKind.Sequential)]
-  public struct Rect {
-    public int Left;
-    public int Top;
-    public int Right;
-    public int Bottom;
-  }
-
+  public struct Rect { public int Left; public int Top; public int Right; public int Bottom; }
   [DllImport("user32.dll", SetLastError = true)]
   public static extern bool GetWindowRect(IntPtr hWnd, out Rect rect);
-
   [DllImport("user32.dll", SetLastError = true)]
   public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
-
+  [DllImport("user32.dll", SetLastError = true)]
+  public static extern bool ShowWindow(IntPtr hWnd, int command);
   [DllImport("user32.dll", SetLastError = true)]
   public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr dpiContext);
 }
 '@
 
 function Resolve-ProgramSize {
-  param(
-    [int]$ArgumentValue,
-    [string]$EnvironmentName,
-    [int]$DefaultValue
-  )
-
+  param([int]$ArgumentValue, [string]$EnvironmentName, [int]$DefaultValue)
   $value = $ArgumentValue
   if ($value -le 0) {
     $rawValue = [Environment]::GetEnvironmentVariable($EnvironmentName)
@@ -61,257 +44,91 @@ function Resolve-ProgramSize {
       $value = $parsedValue
     }
   }
-
   if ($value -lt 320 -or $value -gt 7680) {
     throw "$EnvironmentName phai nam trong khoang 320..7680; nhan duoc $value."
   }
   return $value
 }
 
-function Get-DevToolsPort {
+function Get-EdgeProcessForProfile {
   param([string]$ProfilePath)
-
-  $activePortPath = Join-Path $ProfilePath 'DevToolsActivePort'
-  if (-not (Test-Path -LiteralPath $activePortPath)) { return 0 }
-
-  try {
-    $portText = (Get-Content -LiteralPath $activePortPath -TotalCount 1).Trim()
-    $port = 0
-    if (-not [int]::TryParse($portText, [ref]$port) -or $port -lt 1 -or $port -gt 65535) { return 0 }
-    $null = Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/version" -TimeoutSec 2
-    return $port
-  } catch {
-    return 0
+  foreach ($candidate in (Get-CimInstance Win32_Process -ErrorAction Stop)) {
+    if ([string]$candidate.CommandLine -match '(?i)(?:^|\s)--type(?:=|\s)') { continue }
+    if (-not (Test-UserDataDirCommandLine -CommandLine ([string]$candidate.CommandLine) -ExpectedPath $ProfilePath)) { continue }
+    $process = Get-Process -Id ([int]$candidate.ProcessId) -ErrorAction SilentlyContinue
+    if ($process) { return $process }
   }
+  return $null
 }
 
-function Wait-DevToolsPort {
-  param(
-    [string]$ProfilePath,
-    [int]$TimeoutSeconds = 25
-  )
-
-  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+function Wait-EdgeProcessForProfile {
+  param([string]$ProfilePath, [int]$WaitSeconds = 5)
+  $deadline = (Get-Date).AddSeconds($WaitSeconds)
   while ((Get-Date) -lt $deadline) {
-    $port = Get-DevToolsPort -ProfilePath $ProfilePath
-    if ($port -gt 0) { return $port }
+    $process = Get-EdgeProcessForProfile -ProfilePath $ProfilePath
+    if ($process) { return $process }
+    Start-Sleep -Milliseconds 100
+  }
+  return $null
+}
+
+function Wait-ProgramMetrics {
+  param([string]$BaseUrl, [int]$WaitSeconds = 25)
+  $origin = ([Uri]$BaseUrl).GetLeftPart([UriPartial]::Authority)
+  $metricsUrl = "$BaseUrl/api/program-window/metrics"
+  $deadline = (Get-Date).AddSeconds($WaitSeconds)
+  while ((Get-Date) -lt $deadline) {
+    try {
+      $response = Invoke-RestMethod -Uri $metricsUrl -Headers @{ Origin = $origin } -TimeoutSec 2
+      $metrics = @($response.windows) | Select-Object -First 1
+      if ($metrics -and [int]$metrics.width -gt 0 -and [int]$metrics.height -gt 0 -and
+          [double]$metrics.devicePixelRatio -gt 0 -and -not [string]::IsNullOrWhiteSpace([string]$metrics.windowCode)) {
+        return $metrics
+      }
+    } catch {
+      # Overlay program có thể đang khởi động hoặc chưa kịp gửi viewport đầu tiên.
+    }
     Start-Sleep -Milliseconds 250
   }
-  return 0
-}
-
-function Test-DevToolsTarget {
-  param(
-    [int]$DebugPort,
-    [string]$Url
-  )
-
-  try {
-    $targets = Invoke-RestMethod -Uri "http://127.0.0.1:$DebugPort/json/list" -TimeoutSec 2
-    return @($targets | Where-Object {
-      $_.type -eq 'page' -and $_.url.StartsWith($Url, [StringComparison]::OrdinalIgnoreCase)
-    }).Count -gt 0
-  } catch {
-    return $false
-  }
-}
-
-function Invoke-Cdp {
-  param(
-    [System.Net.WebSockets.ClientWebSocket]$Socket,
-    [string]$Method,
-    [hashtable]$Parameters = @{},
-    [string]$SessionId = ''
-  )
-
-  $script:cdpRequestId += 1
-  $requestId = $script:cdpRequestId
-  $request = [ordered]@{
-    id = $requestId
-    method = $Method
-    params = $Parameters
-  }
-  if (-not [string]::IsNullOrWhiteSpace($SessionId)) { $request.sessionId = $SessionId }
-
-  $payload = [Text.Encoding]::UTF8.GetBytes(($request | ConvertTo-Json -Compress -Depth 12))
-  $segment = [System.ArraySegment[byte]]::new($payload)
-  $null = $Socket.SendAsync(
-    $segment,
-    [System.Net.WebSockets.WebSocketMessageType]::Text,
-    $true,
-    [System.Threading.CancellationToken]::None
-  ).GetAwaiter().GetResult()
-
-  while ($true) {
-    $stream = [System.IO.MemoryStream]::new()
-    $buffer = [byte[]]::new(16384)
-    do {
-      $receiveSegment = [System.ArraySegment[byte]]::new($buffer)
-      $received = $Socket.ReceiveAsync($receiveSegment, [System.Threading.CancellationToken]::None).GetAwaiter().GetResult()
-      if ($received.MessageType -eq [System.Net.WebSockets.WebSocketMessageType]::Close) {
-        throw 'Kenh DevTools da dong truoc khi tra loi.'
-      }
-      $stream.Write($buffer, 0, $received.Count)
-    } while (-not $received.EndOfMessage)
-
-    $response = [Text.Encoding]::UTF8.GetString($stream.ToArray()) | ConvertFrom-Json
-    $stream.Dispose()
-    if ($response.id -ne $requestId) { continue }
-    if ($response.error) { throw "DevTools $Method loi: $($response.error.message)" }
-    return $response.result
-  }
+  return $null
 }
 
 function Get-ProgramMetrics {
-  param(
-    [System.Net.WebSockets.ClientWebSocket]$Socket,
-    [string]$SessionId
-  )
-
-  $evaluation = Invoke-Cdp -Socket $Socket -Method 'Runtime.evaluate' -SessionId $SessionId -Parameters @{
-    expression = '({ width: window.innerWidth, height: window.innerHeight, devicePixelRatio: window.devicePixelRatio, title: document.title })'
-    returnByValue = $true
-    awaitPromise = $true
-  }
-  if ($evaluation.exceptionDetails) {
-    throw "Khong doc duoc viewport: $($evaluation.exceptionDetails.text)"
-  }
-  return $evaluation.result.value
+  param([string]$BaseUrl)
+  return Wait-ProgramMetrics -BaseUrl $BaseUrl -WaitSeconds 1
 }
 
 function Resize-ProgramWindow {
   param(
-    [string]$Title,
+    [string]$ProfilePath,
     [int]$TargetWidth,
     [int]$TargetHeight,
     [int]$CurrentWidth,
     [int]$CurrentHeight,
     [double]$DevicePixelRatio
   )
-
-  $process = $null
-  $titleDeadline = (Get-Date).AddSeconds(3)
-  while ((Get-Date) -lt $titleDeadline -and -not $process) {
-    $process = Get-Process -Name msedge -ErrorAction SilentlyContinue | Where-Object {
-      $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle.Contains($Title)
-    } | Select-Object -First 1
-    if (-not $process) { Start-Sleep -Milliseconds 100 }
-  }
-  if (-not $process) { throw "Khong tim thay cua so Edge co tieu de '$Title'." }
-
+  $process = Get-EdgeProcessForProfile -ProfilePath $ProfilePath
+  if (-not $process) { throw "Khong tim thay Edge dung user-data-dir '$ProfilePath'." }
+  if ($process.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Edge dung profile program chua co cua so de resize.' }
   $previousDpiContext = [QuizWindowNative]::SetThreadDpiAwarenessContext([IntPtr](-4))
   if ($previousDpiContext -eq [IntPtr]::Zero) {
     throw 'Windows khong ho tro per-monitor DPI awareness context cho thread launcher.'
   }
-
   try {
+    $handle = $process.MainWindowHandle
+    $null = [QuizWindowNative]::ShowWindow($handle, 9)
     $rect = New-Object QuizWindowNative+Rect
-    if (-not [QuizWindowNative]::GetWindowRect($process.MainWindowHandle, [ref]$rect)) {
+    if (-not [QuizWindowNative]::GetWindowRect($handle, [ref]$rect)) {
       throw "GetWindowRect that bai (Win32 $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))."
     }
-
     $outerWidth = $rect.Right - $rect.Left
     $outerHeight = $rect.Bottom - $rect.Top
-    # Convert the measured CSS-pixel difference to physical pixels at this window's current monitor scale.
-    $deltaWidth = [int][Math]::Round(($TargetWidth - $CurrentWidth) * $DevicePixelRatio)
-    $deltaHeight = [int][Math]::Round(($TargetHeight - $CurrentHeight) * $DevicePixelRatio)
-    $nextWidth = [Math]::Max(320, $outerWidth + $deltaWidth)
-    $nextHeight = [Math]::Max(320, $outerHeight + $deltaHeight)
-    # Skip WM_WINDOWPOSCHANGING so Windows can keep a capture window taller than the work area.
-    if (-not [QuizWindowNative]::SetWindowPos($process.MainWindowHandle, [IntPtr]::Zero, $rect.Left, $rect.Top, $nextWidth, $nextHeight, 0x0414)) {
+    $target = Get-ProgramWindowResizeTarget -TargetWidth $TargetWidth -TargetHeight $TargetHeight -OuterWidth $outerWidth -OuterHeight $outerHeight -CurrentWidth $CurrentWidth -CurrentHeight $CurrentHeight -DevicePixelRatio $DevicePixelRatio
+    if (-not [QuizWindowNative]::SetWindowPos($handle, [IntPtr]::Zero, $rect.Left, $rect.Top, $target.Width, $target.Height, 0x0414)) {
       throw "SetWindowPos that bai (Win32 $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))."
     }
   } finally {
     $null = [QuizWindowNative]::SetThreadDpiAwarenessContext($previousDpiContext)
-  }
-}
-
-function Set-ProgramViewport {
-  param(
-    [int]$DebugPort,
-    [string]$ProgramUrl,
-    [int]$TargetWidth,
-    [int]$TargetHeight
-  )
-
-  $version = Invoke-RestMethod -Uri "http://127.0.0.1:$DebugPort/json/version" -TimeoutSec 3
-  $socket = [System.Net.WebSockets.ClientWebSocket]::new()
-  $socket.Options.SetRequestHeader('Origin', 'http://localhost')
-  $socket.ConnectAsync([Uri]$version.webSocketDebuggerUrl, [System.Threading.CancellationToken]::None).GetAwaiter().GetResult()
-  $script:cdpRequestId = 0
-  $originalTitle = ''
-  $temporaryTitle = ''
-
-  try {
-    $targetId = ''
-    $sessionId = ''
-    $deadline = (Get-Date).AddSeconds(25)
-    while ((Get-Date) -lt $deadline -and [string]::IsNullOrWhiteSpace($targetId)) {
-      $targets = Invoke-Cdp -Socket $socket -Method 'Target.getTargets'
-      $target = $targets.targetInfos | Where-Object {
-        $_.type -eq 'page' -and $_.url.StartsWith($ProgramUrl, [StringComparison]::OrdinalIgnoreCase)
-      } | Select-Object -Last 1
-      if ($target) {
-        $targetId = $target.targetId
-        $attached = Invoke-Cdp -Socket $socket -Method 'Target.attachToTarget' -Parameters @{
-          targetId = $targetId
-          flatten = $true
-        }
-        $sessionId = $attached.sessionId
-      } else {
-        Start-Sleep -Milliseconds 250
-      }
-    }
-    if ([string]::IsNullOrWhiteSpace($targetId)) { throw 'Het 25 giay nhung khong tim thay cua so role=program trong Edge.' }
-
-    $initialMetrics = Get-ProgramMetrics -Socket $socket -SessionId $sessionId
-    $originalTitle = [string]$initialMetrics.title
-    $temporaryTitle = "$originalTitle$([char]0x200B)QuizViewport-$PID-$([Guid]::NewGuid().ToString('N'))"
-    $titleExpression = 'document.title = ' + (ConvertTo-Json -InputObject $temporaryTitle -Compress)
-    $null = Invoke-Cdp -Socket $socket -Method 'Runtime.evaluate' -SessionId $sessionId -Parameters @{
-      expression = $titleExpression
-      returnByValue = $true
-    }
-
-    $window = Invoke-Cdp -Socket $socket -Method 'Browser.getWindowForTarget' -Parameters @{ targetId = $targetId }
-    if ($window.bounds.windowState -ne 'normal') {
-      $null = Invoke-Cdp -Socket $socket -Method 'Browser.setWindowBounds' -Parameters @{
-        windowId = $window.windowId
-        bounds = @{ windowState = 'normal' }
-      }
-      Start-Sleep -Milliseconds 250
-    }
-
-    $metrics = $null
-    for ($attempt = 0; $attempt -lt 10; $attempt += 1) {
-      $metrics = Get-ProgramMetrics -Socket $socket -SessionId $sessionId
-      if ($metrics.width -eq $TargetWidth -and $metrics.height -eq $TargetHeight) { break }
-
-      Resize-ProgramWindow -Title $metrics.title -TargetWidth $TargetWidth -TargetHeight $TargetHeight `
-        -CurrentWidth $metrics.width -CurrentHeight $metrics.height -DevicePixelRatio $metrics.devicePixelRatio
-      Start-Sleep -Milliseconds 300
-    }
-
-    $metrics = Get-ProgramMetrics -Socket $socket -SessionId $sessionId
-    return $metrics
-  } finally {
-    if (-not [string]::IsNullOrWhiteSpace($originalTitle)) {
-      try {
-        $restoreExpression = 'document.title = ' + (ConvertTo-Json -InputObject $originalTitle -Compress)
-        $null = Invoke-Cdp -Socket $socket -Method 'Runtime.evaluate' -SessionId $sessionId -Parameters @{
-          expression = $restoreExpression
-          returnByValue = $true
-        }
-      } catch { }
-    }
-    if ($socket.State -eq [System.Net.WebSockets.WebSocketState]::Open) {
-      $socket.CloseAsync(
-        [System.Net.WebSockets.WebSocketCloseStatus]::NormalClosure,
-        'viewport verified',
-        [System.Threading.CancellationToken]::None
-      ).GetAwaiter().GetResult()
-    }
-    $socket.Dispose()
   }
 }
 
@@ -332,18 +149,13 @@ $waitTimer = [Diagnostics.Stopwatch]::StartNew()
 $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 $nextWaitMessageSeconds = 30
 $serverReady = $false
-
 while ((Get-Date) -lt $deadline) {
   try {
     $response = Invoke-WebRequest -Uri $healthUrl -UseBasicParsing -TimeoutSec 2
-    if ($response.StatusCode -eq 200) {
-      $serverReady = $true
-      break
-    }
+    if ($response.StatusCode -eq 200) { $serverReady = $true; break }
   } catch {
     # The server may still be loading or starting its local assets.
   }
-
   if ($ServerPid -gt 0 -and -not (Get-Process -Id $ServerPid -ErrorAction SilentlyContinue)) {
     Write-Host '[quiz] LOI: tiến trình máy chủ đã dừng trước khi /health sẵn sàng.'
     exit 1
@@ -354,7 +166,6 @@ while ((Get-Date) -lt $deadline) {
   }
   Start-Sleep -Seconds 1
 }
-
 if (-not $serverReady) {
   Write-Host "[quiz] LOI: server khong san sang tai $healthUrl sau $TimeoutSeconds giay."
   exit 1
@@ -380,7 +191,6 @@ if ([string]::IsNullOrWhiteSpace($EdgePath) -or -not (Test-Path -LiteralPath $Ed
   )
   $EdgePath = $edgeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 }
-
 if ([string]::IsNullOrWhiteSpace($EdgePath)) {
   Write-Host '[quiz] LOI: khong tim thay Microsoft Edge; hay mo thu cong URL program va Dashboard.'
   Write-Host "[quiz] Program: $programUrl"
@@ -392,14 +202,11 @@ $programProfile = Join-Path $Root 'data\edge-program-profile'
 $dashboardProfile = Join-Path $Root 'data\edge-dashboard-profile'
 New-Item -ItemType Directory -Force -Path $programProfile | Out-Null
 New-Item -ItemType Directory -Force -Path $dashboardProfile | Out-Null
-
 $programArguments = @(
   "--app=$programUrl",
   '--autoplay-policy=no-user-gesture-required',
   '--no-first-run',
   "--window-size=$Width,$Height",
-  '--remote-debugging-port=0',
-  '--remote-allow-origins=http://localhost',
   ('--user-data-dir="{0}"' -f $programProfile)
 )
 $dashboardArguments = @(
@@ -408,49 +215,52 @@ $dashboardArguments = @(
   ('--user-data-dir="{0}"' -f $dashboardProfile)
 )
 
-$debugPort = Get-DevToolsPort -ProfilePath $programProfile
-if ($debugPort -le 0) {
-  $activePortPath = Join-Path $programProfile 'DevToolsActivePort'
-  if (Test-Path -LiteralPath $activePortPath) {
-    Remove-Item -LiteralPath $activePortPath -Force -ErrorAction SilentlyContinue
-  }
-}
-
-if ($debugPort -le 0 -or -not (Test-DevToolsTarget -DebugPort $debugPort -Url $programUrl)) {
-  Start-Process -FilePath $EdgePath -ArgumentList $programArguments
-}
-if ($debugPort -le 0) {
-  $debugPort = Wait-DevToolsPort -ProfilePath $programProfile -TimeoutSeconds 25
-}
-
-if ($debugPort -le 0) {
-  Write-Host '[quiz] CANH BAO: Edge khong mo cong DevTools local; chua do duoc window.innerWidth/innerHeight.'
-  Write-Host "[quiz] Kich thuoc yeu cau: ${Width}x${Height} CSS px. Hay dong cua so program Edge cu va mo lai CHAY_GAME.cmd."
-  Start-Process -FilePath $EdgePath -ArgumentList $dashboardArguments
-  exit 1
-}
-
-if (-not (Test-DevToolsTarget -DebugPort $debugPort -Url $dashboardUrl)) {
-  Start-Process -FilePath $EdgePath -ArgumentList $dashboardArguments
-}
-
 try {
-  $metrics = Set-ProgramViewport -DebugPort $debugPort -ProgramUrl $programUrl -TargetWidth $Width -TargetHeight $Height
+  if (-not (Get-EdgeProcessForProfile -ProfilePath $programProfile)) {
+    Start-Process -FilePath $EdgePath -ArgumentList $programArguments | Out-Null
+    if (-not (Wait-EdgeProcessForProfile -ProfilePath $programProfile)) {
+      throw 'Khong xac minh duoc tien trinh cua so program theo user-data-dir trong 5 giay.'
+    }
+  }
+  if (-not (Get-EdgeProcessForProfile -ProfilePath $dashboardProfile)) {
+    Start-Process -FilePath $EdgePath -ArgumentList $dashboardArguments | Out-Null
+    if (-not (Wait-EdgeProcessForProfile -ProfilePath $dashboardProfile)) {
+      throw 'Khong xac minh duoc tien trinh cua so Dashboard theo user-data-dir trong 5 giay.'
+    }
+  }
+
+  $metrics = Wait-ProgramMetrics -BaseUrl $ServerBaseUrl -WaitSeconds 25
+  if (-not $metrics) {
+    $windowTimer.Stop()
+    Write-Host '[quiz] CANH BAO: trang program khong bao kich thuoc sau 25 giay; khong mo them cua so va khong the xac minh khung game.'
+    Write-Host ("[quiz] Kich thuoc yeu cau: {0}x{1} CSS px." -f $Width, $Height)
+    exit 1
+  }
+  for ($attempt = 0; $attempt -lt 10; $attempt += 1) {
+    if ([int]$metrics.width -eq $Width -and [int]$metrics.height -eq $Height) { break }
+    Resize-ProgramWindow -ProfilePath $programProfile -TargetWidth $Width -TargetHeight $Height -CurrentWidth ([int]$metrics.width) -CurrentHeight ([int]$metrics.height) -DevicePixelRatio ([double]$metrics.devicePixelRatio)
+    Start-Sleep -Milliseconds 300
+    $metrics = Get-ProgramMetrics -BaseUrl $ServerBaseUrl
+    if (-not $metrics) { break }
+  }
+
   $windowTimer.Stop()
   Write-Host ("[quiz] mở/xác minh cửa sổ sau {0:N1} giây." -f $windowTimer.Elapsed.TotalSeconds)
-  if ($metrics.width -eq $Width -and $metrics.height -eq $Height) {
+  if ($metrics -and [int]$metrics.width -eq $Width -and [int]$metrics.height -eq $Height) {
     $times = [char]0x00D7
     $check = [char]0x2713
-    Write-Host "[quiz] Khung game: ${Width}${times}${Height} ${check}"
-    Write-Host "[quiz] Xac minh window.innerWidth=$($metrics.width), window.innerHeight=$($metrics.height), devicePixelRatio=$($metrics.devicePixelRatio)."
+    Write-Host ("[quiz] Khung game: {0}{1}{2} {3}" -f $Width, $times, $Height, $check)
+    Write-Host ("[quiz] Xac minh window.innerWidth={0}, window.innerHeight={1}, devicePixelRatio={2}, windowCode={3}." -f $metrics.width, $metrics.height, $metrics.devicePixelRatio, $metrics.windowCode)
   } else {
+    $actualWidth = if ($metrics) { [int]$metrics.width } else { 0 }
+    $actualHeight = if ($metrics) { [int]$metrics.height } else { 0 }
     $times = [char]0x00D7
-    Write-Host "[quiz] CANH BAO: khung game thuc te $($metrics.width)${times}$($metrics.height); yeu cau ${Width}${times}${Height}."
+    Write-Host ("[quiz] CANH BAO: khung game thuc te {0}{1}{2}; yeu cau {3}{1}{4}." -f $actualWidth, $times, $actualHeight, $Width, $Height)
     Write-Host '[quiz] Edge/Windows co the da gioi han kich thuoc cua so; khong coi khung nay la kich thuoc da xac minh.'
     exit 1
   }
 } catch {
   Write-Host "[quiz] CANH BAO: khong the dat/xac minh viewport: $($_.Exception.Message)"
-  Write-Host "[quiz] Kich thuoc yeu cau: ${Width}x${Height} CSS px; hay kiem tra cua so program trong LIVE Studio."
+  Write-Host ("[quiz] Kich thuoc yeu cau: {0}x{1} CSS px; hay kiem tra cua so program trong LIVE Studio." -f $Width, $Height)
   exit 1
 }

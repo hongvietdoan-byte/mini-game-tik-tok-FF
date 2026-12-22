@@ -23,11 +23,11 @@ function fakeBuild(name: string) {
   return dir;
 }
 
-async function bootWeb(): Promise<QuizApp> {
+async function bootWeb(scheduler = new ManualScheduler()): Promise<QuizApp> {
   const store = new Store(tempDbPath());
   const quiz = await buildApp({
     store,
-    scheduler: new ManualScheduler(),
+    scheduler,
     adminToken: TOKEN,
     webRoots: { dashboard: fakeBuild('dashboard'), overlay: fakeBuild('overlay') },
   });
@@ -68,5 +68,27 @@ describe('V3.1 — phục vụ dashboard + overlay cùng một cổng (bộ cài
     expect((await post({ host: '127.0.0.1:8787', origin: 'https://evil.example' })).statusCode).toBe(403);
     // DNS rebinding: trang lạ trỏ tên miền về 127.0.0.1 → Host = tên miền lạ, Origin trùng Host
     expect((await post({ host: 'evil.example:8787', origin: 'http://evil.example:8787' })).statusCode).toBe(403);
+  });
+
+  it('nhận viewport program cùng origin trong RAM và tự hết hạn sau 10 giây', async () => {
+    const scheduler = new ManualScheduler(1_000);
+    const { app } = await bootWeb(scheduler);
+    const payload = {
+      windowCode: 'af8cfa5f-31a6-4b64-9c1d-0c3ad2aab011',
+      width: 1_440,
+      height: 2_560,
+      devicePixelRatio: 1.25,
+    };
+    const headers = { host: '127.0.0.1:8787', origin: 'http://127.0.0.1:8787' };
+    expect((await app.inject({ method: 'POST', url: '/api/program-window/metrics', headers, payload })).statusCode).toBe(204);
+    expect((await app.inject({ method: 'GET', url: '/api/program-window/metrics', headers })).json().windows).toEqual([
+      { ...payload, updatedAtMs: 1_000 },
+    ]);
+    expect((await app.inject({
+      method: 'POST', url: '/api/program-window/metrics', headers: { host: headers.host, origin: 'https://evil.example' }, payload,
+    })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: '/api/program-window/metrics', payload })).statusCode).toBe(403);
+    scheduler.advance(10_000);
+    expect((await app.inject({ method: 'GET', url: '/api/program-window/metrics', headers })).json().windows).toEqual([]);
   });
 });
