@@ -451,12 +451,12 @@ function HypePerson({ item, person, partyActive, motionEnabled, clockOffsetMs, s
     {rendered ? <img className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId} src={rendered.dataUrl} alt=""
       style={{ left: 0, top: 0, width: '100%', height: '100%', clipPath: bodyClipPath }} />
       : <div className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId} style={{ left: 0, top: 0, width: '100%', height: '100%', clipPath: bodyClipPath }}>
-        <i className="cinema-head-fallback" aria-hidden="true" />
+        <i className="cinema-head-fallback" data-testid="cinema-head-fallback" aria-hidden="true" />
       </div>}
   </div>;
 }
 
-function SeatHead({ item }: { item: CinemaAudiencePosition }) {
+function SeatHead({ item, reflection = false }: { item: CinemaAudiencePosition; reflection?: boolean }) {
   const [rendered, setRendered] = useState<Awaited<ReturnType<typeof renderCinemaChibi>>>(null);
   const [settled, setSettled] = useState(false);
   useEffect(() => {
@@ -474,7 +474,7 @@ function SeatHead({ item }: { item: CinemaAudiencePosition }) {
     style={{ left: `${rendered.left}px`, top: `${rendered.top}px`, width: `${rendered.width}px`, height: `${rendered.height}px` }} />
     : <div className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId}
       style={{ left: `${item.seat.x - fallbackWidth / 2}px`, top: `${item.headTop ?? item.chairTop - fallbackHeight}px`, width: `${fallbackWidth}px`, height: `${fallbackHeight}px` }}>
-      <i className="cinema-head-fallback" aria-hidden="true" />
+      <i className="cinema-head-fallback" data-testid={reflection ? undefined : 'cinema-head-fallback'} aria-hidden="true" />
     </div>;
 }
 
@@ -519,7 +519,7 @@ function AudienceView({ snapshot, reflection = false, personByKey, motionEnabled
   const rows = [...new Set(layout.map((item) => item.seat.row))];
   const renderHeads = (items: CinemaAudiencePosition[]) => <>
     {items.filter((item) => item.occupant).map((item) => {
-      if (reflection) return <SeatHead key={`head-${item.seat.seatId}`} item={item} />;
+      if (reflection) return <SeatHead key={`head-${item.seat.seatId}`} item={item} reflection={reflection} />;
       const personKey = cinemaPersonKey(item);
       return <HypePerson key={personKey} item={item} person={personByKey?.get(personKey) ?? { dance: false, light: false }}
         partyActive={partyActive} motionEnabled={motionEnabled} clockOffsetMs={clockOffsetMs} stageRef={stageRef!} />;
