@@ -149,17 +149,15 @@ describe('app-owned LiveSession without a Quiz runtime', () => {
       await waitForImmediateTurns();
       state = await quiz.app.inject('/api/cinema/state');
       const initialHype = state.json().cinema.hype;
-      const sortedActions = initialHype.actions
-        .map(({ playerId, kind }: { playerId: string; kind: string }) => ({ playerId, kind }))
-        .sort((a: { playerId: string; kind: string }, b: { playerId: string; kind: string }) => `${a.playerId}:${a.kind}`.localeCompare(`${b.playerId}:${b.kind}`));
-      expect(sortedActions).toEqual([
-        { playerId: playerIds.A, kind: 'DEN' }, { playerId: playerIds.A, kind: 'QUAY' },
-        { playerId: playerIds.B, kind: 'DEN' }, { playerId: playerIds.B, kind: 'QUAY' },
-      ].sort((a, b) => `${a.playerId}:${a.kind}`.localeCompare(`${b.playerId}:${b.kind}`)));
       const actionsA = initialHype.actions.filter(({ playerId }: { playerId: string }) => playerId === playerIds.A);
       const actionsB = initialHype.actions.filter(({ playerId }: { playerId: string }) => playerId === playerIds.B);
       expect(actionsA.map(({ kind }: { kind: string }) => kind).sort()).toEqual(['DEN', 'QUAY']);
       expect(actionsB.map(({ kind }: { kind: string }) => kind).sort()).toEqual(['DEN', 'QUAY']);
+      // D is unseated, so one free seated character performs the substitute animation.
+      const substituteActions = initialHype.actions.filter(({ playerId }: { playerId: string }) => playerId !== playerIds.A && playerId !== playerIds.B);
+      expect(substituteActions).toHaveLength(2);
+      expect(new Set(substituteActions.map(({ playerId }: { playerId: string }) => playerId)).size).toBe(1);
+      expect(substituteActions.map(({ kind }: { kind: string }) => kind).sort()).toEqual(['DEN', 'QUAY']);
       expect(new Set(actionsA.map(({ untilMs }: { untilMs: number }) => untilMs)).size).toBe(1);
       expect(new Set(actionsB.map(({ untilMs }: { untilMs: number }) => untilMs)).size).toBe(1);
       expect(initialHype.actions.every(({ playerId }: { playerId: string }) => initialSlots.some(({ playerId: seatedId }: { playerId: string }) => seatedId === playerId))).toBe(true);

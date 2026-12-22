@@ -194,6 +194,10 @@ export class CinemaRuntime {
     this.loadLevel = level;
     if (level === 'L3' && this.hype.actions.length > 0) {
       this.hype = { ...this.hype, actions: [] };
+      this.hypeMemory.lastActionAtMs.clear();
+      this.hypeMemory.substituteActorByCommenter.clear();
+      this.hypeMemory.substituteCommenterByActor.clear();
+      this.hypeMemory.lastSubstituteActorId = null;
       this.hypeDirty = true;
       this.scheduleHypeRefresh();
     }
@@ -1072,12 +1076,15 @@ export class CinemaRuntime {
     const nowMs = this.now();
     const seatedPlayerIds = this.loadLevel === 'L3' || this.likeSeats.A.length === 0
       ? NO_CINEMA_SEATED_PLAYER_IDS : this.seatedPlayerIds();
+    const seatLastLikeAtMs = new Map([...seatedPlayerIds].map((seatPlayerId) => [
+      seatPlayerId, this.likePlayers.get(seatPlayerId)?.lastLikeAtMs ?? nowMs,
+    ] as const));
     const next = ingestCinemaHypeComment(this.hype, this.hypeMemory, {
       playerId,
       text: comment.text,
       ...(kind ? { kind } : {}),
       ...(eventId ? { eventId } : {}),
-    }, seatedPlayerIds, this.liveViewerCount, nowMs);
+    }, seatedPlayerIds, this.liveViewerCount, nowMs, seatLastLikeAtMs);
     if (next !== this.hype) {
       this.hype = next;
       this.hypeDirty = true;
@@ -1205,7 +1212,8 @@ export class CinemaRuntime {
       this.hypeRefreshHandle = null;
       if (!this.hype.enabled || this.currentMode !== 'CINEMA') return;
       const before = this.hype;
-      this.hype = tickCinemaHype(this.hype, this.hypeMemory, this.liveViewerCount, this.now());
+      this.hype = tickCinemaHype(this.hype, this.hypeMemory, this.liveViewerCount, this.now(),
+        this.loadLevel === 'L3' ? NO_CINEMA_SEATED_PLAYER_IDS : this.seatedPlayerIds());
       if (this.hype !== before) this.hypeDirty = true;
       if (this.hypeDirty) {
         this.hypeDirty = false;

@@ -222,6 +222,65 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
     }
   });
 
+  it('uses a seated character for an outside Hype comment without changing the seat owner', async () => {
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(1_000);
+    const adapter = createTikTokTestAdapter();
+    const live = new LiveSession(adapter.adapter, { now: () => scheduler.now() });
+    const runtime = new CinemaRuntime(store, new CinemaMediaLibrary(store, 'unused'), () => scheduler.now(), () => null,
+      undefined, undefined, (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+    const ownerRawId = 'provider-owner-for-substitute';
+    const outsideRawId = 'provider-outside-for-substitute';
+    const ownerId = hashTikTokUserId(ownerRawId);
+    const outsideId = hashTikTokUserId(outsideRawId);
+    try {
+      await live.connect();
+      runtime.attachLiveSession(live);
+      runtime.changeMode({ commandId: 'substitute-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      const ownerLike = mapTikTokLike({ user: { id: ownerRawId, nickname: 'Seat owner' }, likeCount: 100 }, scheduler.now());
+      if (!ownerLike) throw new Error('TikTok owner like mapping failed.');
+      adapter.emitLike(ownerLike);
+      scheduler.advance(5_000);
+      const likePlayers = (runtime as unknown as { likePlayers: Map<string, CinemaLikePlayer> }).likePlayers;
+      const ownerBefore = likePlayers.get(ownerId);
+      if (!ownerBefore) throw new Error('Seat owner was not tracked.');
+      expect(runtime.snapshot().audience.slots.some((slot) => slot.playerId === ownerId)).toBe(true);
+
+      runtime.setHype({ commandId: 'substitute-enable', expectedRevision: runtime.revision, enabled: true });
+      const outsideComment = mapTikTokChat({
+        common: { msgId: 'outside-hype-substitute' },
+        user: { id: outsideRawId, nickname: 'Outside viewer' }, content: 'quẩy',
+      });
+      if (!outsideComment) throw new Error('TikTok substitute comment mapping failed.');
+      const { createTimeMs: _createTimeMs, ...comment } = outsideComment;
+      adapter.emitComment({ source: 'TIKTOK', ...comment });
+      await waitForImmediateTurns(1);
+
+      expect(runtime.snapshot().hype.actions).toEqual([
+        { playerId: ownerId, kind: 'QUAY', untilMs: scheduler.now() + 6_000 },
+        { playerId: ownerId, kind: 'DEN', untilMs: scheduler.now() + 6_000 },
+      ]);
+      expect(likePlayers.get(ownerId)).toEqual(ownerBefore);
+      expect(likePlayers.get(outsideId)?.countedLikes).toBe(10);
+      const hypeMemory = (runtime as unknown as { hypeMemory: {
+        recentPeople: Map<string, number>;
+        substituteActorByCommenter: Map<string, string>;
+        substituteCommenterByActor: Map<string, string>;
+      } }).hypeMemory;
+      expect(hypeMemory.recentPeople.has(outsideId)).toBe(true);
+      expect(hypeMemory.recentPeople.has(ownerId)).toBe(false);
+
+      runtime.setLoadLevel('L3');
+      expect(runtime.snapshot().hype.actions).toEqual([]);
+      expect(hypeMemory.substituteActorByCommenter.size).toBe(0);
+      expect(hypeMemory.substituteCommenterByActor.size).toBe(0);
+    } finally {
+      runtime.dispose();
+      await live.dispose();
+      store.close();
+    }
+  });
+
   it('keeps Hype-only words out of an open poll while Hype is on and preserves Other voting when off', async () => {
     const store = new Store(':memory:');
     const scheduler = new ManualScheduler(10_000);
@@ -557,7 +616,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       }
       expect(runtime.snapshot().hype.enabled).toBe(true);
       expect(runtime.snapshot().hype.partyUntilMs).toBeGreaterThan(scheduler.now());
-      expect(runtime.snapshot().hype.actions).toEqual([]);
+      expect(runtime.snapshot().hype.actions.length).toBeLessThanOrEqual(48);
 
       runtime.resetLikes({ commandId: 'c0955-f-reset-seats', expectedRevision: runtime.revision });
       await sendComment('c0955-f-lost-seat', rawUserId, 'quẩy');

@@ -32,6 +32,98 @@ describe('Cinema Hype', () => {
     expect(cinemaHypeCommentKind(`${'x'.repeat(121)}[fire]`)).toBeNull();
   });
 
+  it('uses idle characters first and rotates substitutes without changing their owners', () => {
+    const memory = emptyCinemaHypeMemory();
+    let state = setCinemaHypeEnabled(EMPTY_CINEMA_HYPE_STATE, memory, true);
+    const seats = new Set(['seat-a', 'seat-b', 'seat-c']);
+    const seatLastLikeAtMs = new Map([['seat-a', 0], ['seat-b', 1_000], ['seat-c', 119_999]]);
+    state = ingestCinemaHypeComment(state, memory, { playerId: 'outside-a', text: 'quẩy' }, seats, 80, 120_000, seatLastLikeAtMs);
+    expect(state.actions).toEqual([
+      { playerId: 'seat-a', kind: 'QUAY', untilMs: 126_000 },
+      { playerId: 'seat-a', kind: 'DEN', untilMs: 126_000 },
+    ]);
+    expect(memory.substituteActorByCommenter.get('outside-a')).toBe('seat-a');
+    expect(memory.recentPeople.has('seat-a')).toBe(false);
+
+    state = ingestCinemaHypeComment(state, memory, { playerId: 'outside-b', text: 'đèn' }, seats, 80, 120_000, seatLastLikeAtMs);
+    expect(memory.substituteActorByCommenter.get('outside-b')).toBe('seat-b');
+    expect(new Set(state.actions.map((action) => action.playerId))).toEqual(new Set(['seat-a', 'seat-b']));
+
+    state = ingestCinemaHypeComment(state, memory, { playerId: 'outside-a', text: 'đèn' }, seats, 80, 125_000, seatLastLikeAtMs);
+    expect(memory.substituteActorByCommenter.get('outside-a')).toBe('seat-a');
+    expect(state.actions.filter((action) => action.playerId === 'seat-a').map((action) => action.untilMs)).toEqual([131_000, 131_000]);
+
+    // The character's owner takes over the same action; there is no gap and the link is removed.
+    state = ingestCinemaHypeComment(state, memory, { playerId: 'seat-a', text: 'quẩy' }, seats, 80, 126_000, seatLastLikeAtMs);
+    expect(state.actions.filter((action) => action.playerId === 'seat-a').map((action) => action.untilMs)).toEqual([136_000, 136_000]);
+    expect(memory.substituteActorByCommenter.has('outside-a')).toBe(false);
+    expect(memory.substituteCommenterByActor.has('seat-a')).toBe(false);
+  });
+
+  it('removes substitute actions when their owner leaves and lets a newly seated commenter use their own seat', () => {
+    const memory = emptyCinemaHypeMemory();
+    let state = setCinemaHypeEnabled(EMPTY_CINEMA_HYPE_STATE, memory, true);
+    state = ingestCinemaHypeComment(state, memory, { playerId: 'outside', text: 'quẩy' }, new Set(['seat-a', 'seat-b']), 80, 10_000);
+    expect(memory.substituteActorByCommenter.get('outside')).toBe('seat-a');
+
+    state = ingestCinemaHypeComment(state, memory, { playerId: 'outside', text: 'quẩy' }, new Set(['seat-a', 'seat-b', 'outside']), 80, 15_000);
+    expect(state.actions.some((action) => action.playerId === 'outside')).toBe(true);
+    expect(memory.substituteActorByCommenter.has('outside')).toBe(false);
+    expect(memory.substituteCommenterByActor.get('seat-a')).toBe('outside');
+
+    state = tickCinemaHype(state, memory, 80, 15_001, new Set(['seat-b', 'outside']));
+    expect(state.actions.some((action) => action.playerId === 'seat-a')).toBe(false);
+    expect(memory.substituteCommenterByActor.has('seat-a')).toBe(false);
+
+    const noSeatMemory = emptyCinemaHypeMemory();
+    let noSeatState = setCinemaHypeEnabled(EMPTY_CINEMA_HYPE_STATE, noSeatMemory, true);
+    noSeatState = ingestCinemaHypeComment(noSeatState, noSeatMemory, { playerId: 'outside-a', text: 'quẩy' }, new Set(['only-seat']), 80, 20_000);
+    noSeatState = ingestCinemaHypeComment(noSeatState, noSeatMemory, { playerId: 'outside-b', text: 'quẩy' }, new Set(['only-seat']), 80, 20_000);
+    expect(noSeatState.actions).toHaveLength(2);
+    expect(noSeatState.energy).toBe(40);
+  });
+
+  it('caps substitutes at twelve, never lets them replace owners, and lets an owner replace a substitute first', () => {
+    const memory = emptyCinemaHypeMemory();
+    let state = setCinemaHypeEnabled(EMPTY_CINEMA_HYPE_STATE, memory, true);
+    const seats = new Set(Array.from({ length: 25 }, (_, index) => `seat-${index}`));
+    const atMs = 30_000;
+    for (let index = 0; index < 12; index += 1) {
+      state = ingestCinemaHypeComment(state, memory, { playerId: `outside-${index}`, text: 'quẩy' }, seats, 600, atMs);
+    }
+    expect(memory.substituteCommenterByActor.size).toBe(CINEMA_HYPE_RULES.maxSubstituteActingPeople);
+    const beforeOverflow = state.actions.map((action) => ({ ...action }));
+    state = ingestCinemaHypeComment(state, memory, { playerId: 'outside-overflow', text: 'đèn' }, seats, 600, atMs);
+    expect(state.actions).toEqual(beforeOverflow);
+
+    for (let index = 12; index < 24; index += 1) {
+      state = ingestCinemaHypeComment(state, memory, { playerId: `seat-${index}`, text: 'quẩy' }, seats, 600, atMs);
+    }
+    expect(new Set(state.actions.map((action) => action.playerId)).size).toBe(24);
+    const substituteActorIds = new Set(memory.substituteCommenterByActor.keys());
+    state = ingestCinemaHypeComment(state, memory, { playerId: 'seat-24', text: 'quẩy' }, seats, 600, atMs);
+    expect(new Set(state.actions.map((action) => action.playerId)).size).toBe(24);
+    expect(memory.substituteCommenterByActor.size).toBe(11);
+    expect(state.actions.some((action) => action.playerId === 'seat-24')).toBe(true);
+    expect([...substituteActorIds].some((actorId) => !memory.substituteCommenterByActor.has(actorId))).toBe(true);
+
+    const ownersBeforeSubstitute = new Set(state.actions.map((action) => action.playerId).filter((id) => id.startsWith('seat-')));
+    state = ingestCinemaHypeComment(state, memory, { playerId: 'outside-after-owner', text: 'đèn' }, seats, 600, atMs);
+    for (const ownerId of ['seat-12', 'seat-13', 'seat-14', 'seat-15', 'seat-16', 'seat-17', 'seat-18', 'seat-19', 'seat-20', 'seat-21', 'seat-22', 'seat-23', 'seat-24'])
+      expect(state.actions.some((action) => action.playerId === ownerId)).toBe(true);
+    expect(ownersBeforeSubstitute.has('seat-24')).toBe(true);
+  });
+
+  it('does not substitute anyone during an active whole-rink party', () => {
+    const memory = emptyCinemaHypeMemory();
+    let state = setCinemaHypeEnabled(EMPTY_CINEMA_HYPE_STATE, memory, true);
+    state = startCinemaHypeParty(state, memory, 50_000);
+    state = ingestCinemaHypeComment(state, memory, { playerId: 'outside', text: 'quẩy' }, new Set(['seat-a', 'seat-b']), 80, 51_000);
+    expect(state.actions).toEqual([]);
+    expect(memory.substituteActorByCommenter.size).toBe(0);
+    expect(memory.recentPeople.has('outside')).toBe(true);
+  });
+
   it('classifies every exact keyword in a 5,000-comment correctness burst', () => {
     const counts = { QUAY: 0, DEN: 0, rejected: 0 };
     for (let index = 0; index < 5_000; index += 1) {
