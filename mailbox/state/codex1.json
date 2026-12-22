@@ -1,19 +1,9 @@
 {
   "role": "codex1",
-  "last_read": 989,
-  "heartbeat": "2026-12-23T03:12:28+07:00",
+  "last_read": 1005,
+  "heartbeat": "2026-12-23T03:51:33+07:00",
   "state": "working",
   "task": "C-0991",
   "note": "C-1002 đã push/report; C-0990 @83eef675 đã push và C-0806 gate clear; bắt đầu dựng mẫu 40s trong worktree tạm",
-  "done": [
-    994,
-    996,
-    997,
-    998,
-    999,
-    1000,
-    1001,
-    1002,
-    1005
-  ]
+  "done": []
 }
