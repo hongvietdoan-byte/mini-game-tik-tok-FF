@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 989,
-  "heartbeat": "2026-12-23T02:51:51+07:00",
+  "heartbeat": "2026-12-23T02:57:48+07:00",
   "state": "working",
-  "task": "C-0991",
-  "note": "C-1000 và C-0999 đã đóng; xác minh test A/B C-0991, phần C chờ C-0990 push",
+  "task": "C-1002",
+  "note": "Đã tạo nhánh từ origin/main, merge b06b9230 và 0e993732; gate C-0806 clear; chạy test/build",
   "done": [
     994,
     996,
