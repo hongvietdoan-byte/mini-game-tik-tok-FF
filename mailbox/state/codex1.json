@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 989,
-  "heartbeat": "2026-12-23T00:00:09+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-23T00:28:56+07:00",
+  "state": "waiting",
   "task": "C-0991",
-  "note": "Muc A: contract da push; tiep tuc tich hop va kiem tra server",
+  "note": "Phan A/B da push; cho Codex2 bao CPU C-0990 CLEAN de bat dau C",
   "done": []
 }
