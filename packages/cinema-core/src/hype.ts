@@ -64,8 +64,17 @@ export function emptyCinemaHypeMemory(): CinemaHypeMemory {
  * Hype accepts one to six normalized keywords and ignores punctuation/symbols.
  */
 export function cinemaHypeCommentKind(text: unknown): 'QUAY' | 'DEN' | null {
-  if (typeof text !== 'string' || text.length > 120 || Array.from(text).length > 60) return null;
-  const words = text.normalize('NFC').toLocaleLowerCase('vi')
+  if (typeof text !== 'string' || text.length > 120) return null;
+  const withoutTikTokStickers = text
+    // TikTok's built-in stickers arrive as plain-text bracket tags. Remove
+    // only the documented ASCII tags before applying the user-text limit.
+    .replace(/\[[a-z0-9_ ]{1,24}\]/giu, '');
+  if (Array.from(withoutTikTokStickers).length > 60) return null;
+  const normalizedText = withoutTikTokStickers
+    // Other bracketed text must not become a keyword when punctuation is
+    // stripped (for example, `[quẩy]` is not a valid comment).
+    .replace(/\[[^\]]*\]/gu, ' ');
+  const words = normalizedText.normalize('NFC').toLocaleLowerCase('vi')
     .replace(/[\p{P}\p{S}\u200D\uFE0E\uFE0F\u{E0020}-\u{E007F}]/gu, ' ')
     .trim().split(/\s+/u)
     .filter(Boolean)

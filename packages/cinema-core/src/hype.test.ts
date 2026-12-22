@@ -15,6 +15,7 @@ describe('Cinema Hype', () => {
   it('normalizes one-to-six allowed words and rejects unrelated words or long comments', () => {
     for (const accepted of [
       'quẩy', 'QUẨY!!!', 'quay', 'quẩyyyy', 'quẩy quẩy quẩy', 'quẩy 🔥🔥', 'đèn 💡', 'đèn quẩy',
+      'quẩy [fire]', 'quẩy[laughwithtears][fire]',
       'quẫy', 'Quẩy', 'QUẨY', ' ĐÈN ', 'quẩy'.normalize('NFD'), 'đèn'.normalize('NFD'),
       `${'quẩy '.repeat(5)}quẩy`, `${'quẩy'.padEnd(60, '!')}`,
     ]) expect(cinemaHypeCommentKind(accepted), accepted).not.toBeNull();
@@ -22,8 +23,13 @@ describe('Cinema Hype', () => {
     expect(cinemaHypeCommentKind('quẩy đèn')).toBe('QUAY');
     for (const rejected of [
       'quầy', 'quây', 'đen', 'đến', 'den', 'mới đến', 'quay phim', 'đi quẩy', '1 quẩy',
+      '[quẩy]', '[fire]',
       '🔥🔥', '', '   ', 'quẩy quẩy quẩy quẩy quẩy quẩy quẩy', 'quẩy'.padEnd(61, '!'), null, 42,
     ]) expect(cinemaHypeCommentKind(rejected), String(rejected)).toBeNull();
+    expect(cinemaHypeCommentKind(`quẩy${'[fire]'.repeat(19)}`)).toBe('QUAY');
+    expect(cinemaHypeCommentKind(`quẩy${'[fire]'.repeat(20)}`)).toBeNull();
+    expect(cinemaHypeCommentKind(`quẩy [fire]${'quẩy '.repeat(11)}quẩy`)).toBeNull();
+    expect(cinemaHypeCommentKind(`${'x'.repeat(121)}[fire]`)).toBeNull();
   });
 
   it('classifies every exact keyword in a 5,000-comment correctness burst', () => {
