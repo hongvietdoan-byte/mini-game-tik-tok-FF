@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createCinemaVideoProbeSession, probeCinemaVideo } from './cinemaVideoProbe';
+import { cinemaAutomaticProbeCandidates, createCinemaVideoProbeSession, probeCinemaVideo } from './cinemaVideoProbe';
 
 type FakeVideo = {
   muted: boolean;
@@ -109,16 +109,77 @@ describe('probeCinemaVideo', () => {
 });
 
 describe('createCinemaVideoProbeSession', () => {
-  it('memoizes the result per media id for the page session', async () => {
+  it('memoizes only playable results per media id for the page session', async () => {
     const probe = vi.fn(async () => 'playable' as const);
     const session = createCinemaVideoProbeSession(probe);
-    const first = session.check('media-1', '/same-preview-url');
-    const second = session.check('media-1', '/same-preview-url');
+    const first = session.check('media-1', '/same-preview-url', { priority: 'manual' });
+    const second = session.check('media-1', '/same-preview-url', { priority: 'manual' });
 
     expect(first).toBe(second);
     await expect(first).resolves.toBe('playable');
-    await session.check('media-1', '/different-url');
+    await session.check('media-1', '/different-url', { priority: 'manual' });
     expect(probe).toHaveBeenCalledOnce();
     expect(session.has('media-1')).toBe(true);
+  });
+
+  it('retries a negative result on a later manual click and caches the successful retry', async () => {
+    const probe = vi.fn()
+      .mockResolvedValueOnce('unplayable' as const)
+      .mockResolvedValueOnce('playable' as const);
+    const session = createCinemaVideoProbeSession(probe);
+
+    await expect(session.check('media-1', '/media-1', { priority: 'manual', force: true })).resolves.toBe('unplayable');
+    expect(session.has('media-1')).toBe(false);
+    await expect(session.check('media-1', '/media-1', { priority: 'manual', force: true })).resolves.toBe('playable');
+    expect(session.has('media-1')).toBe(true);
+    await expect(session.check('media-1', '/media-1', { priority: 'manual' })).resolves.toBe('playable');
+    expect(probe).toHaveBeenCalledTimes(2);
+  });
+
+  it('runs only one probe at a time and promotes a manual click ahead of queued automatic probes', async () => {
+    const resolvers = new Map<string, (result: 'playable' | 'unplayable' | 'unknown') => void>();
+    const started: string[] = [];
+    let activeCount = 0;
+    let maximumActiveCount = 0;
+    const probe = vi.fn((source: string) => new Promise<'playable' | 'unplayable' | 'unknown'>((resolve) => {
+      started.push(source);
+      activeCount += 1;
+      maximumActiveCount = Math.max(maximumActiveCount, activeCount);
+      resolvers.set(source, (result) => { activeCount -= 1; resolve(result); });
+    }));
+    const session = createCinemaVideoProbeSession(probe);
+    const firstAutomatic = session.check('first', '/first', { priority: 'automatic' });
+    const secondAutomatic = session.check('second', '/second', { priority: 'automatic' });
+    const manual = session.check('manual', '/manual', { priority: 'manual', force: true });
+    await Promise.resolve();
+    expect(started).toEqual(['/first']);
+    resolvers.get('/first')!('playable');
+    await firstAutomatic;
+    await Promise.resolve();
+    expect(started).toEqual(['/first', '/manual']);
+    resolvers.get('/manual')!('playable');
+    await manual;
+    await Promise.resolve();
+    expect(started).toEqual(['/first', '/manual', '/second']);
+    resolvers.get('/second')!('playable');
+    await secondAutomatic;
+    expect(maximumActiveCount).toBe(1);
+  });
+});
+
+describe('cinemaAutomaticProbeCandidates', () => {
+  const media = Array.from({ length: 10 }, (_, index) => ({ id: `local-${index}`, kind: 'LOCAL' }));
+
+  it('limits the initial automatic set to the selected video and applied background', () => {
+    expect(cinemaAutomaticProbeCandidates(media, 'local-2', 'local-7').map((item) => item.id)).toEqual(['local-2', 'local-7']);
+  });
+
+  it('does not schedule automatic probes while live playback is active', () => {
+    expect(cinemaAutomaticProbeCandidates(media, 'local-2', 'local-7', ['local-new'], true)).toEqual([]);
+  });
+
+  it('adds newly discovered local ids once and deduplicates selected/background ids', () => {
+    const candidates = cinemaAutomaticProbeCandidates(media, 'local-2', 'local-7', ['local-2', 'local-9', 'remote-id']);
+    expect(candidates.map((item) => item.id)).toEqual(['local-2', 'local-7', 'local-9']);
   });
 });

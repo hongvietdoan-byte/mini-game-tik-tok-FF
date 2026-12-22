@@ -16,7 +16,7 @@ import { useLoadBoard } from './load/useLoadBoard';
 import { cinemaPageStatus } from './p3Ui';
 import { sendWithSingleStaleRevisionRetry } from './cinemaCommand';
 import { cinemaMediaPositionAt, formatCinemaPlaybackTime } from './cinemaPlayback';
-import { cinemaPreviewSource, CINEMA_VIDEO_PROBE_UNKNOWN_MESSAGE, CINEMA_VIDEO_PLAYBACK_WARNING, createCinemaVideoProbeSession, type CinemaVideoProbeResult } from './cinemaVideoProbe';
+import { cinemaAutomaticProbeCandidates, cinemaPreviewSource, CINEMA_VIDEO_PROBE_UNKNOWN_MESSAGE, CINEMA_VIDEO_PLAYBACK_WARNING, createCinemaVideoProbeSession, type CinemaVideoProbePriority, type CinemaVideoProbeResult } from './cinemaVideoProbe';
 import { buildCommandEnvelope } from './logic';
 import { displayTikTokUsername, isValidTikTokUsername } from './tiktokSessionLogic';
 
@@ -82,22 +82,46 @@ function MutedPreview({ state, media, probeStatus }: { state: CinemaStateRespons
 export function CinemaPage({ token, client, snapshot, isMock }: { token: string; client: DashboardClient; snapshot: AdminSnapshot | null; isMock: boolean }) {
   const [state, setState] = useState<CinemaStateResponse | null>(null);
   const [media, setMedia] = useState<CinemaMediaRecord[]>([]);
+  const [mediaHasLoaded, setMediaHasLoaded] = useState(false);
+  const mediaHasLoadedRef = useRef(false);
+  const knownMediaIdsRef = useRef(new Set<string>());
+  const pendingNewLocalMediaIdsRef = useRef(new Set<string>());
+  const automaticProbeAttemptedIdsRef = useRef(new Set<string>());
+  const updateMediaList = useCallback((nextMedia: CinemaMediaRecord[]) => {
+    if (!mediaHasLoadedRef.current) {
+      mediaHasLoadedRef.current = true;
+      knownMediaIdsRef.current = new Set(nextMedia.map((item) => item.id));
+      setMediaHasLoaded(true);
+    } else {
+      for (const item of nextMedia) {
+        if (knownMediaIdsRef.current.has(item.id)) continue;
+        knownMediaIdsRef.current.add(item.id);
+        if (item.kind === 'LOCAL') pendingNewLocalMediaIdsRef.current.add(item.id);
+      }
+    }
+    setMedia(nextMedia);
+  }, []);
   const [videoProbeStatuses, setVideoProbeStatuses] = useState<Record<string, CinemaVideoProbeResult | 'checking'>>({});
   const videoProbeSessionRef = useRef<ReturnType<typeof createCinemaVideoProbeSession> | null>(null);
   if (!videoProbeSessionRef.current) videoProbeSessionRef.current = cinemaVideoProbeSessionForPage();
-  const checkLocalVideo = useCallback((item: CinemaMediaRecord) => {
+  const checkLocalVideo = useCallback((item: CinemaMediaRecord, options: { priority: CinemaVideoProbePriority; force?: boolean }) => {
     if (item.kind !== 'LOCAL') return Promise.resolve('unknown' as const);
+    const priority = options.priority;
     const session = videoProbeSessionRef.current!;
-    if (!session.has(item.id)) setVideoProbeStatuses((current) => ({ ...current, [item.id]: 'checking' }));
-    const check = session.check(item.id, cinemaPreviewSource(item));
-    void check.then((result) => setVideoProbeStatuses((current) => ({ ...current, [item.id]: result })));
+    if (priority === 'manual') automaticProbeAttemptedIdsRef.current.add(item.id);
+    if (!session.has(item.id) || options.force) setVideoProbeStatuses((current) => ({ ...current, [item.id]: 'checking' }));
+    const check = session.check(item.id, cinemaPreviewSource(item), options);
+    void check.then((result) => setVideoProbeStatuses((current) => {
+      if (result === 'unknown' && priority === 'automatic') {
+        if (!(item.id in current)) return current;
+        const next = { ...current };
+        delete next[item.id];
+        return next;
+      }
+      return { ...current, [item.id]: result };
+    }));
     return check;
   }, []);
-  useEffect(() => {
-    for (const item of media) {
-      if (item.kind === 'LOCAL') void checkLocalVideo(item);
-    }
-  }, [checkLocalVideo, media]);
   const [mediaJobs, setMediaJobs] = useState<NonNullable<Awaited<ReturnType<typeof cinemaApi.listMedia>>['jobs']>>([]);
   const [scheduleValue, setScheduleValue] = useState(() => dateTimeLocal(Date.now() + 10_000));
   const [seekValue, setSeekValue] = useState(0);
@@ -231,7 +255,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
         acceptCinemaState(next, Date.now());
       }
       if (cinemaAdminPushAtRef.current <= requestedAt) {
-        setMedia(list.media);
+        updateMediaList(list.media);
         setMediaJobs(list.jobs ?? []);
         setLikeLeaders(likes.leaders);
         setLikeCountsApproximate(likes.approximate);
@@ -239,7 +263,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Không tải được trạng thái Cinema.', 'error');
     }
-  }, [acceptCinemaState, isP3Mock, notify, token]);
+  }, [acceptCinemaState, isP3Mock, notify, token, updateMediaList]);
 
   useEffect(() => client.subscribeCinema?.((update: CinemaWsUpdate) => {
     if (update.kind === 'status') {
@@ -267,11 +291,11 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     if (update.payload.revision < cinemaAdminRevisionRef.current) return;
     cinemaAdminRevisionRef.current = update.payload.revision;
     cinemaAdminPushAtRef.current = update.receivedAtMs;
-    setMedia(update.payload.media);
+    updateMediaList(update.payload.media);
     setMediaJobs(update.payload.jobs);
     setLikeLeaders(update.payload.likes.leaders);
     setLikeCountsApproximate(update.payload.likes.approximate);
-  }), [acceptCinemaState, client]);
+  }), [acceptCinemaState, client, updateMediaList]);
 
   useEffect(() => {
     if (!state) return;
@@ -308,6 +332,24 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     && Number.isFinite(mediaState.durationMs) && mediaState.durationMs > 0 ? mediaState.durationMs : null;
   const seekDraftActive = seekDraggingRef.current || performance.now() < seekHoldUntilRef.current;
   const backgroundMediaId = state?.cinema.background?.mediaId ?? null;
+  useEffect(() => {
+    const isPlaying = mediaState?.state === 'PLAYING';
+    videoProbeSessionRef.current?.setAutomaticPaused(isPlaying);
+    if (!mediaHasLoaded || !mediaState || isPlaying) return;
+    const candidates = cinemaAutomaticProbeCandidates(
+      media,
+      selected?.id ?? null,
+      backgroundMediaId,
+      pendingNewLocalMediaIdsRef.current,
+      isPlaying,
+    );
+    for (const item of candidates) {
+      pendingNewLocalMediaIdsRef.current.delete(item.id);
+      if (automaticProbeAttemptedIdsRef.current.has(item.id)) continue;
+      automaticProbeAttemptedIdsRef.current.add(item.id);
+      void checkLocalVideo(item, { priority: 'automatic' });
+    }
+  }, [backgroundMediaId, checkLocalVideo, media, mediaHasLoaded, mediaState?.state, selected?.id]);
   const canControl = Boolean((token || isP3Mock) && state?.appMode === 'CINEMA' && !busy);
   const p3Fixture = cinemaApi.getP3Fixture();
   const loadView = useLoadBoard(snapshot, p3Fixture?.load ?? null);
@@ -450,7 +492,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     if (!state || (!token && !isP3Mock)) return;
     if (mediaId) {
       const candidate = media.find((item) => item.id === mediaId);
-      if (candidate?.kind === 'LOCAL' && await checkLocalVideo(candidate) === 'unplayable') {
+      if (candidate?.kind === 'LOCAL' && await checkLocalVideo(candidate, { priority: 'manual', force: true }) === 'unplayable') {
         notify(CINEMA_VIDEO_PLAYBACK_WARNING, 'error');
         return;
       }
@@ -848,7 +890,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
               onSelect={(command) => {
                 if (command.type === 'SELECT') {
                   const selectedMedia = media.find((item) => item.id === command.mediaId);
-                  if (selectedMedia?.kind === 'LOCAL') void checkLocalVideo(selectedMedia);
+                  if (selectedMedia?.kind === 'LOCAL') void checkLocalVideo(selectedMedia, { priority: 'manual' });
                 }
                 void runCommand(command);
               }} onRefresh={refresh} onToast={notify} onRequestConfirm={requestConfirm} onActiveJobCount={setActiveJobCount} />
