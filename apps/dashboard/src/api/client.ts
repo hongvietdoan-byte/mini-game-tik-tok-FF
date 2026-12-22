@@ -56,8 +56,10 @@ export type SystemChecksResponse = {
   live: LiveSourceHealth | null;
   overlay: { clients: number; lastAck: { stateVersion: number; atMs: number } | null; audioState?: OverlayAudioState | null };
 };
+export type McVoiceStatusCode = 'READY' | 'MISSING_CONFIG' | 'AUTH_ERROR' | 'UNREACHABLE' | 'CHECKING';
 export type PreflightResponse = {
   checks: Array<{ id: string; label: string; status: 'PASS' | 'FAIL' | 'WARN'; reason: string }>;
+  mcVoiceStatus?: McVoiceStatusCode;
 };
 export type SelfTestResponse = { ok: boolean; mockComment: boolean; engineRecorded: boolean; detail: string; durationMs: number };
 export type HealthResponse = { ok: boolean; contractVersion: number; sessionId: string | null };
@@ -117,7 +119,7 @@ export interface DashboardClient {
   savePriorityTopicSettings(token: string, settings: PriorityTopicSettings): Promise<PriorityTopicSettingsResponse>;
   reviewQuestion(token: string, questionId: string, decision: QuestionReview['decision'], reason?: string): Promise<{ ok: boolean; question: Question }>;
   getSystemChecks(token: string): Promise<SystemChecksResponse>;
-  getPreflight(token: string): Promise<PreflightResponse>;
+  getPreflight(token: string, options?: { includeMcVoiceStatus?: boolean }): Promise<PreflightResponse>;
   runSystemSelfTest(token: string): Promise<SelfTestResponse>;
   getHud(): Promise<HudConfig>;
   saveHud(token: string, update: HudConfigUpdate): Promise<HudConfig>;
@@ -295,8 +297,9 @@ export const apiClient: DashboardClient = {
     return jsonRequest('/api/system/checks', token);
   },
 
-  getPreflight(token) {
-    return jsonRequest('/api/preflight', token);
+  getPreflight(token, options) {
+    const query = options?.includeMcVoiceStatus ? '?includeMcVoiceStatus=1' : '';
+    return jsonRequest(`/api/preflight${query}`, token);
   },
 
   runSystemSelfTest(token) {

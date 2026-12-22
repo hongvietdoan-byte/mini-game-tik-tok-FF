@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -43,8 +43,8 @@ test.afterAll(async () => {
   await dashboardServer?.close();
 });
 
-async function launchDashboard(page: Page, options: { mock?: boolean; mockSeatCapacity?: number; setupDone?: boolean; overlayUrl?: string; cinema?: boolean } = {}) {
-  const { mock = true, mockSeatCapacity, setupDone = true, overlayUrl, cinema = false } = options;
+async function launchDashboard(page: Page, options: { mock?: boolean; mockSeatCapacity?: number; setupDone?: boolean; overlayUrl?: string; cinema?: boolean; p3?: number } = {}) {
+  const { mock = true, mockSeatCapacity, setupDone = true, overlayUrl, cinema = false, p3 } = options;
   await page.addInitScript(({ completed, token, previewOverlayUrl }) => {
     localStorage.clear();
     sessionStorage.clear();
@@ -61,6 +61,7 @@ async function launchDashboard(page: Page, options: { mock?: boolean; mockSeatCa
   if (mock) query.set('mock', '1');
   if (mockSeatCapacity !== undefined) query.set('mockSeatCapacity', String(mockSeatCapacity));
   if (mock && cinema) query.set('cinema', '1');
+  if (mock && p3 !== undefined) query.set('p3', String(p3));
   await page.goto(`${dashboardUrl}/${query.size ? `?${query.toString()}` : ''}`);
 }
 
@@ -1435,4 +1436,90 @@ test('C-0568 Cinema enabled explicitly: switch both ways, then start a Quiz mock
   await expect(startRound).toBeVisible();
   await startRound.click();
   await expect(page.getByRole('heading', { name: 'Chuẩn bị', exact: true })).toBeVisible();
+});
+
+test('C-0970 checks local browser playback and does not block main playback or a failed background command', async ({ page }) => {
+  test.setTimeout(60_000);
+  const goodVideo = readFileSync(resolve(process.cwd(), 'tests/fixtures/cinema-probe.mp4'));
+  const longLabel = 'Video nền ' + 'X'.repeat(50);
+  let backgroundProbeAttempts = 0;
+  await page.route('**/cinema/media/p3-file-awards', (route) => route.fulfill({ status: 404, contentType: 'video/mp4', body: 'not a video' }));
+  await page.route('**/cinema/media/p3-link-kol', (route) => route.fulfill({ status: 200, contentType: 'video/mp4', body: goodVideo }));
+  await page.route('**/cinema/media/p3-file-backstage', (route) => route.fulfill({ status: 200, contentType: 'video/mp4', body: goodVideo }));
+  await page.route('**/cinema/media/c-0970-background-broken', (route) => {
+    backgroundProbeAttempts += 1;
+    return backgroundProbeAttempts === 1
+      ? route.fulfill({ status: 404, contentType: 'video/mp4', body: 'not a video' })
+      : route.fulfill({ status: 200, contentType: 'video/mp4', body: goodVideo });
+  });
+  await page.route('**/api/cinema/media/import', (route) => route.fulfill({ json: { media: {
+    id: 'c-0970-background-broken', label: longLabel, kind: 'LOCAL', usage: 'BACKGROUND', remoteId: null,
+    fileName: 'video-nen-loi.mp4', mimeType: 'video/mp4', sizeBytes: 1024, durationMs: null,
+    videoCodec: 'HEVC', audioCodec: null, warning: null, source: 'FILE',
+  } } }));
+
+  await launchDashboard(page, { p3: 3 });
+  await page.getByRole('button', { name: 'Cinema', exact: true }).click();
+  await expect(page.getByTestId('cinema-dashboard')).toBeVisible();
+  await page.getByRole('tab', { name: 'Video' }).click();
+
+  const library = page.getByTestId('cinema-library');
+  const brokenRow = library.getByTestId('cinema-media-row').filter({ hasText: 'Mở màn FFA Awards' });
+  const goodRow = library.getByTestId('cinema-media-row').filter({ hasText: 'Vinh danh KOL 2026' });
+  await expect(brokenRow).toHaveAttribute('data-video-probe-status', 'unplayable', { timeout: 10_000 });
+  await expect(goodRow).toHaveAttribute('data-video-probe-status', 'unchecked');
+  await expect(page.locator('video[preload="metadata"][aria-hidden="true"]')).toHaveCount(0);
+  await expect(brokenRow.locator('.cinema-video-probe-unknown')).toHaveCount(0);
+  await expect(page.getByTestId('cinema-preview')).toContainText('Trình duyệt không phát được video này. Hãy xuất lại H.264.');
+
+  await goodRow.getByRole('button', { name: 'Chọn' }).click();
+  await expect(goodRow).toHaveAttribute('data-video-probe-status', 'playable', { timeout: 10_000 });
+  await expect(page.getByRole('button', { name: 'Phát ngay' })).toBeEnabled();
+  await brokenRow.getByRole('button', { name: 'Chọn' }).click();
+  await expect(page.getByRole('button', { name: 'Phát ngay' })).toBeEnabled();
+  await expect(page.getByTestId('cinema-preview')).toContainText('Trình duyệt không phát được video này. Hãy xuất lại H.264.');
+
+  await library.getByLabel('Chọn video nền từ máy').setInputFiles({ name: 'video-nen-loi.mp4', mimeType: 'video/mp4', buffer: goodVideo });
+  const backgroundRow = library.getByTestId('cinema-background-row').filter({ hasText: longLabel });
+  await expect(backgroundRow).toHaveAttribute('data-video-probe-status', 'unplayable', { timeout: 10_000 });
+  const outputDirectory = process.env.CINEMA_VIDEO_PROBE_OUTPUT_DIR?.trim() || 'E:\\temp\\c-0970';
+  await mkdir(outputDirectory, { recursive: true });
+  await page.getByTestId('cinema-preview').screenshot({ path: join(outputDirectory, 'dashboard-video-probe-preview.png'), animations: 'disabled' });
+  const longNameWarning = backgroundRow.getByText('Trình duyệt không phát được video này. Hãy xuất lại H.264.');
+  for (const width of [1_920, 1_360]) {
+    await page.setViewportSize({ width, height: 1_080 });
+    await longNameWarning.scrollIntoViewIfNeeded();
+    await expect(longNameWarning).toBeVisible();
+    const overflow = await longNameWarning.evaluate((element) => element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1);
+    expect(overflow, `C-0970 warning text must not clip at ${width}px.`).toBe(false);
+    await library.screenshot({ path: join(outputDirectory, `dashboard-video-probe-library-${width}.png`), animations: 'disabled' });
+  }
+  await backgroundRow.getByRole('button', { name: `Dùng ${longLabel} làm video nền` }).click();
+  await expect(page.locator('.cinema-toast-success').filter({ hasText: 'Đã đặt video nền Cinema.' })).toBeVisible();
+  await expect(backgroundRow.locator('.cinema-p3-pill.ok')).toBeVisible();
+  await expect(backgroundRow.locator('.cinema-video-probe-warning')).toHaveCount(0);
+  expect(backgroundProbeAttempts).toBe(2);
+  await expect(backgroundRow.getByRole('button', { name: `Bỏ video nền ${longLabel}` })).toBeEnabled();
+  await page.getByRole('button', { name: 'Đóng thông báo' }).click();
+});
+
+test('C-0972 pauses automatic video checks while the live is playing but still checks a manual selection', async ({ page }) => {
+  let probeRequests = 0;
+  const goodVideo = readFileSync(resolve(process.cwd(), 'tests/fixtures/cinema-probe.mp4'));
+  await page.route('**/cinema/media/**', (route) => {
+    probeRequests += 1;
+    return route.fulfill({ status: 200, contentType: 'video/mp4', body: goodVideo });
+  });
+
+  await launchDashboard(page, { p3: 2 });
+  await page.getByRole('button', { name: 'Cinema', exact: true }).click();
+  await expect(page.getByTestId('cinema-dashboard')).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(probeRequests).toBe(0);
+
+  await page.getByRole('tab', { name: 'Video' }).click();
+  const selectedRow = page.getByTestId('cinema-media-row').filter({ hasText: 'Mở màn FFA Awards' });
+  await selectedRow.getByRole('button', { name: 'Đang chọn' }).click();
+  await expect(selectedRow).toHaveAttribute('data-video-probe-status', 'playable', { timeout: 10_000 });
+  expect(probeRequests).toBeGreaterThan(0);
 });

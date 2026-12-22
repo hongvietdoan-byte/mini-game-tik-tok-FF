@@ -3,7 +3,7 @@ import type { KeyboardEvent } from 'react';
 import { CINEMA_WAITING_MUSIC_TRACKS } from '@quiz/contracts';
 import type { AdminSnapshot, CinemaAudioCommand, CinemaCrowdVariant, CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceSettings, CinemaWaitingMusicTrackId, ConnectionStatus, McDirectorState } from '@quiz/contracts';
 import { ApiError, shouldMarkCinemaPushSeen } from './api/client';
-import type { CinemaWsUpdate, DashboardClient, SocketStatus } from './api/client';
+import type { CinemaWsUpdate, DashboardClient, McVoiceStatusCode, SocketStatus } from './api/client';
 import { cinemaApi, type CinemaLikeLeader, type CinemaMediaCommandInput, type CinemaStateResponse } from './cinemaApi';
 import './cinema.css';
 import './cinemaP3.css';
@@ -16,8 +16,10 @@ import { useLoadBoard } from './load/useLoadBoard';
 import { cinemaPageStatus } from './p3Ui';
 import { sendWithSingleStaleRevisionRetry } from './cinemaCommand';
 import { cinemaMediaPositionAt, formatCinemaPlaybackTime } from './cinemaPlayback';
+import { cinemaAutomaticProbeCandidates, cinemaPreviewSource, CINEMA_VIDEO_PROBE_UNKNOWN_MESSAGE, CINEMA_VIDEO_PLAYBACK_WARNING, createCinemaVideoProbeSession, type CinemaVideoProbePriority, type CinemaVideoProbeResult } from './cinemaVideoProbe';
 import { buildCommandEnvelope } from './logic';
 import { displayTikTokUsername, isValidTikTokUsername } from './tiktokSessionLogic';
+import { mcVoiceStatusPresentation } from './mcVoiceStatus';
 
 function dateTimeLocal(value: number) {
   const date = new Date(value - new Date().getTimezoneOffset() * 60_000);
@@ -40,6 +42,15 @@ const CINEMA_TABS = [
 type CinemaTabId = typeof CINEMA_TABS[number]['id'];
 type PendingTikTokSwitch = { username: string; sessionId: string | null };
 const SHOW_CINEMA_TIKTOK_SOURCE_CONTROL = import.meta.env.VITE_CINEMA_TIKTOK_SOURCE_CONTROL === 'true';
+const cinemaVideoProbeSessions = new WeakMap<Document, ReturnType<typeof createCinemaVideoProbeSession>>();
+
+function cinemaVideoProbeSessionForPage() {
+  const current = cinemaVideoProbeSessions.get(document);
+  if (current) return current;
+  const session = createCinemaVideoProbeSession();
+  cinemaVideoProbeSessions.set(document, session);
+  return session;
+}
 
 function storedCinemaTab(): CinemaTabId {
   try {
@@ -52,19 +63,19 @@ function scheduledTimeLabel(timestamp: number) {
   return new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false }).format(timestamp);
 }
 
-function MutedPreview({ state, media }: { state: CinemaStateResponse | null; media: CinemaMediaRecord | null }) {
+function MutedPreview({ state, media, probeStatus }: { state: CinemaStateResponse | null; media: CinemaMediaRecord | null; probeStatus?: CinemaVideoProbeResult | 'checking' }) {
   const playbackState = state?.cinema.media.state;
   const isPlayingOnLive = playbackState === 'PLAYING';
   const canPreview = Boolean(media && ['READY', 'PAUSED', 'ENDED'].includes(playbackState ?? ''));
-  const previewSource = media?.kind === 'DRIVE'
-    ? `/cinema/stream/${encodeURIComponent(media.id)}`
-    : media ? `/cinema/media/${encodeURIComponent(media.id)}` : '';
+  const previewSource = media ? cinemaPreviewSource(media) : '';
   return <div className="cinema-preview" data-testid="cinema-preview">
     {isPlayingOnLive ? <div className="cinema-preview-empty"><span>FFA AWARDS</span><b>MÀN CHIẾU</b><small>ĐANG CHIẾU TRÊN LIVE · xem trực tiếp trên live</small></div>
       : !canPreview ? <div className="cinema-preview-empty"><span>FFA AWARDS</span><b>MÀN CHIẾU</b><small>{media ? 'Video chưa sẵn sàng để kiểm trước.' : 'Chọn hoặc nhập một video để xem kiểm trước.'}</small></div>
         : media?.kind === 'YOUTUBE' ? <iframe key={media.id} src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(media.remoteId)}?playsinline=1&mute=1`}
       title={`Preview YouTube: ${media.label}`} allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture" allowFullScreen />
         : media ? <video key={media.id} src={previewSource} muted playsInline controls preload="metadata" aria-label="Video kiểm trước tắt tiếng" /> : null}
+    {media?.kind === 'LOCAL' && probeStatus === 'unplayable' && <div className="cinema-video-probe-preview-error" role="alert">{CINEMA_VIDEO_PLAYBACK_WARNING}</div>}
+    {media?.kind === 'LOCAL' && probeStatus === 'unknown' && <div className="cinema-video-probe-preview-unknown" role="status">{CINEMA_VIDEO_PROBE_UNKNOWN_MESSAGE}</div>}
     <span className="cinema-muted-badge">KIỂM TRƯỚC · TẮT TIẾNG · không lên live</span>
   </div>;
 }
@@ -72,6 +83,46 @@ function MutedPreview({ state, media }: { state: CinemaStateResponse | null; med
 export function CinemaPage({ token, client, snapshot, isMock }: { token: string; client: DashboardClient; snapshot: AdminSnapshot | null; isMock: boolean }) {
   const [state, setState] = useState<CinemaStateResponse | null>(null);
   const [media, setMedia] = useState<CinemaMediaRecord[]>([]);
+  const [mediaHasLoaded, setMediaHasLoaded] = useState(false);
+  const mediaHasLoadedRef = useRef(false);
+  const knownMediaIdsRef = useRef(new Set<string>());
+  const pendingNewLocalMediaIdsRef = useRef(new Set<string>());
+  const automaticProbeAttemptedIdsRef = useRef(new Set<string>());
+  const updateMediaList = useCallback((nextMedia: CinemaMediaRecord[]) => {
+    if (!mediaHasLoadedRef.current) {
+      mediaHasLoadedRef.current = true;
+      knownMediaIdsRef.current = new Set(nextMedia.map((item) => item.id));
+      setMediaHasLoaded(true);
+    } else {
+      for (const item of nextMedia) {
+        if (knownMediaIdsRef.current.has(item.id)) continue;
+        knownMediaIdsRef.current.add(item.id);
+        if (item.kind === 'LOCAL') pendingNewLocalMediaIdsRef.current.add(item.id);
+      }
+    }
+    setMedia(nextMedia);
+  }, []);
+  const [videoProbeStatuses, setVideoProbeStatuses] = useState<Record<string, CinemaVideoProbeResult | 'checking'>>({});
+  const videoProbeSessionRef = useRef<ReturnType<typeof createCinemaVideoProbeSession> | null>(null);
+  if (!videoProbeSessionRef.current) videoProbeSessionRef.current = cinemaVideoProbeSessionForPage();
+  const checkLocalVideo = useCallback((item: CinemaMediaRecord, options: { priority: CinemaVideoProbePriority; force?: boolean }) => {
+    if (item.kind !== 'LOCAL') return Promise.resolve('unknown' as const);
+    const priority = options.priority;
+    const session = videoProbeSessionRef.current!;
+    if (priority === 'manual') automaticProbeAttemptedIdsRef.current.add(item.id);
+    if (!session.has(item.id) || options.force) setVideoProbeStatuses((current) => ({ ...current, [item.id]: 'checking' }));
+    const check = session.check(item.id, cinemaPreviewSource(item), options);
+    void check.then((result) => setVideoProbeStatuses((current) => {
+      if (result === 'unknown' && priority === 'automatic') {
+        if (!(item.id in current)) return current;
+        const next = { ...current };
+        delete next[item.id];
+        return next;
+      }
+      return { ...current, [item.id]: result };
+    }));
+    return check;
+  }, []);
   const [mediaJobs, setMediaJobs] = useState<NonNullable<Awaited<ReturnType<typeof cinemaApi.listMedia>>['jobs']>>([]);
   const [scheduleValue, setScheduleValue] = useState(() => dateTimeLocal(Date.now() + 10_000));
   const [seekValue, setSeekValue] = useState(0);
@@ -93,6 +144,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const [seatPaceDraft, setSeatPaceDraft] = useState<CinemaSeatPaceSettings | null>(null);
   const [likeCountsApproximate, setLikeCountsApproximate] = useState(true);
   const [activeTab, setActiveTab] = useState<CinemaTabId>(storedCinemaTab);
+  const [mcVoiceStatus, setMcVoiceStatus] = useState<McVoiceStatusCode>('CHECKING');
   const [activeJobCount, setActiveJobCount] = useState(0);
   const [cinemaSocketStatus, setCinemaSocketStatus] = useState<SocketStatus>('disconnected');
   const [confirmBody, setConfirmBody] = useState<string | null>(null);
@@ -122,6 +174,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const [pendingTikTokSwitch, setPendingTikTokSwitch] = useState<PendingTikTokSwitch | null>(null);
   const toastTimer = useRef<number | null>(null);
   const isP3Mock = isMock && new URLSearchParams(location.search).get('p3') !== null;
+  const mcVoicePresentation = mcVoiceStatusPresentation(mcVoiceStatus);
 
   const acceptCinemaState = useCallback((next: CinemaStateResponse, receivedAtMs = Date.now()) => {
     const monotonicMs = performance.now();
@@ -146,6 +199,64 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   useEffect(() => {
     try { localStorage.setItem('quiz.cinemaTab', activeTab); } catch { /* Storage may be disabled in an embedded browser. */ }
   }, [activeTab]);
+  useEffect(() => {
+    if (activeTab !== 'mc') return;
+    let active = true;
+    let requestInFlight = false;
+    let checkingRetries = 0;
+    let checkingRetryTimeout: number | null = null;
+    const clearCheckingRetry = () => {
+      if (checkingRetryTimeout === null) return;
+      window.clearTimeout(checkingRetryTimeout);
+      checkingRetryTimeout = null;
+    };
+    const refreshMcVoiceStatus = async () => {
+      if (!active || document.visibilityState !== 'visible' || requestInFlight) return;
+      requestInFlight = true;
+      try {
+        const preflight = await client.getPreflight(token, { includeMcVoiceStatus: true });
+        if (!active) return;
+        const status = preflight.mcVoiceStatus ?? 'UNREACHABLE';
+        setMcVoiceStatus(status);
+        if (status === 'CHECKING') {
+          if (checkingRetryTimeout === null && checkingRetries < 10) {
+            checkingRetries += 1;
+            checkingRetryTimeout = window.setTimeout(() => {
+              checkingRetryTimeout = null;
+              void refreshMcVoiceStatus();
+            }, 2_000);
+          }
+        } else {
+          checkingRetries = 0;
+          clearCheckingRetry();
+        }
+      } catch {
+        if (active) setMcVoiceStatus('UNREACHABLE');
+        checkingRetries = 0;
+        clearCheckingRetry();
+      } finally {
+        requestInFlight = false;
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkingRetries = 0;
+        void refreshMcVoiceStatus();
+      }
+    };
+    void refreshMcVoiceStatus();
+    const interval = window.setInterval(() => {
+      checkingRetries = 0;
+      void refreshMcVoiceStatus();
+    }, 60_000);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      active = false;
+      clearCheckingRetry();
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [activeTab, client, token]);
   useEffect(() => {
     const liveConnection = state?.liveConnection;
     if (liveConnection) {
@@ -205,7 +316,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
         acceptCinemaState(next, Date.now());
       }
       if (cinemaAdminPushAtRef.current <= requestedAt) {
-        setMedia(list.media);
+        updateMediaList(list.media);
         setMediaJobs(list.jobs ?? []);
         setLikeLeaders(likes.leaders);
         setLikeCountsApproximate(likes.approximate);
@@ -213,7 +324,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Không tải được trạng thái Cinema.', 'error');
     }
-  }, [acceptCinemaState, isP3Mock, notify, token]);
+  }, [acceptCinemaState, isP3Mock, notify, token, updateMediaList]);
 
   useEffect(() => client.subscribeCinema?.((update: CinemaWsUpdate) => {
     if (update.kind === 'status') {
@@ -241,11 +352,11 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     if (update.payload.revision < cinemaAdminRevisionRef.current) return;
     cinemaAdminRevisionRef.current = update.payload.revision;
     cinemaAdminPushAtRef.current = update.receivedAtMs;
-    setMedia(update.payload.media);
+    updateMediaList(update.payload.media);
     setMediaJobs(update.payload.jobs);
     setLikeLeaders(update.payload.likes.leaders);
     setLikeCountsApproximate(update.payload.likes.approximate);
-  }), [acceptCinemaState, client]);
+  }), [acceptCinemaState, client, updateMediaList]);
 
   useEffect(() => {
     if (!state) return;
@@ -282,6 +393,24 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     && Number.isFinite(mediaState.durationMs) && mediaState.durationMs > 0 ? mediaState.durationMs : null;
   const seekDraftActive = seekDraggingRef.current || performance.now() < seekHoldUntilRef.current;
   const backgroundMediaId = state?.cinema.background?.mediaId ?? null;
+  useEffect(() => {
+    const isPlaying = mediaState?.state === 'PLAYING';
+    videoProbeSessionRef.current?.setAutomaticPaused(isPlaying);
+    if (!mediaHasLoaded || !mediaState || isPlaying) return;
+    const candidates = cinemaAutomaticProbeCandidates(
+      media,
+      selected?.id ?? null,
+      backgroundMediaId,
+      pendingNewLocalMediaIdsRef.current,
+      isPlaying,
+    );
+    for (const item of candidates) {
+      pendingNewLocalMediaIdsRef.current.delete(item.id);
+      if (automaticProbeAttemptedIdsRef.current.has(item.id)) continue;
+      automaticProbeAttemptedIdsRef.current.add(item.id);
+      void checkLocalVideo(item, { priority: 'automatic' });
+    }
+  }, [backgroundMediaId, checkLocalVideo, media, mediaHasLoaded, mediaState?.state, selected?.id]);
   const canControl = Boolean((token || isP3Mock) && state?.appMode === 'CINEMA' && !busy);
   const p3Fixture = cinemaApi.getP3Fixture();
   const loadView = useLoadBoard(snapshot, p3Fixture?.load ?? null);
@@ -422,6 +551,13 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
 
   async function setBackground(mediaId: string | null) {
     if (!state || (!token && !isP3Mock)) return;
+    if (mediaId) {
+      const candidate = media.find((item) => item.id === mediaId);
+      if (candidate?.kind === 'LOCAL' && await checkLocalVideo(candidate, { priority: 'manual', force: true }) === 'unplayable') {
+        notify(CINEMA_VIDEO_PLAYBACK_WARNING, 'error');
+        return;
+      }
+    }
     const authToken = token ?? '';
     setBusy(true);
     setMessage('');
@@ -755,7 +891,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
               <span className="cinema-hype-energy" data-testid="cinema-hype-energy">Độ cháy <b>{hype.energy} %</b></span>
             </div>
           </div>
-          <MutedPreview state={state} media={selected} />
+          <MutedPreview state={state} media={selected} probeStatus={selected ? videoProbeStatuses[selected.id] : undefined} />
           {selected?.warning && <p className="cinema-warning cinema-warning-panel">{selected.warning}</p>}
           {mediaState?.error && <p className="cinema-warning cinema-warning-panel" role="alert">{mediaState.error}. Overlay sẽ giữ nền chờ.</p>}
           <div className="cinema-controls">
@@ -803,6 +939,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
         </div>
         <div className="cinema-tab-panel-wrap">
           <section className="cinema-tab-panel" role="tabpanel" tabIndex={0} id="cinema-panel-mc" aria-labelledby="cinema-tab-mc" data-testid="cinema-tabpanel" hidden={activeTab !== 'mc'}>
+            <p className={'cinema-mc-voice-status is-' + mcVoicePresentation.tone} data-testid="cinema-mc-voice-status" role="status" aria-live="polite">{mcVoicePresentation.text}</p>
             {snapshot
               ? <CinemaMcPanel client={client} token={token} snapshot={snapshot} director={mcDirector} canControl={canControl} onRefresh={refresh} initialText={initialMcText} />
               : <div className="cinema-card cinema-hint">Tạo phiên Quiz để dùng điều khiển MC.</div>}
@@ -811,8 +948,14 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
           <section className="cinema-tab-panel" role="tabpanel" tabIndex={0} id="cinema-panel-video" aria-labelledby="cinema-tab-video" data-testid="cinema-video-panel" hidden={activeTab !== 'video'}>
             <CinemaLibraryPanel token={token} media={media} remoteJobs={mediaJobs} selectedMediaId={selected?.id ?? null}
               playingMediaId={mediaState?.state === 'PLAYING' ? mediaState.mediaId : null} backgroundMediaId={backgroundMediaId}
-              canControl={canControl} isLive={Boolean(liveMediaOrPoll)} onSetBackground={(mediaId) => void setBackground(mediaId)}
-              onSelect={(command) => void runCommand(command)} onRefresh={refresh} onToast={notify} onRequestConfirm={requestConfirm} onActiveJobCount={setActiveJobCount} />
+              canControl={canControl} isLive={Boolean(liveMediaOrPoll)} videoProbeStatuses={videoProbeStatuses} onSetBackground={(mediaId) => void setBackground(mediaId)}
+              onSelect={(command) => {
+                if (command.type === 'SELECT') {
+                  const selectedMedia = media.find((item) => item.id === command.mediaId);
+                  if (selectedMedia?.kind === 'LOCAL') void checkLocalVideo(selectedMedia, { priority: 'manual' });
+                }
+                void runCommand(command);
+              }} onRefresh={refresh} onToast={notify} onRequestConfirm={requestConfirm} onActiveJobCount={setActiveJobCount} />
             <section className="cinema-card cinema-schedule-card" data-testid="cinema-schedule-card">
               <div className="cinema-card-title"><div><span className="eyebrow">ĐIỀU KHIỂN VIDEO</span><h2>Hẹn giờ phát</h2></div>
                 {scheduledAt !== null && <span className="cinema-p3-pill warn">LỊCH {scheduledTimeLabel(scheduledAt)}</span>}

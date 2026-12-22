@@ -222,21 +222,33 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   let mcVoiceAuthStatus: McVoiceAuthCheckResult | null = null;
   let mcVoiceAuthCheckedAtMs: number | null = null;
   let mcVoiceAuthProbe: Promise<void> | null = null;
+  let mcVoiceCredentialMissing: boolean | null = null;
   function requestMcVoiceAuthCheck() {
     if (!voiceService || !voiceProfile || mcVoiceAuthProbe) return;
     const now = scheduler.now();
     if (mcVoiceAuthStatus !== null && mcVoiceAuthCheckedAtMs !== null && now - mcVoiceAuthCheckedAtMs < 60_000) return;
-    mcVoiceAuthProbe = voiceService.checkAuthentication()
-      .then((status) => {
-        mcVoiceAuthStatus = status;
+    mcVoiceAuthProbe = voiceCredentials.get()
+      .then(async (token) => {
+        mcVoiceCredentialMissing = !token?.trim();
+        mcVoiceAuthStatus = mcVoiceCredentialMissing ? 'AUTH' : await voiceService!.checkAuthentication();
         mcVoiceAuthCheckedAtMs = scheduler.now();
       })
       .catch(() => {
+        mcVoiceCredentialMissing = false;
         mcVoiceAuthStatus = 'UNREACHABLE';
         mcVoiceAuthCheckedAtMs = scheduler.now();
       })
       .finally(() => { mcVoiceAuthProbe = null; });
     void mcVoiceAuthProbe;
+  }
+  type CinemaMcVoiceStatusCode = 'READY' | 'MISSING_CONFIG' | 'AUTH_ERROR' | 'UNREACHABLE' | 'CHECKING';
+  function cinemaMcVoiceStatusCode(): CinemaMcVoiceStatusCode {
+    if (!voiceService || !voiceProfile) return 'MISSING_CONFIG';
+    requestMcVoiceAuthCheck();
+    if (mcVoiceAuthStatus === null) return 'CHECKING';
+    if (mcVoiceCredentialMissing) return 'MISSING_CONFIG';
+    if (mcVoiceAuthStatus === 'OK') return 'READY';
+    return mcVoiceAuthStatus === 'AUTH' ? 'AUTH_ERROR' : 'UNREACHABLE';
   }
   const nameFilter = new NameFilterStore(dirname(store.path), { now: () => scheduler.now() });
   // Recheck old local databases before any public snapshot is served. A flagged source name is
@@ -1032,7 +1044,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
 
   type PreflightStatus = 'PASS' | 'FAIL' | 'WARN';
   type PreflightCheck = { id: string; label: string; status: PreflightStatus; reason: string; audioState?: OverlayAudioState | null };
-  function makePreflight(session: SessionRuntime | null = rt) {
+  function makePreflight(session: SessionRuntime | null = rt, includeMcVoiceStatus = false) {
     const checkedAtMs = Math.floor(scheduler.now());
     const headHash = currentHeadHash();
     const checks: PreflightCheck[] = [];
@@ -1108,6 +1120,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
           const result = mcVoiceAuthStatus;
           check('mcVoice', 'Giọng đọc MC', result === 'OK' ? 'PASS' : 'WARN',
             result === 'OK' ? 'Giọng đọc MC đã sẵn sàng.'
+              : mcVoiceCredentialMissing ? 'Chưa có profile hoặc thông tin xác thực; phiên vẫn chạy và bỏ qua giọng đọc MC.'
               : result === 'AUTH' ? 'Dịch vụ giọng từ chối đăng nhập. Thay token rồi khởi động lại game.'
                 : result === 'UNREACHABLE' ? 'Không kết nối được dịch vụ giọng.'
                   : 'Đang kiểm tra giọng MC…');
@@ -1234,6 +1247,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
       mode: session?.config.mode ?? null,
       canStartTikTok: !checks.some((item) => item.status === 'FAIL'),
       checks,
+      ...(includeMcVoiceStatus ? { mcVoiceStatus: cinemaMcVoiceStatusCode() } : {}),
     };
   }
 
@@ -1418,9 +1432,9 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
       .send(image.bytes);
   });
 
-  app.get('/api/preflight', async (req, reply) => {
+  app.get<{ Querystring: { includeMcVoiceStatus?: string } }>('/api/preflight', async (req, reply) => {
     if (!guard(req, reply, false)) return reply;
-    return makePreflight();
+    return makePreflight(rt, req.query.includeMcVoiceStatus === '1');
   });
 
   app.get('/api/mc-voice/settings', async (req, reply) => {
@@ -1446,6 +1460,9 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
       try {
         if (update.clearToken) await voiceCredentials.clear();
         else await voiceCredentials.set(update.token!);
+        mcVoiceAuthStatus = null;
+        mcVoiceAuthCheckedAtMs = null;
+        mcVoiceCredentialMissing = null;
       } catch {
         return reply.code(503).send({ ok: false, code: 'MC_VOICE_CREDENTIAL_STORE_UNAVAILABLE', message: 'Kho bảo mật MC Voice chưa sẵn sàng.' });
       }

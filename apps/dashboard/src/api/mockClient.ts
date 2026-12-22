@@ -38,7 +38,7 @@ import {
   type SystemCheck,
   type ThemeAchievements,
 } from '@quiz/contracts';
-import { ApiError, type AdminThemeItem, type AdminThemesResponse, type AdminWinnersResponse, type CommandResponse, type DashboardClient, type HudImageUploadResponse, type SaveThemeAchievementsResponse, type SelfTestResponse, type SetActiveThemeResponse, type SocketStatus, type SourceControlAction, type StreamDelayMode, type StreamDelaySnapshot, type SystemChecksResponse, type ThemeAchievementsResponse, type UpdateStreamDelaySettings } from './client';
+import { ApiError, type AdminThemeItem, type AdminThemesResponse, type AdminWinnersResponse, type CommandResponse, type DashboardClient, type HudImageUploadResponse, type McVoiceStatusCode, type SaveThemeAchievementsResponse, type SelfTestResponse, type SetActiveThemeResponse, type SocketStatus, type SourceControlAction, type StreamDelayMode, type StreamDelaySnapshot, type SystemChecksResponse, type ThemeAchievementsResponse, type UpdateStreamDelaySettings } from './client';
 import { p3CinemaFixture } from '../mock/p3Fixtures';
 
 const mockThemeImage = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><defs><linearGradient id="g"><stop stop-color="#161b4e"/><stop offset="1" stop-color="#7049f5"/></linearGradient></defs><rect width="640" height="360" fill="url(#g)"/><circle cx="500" cy="80" r="42" fill="#ffcc58"/></svg>')}`;
@@ -516,7 +516,7 @@ class MockDashboardClient implements DashboardClient {
     return { checks: [
       { id: 'overlayAck', label: 'Overlay đã ACK', status: 'WARN' as const, reason: 'MOCK không xác nhận nguồn overlay program.' },
       { id: 'mcVoice', label: 'Giọng MC', status: 'WARN' as const, reason: this.config.mcVoiceEnabled === true ? 'MOCK không kiểm tra khả năng phát giọng MC thật.' : 'Giọng MC đang tắt trong cấu hình phiên.' },
-    ] };
+    ], mcVoiceStatus: 'MISSING_CONFIG' as McVoiceStatusCode };
   }
 
   async runSystemSelfTest(_token: string): Promise<SelfTestResponse> {

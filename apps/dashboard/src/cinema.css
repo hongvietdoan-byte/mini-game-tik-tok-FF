@@ -30,6 +30,8 @@
 .cinema-preview-empty span { font-size:12px; letter-spacing:.35em; }
 .cinema-preview-empty b { font-size:20px; }
 .cinema-preview-empty small { color:#b8b19f; }
+.cinema-video-probe-preview-error { position:absolute; z-index:2; right:10px; bottom:10px; left:10px; box-sizing:border-box; padding:10px 12px; border:1px solid #7d3b2e; border-radius:7px; color:#ffc2b4; background:#2e1a15ed; font-size:13px; font-weight:700; line-height:1.4; overflow-wrap:anywhere; }
+.cinema-video-probe-preview-unknown { position:absolute; z-index:2; right:10px; bottom:10px; left:10px; box-sizing:border-box; padding:10px 12px; border:1px solid #755d2d; border-radius:7px; color:#f2d995; background:#2c2517ed; font-size:13px; line-height:1.4; overflow-wrap:anywhere; }
 .cinema-muted-badge { position:absolute; right:8px; top:8px; padding:5px 7px; border-radius:4px; color:#fff; background:#12130fd9; font-size:9px; font-weight:900; letter-spacing:.08em; }
 .cinema-controls { display:flex; gap:8px; flex-wrap:wrap; margin:14px 0; }
 .cinema-controls button:not(.primary-button) { border-color:#434039; color:#e3dfd5; background:#282923; }

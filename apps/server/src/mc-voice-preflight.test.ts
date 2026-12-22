@@ -23,7 +23,11 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-async function makeHarness(probeImpl: () => Promise<McVoiceAuthCheckResult>, configured = true): Promise<Harness> {
+async function makeHarness(
+  probeImpl: () => Promise<McVoiceAuthCheckResult>,
+  configured = true,
+  options: { createSession?: boolean; credentialToken?: string | null } = {},
+): Promise<Harness> {
   const root = await testTempRootAsync('mc-voice-preflight-');
   const store = new Store(join(root, 'data', 'quiz.db'));
   const scheduler = new ManualScheduler(1_000);
@@ -34,7 +38,7 @@ async function makeHarness(probeImpl: () => Promise<McVoiceAuthCheckResult>, con
     checkAuthentication: probe,
   };
   const credentials: McVoiceCredentialStore = {
-    get: vi.fn(async () => 'test-provider-token'),
+    get: vi.fn(async () => 'credentialToken' in options ? options.credentialToken ?? null : 'test-provider-token'),
     set: vi.fn(async () => {}),
     clear: vi.fn(async () => {}),
   };
@@ -47,19 +51,21 @@ async function makeHarness(probeImpl: () => Promise<McVoiceAuthCheckResult>, con
     adminToken: TOKEN,
     repositoryRoot: process.cwd(),
     adapterFactory: () => new MockAdapter(),
-    ...(configured ? { mcVoice: { service, profile } } : {}),
+    ...(configured ? { mcVoice: { service, profile, credentials } } : {}),
   });
   const harness = { root, store, quiz, scheduler, probe };
   opened.push(harness);
-  const created = await quiz.app.inject({
-    method: 'POST',
-    url: '/api/sessions',
-    headers: AUTH,
-    payload: { name: 'MC voice preflight test', config: {
-      mode: 'MOCK', packId: DEMO_PACK.id, allowDemoQuestions: true, questionsPerRound: 10, mcVoiceEnabled: true,
-    } },
-  });
-  expect(created.statusCode).toBe(201);
+  if (options.createSession !== false) {
+    const created = await quiz.app.inject({
+      method: 'POST',
+      url: '/api/sessions',
+      headers: AUTH,
+      payload: { name: 'MC voice preflight test', config: {
+        mode: 'MOCK', packId: DEMO_PACK.id, allowDemoQuestions: true, questionsPerRound: 10, mcVoiceEnabled: true,
+      } },
+    });
+    expect(created.statusCode).toBe(201);
+  }
   return harness;
 }
 
@@ -69,6 +75,12 @@ async function mcVoiceCheck(harness: Harness) {
   const check = checks.find((item) => item.id === 'mcVoice');
   if (!check) throw new Error('Thiếu check mcVoice trong preflight.');
   return check;
+}
+
+async function cinemaMcVoiceStatus(harness: Harness) {
+  const response = await harness.quiz.app.inject({ method: 'GET', url: '/api/preflight?includeMcVoiceStatus=1', headers: AUTH });
+  expect(response.statusCode).toBe(200);
+  return response;
 }
 
 async function waitForProbe(harness: Harness) {
@@ -87,6 +99,44 @@ afterEach(async () => {
 });
 
 describe('MC voice preflight auth probe', () => {
+  it('returns only a safe MC voice code without a Quiz session for checking, ready, missing config, auth, and network failure', async () => {
+    const pending = deferred<McVoiceAuthCheckResult>();
+    const checking = await makeHarness(() => pending.promise, true, { createSession: false });
+    expect(checking.quiz.runtime()).toBeNull();
+    const checkingResponse = await cinemaMcVoiceStatus(checking);
+    expect(checkingResponse.json()).toMatchObject({ sessionId: null, mcVoiceStatus: 'CHECKING' });
+    pending.resolve('OK');
+    await waitForProbe(checking);
+    const readyResponse = await cinemaMcVoiceStatus(checking);
+    expect(readyResponse.json().mcVoiceStatus).toBe('READY');
+
+    const missingToken = await makeHarness(async () => 'OK', true, { createSession: false, credentialToken: null });
+    const missingTokenResponse = await cinemaMcVoiceStatus(missingToken);
+    expect(missingTokenResponse.json().mcVoiceStatus).toBe('MISSING_CONFIG');
+
+    const missingProfile = await makeHarness(async () => 'OK', false, { createSession: false });
+    expect((await cinemaMcVoiceStatus(missingProfile)).json().mcVoiceStatus).toBe('MISSING_CONFIG');
+
+    const auth = await makeHarness(async () => 'AUTH', true, { createSession: false });
+    expect((await cinemaMcVoiceStatus(auth)).json().mcVoiceStatus).toBe('CHECKING');
+    await waitForProbe(auth);
+    expect((await cinemaMcVoiceStatus(auth)).json().mcVoiceStatus).toBe('AUTH_ERROR');
+
+    const unreachable = await makeHarness(async () => 'UNREACHABLE', true, { createSession: false });
+    expect((await cinemaMcVoiceStatus(unreachable)).json().mcVoiceStatus).toBe('CHECKING');
+    await waitForProbe(unreachable);
+    const unreachableResponse = await cinemaMcVoiceStatus(unreachable);
+    expect(unreachableResponse.json().mcVoiceStatus).toBe('UNREACHABLE');
+
+    for (const response of [checkingResponse, readyResponse, missingTokenResponse, unreachableResponse]) {
+      const serialized = response.body;
+      expect(serialized).not.toContain(TOKEN);
+      expect(serialized).not.toContain('test-provider-token');
+      expect(serialized).not.toContain(profile.voiceKey);
+      expect(serialized).not.toMatch(/https?:\/\//u);
+    }
+  });
+
   it('hiện WARN khi chưa có probe, không chặn preflight và cập nhật đủ ba kết quả', async () => {
     const pending = deferred<McVoiceAuthCheckResult>();
     const harness = await makeHarness(() => pending.promise);
