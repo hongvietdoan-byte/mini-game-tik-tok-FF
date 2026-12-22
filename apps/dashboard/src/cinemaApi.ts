@@ -56,6 +56,8 @@ let p3CrowdVariant: CinemaCrowdVariant = 'A';
 let p3Loop = false;
 let p3Fx = { ...DEFAULT_CINEMA_FX };
 let p3HypeEnabled = false;
+let p3HypePartyUntilMs: number | null = null;
+let p3HypeRestUntilMs: number | null = null;
 let p3LiveUsername: string | null = p3Mock ? p3Params.get('p3LiveSource')?.trim() || null : null;
 
 function p3Ack(): CinemaAck {
@@ -83,7 +85,7 @@ function p3State(): CinemaStateResponse {
     poll: p3Fixture.poll,
     audience: { variant: p3CrowdVariant, slots: [] },
     likeRules: { audienceThreshold: 100 },
-    hype: { enabled: p3HypeEnabled, energy: 45, partyUntilMs: null, actions: [] },
+    hype: { enabled: p3HypeEnabled, energy: 45, partyUntilMs: p3HypePartyUntilMs, restUntilMs: p3HypeRestUntilMs, actions: [] },
     mc: p3Fixture.mc,
     lighting: 'WAITING',
     fx: p3Fx,
@@ -367,11 +369,32 @@ export const cinemaApi = {
     if (p3Mock) {
       if (revision !== p3Revision) throw new ApiError('Trạng thái Cinema vừa thay đổi. Hãy thử lại.', 409, 'STALE_REVISION');
       p3HypeEnabled = enabled;
+      if (!enabled) {
+        p3HypePartyUntilMs = null;
+        p3HypeRestUntilMs = null;
+      }
       p3Revision += 1;
       return Promise.resolve(p3Ack());
     }
     return p3Request<CinemaAck>('/api/cinema/hype', token, {
       method: 'POST', body: JSON.stringify({ commandId: crypto.randomUUID(), expectedRevision: revision, enabled }),
+    });
+  },
+  startHypeParty(token: string | null, revision: number) {
+    const command = { commandId: crypto.randomUUID(), expectedRevision: revision };
+    if (p3Mock) {
+      if (revision !== p3Revision) throw new ApiError('Trạng thái Cinema vừa thay đổi. Hãy thử lại.', 409, 'STALE_REVISION');
+      if (!p3HypeEnabled) throw new ApiError('Bật Quẩy trước.', 409, 'CINEMA_HYPE_DISABLED');
+      const now = Date.now();
+      if (p3HypePartyUntilMs !== null && p3HypePartyUntilMs > now)
+        throw new ApiError(`Đang quẩy · ${Math.ceil((p3HypePartyUntilMs - now) / 1_000)}s`, 409, 'CINEMA_HYPE_PARTY_ACTIVE');
+      p3HypePartyUntilMs = now + 7_000;
+      p3HypeRestUntilMs = now + 67_000;
+      p3Revision += 1;
+      return Promise.resolve(p3Ack());
+    }
+    return p3Request<CinemaAck>('/api/cinema/hype/party', token ?? '', {
+      method: 'POST', body: JSON.stringify(command),
     });
   },
   commandAudio(token: string, command: CinemaAudioCommand, revision: number) {

@@ -41,13 +41,17 @@
 .cinema-loop-toggle.is-on { border-color:#8d6a2c; color:#f1d58e; background:#302818; }
 .cinema-loop-toggle.is-on strong { color:#f1d58e; }
 .cinema-loop-toggle:has(input:disabled) { opacity:.55; cursor:not-allowed; }
-.cinema-hype-control { display:flex; flex:1 1 250px; min-width:0; align-items:center; gap:10px; padding:8px 10px; border:1px solid #51452d; border-radius:9px; background:linear-gradient(120deg,#282318,#191a16); }
-.cinema-hype-copy { display:grid; min-width:0; gap:3px; }
+.cinema-hype-control { display:flex; flex:1 1 250px; min-width:0; flex-wrap:wrap; align-items:center; gap:10px 12px; padding:8px 10px; border:1px solid #51452d; border-radius:9px; background:linear-gradient(120deg,#282318,#191a16); }
+.cinema-hype-copy { display:grid; flex:1 1 140px; min-width:0; gap:3px; }
 .cinema-hype-copy b { color:#ffe1a1; font-size:12px; white-space:nowrap; }
 .cinema-hype-copy small { max-width:360px; color:#aaa69b; font-size:13px; line-height:1.2; white-space:normal; }
-.cinema-control-card .cinema-hype-toggle { min-width:94px; padding:7px 9px; border-color:#625d4f; color:#e1ded5; background:#353630; font-size:13px; font-weight:800; }
+.cinema-hype-actions { display:flex; flex:0 0 auto; align-items:center; gap:12px; }
+.cinema-control-card .cinema-hype-toggle,.cinema-control-card .cinema-hype-party-button { box-sizing:border-box; height:34px; min-height:34px; padding:7px 9px; font-size:13px; font-weight:800; white-space:nowrap; }
+.cinema-control-card .cinema-hype-toggle { width:94px; min-width:94px; border-color:#625d4f; color:#e1ded5; background:#353630; }
 .cinema-control-card .cinema-hype-toggle[aria-checked="true"] { color:#142013; border-color:#ffe37d; background:#ffe37d; box-shadow:0 0 12px rgba(255,227,125,.45); }
-.cinema-hype-energy { display:grid; margin-left:auto; gap:2px; color:#bdb8aa; font-size:10px; white-space:nowrap; }
+.cinema-control-card .cinema-hype-party-button { width:126px; min-width:126px; overflow:hidden; border-color:#94743c; color:#f1d58e; background:#302719; text-overflow:ellipsis; }
+.cinema-control-card .cinema-hype-party-button:not(:disabled):hover { border-color:#e1bd62; background:#40331d; }
+.cinema-hype-energy { display:grid; flex:0 0 auto; margin-left:auto; gap:2px; color:#bdb8aa; font-size:10px; white-space:nowrap; }
 .cinema-hype-energy b { color:#ffe1a1; font-size:14px; font-variant-numeric:tabular-nums; }
 .cinema-control-card .cinema-card-title > div:first-child { flex:1 1 auto; min-width:0; }
 .cinema-control-card .cinema-card-title h2 { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

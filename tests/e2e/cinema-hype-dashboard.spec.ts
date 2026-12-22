@@ -44,8 +44,9 @@ async function openVideoControls(page: Page, viewport: [number, number]) {
   await expect(page.getByTestId('cinema-playback-card')).toBeVisible();
 }
 
-test('C-0907 exposes the Quẩy cùng MV switch and energy on the Video tab at both operator widths', async ({ page }) => {
-  for (const viewport of [[1_920, 1_080], [1_360, 900]] as const) {
+test('C-0986 exposes the Quẩy switch and one fixed-width party button at four operator widths', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-22T13:00:00.000Z') });
+  for (const viewport of [[900, 900], [1_100, 900], [1_360, 900], [1_920, 1_080]] as const) {
     await openVideoControls(page, [viewport[0], viewport[1]]);
     const toggle = page.getByTestId('cinema-hype-toggle');
     const control = page.getByTestId('cinema-hype-control');
@@ -54,14 +55,17 @@ test('C-0907 exposes the Quẩy cùng MV switch and energy on the Video tab at b
     await expect(toggle).toHaveAttribute('aria-checked', 'false');
     await expect(toggle).toHaveText('ĐANG TẮT');
     expect(await toggle.evaluate((node) => Number.parseFloat(getComputedStyle(node).fontSize))).toBeGreaterThanOrEqual(13);
-    await expect(help).toHaveText('Người xem gõ đúng "quẩy" hoặc "đèn" · bật tới khi bạn tắt');
+    await expect(help).toHaveText('Người xem gõ "quẩy" để nhún và giơ đèn · bật tới khi bạn tắt');
+    const party = page.getByTestId('cinema-hype-party');
+    await expect(party).toBeDisabled();
+    await expect(party).toHaveAttribute('title', 'Bật Quẩy trước');
     const helpMetrics = await help.evaluate((node) => ({
       fontSize: Number.parseFloat(getComputedStyle(node).fontSize),
       lineHeight: Number.parseFloat(getComputedStyle(node).lineHeight),
       height: node.getBoundingClientRect().height,
     }));
     expect(helpMetrics.fontSize).toBeGreaterThanOrEqual(13);
-    if (viewport[0] === 1_360) expect(Math.ceil(helpMetrics.height / helpMetrics.lineHeight)).toBeLessThanOrEqual(2);
+    if (viewport[0] <= 1_360) expect(Math.ceil(helpMetrics.height / helpMetrics.lineHeight)).toBeLessThanOrEqual(3);
     await expect(energy).toContainText('45 %');
     await control.scrollIntoViewIfNeeded();
 
@@ -85,6 +89,27 @@ test('C-0907 exposes the Quẩy cùng MV switch and energy on the Video tab at b
     const activeColor = await toggle.evaluate((node) => getComputedStyle(node).backgroundColor);
     expect(activeColor).toBe('rgb(255, 227, 125)');
     await expect(energy).toContainText('45 %');
+    await expect(party).toBeEnabled();
+    const partyDimensions = await party.evaluate((node) => ({
+      width: node.getBoundingClientRect().width,
+      height: node.getBoundingClientRect().height,
+      title: node.getAttribute('title'),
+      switchGap: node.getBoundingClientRect().left - document.querySelector<HTMLElement>('[data-testid="cinema-hype-toggle"]')!.getBoundingClientRect().right,
+      sameRowAsSwitch: node.getBoundingClientRect().top === document.querySelector<HTMLElement>('[data-testid="cinema-hype-toggle"]')!.getBoundingClientRect().top,
+      withinControl: node.getBoundingClientRect().right <= document.querySelector<HTMLElement>('[data-testid="cinema-hype-control"]')!.getBoundingClientRect().right,
+    }));
+    expect(partyDimensions.width).toBe(126);
+    expect(partyDimensions.height).toBe(34);
+    expect(partyDimensions.switchGap).toBe(12);
+    expect(partyDimensions.sameRowAsSwitch).toBe(true);
+    expect(partyDimensions.withinControl).toBe(true);
+    await party.click();
+    await expect(party).toBeDisabled();
+    await expect(party).toHaveText(/Đang quẩy · [1-7]s/u);
+    expect(await party.evaluate((node) => node.scrollWidth)).toBeLessThanOrEqual(126);
+    await page.clock.runFor(7_100);
+    await expect(party).toBeEnabled();
+    await expect(party).toHaveText('Cả rạp quẩy');
     await page.screenshot({
       path: join(outputDirectory, `dashboard-hype-${viewport[0]}x${viewport[1]}.png`),
       fullPage: true,
@@ -93,6 +118,8 @@ test('C-0907 exposes the Quẩy cùng MV switch and energy on the Video tab at b
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-checked', 'false');
     await expect(toggle).toHaveText('ĐANG TẮT');
+    await expect(party).toBeDisabled();
+    await expect(party).toHaveAttribute('title', 'Bật Quẩy trước');
     await page.screenshot({
       path: join(outputDirectory, `dashboard-hype-off-${viewport[0]}x${viewport[1]}.png`),
       fullPage: true,

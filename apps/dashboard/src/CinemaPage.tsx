@@ -412,6 +412,8 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     }
   }, [backgroundMediaId, checkLocalVideo, media, mediaHasLoaded, mediaState?.state, selected?.id]);
   const canControl = Boolean((token || isP3Mock) && state?.appMode === 'CINEMA' && !busy);
+  const hypePartySecondsRemaining = hype.partyUntilMs !== null && hype.partyUntilMs > clockNowServerMs
+    ? Math.ceil((hype.partyUntilMs - clockNowServerMs) / 1_000) : 0;
   const p3Fixture = cinemaApi.getP3Fixture();
   const loadView = useLoadBoard(snapshot, p3Fixture?.load ?? null);
   const mcDirector: McDirectorState = state?.cinema.mc ?? { visible: false, mode: 'AUTO', text: null, pose: 'IDLE', cueId: null, autoHideAfterMs: 4_000 };
@@ -509,6 +511,20 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       await refresh();
     } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được Quẩy cùng MV.', 'error'); }
     finally { setBusy(false); }
+  }
+
+  async function startHypeParty() {
+    if (!state || (!token && !isP3Mock) || !hype.enabled || hypePartySecondsRemaining > 0 || busy) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const ack = await cinemaApi.startHypeParty(token, state.revision);
+      if (!ack.ok) throw new Error(ack.message ?? 'Không thể bật cả rạp quẩy.');
+      notify('Đã nhận lệnh cả rạp quẩy.');
+      await refresh();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Không thể bật cả rạp quẩy.', 'error');
+    } finally { setBusy(false); }
   }
 
   async function updateFx(patch: Partial<CinemaFxSettings>, options: { quiet?: boolean } = {}): Promise<boolean> {
@@ -883,11 +899,19 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
           <div className="cinema-card-title">
             <div><span className="eyebrow">ĐIỀU KHIỂN PHÁT</span><h2>{selected?.label ?? 'Chưa chọn video'}</h2></div>
             <div className="cinema-hype-control" data-testid="cinema-hype-control">
-              <div className="cinema-hype-copy"><b>Quẩy cùng MV</b><small data-testid="cinema-hype-help">Người xem gõ đúng "quẩy" hoặc "đèn" · bật tới khi bạn tắt</small></div>
-              <button className="cinema-hype-toggle" type="button" role="switch" aria-label="Quẩy cùng MV"
-                aria-checked={hype.enabled} data-testid="cinema-hype-toggle" disabled={!canControl}
-                title="Người xem gõ đúng quẩy hoặc đèn để thay đổi hiệu ứng; bật tới khi bạn tắt."
-                onClick={() => void updateHype(!hype.enabled)}>{hype.enabled ? 'ĐANG BẬT' : 'ĐANG TẮT'}</button>
+              <div className="cinema-hype-copy"><b>Quẩy cùng MV</b><small data-testid="cinema-hype-help">Người xem gõ "quẩy" để nhún và giơ đèn · bật tới khi bạn tắt</small></div>
+              <div className="cinema-hype-actions">
+                <button className="cinema-hype-toggle" type="button" role="switch" aria-label="Quẩy cùng MV"
+                  aria-checked={hype.enabled} data-testid="cinema-hype-toggle" disabled={!canControl}
+                  title="Người xem gõ quẩy để nhún và giơ đèn; bật tới khi bạn tắt."
+                  onClick={() => void updateHype(!hype.enabled)}>{hype.enabled ? 'ĐANG BẬT' : 'ĐANG TẮT'}</button>
+                <button className="cinema-hype-party-button" type="button" data-testid="cinema-hype-party"
+                  disabled={!canControl || !hype.enabled || hypePartySecondsRemaining > 0}
+                  title={!hype.enabled ? 'Bật Quẩy trước' : hypePartySecondsRemaining > 0 ? 'Đang quẩy' : 'Bật cả rạp quẩy trong 7 giây'}
+                  onClick={() => void startHypeParty()}>
+                  {hypePartySecondsRemaining > 0 ? `Đang quẩy · ${hypePartySecondsRemaining}s` : 'Cả rạp quẩy'}
+                </button>
+              </div>
               <span className="cinema-hype-energy" data-testid="cinema-hype-energy">Độ cháy <b>{hype.energy} %</b></span>
             </div>
           </div>
