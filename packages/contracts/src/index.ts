@@ -1346,13 +1346,18 @@ export const CinemaHypeActionSchema = z.object({
 }).strict();
 export type CinemaHypeAction = z.infer<typeof CinemaHypeActionSchema>;
 
-export const CinemaHypeStateSchema = z.object({
+const CinemaHypeStateObjectSchema = z.object({
   enabled: z.boolean().default(false),
   energy: z.number().int().min(0).max(100).default(0),
   partyUntilMs: z.number().int().nonnegative().nullable().default(null),
+  restUntilMs: z.number().int().nonnegative().nullable().default(null),
   actions: z.array(CinemaHypeActionSchema).max(48).default([]),
 }).strict();
-export type CinemaHypeState = z.infer<typeof CinemaHypeStateSchema>;
+// Legacy in-memory states may not yet carry restUntilMs; the schema supplies null at API boundaries.
+export type CinemaHypeState = Omit<z.output<typeof CinemaHypeStateObjectSchema>, 'restUntilMs'> & {
+  restUntilMs?: z.output<typeof CinemaHypeStateObjectSchema>['restUntilMs'];
+};
+export const CinemaHypeStateSchema = CinemaHypeStateObjectSchema.transform((state): CinemaHypeState => state);
 
 export const CinemaHypeCommandSchema = z.object({
   commandId: z.string().trim().min(1).max(128),
@@ -1389,7 +1394,7 @@ export const CinemaSnapshotSchema = z.object({
     }).strict()),
   }).strict(),
   likeRules: z.object({ audienceThreshold: z.number().int().min(50).max(1000) }).strict().default({ audienceThreshold: 100 }),
-  hype: CinemaHypeStateSchema.default({ enabled: false, energy: 0, partyUntilMs: null, actions: [] }),
+  hype: CinemaHypeStateSchema.default({ enabled: false, energy: 0, partyUntilMs: null, restUntilMs: null, actions: [] }),
   mc: McDirectorStateSchema,
   lighting: CinemaLightingSchema,
   fx: CinemaFxSettingsSchema,

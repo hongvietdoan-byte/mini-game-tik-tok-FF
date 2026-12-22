@@ -390,6 +390,23 @@ async function captureC0896CompactScreenshots(page: Page, name: string, outputDi
   return { fullPath, zoomPath };
 }
 
+async function captureC0957HypeBar(page: Page, name: string, outputDirectory: string) {
+  const sourcePath = join(outputDirectory, `c-0957-hype-${name}-source.png`);
+  const zoomPath = join(outputDirectory, `c-0957-hype-${name}-2x.png`);
+  const bounds = await page.getByTestId('cinema-hype-bar').boundingBox();
+  expect(bounds, `${name} Hype bar bounds`).not.toBeNull();
+  await page.screenshot({ path: sourcePath, clip: {
+    x: Math.floor(bounds!.x), y: Math.floor(bounds!.y),
+    width: Math.ceil(bounds!.width), height: Math.ceil(bounds!.height),
+  }, animations: 'disabled' });
+  execFileSync('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-y', '-i', sourcePath,
+    '-vf', 'scale=iw*2:ih*2:flags=lanczos', zoomPath,
+  ], { stdio: 'pipe' });
+  rmSync(sourcePath, { force: true });
+  return { bounds, zoomPath };
+}
+
 async function openC0857RemotePlayer(page: Page, kind: 'DRIVE' | 'YOUTUBE') {
   let paused = false;
   let revision = 1;
@@ -1533,6 +1550,79 @@ test('C-0948 phases each new DEN light stick from the current server-adjusted cl
     const secondStick = page.locator('[data-testid="cinema-hype-light-stick"][data-player-id="opaque-2"]');
     await expect(secondStick).toHaveCount(1);
     await readPhaseDelay(secondStick, 'opaque-2');
+  } finally {
+    audienceCount = previousAudienceCount;
+    activeCinemaHype = previousHype;
+  }
+});
+
+test('C-0957 keeps the hype bar in PARTY, REST, and NORMAL on its server clock', async ({ page }) => {
+  test.setTimeout(30_000);
+  const previousAudienceCount = audienceCount;
+  const previousHype = activeCinemaHype;
+  const startedAtMs = Date.UTC(2026, 11, 7, 0, 0, 0);
+  const outputDirectory = resolve('E:/temp/c-0957');
+  try {
+    mkdirSync(outputDirectory, { recursive: true });
+    await page.clock.install({ time: new Date(startedAtMs) });
+    await page.setViewportSize({ width: 1_080, height: 1_920 });
+    audienceCount = 50;
+    activeCinemaHype = {
+      enabled: true, energy: 100, partyUntilMs: startedAtMs + 10_000,
+      restUntilMs: startedAtMs + 70_000, actions: [],
+    };
+    setCurrentMode('WAITING');
+    await intercept(page);
+    await page.goto('/?mock=lobby&cinema=1&phase=WAITING');
+    const bar = page.getByTestId('cinema-hype-bar');
+    await expect(bar).toHaveAttribute('data-phase', 'PARTY');
+    await expect(bar).toHaveAttribute('aria-label', 'Cả rạp quẩy, còn 10 giây');
+    await expect(bar.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
+    const party = await captureC0957HypeBar(page, 'party', outputDirectory);
+    expect(party.bounds!.x).toBeCloseTo(40, 0);
+    expect(party.bounds!.y).toBeCloseTo(951, 0);
+    expect(party.bounds!.width).toBeCloseTo(1_000, 0);
+    expect(party.bounds!.height).toBeCloseTo(36, 0);
+    const barLayout = await bar.evaluate((node) => {
+      const track = node.querySelector('.cinema-hype-track')!;
+      const label = node.querySelector('.cinema-hype-label')!;
+      const hint = node.querySelector('.cinema-hype-hint')!;
+      return {
+        trackWidth: track.getBoundingClientRect().width,
+        labelWidth: label.clientWidth,
+        labelScrollWidth: label.scrollWidth,
+        hintWidth: hint.clientWidth,
+        hintScrollWidth: hint.scrollWidth,
+      };
+    });
+    expect(barLayout.trackWidth).toBeGreaterThanOrEqual(280);
+    expect(barLayout.labelScrollWidth).toBeLessThanOrEqual(barLayout.labelWidth);
+    expect(barLayout.hintScrollWidth).toBeLessThanOrEqual(barLayout.hintWidth);
+    console.info(`C-0957 bbox ${JSON.stringify(party.bounds)} layout ${JSON.stringify(barLayout)}`);
+
+    await page.clock.fastForward(10_000);
+    await expect(bar).toHaveAttribute('data-phase', 'REST');
+    await expect(bar).toHaveAttribute('aria-label', 'Nghỉ lấy sức, còn 60 giây');
+    await expect(bar.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
+    const rest = await captureC0957HypeBar(page, 'rest-60s', outputDirectory);
+    expect(rest.zoomPath).toContain('c-0957-hype-rest-60s-2x.png');
+
+    await page.clock.fastForward(59_000);
+    await expect(bar).toHaveAttribute('aria-label', 'Nghỉ lấy sức, còn 1 giây');
+    await page.clock.fastForward(1_000);
+    await expect(bar).toHaveAttribute('data-phase', 'NORMAL');
+    await expect(bar).toHaveAttribute('aria-label', 'Độ cháy, 100%');
+    const normal = await captureC0957HypeBar(page, 'normal', outputDirectory);
+    expect(normal.bounds!.width).toBeCloseTo(1_000, 0);
+
+    await page.clock.setSystemTime(startedAtMs + 25_000);
+    activeCinemaHype = {
+      enabled: true, energy: 70, partyUntilMs: startedAtMs + 10_000,
+      restUntilMs: startedAtMs + 70_000, actions: [],
+    };
+    await page.reload();
+    await expect(page.getByTestId('cinema-hype-bar')).toHaveAttribute('data-phase', 'REST');
+    await expect(page.getByTestId('cinema-hype-bar')).toHaveAttribute('aria-label', 'Nghỉ lấy sức, còn 45 giây');
   } finally {
     audienceCount = previousAudienceCount;
     activeCinemaHype = previousHype;

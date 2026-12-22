@@ -59,12 +59,12 @@ describe('Cinema P1 contracts', () => {
 
   it('defaults legacy hype state off and validates bounded Hype payloads and admin commands', () => {
     expect(CinemaSnapshotSchema.parse(snapshot).hype).toEqual({
-      enabled: false, energy: 0, partyUntilMs: null, actions: [],
+      enabled: false, energy: 0, partyUntilMs: null, restUntilMs: null, actions: [],
     });
     expect(CinemaHypeStateSchema.safeParse({
       enabled: true, energy: 100, partyUntilMs: 1234,
       actions: [{ playerId: 'opaque-player-1', kind: 'QUAY', untilMs: 5678 }],
-    }).success).toBe(true);
+    }).data?.restUntilMs).toBeNull();
     expect(CinemaHypeStateSchema.safeParse({
       enabled: true, energy: 101, partyUntilMs: null, actions: [],
     }).success).toBe(false);

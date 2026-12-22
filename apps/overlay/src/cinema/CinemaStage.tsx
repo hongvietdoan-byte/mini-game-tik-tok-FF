@@ -18,7 +18,7 @@ import { CinemaYoutubePlayer } from './CinemaYoutubePlayer';
 import { CINEMA_SCREEN_MEDIA_CSS } from './cinemaMediaBox';
 import { CinemaPushRevisionGate, shouldAcceptCinemaHttpPoll } from './cinemaRevision';
 import { resolveCinemaViewState, shouldRenderCinemaResult, shouldUseCinemaResultPreview, type CinemaScreenViewState } from './cinemaViewState';
-import { resolveCinemaHypeMotion, resolvePersonHype, type CinemaHypeState, type CinemaPersonHype } from './cinemaHype';
+import { resolveCinemaHypeBarView, resolveCinemaHypeMotion, resolvePersonHype, type CinemaHypeState, type CinemaPersonHype } from './cinemaHype';
 import { ledFrame, nextCinemaLedBoundary } from './ledShow';
 import './cinema.css';
 
@@ -585,7 +585,7 @@ function rectanglesOverlap(left: DOMRect, right: DOMRect) {
   return left.left < right.right && left.right > right.left && left.top < right.bottom && left.bottom > right.top;
 }
 
-function CinemaHypeBar({ energy, partyActive, partyUntilMs, clockOffsetMs, collisionVersion }: { energy: number; partyActive: boolean; partyUntilMs: number | null; clockOffsetMs: number; collisionVersion: string }) {
+function CinemaHypeBar({ energy, partyUntilMs, restUntilMs, clockOffsetMs, collisionVersion }: { energy: number; partyUntilMs: number | null; restUntilMs: number | null | undefined; clockOffsetMs: number; collisionVersion: string }) {
   const barRef = useRef<HTMLElement>(null);
   const [yielded, setYielded] = useState(false);
   const [barNowMs, setBarNowMs] = useState(() => Date.now() + clockOffsetMs);
@@ -610,19 +610,36 @@ function CinemaHypeBar({ energy, partyActive, partyUntilMs, clockOffsetMs, colli
   }, [collisionVersion]);
   useEffect(() => {
     setBarNowMs(Date.now() + clockOffsetMs);
-    if (!partyActive || energy > 0 || partyUntilMs === null || !Number.isFinite(partyUntilMs)) return;
-    const timer = window.setInterval(() => setBarNowMs(Date.now() + clockOffsetMs), 100);
-    return () => window.clearInterval(timer);
-  }, [clockOffsetMs, energy, partyActive, partyUntilMs]);
-  const serverEnergy = Number.isFinite(energy) ? Math.max(0, Math.min(100, energy)) : 0;
-  const countdownEnergy = partyUntilMs === null ? serverEnergy
-    : Math.ceil(Math.max(0, Math.min(100, (partyUntilMs - barNowMs) / 100)));
-  const normalizedEnergy = partyActive && serverEnergy === 0 ? countdownEnergy : serverEnergy;
+    let timer: number | null = null;
+    let active = true;
+    const update = () => {
+      if (!active) return;
+      const now = Date.now() + clockOffsetMs;
+      setBarNowMs(now);
+      const view = resolveCinemaHypeBarView({ energy, partyUntilMs, restUntilMs }, now);
+      if (view.phase === 'PARTY') timer = window.setTimeout(update, 100);
+      else if (view.phase === 'REST' && partyUntilMs !== null && typeof restUntilMs === 'number') {
+        const remaining = restUntilMs - now;
+        const nextSecondBoundary = remaining - (Math.ceil(remaining / 1_000) - 1) * 1_000;
+        timer = window.setTimeout(update, Math.max(1, nextSecondBoundary));
+      }
+    };
+    update();
+    return () => {
+      active = false;
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [clockOffsetMs, energy, partyUntilMs, restUntilMs]);
+  const view = resolveCinemaHypeBarView({ energy, partyUntilMs, restUntilMs }, barNowMs);
+  const label = view.phase === 'PARTY' ? 'CẢ RẠP QUẨY!'
+    : view.phase === 'REST' ? `NGHỈ LẤY SỨC · ${view.secondsRemaining}s` : 'ĐỘ CHÁY';
+  const ariaLabel = view.phase === 'PARTY' ? `Cả rạp quẩy, còn ${view.secondsRemaining} giây`
+    : view.phase === 'REST' ? `Nghỉ lấy sức, còn ${view.secondsRemaining} giây` : `Độ cháy, ${view.energy}%`;
   return <section ref={barRef} className="cinema-hype-bar" data-testid="cinema-hype-bar" data-yielded={yielded ? 'true' : 'false'}
-    aria-label={`Độ cháy ${normalizedEnergy}%`} aria-hidden={yielded}>
-    <b className="cinema-hype-label">{partyActive ? 'CẢ RẠP QUẨY!' : 'ĐỘ CHÁY'}</b>
-    <span className="cinema-hype-track" role="progressbar" aria-label="Độ cháy" aria-valuemin={0} aria-valuemax={100} aria-valuenow={normalizedEnergy}>
-      <i className="cinema-hype-fill" style={{ transform: `scaleX(${normalizedEnergy / 100})` }} />
+    data-phase={view.phase} aria-label={ariaLabel} aria-hidden={yielded}>
+    <b className="cinema-hype-label">{label}</b>
+    <span className="cinema-hype-track" role="progressbar" aria-label={view.phase === 'REST' ? 'Hồi sức' : 'Độ cháy'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={view.energy}>
+      <i className="cinema-hype-fill" data-phase={view.phase} style={{ transform: `scaleX(${view.energy / 100})` }} />
     </span>
     <b className="cinema-hype-hint">Gõ "QUẨY" hoặc "ĐÈN"</b>
   </section>;
@@ -722,7 +739,7 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
     <Audience snapshot={snapshot} personByKey={personByKey} partyActive={partyActive} motionEnabled={motionEnabled}
       clockOffsetMs={clockOffsetMs} motionKey={motionKey} stageRef={stageRef} />
     <CinemaNameplates snapshot={snapshot} personByKey={personByKey} motionEnabled={motionEnabled} motionKey={motionKey} />
-    {hype?.enabled && <CinemaHypeBar energy={hype.energy} partyActive={partyActive} partyUntilMs={hype.partyUntilMs}
+    {hype?.enabled && <CinemaHypeBar energy={hype.energy} partyUntilMs={hype.partyUntilMs} restUntilMs={hype.restUntilMs}
       clockOffsetMs={clockOffsetMs} collisionVersion={collisionVersion} />}
   </>;
 }

@@ -1,5 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CINEMA_HYPE, resolveCinemaHypeMotion, resolvePersonHype } from './cinemaHype';
+import { DEFAULT_CINEMA_HYPE, resolveCinemaHypeBarView, resolveCinemaHypeMotion, resolvePersonHype } from './cinemaHype';
+
+describe('resolveCinemaHypeBarView', () => {
+  it('counts down the party even when the server energy has already risen', () => {
+    const hype = { energy: 100, partyUntilMs: 10_000, restUntilMs: 70_000 };
+    expect(resolveCinemaHypeBarView(hype, 0)).toMatchObject({ phase: 'PARTY', energy: 100, secondsRemaining: 10 });
+    expect(resolveCinemaHypeBarView(hype, 5_100)).toMatchObject({ phase: 'PARTY', energy: 49, secondsRemaining: 5 });
+    expect(resolveCinemaHypeBarView(hype, 9_999)).toMatchObject({ phase: 'PARTY', energy: 1, secondsRemaining: 1 });
+  });
+
+  it('mounts in rest, counts 60 through 1, and returns to normal at the exact boundary', () => {
+    const hype = { energy: 100, partyUntilMs: 10_000, restUntilMs: 70_000 };
+    expect(resolveCinemaHypeBarView(hype, 10_000)).toMatchObject({ phase: 'REST', energy: 0, secondsRemaining: 60 });
+    expect(resolveCinemaHypeBarView(hype, 11_000)).toMatchObject({ phase: 'REST', energy: 1, secondsRemaining: 59 });
+    expect(resolveCinemaHypeBarView(hype, 69_000)).toMatchObject({ phase: 'REST', energy: 98, secondsRemaining: 1 });
+    expect(resolveCinemaHypeBarView(hype, 70_000)).toMatchObject({ phase: 'NORMAL', energy: 100, secondsRemaining: null });
+  });
+
+  it('uses normal energy for a legacy payload with no rest timestamp', () => {
+    expect(resolveCinemaHypeBarView({ energy: 45, partyUntilMs: null }, 1_000))
+      .toEqual({ phase: 'NORMAL', energy: 45, secondsRemaining: null });
+  });
+});
 
 describe('resolveCinemaHypeMotion', () => {
   it('does not expose motion while the feature is disabled', () => {

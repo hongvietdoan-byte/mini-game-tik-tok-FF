@@ -7,8 +7,44 @@ export const DEFAULT_CINEMA_HYPE: CinemaHypeState = {
   enabled: false,
   energy: 0,
   partyUntilMs: null,
+  restUntilMs: null,
   actions: [],
 };
+
+export type CinemaHypeBarPhase = 'PARTY' | 'REST' | 'NORMAL';
+export type CinemaHypeBarView = {
+  phase: CinemaHypeBarPhase;
+  energy: number;
+  secondsRemaining: number | null;
+};
+
+/** Resolve the bar from the server-adjusted clock so it can tick without rerendering the audience. */
+export function resolveCinemaHypeBarView(
+  hype: Pick<CinemaHypeState, 'energy' | 'partyUntilMs' | 'restUntilMs'>,
+  serverNowMs: number,
+): CinemaHypeBarView {
+  const energy = Number.isFinite(hype.energy) ? Math.max(0, Math.min(100, hype.energy)) : 0;
+  const partyUntilMs = typeof hype.partyUntilMs === 'number' && Number.isFinite(hype.partyUntilMs)
+    ? hype.partyUntilMs : null;
+  const restUntilMs = typeof hype.restUntilMs === 'number' && Number.isFinite(hype.restUntilMs)
+    ? hype.restUntilMs : null;
+  if (partyUntilMs !== null && partyUntilMs > serverNowMs) {
+    return {
+      phase: 'PARTY',
+      energy: Math.ceil(Math.max(0, Math.min(100, (partyUntilMs - serverNowMs) / 100))),
+      secondsRemaining: Math.max(1, Math.ceil((partyUntilMs - serverNowMs) / 1_000)),
+    };
+  }
+  if (partyUntilMs !== null && restUntilMs !== null && serverNowMs >= partyUntilMs && serverNowMs < restUntilMs) {
+    const restDurationMs = restUntilMs - partyUntilMs;
+    return {
+      phase: 'REST',
+      energy: restDurationMs > 0 ? Math.max(0, Math.min(100, Math.floor((serverNowMs - partyUntilMs) * 100 / restDurationMs))) : 0,
+      secondsRemaining: Math.max(1, Math.ceil((restUntilMs - serverNowMs) / 1_000)),
+    };
+  }
+  return { phase: 'NORMAL', energy, secondsRemaining: null };
+}
 
 export type CinemaHypeMotion = {
   partyActive: boolean;

@@ -38,6 +38,7 @@ export const EMPTY_CINEMA_HYPE_STATE: CinemaHypeState = {
   enabled: false,
   energy: 0,
   partyUntilMs: null,
+  restUntilMs: null,
   actions: [],
 };
 
@@ -96,9 +97,13 @@ function prune(state: CinemaHypeState, memory: CinemaHypeMemory, nowMs: number):
       if (!activePlayerIds.has(playerId)) memory.lastActionAtMs.delete(playerId);
     }
   }
-  const partyUntilMs = state.partyUntilMs !== null && nowMs >= state.partyUntilMs ? null : state.partyUntilMs;
-  return actions.length === state.actions.length && partyUntilMs === state.partyUntilMs
-    ? state : { ...state, actions, partyUntilMs };
+  const restUntilMs = state.restUntilMs ?? null;
+  const restEnded = restUntilMs !== null && nowMs >= restUntilMs;
+  const partyUntilMs = restEnded || (restUntilMs === null && state.partyUntilMs !== null && nowMs >= state.partyUntilMs)
+    ? null : state.partyUntilMs;
+  const nextRestUntilMs = restEnded ? null : restUntilMs;
+  return actions.length === state.actions.length && partyUntilMs === state.partyUntilMs && nextRestUntilMs === state.restUntilMs
+    ? state : { ...state, actions, partyUntilMs, restUntilMs: nextRestUntilMs };
 }
 
 function updatedEnergy(state: CinemaHypeState, memory: CinemaHypeMemory, viewerCount: number | null): CinemaHypeState {
@@ -110,7 +115,12 @@ function maybeStartParty(state: CinemaHypeState, memory: CinemaHypeMemory, nowMs
   if (state.partyUntilMs !== null || nowMs < memory.partyCooldownUntilMs || state.energy < 100) return state;
   memory.recentPeople.clear();
   memory.partyCooldownUntilMs = nowMs + CINEMA_HYPE_RULES.partyDurationMs + CINEMA_HYPE_RULES.partyRestMs;
-  return { ...state, energy: 0, partyUntilMs: nowMs + CINEMA_HYPE_RULES.partyDurationMs };
+  return {
+    ...state,
+    energy: 0,
+    partyUntilMs: nowMs + CINEMA_HYPE_RULES.partyDurationMs,
+    restUntilMs: memory.partyCooldownUntilMs,
+  };
 }
 
 export function setCinemaHypeEnabled(
@@ -125,7 +135,7 @@ export function setCinemaHypeEnabled(
   memory.lastActionAtMs.clear();
   memory.partyCooldownUntilMs = 0;
   memory.lastPrunedAtMs = null;
-  return { enabled, energy: 0, partyUntilMs: null, actions: [] };
+  return { enabled, energy: 0, partyUntilMs: null, restUntilMs: null, actions: [] };
 }
 
 export function ingestCinemaHypeComment(
@@ -195,7 +205,5 @@ export function tickCinemaHype(
 ): CinemaHypeState {
   if (!current.enabled || !Number.isFinite(nowMs)) return current;
   const pruned = prune(current, memory, nowMs);
-  const withoutExpiredParty = pruned.partyUntilMs !== null && nowMs >= pruned.partyUntilMs
-    ? { ...pruned, partyUntilMs: null } : pruned;
-  return maybeStartParty(updatedEnergy(withoutExpiredParty, memory, viewerCount), memory, nowMs);
+  return maybeStartParty(updatedEnergy(pruned, memory, viewerCount), memory, nowMs);
 }

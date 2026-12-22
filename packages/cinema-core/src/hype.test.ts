@@ -87,7 +87,7 @@ describe('Cinema Hype', () => {
         playerId: `unseated-${index}`, text: 'đèn', eventId: `first-${index}`,
       }, new Set(), 80, 1_000 + index);
     }
-    expect(state).toMatchObject({ energy: 0, partyUntilMs: 11_007, actions: [] });
+    expect(state).toMatchObject({ energy: 0, partyUntilMs: 11_007, restUntilMs: 71_007, actions: [] });
     expect(memory.partyCooldownUntilMs).toBe(71_007);
 
     for (let index = 0; index < 8; index += 1) {
@@ -96,9 +96,9 @@ describe('Cinema Hype', () => {
       }, new Set(), 80, 70_999);
     }
     expect(state.energy).toBe(100);
-    expect(state.partyUntilMs).toBeNull();
+    expect(state).toMatchObject({ partyUntilMs: 11_007, restUntilMs: 71_007 });
     state = tickCinemaHype(state, memory, 80, 71_007);
-    expect(state.partyUntilMs).toBe(81_007);
+    expect(state).toMatchObject({ partyUntilMs: 81_007, restUntilMs: 141_007 });
     expect(state.energy).toBe(0);
   });
 
@@ -135,6 +135,28 @@ describe('Cinema Hype', () => {
     expect(state).toEqual(EMPTY_CINEMA_HYPE_STATE);
     expect(memory.recentPeople.size).toBe(0);
     expect(memory.lastActionAtMs.size).toBe(0);
+    state = setCinemaHypeEnabled(state, memory, true);
+    expect(state).toMatchObject({ restUntilMs: null, partyUntilMs: null });
+  });
+
+  it('keeps the rest window until its exact end when energy fills during rest', () => {
+    const memory = emptyCinemaHypeMemory();
+    let state = setCinemaHypeEnabled(EMPTY_CINEMA_HYPE_STATE, memory, true);
+    for (let index = 0; index < 8; index += 1) {
+      state = ingestCinemaHypeComment(state, memory, { playerId: `party-${index}`, text: 'quẩy' }, new Set(), 80, 1_000 + index);
+    }
+    expect(state).toMatchObject({ partyUntilMs: 11_007, restUntilMs: 71_007 });
+    state = tickCinemaHype(state, memory, 80, 11_007);
+    expect(state).toMatchObject({ partyUntilMs: 11_007, restUntilMs: 71_007 });
+
+    for (let index = 0; index < 8; index += 1) {
+      state = ingestCinemaHypeComment(state, memory, { playerId: `rest-${index}`, text: 'đèn' }, new Set(), 80, 70_000 + index);
+    }
+    expect(state).toMatchObject({ energy: 100, partyUntilMs: 11_007, restUntilMs: 71_007 });
+    state = tickCinemaHype(state, memory, 80, 71_006);
+    expect(state).toMatchObject({ energy: 100, partyUntilMs: 11_007, restUntilMs: 71_007 });
+    state = tickCinemaHype(state, memory, 80, 71_007);
+    expect(state).toMatchObject({ energy: 0, partyUntilMs: 81_007, restUntilMs: 141_007 });
   });
 
   it('bounds remembered people and event IDs at 5,000 under a high-volume burst', () => {
