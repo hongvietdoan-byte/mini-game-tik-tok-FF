@@ -755,7 +755,11 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
     await expect(playingVideo).toBeVisible();
     await playingVideo.evaluate((node: HTMLVideoElement) => { node.muted = true; void node.play().catch(() => undefined); });
     await waitForCinemaVisuals(page);
-    await expect(page.getByTestId('cinema-hype-bar')).toHaveCount(0);
+    const playbackPrompt = page.getByTestId('cinema-hype-bar');
+    await expect(playbackPrompt).toHaveCount(1);
+    await expect(playbackPrompt).toHaveClass(/is-prompt-only/u);
+    await expect(playbackPrompt).toHaveText('Thả tim để có ghế · Đủ 100 tim là vào rạp');
+    await expect(playbackPrompt.getByRole('progressbar')).toHaveCount(0);
     await expect(page.getByTestId('cinema-hype-party-glow')).toHaveCount(0);
     await expect(page.getByTestId('cinema-hype-light-stick')).toHaveCount(0);
     await expect(page.locator('.cinema-hype-party-layer')).toHaveCount(0);
@@ -780,7 +784,7 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
     const den = page.locator('[data-testid="cinema-audience-slot"][data-player-id="opaque-2"]');
     const idle = page.locator('[data-testid="cinema-audience-slot"][data-player-id="opaque-3"]');
     await expect(bar).toBeVisible();
-    await expect(bar).toContainText('Gõ "QUẨY" hoặc "ĐÈN"');
+    await expect(bar.locator('[data-hint-copy="command"]')).toHaveText('Gõ "QUẨY"');
     await expect(quay).toHaveClass(/cinema-hype-dancer/u);
     await expect(page.locator('.cinema-nameplate[data-player-id="opaque-1"]')).toHaveClass(/cinema-hype-nameplate-dancer/u);
     await expect(den).not.toHaveClass(/cinema-hype-dancer/u);
@@ -1663,6 +1667,90 @@ test('C-0957 keeps the hype bar in PARTY, REST, and NORMAL on its server clock',
   } finally {
     audienceCount = previousAudienceCount;
     activeCinemaHype = previousHype;
+  }
+});
+
+test('C-0986 keeps the audience hint visible during MV playback with or without Quẩy', async ({ page }) => {
+  test.setTimeout(30_000);
+  const previousAudienceCount = audienceCount;
+  const previousHype = activeCinemaHype;
+  const previousMc = activeCinemaMc;
+  const startedAtMs = Date.UTC(2026, 11, 7, 0, 0, 0);
+  try {
+    await page.clock.install({ time: new Date(startedAtMs) });
+    await page.setViewportSize({ width: 1_080, height: 1_920 });
+    audienceCount = 50;
+    activeCinemaHype = { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
+    activeCinemaMc = { visible: false, text: null };
+    await intercept(page, false, 1_000);
+    setCurrentMode('WAITING');
+    await page.goto('/?mock=lobby&cinema=1&phase=WAITING');
+    await expect(page.getByTestId('cinema-hype-bar')).toHaveCount(0);
+    await expect(page.getByTestId('cinema-idle-threshold')).toHaveText('Thả tim để lên rạp · Từ 1000 tim vào hàng chờ');
+
+    activeCinemaHype = { enabled: true, energy: 45, partyUntilMs: null, actions: [] };
+    setCurrentMode('PLAYING');
+    await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
+
+    const bar = page.getByTestId('cinema-hype-bar');
+    const command = bar.locator('[data-hint-copy="command"]');
+    const threshold = bar.locator('[data-hint-copy="threshold"]');
+    await expect(bar).toHaveAttribute('data-hint', 'command');
+    await expect(command).toBeVisible();
+    await expect(command).toHaveText('Gõ "QUẨY"');
+    const initialLayout = await bar.evaluate((node) => {
+      const hint = node.querySelector<HTMLElement>('.cinema-hype-hint')!;
+      return { bounds: node.getBoundingClientRect().toJSON(), hintWidth: hint.clientWidth, hintScrollWidth: hint.scrollWidth,
+        transition: getComputedStyle(hint.firstElementChild!).transitionDuration };
+    });
+    expect(initialLayout.bounds).toMatchObject({ x: 40, y: 951, width: 1_000, height: 36 });
+    expect(initialLayout.hintWidth).toBe(340);
+    expect(initialLayout.hintScrollWidth).toBeLessThanOrEqual(initialLayout.hintWidth);
+    expect(initialLayout.transition).toBe('0.3s');
+
+    await page.clock.runFor(8_000);
+    await expect(bar).toHaveAttribute('data-hint', 'threshold');
+    await expect(threshold).toBeVisible();
+    await expect(threshold).toHaveText('Đủ 1000 tim là có ghế');
+    const nextLayout = await bar.evaluate((node) => {
+      const hint = node.querySelector<HTMLElement>('.cinema-hype-hint')!;
+      return { width: node.getBoundingClientRect().width, hintWidth: hint.clientWidth, hintScrollWidth: hint.scrollWidth };
+    });
+    expect(nextLayout.width).toBe(1_000);
+    expect(nextLayout.hintWidth).toBe(340);
+    expect(nextLayout.hintScrollWidth).toBeLessThanOrEqual(nextLayout.hintWidth);
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    expect(await command.evaluate((node) => getComputedStyle(node).transitionDuration)).toBe('0s');
+    await page.clock.runFor(8_000);
+    await expect(bar).toHaveAttribute('data-hint', 'command');
+
+    activeCinemaHype = { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
+    await page.reload();
+    await expect(bar).toHaveCount(1);
+    await expect(bar).toHaveClass(/is-prompt-only/u);
+    await expect(bar).toHaveText('Thả tim để có ghế · Đủ 1000 tim là vào rạp');
+    await expect(bar.getByRole('progressbar')).toHaveCount(0);
+    await expect(page.getByTestId('cinema-idle-threshold')).toHaveCount(0);
+    const promptBounds = await bar.boundingBox();
+    expect(promptBounds).toMatchObject({ x: 40, y: 951, width: 1_000, height: 36 });
+
+    activeCinemaMc = { visible: true, text: 'MC đang nhắc khán giả' };
+    await page.reload();
+    const bubble = page.locator('.cinema-mc-layer[data-visible="true"] .cinema-mc-bubble');
+    await expect(bubble).toBeVisible();
+    await bubble.evaluate((node) => {
+      const barNode = document.querySelector<HTMLElement>('.cinema-hype-bar');
+      if (!barNode) throw new Error('Không tìm thấy dòng nhắc tim khi Quẩy đang tắt.');
+      const promptRect = barNode.getBoundingClientRect();
+      Object.defineProperty(node, 'getBoundingClientRect', { configurable: true, value: () => promptRect });
+    });
+    await page.clock.runFor(450);
+    await expect(bar).toHaveAttribute('data-yielded', 'true');
+  } finally {
+    audienceCount = previousAudienceCount;
+    activeCinemaHype = previousHype;
+    activeCinemaMc = previousMc;
   }
 });
 

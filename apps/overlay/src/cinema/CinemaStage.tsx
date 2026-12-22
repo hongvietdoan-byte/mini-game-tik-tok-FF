@@ -19,7 +19,7 @@ import { CINEMA_SCREEN_MEDIA_CSS } from './cinemaMediaBox';
 import { CinemaPushRevisionGate, shouldAcceptCinemaHttpPoll } from './cinemaRevision';
 import { resolveCinemaViewState, shouldRenderCinemaResult, shouldUseCinemaResultPreview, type CinemaScreenViewState } from './cinemaViewState';
 import { cinemaEnterDelays } from './cinemaEnter';
-import { resolveCinemaHypeBarView, resolveCinemaHypeMotion, resolvePersonHype, type CinemaHypeState, type CinemaPersonHype } from './cinemaHype';
+import { cinemaHypeHintText, resolveCinemaHypeBarView, resolveCinemaHypeMotion, resolvePersonHype, type CinemaHypeState, type CinemaPersonHype } from './cinemaHype';
 import { ledFrame, nextCinemaLedBoundary } from './ledShow';
 import './cinema.css';
 
@@ -590,10 +590,19 @@ function rectanglesOverlap(left: DOMRect, right: DOMRect) {
   return left.left < right.right && left.right > right.left && left.top < right.bottom && left.bottom > right.top;
 }
 
-function CinemaHypeBar({ energy, partyUntilMs, restUntilMs, clockOffsetMs, collisionVersion }: { energy: number; partyUntilMs: number | null; restUntilMs: number | null | undefined; clockOffsetMs: number; collisionVersion: string }) {
+function CinemaHypeBar({ energy, partyUntilMs, restUntilMs, clockOffsetMs, collisionVersion, audienceThreshold, enabled = true }: {
+  energy: number;
+  partyUntilMs: number | null;
+  restUntilMs: number | null | undefined;
+  clockOffsetMs: number;
+  collisionVersion: string;
+  audienceThreshold: number;
+  enabled?: boolean;
+}) {
   const barRef = useRef<HTMLElement>(null);
   const [yielded, setYielded] = useState(false);
   const [barNowMs, setBarNowMs] = useState(() => Date.now() + clockOffsetMs);
+  const [hintIndex, setHintIndex] = useState(0);
   useLayoutEffect(() => {
     const bar = barRef.current;
     const stage = bar?.closest('.cinema-stage');
@@ -635,28 +644,43 @@ function CinemaHypeBar({ energy, partyUntilMs, restUntilMs, clockOffsetMs, colli
       if (timer !== null) window.clearTimeout(timer);
     };
   }, [clockOffsetMs, energy, partyUntilMs, restUntilMs]);
+  useEffect(() => {
+    setHintIndex(0);
+    if (!enabled) return;
+    const timer = window.setInterval(() => setHintIndex((current) => current === 0 ? 1 : 0), 8_000);
+    return () => window.clearInterval(timer);
+  }, [enabled]);
   const view = resolveCinemaHypeBarView({ energy, partyUntilMs, restUntilMs }, barNowMs);
+  const hints = cinemaHypeHintText(audienceThreshold);
   const label = view.phase === 'PARTY' ? 'CẢ RẠP QUẨY!'
     : view.phase === 'REST' ? `NGHỈ LẤY SỨC · ${view.secondsRemaining}s` : 'ĐỘ CHÁY';
   const ariaLabel = view.phase === 'PARTY' ? `Cả rạp quẩy, còn ${view.secondsRemaining} giây`
     : view.phase === 'REST' ? `Nghỉ lấy sức, còn ${view.secondsRemaining} giây` : `Độ cháy, ${view.energy}%`;
+  if (!enabled) return <section ref={barRef} className="cinema-hype-bar is-prompt-only" data-testid="cinema-hype-bar"
+    data-yielded={yielded ? 'true' : 'false'} data-phase={view.phase} aria-label={hints.promptOnly} aria-hidden={yielded}>
+    <b className="cinema-hype-prompt">{hints.promptOnly}</b>
+  </section>;
   return <section ref={barRef} className="cinema-hype-bar" data-testid="cinema-hype-bar" data-yielded={yielded ? 'true' : 'false'}
-    data-phase={view.phase} aria-label={ariaLabel} aria-hidden={yielded}>
+    data-phase={view.phase} data-hint={hintIndex === 0 ? 'command' : 'threshold'} aria-label={ariaLabel} aria-hidden={yielded}>
     <b className="cinema-hype-label">{label}</b>
     <span className="cinema-hype-track" role="progressbar" aria-label={view.phase === 'REST' ? 'Hồi sức' : 'Độ cháy'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={view.energy}>
       <i className="cinema-hype-fill" data-phase={view.phase} style={{ transform: `scaleX(${view.energy / 100})` }} />
     </span>
-    <b className="cinema-hype-hint">Gõ "QUẨY" hoặc "ĐÈN"</b>
+    <b className="cinema-hype-hint" aria-live="off">
+      <span data-hint-copy="command" aria-hidden={hintIndex !== 0}>{hints.command}</span>
+      <span data-hint-copy="threshold" aria-hidden={hintIndex !== 1}>{hints.threshold}</span>
+    </b>
   </section>;
 }
 
-function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnabled, collisionVersion, stageRef }: {
-  snapshot: Pick<CinemaSnapshot, 'audience'>;
+function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnabled, collisionVersion, stageRef, mediaPlaying }: {
+  snapshot: Pick<CinemaSnapshot, 'audience' | 'likeRules'>;
   hype?: CinemaHypeState;
   clockOffsetMs: number;
   lightFxEnabled: boolean;
   collisionVersion: string;
   stageRef: RefObject<HTMLDivElement | null>;
+  mediaPlaying: boolean;
 }) {
   const [hypeNowMs, setHypeNowMs] = useState(() => Date.now() + clockOffsetMs);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
@@ -749,8 +773,8 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
     <Audience snapshot={snapshot} personByKey={personByKey} partyActive={partyActive} motionEnabled={motionEnabled}
       clockOffsetMs={clockOffsetMs} motionKey={motionKey} stageRef={stageRef} />
     <CinemaNameplates snapshot={snapshot} personByKey={personByKey} motionEnabled={motionEnabled} motionKey={motionKey} />
-    {hype?.enabled && <CinemaHypeBar energy={hype.energy} partyUntilMs={hype.partyUntilMs} restUntilMs={hype.restUntilMs}
-      clockOffsetMs={clockOffsetMs} collisionVersion={collisionVersion} />}
+    {(hype?.enabled || mediaPlaying) && <CinemaHypeBar energy={hype?.energy ?? 0} partyUntilMs={hype?.partyUntilMs ?? null} restUntilMs={hype?.restUntilMs}
+      clockOffsetMs={clockOffsetMs} collisionVersion={collisionVersion} audienceThreshold={snapshot.likeRules?.audienceThreshold ?? 100} enabled={hype?.enabled ?? false} />}
   </>;
 }
 
@@ -1195,6 +1219,7 @@ export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }:
     <CinemaFloor />
     <div className="cinema-floor-reflection" aria-hidden="true"><Audience snapshot={state.cinema} reflection /></div>
     <CinemaHypeAudienceLayers snapshot={state.cinema} hype={hype} clockOffsetMs={clockOffsetMs} lightFxEnabled={lightFxEnabled}
+      mediaPlaying={state.cinema.media.state === 'PLAYING'}
       collisionVersion={`${state.cinema.mc.visible}:${viewState}:${state.cinema.poll.state}`} stageRef={stageRef} />
     <div className="cinema-lighting" data-layer="7" data-testid="cinema-lighting" aria-hidden="true"><i /><i /><i /><i /></div>
     <CinemaFloorLine />

@@ -18,6 +18,15 @@ export type CinemaHypeBarView = {
   secondsRemaining: number | null;
 };
 
+export function cinemaHypeHintText(audienceThreshold: number) {
+  const threshold = Number.isFinite(audienceThreshold) ? Math.max(0, Math.floor(audienceThreshold)) : 100;
+  return {
+    command: 'Gõ "QUẨY"',
+    threshold: `Đủ ${threshold} tim là có ghế`,
+    promptOnly: `Thả tim để có ghế · Đủ ${threshold} tim là vào rạp`,
+  };
+}
+
 /** Resolve the bar from the server-adjusted clock so it can tick without rerendering the audience. */
 export function resolveCinemaHypeBarView(
   hype: Pick<CinemaHypeState, 'energy' | 'partyUntilMs' | 'restUntilMs'>,

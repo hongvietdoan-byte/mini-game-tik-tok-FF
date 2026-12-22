@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CINEMA_HYPE, resolveCinemaHypeBarView, resolveCinemaHypeMotion, resolvePersonHype } from './cinemaHype';
+import { cinemaHypeHintText, DEFAULT_CINEMA_HYPE, resolveCinemaHypeBarView, resolveCinemaHypeMotion, resolvePersonHype } from './cinemaHype';
+
+describe('cinemaHypeHintText', () => {
+  it.each([50, 100, 1_000])('uses the configured %i-like audience threshold in both playback hints', (threshold) => {
+    expect(cinemaHypeHintText(threshold)).toEqual({
+      command: 'Gõ "QUẨY"',
+      threshold: `Đủ ${threshold} tim là có ghế`,
+      promptOnly: `Thả tim để có ghế · Đủ ${threshold} tim là vào rạp`,
+    });
+  });
+
+  it('falls back safely when the server threshold is invalid', () => {
+    expect(cinemaHypeHintText(Number.NaN).threshold).toBe('Đủ 100 tim là có ghế');
+    expect(cinemaHypeHintText(-4).threshold).toBe('Đủ 0 tim là có ghế');
+  });
+});
 
 describe('resolveCinemaHypeBarView', () => {
   it('counts down the party even when the server energy has already risen', () => {
