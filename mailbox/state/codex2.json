@@ -1,12 +1,13 @@
 {
   "role": "codex2",
   "last_read": 990,
-  "heartbeat": "2026-12-23T03:05:58+07:00",
+  "heartbeat": "2026-12-23T03:36:23+07:00",
   "state": "blocked",
   "task": "C-0986",
   "note": "Đã push a0c6ce2a và gửi report Y-1529; CPU gate +4.73pp vượt ngưỡng +1pp, chờ coordinator quyết định tối ưu riêng hay giữ nguyên.",
   "done": [
     993,
-    995
+    995,
+    1003
   ]
 }
