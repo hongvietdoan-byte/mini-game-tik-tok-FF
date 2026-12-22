@@ -423,7 +423,7 @@
 .cinema-cue-layer { position: absolute; z-index: 12; inset: 0; pointer-events: none; }
 
 @property --spill { syntax: '<color>'; inherits: false; initial-value: rgb(40 120 255); }
-.cinema-house-dim { position:absolute; z-index:7; inset:0; pointer-events:none; background:#020308; opacity:var(--house-dim, 0); transition:opacity var(--house-ms, 2500ms) ease-in-out; clip-path:var(--cinema-screen-media-house-dim-clip); -webkit-mask-image:radial-gradient(ellipse 560px 420px at 540px 928px, rgba(0,0,0,.45) 0%, #000 100%); mask-image:radial-gradient(ellipse 560px 420px at 540px 928px, rgba(0,0,0,.45) 0%, #000 100%); }
+.cinema-house-dim { position:absolute; z-index:7; inset:0; pointer-events:none; will-change:opacity; background:#020308; opacity:var(--house-dim, 0); transition:opacity var(--house-ms, 2500ms) ease-in-out; clip-path:var(--cinema-screen-media-house-dim-clip); -webkit-mask-image:radial-gradient(ellipse 560px 420px at 540px 928px, rgba(0,0,0,.45) 0%, #000 100%); mask-image:radial-gradient(ellipse 560px 420px at 540px 928px, rgba(0,0,0,.45) 0%, #000 100%); }
 .cinema-video-spill { position:absolute; z-index:8; left:80px; top:918px; width:920px; height:182px; pointer-events:none; mix-blend-mode:screen; opacity:0; transition:opacity var(--house-ms, 2500ms) ease-in-out, --spill 2000ms linear; background:radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--spill) 30%, transparent) 0%, transparent 70%); }
 .cinema-stage[data-lights="off"][data-spill="on"] .cinema-video-spill:not([data-disabled="true"]) { opacity:1; }
 .cinema-video-spill[data-disabled="true"] { opacity:0!important; }
