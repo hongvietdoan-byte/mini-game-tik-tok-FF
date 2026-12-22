@@ -1,7 +1,7 @@
 {
   "role": "codex2",
   "last_read": 990,
-  "heartbeat": "2026-12-23T03:57:59+07:00",
+  "heartbeat": "2026-12-23T04:20:51+07:00",
   "state": "waiting",
   "task": "C-1004",
   "note": "Anh va focal E2E xong; doi ffmpeg capture cua C0991 ket thuc truoc khi chay suite day du, roi tiep tuc C0992",
@@ -10,6 +10,7 @@
     995,
     1003,
     1006,
-    1007
+    1007,
+    1009
   ]
 }
