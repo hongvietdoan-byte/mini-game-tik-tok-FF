@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 972,
-  "heartbeat": "2026-12-22T14:09:46+07:00",
+  "heartbeat": "2026-12-22T14:19:22+07:00",
   "state": "blocked",
-  "task": "C-0976",
-  "note": "Dừng browser ở cổng vì blender.exe PID 32272 đang chạy; chờ Blender vắng 45 giây liên tục rồi tiếp tục kiểm và xuất mẫu B.",
+  "task": "C-0978",
+  "note": "B đã chuẩn bị clip sân khấu + trạng thái PLAYING/dim 55%, nhưng Blender PID 32272 đang mở; chờ Blender vắng 45 giây trước browser/capture.",
   "done": []
 }
