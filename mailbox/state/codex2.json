@@ -1,7 +1,7 @@
 {
   "role": "codex2",
-  "last_read": 972,
-  "heartbeat": "2026-12-22T14:19:22+07:00",
+  "last_read": 984,
+  "heartbeat": "2026-12-22T15:28:57+07:00",
   "state": "blocked",
   "task": "C-0978",
   "note": "B đã chuẩn bị clip sân khấu + trạng thái PLAYING/dim 55%, nhưng Blender PID 32272 đang mở; chờ Blender vắng 45 giây trước browser/capture.",
