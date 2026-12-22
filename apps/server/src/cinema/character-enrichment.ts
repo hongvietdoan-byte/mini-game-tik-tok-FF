@@ -33,6 +33,8 @@ export class CinemaCharacterEnricher {
   private readonly backIds = new Set<string>();
   private readonly backIdByCharacterId = new Map<string, string>();
   private readonly backIndexById = new Map<string, number>();
+  /** Hình của người đang ngồi, để người khác vào/ra không làm họ đổi hình. */
+  private seatedSprites = new Map<string, { preferred: string | undefined; spriteId: string }>();
 
   constructor(private readonly backSpriteIds: readonly string[], private readonly lookup: CharacterLookup) {
     for (const [index, backId] of backSpriteIds.entries()) {
@@ -50,11 +52,27 @@ export class CinemaCharacterEnricher {
     // is visible immediately instead of waiting for a second 5-second cache to expire.
     const assignments = playerIds.length ? this.lookup(playerIds) : new Map<string, string>();
 
+    const preferredOf = (playerId: string | null | undefined) => {
+      const characterId = playerId ? assignments.get(playerId) : undefined;
+      return characterId ? this.backIdByCharacterId.get(characterId.replace(/-back$/, '')) : undefined;
+    };
+    const kept = new Map<string, string>();
     const used = new Set<string>();
+    for (const slot of slots) {
+      const previous = slot.playerId ? this.seatedSprites.get(slot.playerId) : undefined;
+      if (!previous || previous.preferred !== preferredOf(slot.playerId) || used.has(previous.spriteId)) continue;
+      kept.set(slot.playerId!, previous.spriteId);
+      used.add(previous.spriteId);
+    }
+    const seated = new Map<string, { preferred: string | undefined; spriteId: string }>();
     const enriched = slots.map((slot) => {
       const playerKey = slot.playerId ?? slot.slotId;
-      const characterId = slot.playerId ? assignments.get(slot.playerId) : undefined;
-      const preferred = characterId ? this.backIdByCharacterId.get(characterId.replace(/-back$/, '')) : undefined;
+      const preferred = preferredOf(slot.playerId);
+      const keptSpriteId = slot.playerId ? kept.get(slot.playerId) : undefined;
+      if (keptSpriteId) {
+        seated.set(slot.playerId!, { preferred, spriteId: keptSpriteId });
+        return { ...slot, spriteId: keptSpriteId };
+      }
       const start = preferred && this.backIds.has(preferred)
         ? this.backIndexById.get(preferred) ?? stableHash(playerKey) % this.backSpriteIds.length
         : stableHash(playerKey) % this.backSpriteIds.length;
@@ -64,8 +82,10 @@ export class CinemaCharacterEnricher {
         if (!used.has(candidate)) { spriteId = candidate; break; }
       }
       used.add(spriteId);
+      if (slot.playerId) seated.set(slot.playerId, { preferred, spriteId });
       return { ...slot, spriteId };
     });
+    this.seatedSprites = seated;
     return {
       ...snapshot,
       audience: {

@@ -79,4 +79,24 @@ describe('Cinema character enrichment', () => {
     enricher.decorate(snapshot(Array.from({ length: 70 }, (_, index) => `player-${index}`)), 1_000);
     expect(lookup.mock.calls[0]?.[0]).toHaveLength(50);
   });
+
+  it('keeps the sprite of seated viewers when others leave, join or change order', () => {
+    const lookup = vi.fn(() => new Map<string, string>());
+    const enricher = new CinemaCharacterEnricher(backIds, lookup);
+    const spriteOf = (view: CinemaSnapshot, playerId: string) => view.audience.slots.find((slot) => slot.playerId === playerId)?.spriteId;
+    const first = enricher.decorate(snapshot(['a', 'b', 'c']), 1_000);
+    const later = enricher.decorate(snapshot(['newcomer', 'c', 'b']), 6_000);
+    expect(spriteOf(later, 'b')).toBe(spriteOf(first, 'b'));
+    expect(spriteOf(later, 'c')).toBe(spriteOf(first, 'c'));
+    expect(new Set(later.audience.slots.map((slot) => slot.spriteId)).size).toBe(3);
+  });
+
+  it('still switches a seated viewer to a newly assigned character', () => {
+    let assigned = new Map<string, string>();
+    const enricher = new CinemaCharacterEnricher(backIds, () => assigned);
+    const before = enricher.decorate(snapshot(['a']), 1_000).audience.slots[0]?.spriteId;
+    const target = backIds.find((id) => id !== before)!;
+    assigned = new Map([['a', target.replace(/-back$/, '')]]);
+    expect(enricher.decorate(snapshot(['a']), 2_000).audience.slots[0]?.spriteId).toBe(target);
+  });
 });

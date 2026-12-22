@@ -53,7 +53,7 @@ export type CinemaHypeMotion = {
   nextExpiryMs: number | null;
 };
 
-export type CinemaPersonHype = { dance: boolean; light: boolean };
+export type CinemaPersonHype = { dance: boolean; light: boolean; enterDelayMs?: number };
 export type CinemaPersonSeat = { row: number; column: number };
 
 /** Resolves both independent actions for one occupied seat at server time. */

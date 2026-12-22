@@ -495,3 +495,11 @@
   .cinema-hype-light-stick,
   .cinema-hype-light-stick > b { animation:none !important; transition:none !important; }
 }
+
+/* Người mới nhô lên từ sau lưng ghế, tên hiện cùng lúc. */
+.cinema-hype-person > .cinema-person-head[data-enter] { animation:cinema-person-enter 480ms cubic-bezier(.22,1,.36,1) backwards; }
+.cinema-nameplate[data-enter]:not([data-ready]) { visibility:hidden; }
+.cinema-nameplate[data-enter][data-ready] { animation:cinema-name-enter 480ms ease-out backwards; }
+@keyframes cinema-person-enter { from { opacity:0; transform:translateY(42%); } 45% { opacity:1; } }
+@keyframes cinema-name-enter { from { opacity:0; } }
+@media (prefers-reduced-motion: reduce) { .cinema-person-head[data-enter], .cinema-nameplate[data-enter] { animation:none !important; } }

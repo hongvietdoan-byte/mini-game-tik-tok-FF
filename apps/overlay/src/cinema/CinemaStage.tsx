@@ -18,6 +18,7 @@ import { CinemaYoutubePlayer } from './CinemaYoutubePlayer';
 import { CINEMA_SCREEN_MEDIA_CSS } from './cinemaMediaBox';
 import { CinemaPushRevisionGate, shouldAcceptCinemaHttpPoll } from './cinemaRevision';
 import { resolveCinemaViewState, shouldRenderCinemaResult, shouldUseCinemaResultPreview, type CinemaScreenViewState } from './cinemaViewState';
+import { cinemaEnterDelays } from './cinemaEnter';
 import { resolveCinemaHypeBarView, resolveCinemaHypeMotion, resolvePersonHype, type CinemaHypeState, type CinemaPersonHype } from './cinemaHype';
 import { ledFrame, nextCinemaLedBoundary } from './ledShow';
 import './cinema.css';
@@ -199,15 +200,14 @@ function SeatChair({ item, reflection = false }: { item: CinemaAudiencePosition;
   const [settled, setSettled] = useState(false);
   useEffect(() => {
     let active = true;
-    setImage(null);
-    setSettled(false);
+    // Giữ ảnh ghế cũ tới khi có ảnh mới; xoá trước sẽ làm cả rạp chớp mỗi lần đổi số tim.
     void renderCinemaChair(item).then((next) => {
       if (!active) return;
       setImage(next);
       setSettled(true);
     });
     return () => { active = false; };
-  }, [item]);
+  }, [item.chairWidth, item.chairHeight, item.depth]);
   return <div className="cinema-seat" data-testid={reflection ? undefined : 'cinema-seat'} data-seat-id={reflection ? undefined : item.seat.seatId}
     data-row={reflection ? undefined : item.seat.row} data-column={reflection ? undefined : item.seat.column}
     style={{ left: `${item.chairLeft}px`, top: `${item.chairTop}px`, width: `${item.chairWidth}px`, height: `${item.chairHeight}px`, '--cinema-depth': item.depth } as CSSProperties}>
@@ -269,8 +269,6 @@ function HypePerson({ item, person, partyActive, motionEnabled, clockOffsetMs, s
   desiredRef.current = { dance: person.dance, motionEnabled, startDelayMs: partyActive ? 55 * item.seat.column : 0 };
   useEffect(() => {
     let active = true;
-    setRendered(null);
-    setSettled(false);
     void renderCinemaChibi(item).then((next) => {
       if (!active) return;
       setRendered(next);
@@ -389,6 +387,13 @@ function HypePerson({ item, person, partyActive, motionEnabled, clockOffsetMs, s
       danceRef.current = null;
     };
   }, [personKey, stageRef]);
+  useLayoutEffect(() => {
+    if (!settled) return;
+    // Tên chờ nhân vật vẽ xong rồi mới hiện, để hai thứ vào ghế cùng lúc.
+    const nameplate = [...stageRef.current?.querySelectorAll<HTMLElement>('.cinema-nameplate[data-person-key]') ?? []]
+      .find((node) => node.dataset.personKey === personKey);
+    if (nameplate) nameplate.dataset.ready = '';
+  }, [item.safeName, personKey, settled, stageRef]);
   useLayoutEffect(() => { reconcileRef.current?.(); }, [hop, motionEnabled, person.dance, rendered]);
 
   if (!item.occupant || (!rendered && !settled)) return null;
@@ -448,8 +453,8 @@ function HypePerson({ item, person, partyActive, motionEnabled, clockOffsetMs, s
         '--hype-stick-color': '#ff2f9a', '--hype-stick-blur': `${blur}px`,
         '--hype-column-delay': `${120 * item.seat.column}ms`, '--hype-stick-angle': `${side * 10}deg`,
       } as CSSProperties}><b aria-hidden="true" /></i>}
-    {rendered ? <img className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId} src={rendered.dataUrl} alt=""
-      style={{ left: 0, top: 0, width: '100%', height: '100%', clipPath: bodyClipPath }} />
+    {rendered ? <img className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId} src={rendered.dataUrl} alt="" data-enter=""
+      style={{ left: 0, top: 0, width: '100%', height: '100%', clipPath: bodyClipPath, animationDelay: `${person.enterDelayMs ?? 0}ms` }} />
       : <div className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId} style={{ left: 0, top: 0, width: '100%', height: '100%', clipPath: bodyClipPath }}>
         <i className="cinema-head-fallback" data-testid="cinema-head-fallback" aria-hidden="true" />
       </div>}
@@ -484,9 +489,9 @@ function SeatNameplate({ item, person, motionEnabled }: { item: CinemaAudiencePo
   if (!item.occupant || !item.safeName) return null;
   return <span className={`cinema-nameplate${person.dance && motionEnabled ? ' cinema-hype-nameplate-dancer' : ''}`} data-testid="cinema-nameplate" data-seat-id={item.seat.seatId}
     data-player-id={item.playerId ?? ''} data-person-key={cinemaPersonKey(item)} data-hype-dance={person.dance ? 'on' : 'off'}
-    data-rank={item.rank ?? ''} data-row={item.seat.row} data-column={item.seat.column} data-tier={item.nameplateTier}
+    data-rank={item.rank ?? ''} data-row={item.seat.row} data-column={item.seat.column} data-tier={item.nameplateTier} data-enter=""
     title={item.safeName}
-    style={{ left: `${item.nameplateLeft}px`, top: `${item.nameplateTop}px`, width: `${item.nameplateWidth}px`, height: `${item.nameplateHeight}px`, fontSize: `${item.nameplateFontSize}px`, paddingInline: `${item.nameplatePadding}px`, '--cinema-nameplate-border': item.seat.row >= 5 ? '2px' : '1px', '--hype-hop': `${hop}px` } as CSSProperties}>
+    style={{ animationDelay: `${person.enterDelayMs ?? 0}ms`, left: `${item.nameplateLeft}px`, top: `${item.nameplateTop}px`, width: `${item.nameplateWidth}px`, height: `${item.nameplateHeight}px`, fontSize: `${item.nameplateFontSize}px`, paddingInline: `${item.nameplatePadding}px`, '--cinema-nameplate-border': item.seat.row >= 5 ? '2px' : '1px', '--hype-hop': `${hop}px` } as CSSProperties}>
     {item.nameplateTier !== 'audience' && <span className="cinema-nameplate-crown" aria-hidden="true">{item.nameplateTier === 'top' ? '♥' : '♛'}</span>}
     <b>{normalizeCinemaText(item.nameplateText ?? '')}</b>
   </span>;
@@ -565,7 +570,7 @@ function CinemaNameplatesView({ snapshot, personByKey, motionEnabled, motionKey 
 }) {
   const layout = useMemo(() => cinemaAudienceLayout(snapshot.audience.slots), [snapshot.audience.slots]);
   return <section className="cinema-nameplates" data-layer="10" data-testid="cinema-nameplates" aria-hidden="true">
-    {layout.map((item) => <SeatNameplate key={`name-${item.seat.seatId}`} item={item}
+    {layout.map((item) => <SeatNameplate key={`name-${cinemaPersonKey(item)}`} item={item}
       person={personByKey.get(cinemaPersonKey(item)) ?? { dance: false, light: false }} motionEnabled={motionEnabled} />)}
   </section>;
 }
@@ -661,12 +666,17 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
   const resolvedMotion = useMemo(() => resolveCinemaHypeMotion(hype, serverNowMs), [hype, serverNowMs]);
   const nextExpiryMs = hype?.enabled ? resolvedMotion.nextExpiryMs : null;
   const partyActive = resolvedMotion.partyActive;
+  const enterDelayByKeyRef = useRef<ReadonlyMap<string, number>>(new Map());
   const personByKey = useMemo(() => {
     const people = new Map<string, CinemaPersonHype>();
+    const enterDelays = cinemaEnterDelays(enterDelayByKeyRef.current,
+      cinemaAudienceLayout(snapshot.audience.slots).filter((item) => item.occupant).map(cinemaPersonKey));
+    enterDelayByKeyRef.current = enterDelays;
     for (const item of cinemaAudienceLayout(snapshot.audience.slots)) {
       if (!item.occupant) continue;
       const actions = item.playerId ? resolvedMotion.byPlayer.get(item.playerId) ?? [] : [];
-      people.set(cinemaPersonKey(item), resolvePersonHype(actions, partyActive, item.seat, serverNowMs));
+      const key = cinemaPersonKey(item);
+      people.set(key, { ...resolvePersonHype(actions, partyActive, item.seat, serverNowMs), enterDelayMs: enterDelays.get(key) ?? 0 });
     }
     return people;
   }, [hypeNowMs, partyActive, resolvedMotion.byPlayer, snapshot.audience.slots]);

@@ -639,7 +639,7 @@ export function updateCinemaLikeSeats(
   const vipOccupants = new Map<string, CinemaLikeSeat>();
   for (const seat of oldVipSeats) {
     const player = playerById(seat.playerId);
-    if (player?.everQualified && player.countedLikes >= state.audienceThreshold && !vipOccupants.has(seat.playerId)) vipOccupants.set(seat.playerId, seat);
+    if (player?.everQualified && !vipOccupants.has(seat.playerId)) vipOccupants.set(seat.playerId, seat);
   }
   const occupiedVipIndices = new Set([...vipOccupants.values()].map((seat) => seat.seatIndex));
   for (const player of vipTop) {

@@ -373,7 +373,7 @@ export function updateCinemaLikeSeats(
   const vipOccupants = new Map<string, CinemaLikeSeat>();
   for (const seat of oldVipSeats) {
     const player = playerById(seat.playerId);
-    if (player?.everQualified && player.countedLikes >= state.audienceThreshold && !vipOccupants.has(seat.playerId)) vipOccupants.set(seat.playerId, seat);
+    if (player?.everQualified && !vipOccupants.has(seat.playerId)) vipOccupants.set(seat.playerId, seat);
   }
   const occupiedVipIndices = new Set([...vipOccupants.values()].map((seat) => seat.seatIndex));
   for (const player of vipTop) {
@@ -776,6 +776,19 @@ describe('Cinema 50-seat layout and like ranking', () => {
     const changed = updateCinemaLikeSeats(early.players, early.seats, 30_000, 'A', early.state);
     expect(changed.state.audienceThreshold).toBe(200);
     expect(changed.seats.filter((seat) => ![4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row)).length).toBe(35);
+  });
+
+  it('keeps VIP rows seated when the entry threshold rises above their like count', () => {
+    const players = seededSeats(50).map((item) => ({ ...item, countedLikes: 60 }));
+    const vipIds = (seats: CinemaLikeSeat[]) => seats
+      .filter((seat) => [4, 5].includes(CINEMA_LAYOUT.seats[seat.seatIndex]!.row)).map((seat) => seat.playerId).sort();
+    let view = updateCinemaLikeSeats(players, [], 0, 'A');
+    view = updateCinemaLikeSeats(view.players, view.seats, 5_000, 'A', view.state);
+    const before = vipIds(view.seats);
+    expect(before).toHaveLength(15);
+    const raised = updateCinemaLikeSeats(view.players, view.seats, 10_000, 'A', { ...view.state, audienceThreshold: 100 });
+    expect(raised.state.audienceThreshold).toBe(100);
+    expect(vipIds(raised.seats)).toEqual(before);
   });
 
   it.each([[24, 50], [25, 70], [49, 70], [50, 100]])('uses the tier for %i seated viewers', (count, expected) => {
