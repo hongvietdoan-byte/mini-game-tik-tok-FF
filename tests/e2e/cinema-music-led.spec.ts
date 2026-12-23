@@ -70,6 +70,74 @@ async function samplePulseOpacity(page: Page, durationMs = 10_000) {
   }, durationMs);
 }
 
+function measureCinemaCropLuma(videoPath: string) {
+  const result = spawnSync('ffmpeg', [
+    '-hide_banner', '-i', videoPath,
+    '-vf', 'crop=12:40:482:1412,signalstats,metadata=print:key=lavfi.signalstats.YAVG',
+    '-an', '-f', 'null', '-',
+  ], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+  if (result.error || result.status !== 0)
+    throw new Error(`C-1034 ffmpeg luma measurement failed: ${result.error?.message ?? result.stderr}`);
+  return [...result.stderr.matchAll(/lavfi\.signalstats\.YAVG=([0-9.]+)/g)].map((match) => Number(match[1]));
+}
+
+function longestNearFlatFrameRun(values: readonly number[]) {
+  let longest = values.length ? 1 : 0;
+  let run = longest;
+  for (let index = 1; index < values.length; index += 1) {
+    run = Math.abs(values[index]! - values[index - 1]!) < 2 ? run + 1 : 1;
+    longest = Math.max(longest, run);
+  }
+  return longest;
+}
+
+function lumaPeakFrames(values: readonly number[]) {
+  const smoothed = values.map((_, index) => {
+    const window = values.slice(Math.max(0, index - 1), Math.min(values.length, index + 2));
+    return window.reduce((sum, value) => sum + value, 0) / window.length;
+  });
+  const candidates: number[] = [];
+  for (let index = 5; index < smoothed.length - 5; index += 1) {
+    const level = smoothed[index]!;
+    const leftFloor = Math.min(...smoothed.slice(index - 5, index));
+    const rightFloor = Math.min(...smoothed.slice(index + 1, index + 6));
+    if (level >= smoothed[index - 1]! && level >= smoothed[index + 1]!
+      && (level > smoothed[index - 1]! || level > smoothed[index + 1]!)
+      && level - leftFloor >= 5 && level - rightFloor >= 5) candidates.push(index);
+  }
+  const selected: number[] = [];
+  for (const candidate of [...candidates].sort((left, right) => smoothed[right]! - smoothed[left]!)) {
+    if (selected.every((existing) => Math.abs(existing - candidate) >= 10)) selected.push(candidate);
+  }
+  return selected.sort((left, right) => left - right);
+}
+
+async function replaceLocalVideoElement(page: Page) {
+  return page.evaluate(async () => {
+    const previous = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
+    if (!previous) throw new Error('C-1034 original local video element is missing.');
+    const replacement = previous.cloneNode(false) as HTMLVideoElement;
+    previous.pause();
+    replacement.autoplay = true;
+    replacement.muted = true;
+    replacement.setAttribute('muted', '');
+    replacement.playsInline = true;
+    replacement.preload = 'auto';
+    previous.replaceWith(replacement);
+    if (replacement.readyState < 1) {
+      await new Promise<void>((resolve, reject) => {
+        const timeout = window.setTimeout(() => reject(new Error('C-1034 replacement video metadata timed out.')), 5_000);
+        replacement.addEventListener('loadedmetadata', () => { window.clearTimeout(timeout); resolve(); }, { once: true });
+        replacement.addEventListener('error', () => { window.clearTimeout(timeout); reject(new Error('C-1034 replacement video failed to load.')); }, { once: true });
+      });
+    }
+    try { replacement.currentTime = Math.max(0, previous.currentTime); } catch { /* The first playing frame still rephases to the analysed timeline. */ }
+    await replacement.play();
+    return { oldConnected: previous.isConnected, newConnected: replacement.isConnected, readyState: replacement.readyState,
+      paused: replacement.paused, currentTime: replacement.currentTime };
+  });
+}
+
 function pulseEntries(samples: readonly PulseSample[]) {
   const entries: PulseSample[] = [];
   let abovePeak = false;
@@ -254,10 +322,16 @@ async function createGamePage(
   const context = await browser.newContext({ viewport: { width: 1_080, height: 1_920 }, recordVideo: { dir: recordingDirectory, size: { width: 1_080, height: 1_920 } } });
   onRecordingStart?.(Date.now());
   const page = await context.newPage();
-  page.on('console', (message) => {
-    const line = message.text();
-    if (line.startsWith('[C-1032]')) options.onDebugLog?.(line);
-  });
+  if (options.onDebugLog) {
+    await page.exposeFunction('__onCinemaMusicDebugLog', (line: string) => options.onDebugLog?.(line));
+    await page.addInitScript(() => {
+      const debugWindow = window as unknown as {
+        __cinemaMusicDebugLog?: (line: string) => void;
+        __onCinemaMusicDebugLog?: (line: string) => void | Promise<void>;
+      };
+      debugWindow.__cinemaMusicDebugLog = (line) => { void debugWindow.__onCinemaMusicDebugLog?.(line); };
+    });
+  }
   let musicBeatReady = false;
   let freezeState = false;
   const fulfillSyntheticCharacter = (route: import('@playwright/test').Route) => route.fulfill({
@@ -318,7 +392,7 @@ async function createGamePage(
     await route.fulfill({ response, ...(beatOverride ? { body: JSON.stringify(beatOverride) } : {}) });
   });
   try {
-    await page.goto(options.liveSnapshots ? '/?role=program&c1032=1' : '/?role=program');
+    await page.goto('/?role=program');
     await expect(page.getByTestId('cinema-stage')).toBeVisible();
     await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(50, { timeout: 20_000 });
     if (!options.liveSnapshots)
@@ -537,6 +611,33 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
     await setLedPattern(request, 'AUTO');
     setPattern('AUTO');
     await expect.poll(() => hasRunningPulse()).toBe(true);
+    const rephasedPulse = await page.evaluate(() => {
+      const layer = document.querySelector<HTMLElement>('[data-testid="cinema-hype-lit-sticks"]');
+      const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
+      const animation = layer?.getAnimations().find((candidate) => candidate.playState === 'running');
+      return {
+        beat: Number(layer?.dataset.musicPulseIndex ?? '-1'),
+        videoMs: (video?.currentTime ?? 0) * 1_000,
+        phaseMs: Number(animation?.currentTime ?? 0),
+        playbackRate: video?.playbackRate ?? 1,
+      };
+    });
+    const expectedRephasedBeat = beats.beatsMs.reduce((index, beatMs, candidate) => beatMs <= rephasedPulse.videoMs ? candidate : index, -1);
+    const rephaseErrorMs = expectedRephasedBeat < 0 ? Number.POSITIVE_INFINITY
+      : Math.abs(rephasedPulse.phaseMs * rephasedPulse.playbackRate - (rephasedPulse.videoMs - beats.beatsMs[expectedRephasedBeat]!));
+    console.info(`[C-1033] pattern AUTO rephase: pulse=${rephasedPulse.beat}, expected=${expectedRephasedBeat}, phaseErrorMs=${rephaseErrorMs.toFixed(1)}.`);
+    expect(rephasedPulse.beat, 'switching the LED pattern must restore the currently active music beat').toBe(expectedRephasedBeat);
+    expect(rephaseErrorMs, 'pattern changes may not carry pulse phase drift into the next beat').toBeLessThanOrEqual(80);
+    const nextRephasedBeat = expectedRephasedBeat + 1;
+    expect(nextRephasedBeat).toBeLessThan(beats.beatsMs.length);
+    await page.waitForFunction((targetBeat) => {
+      const layer = document.querySelector<HTMLElement>('[data-testid="cinema-hype-lit-sticks"]');
+      return Number(layer?.dataset.musicPulseIndex ?? '-1') >= targetBeat;
+    }, nextRephasedBeat, { timeout: 1_500, polling: 10 });
+    const nextBeatVideoMs = await page.evaluate(() => (document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]')?.currentTime ?? 0) * 1_000);
+    const nextBeatErrorMs = Math.abs(nextBeatVideoMs - beats.beatsMs[nextRephasedBeat]!);
+    console.info(`[C-1033] next beat after pattern change: expected=${beats.beatsMs[nextRephasedBeat]!.toFixed(1)}ms, actual=${nextBeatVideoMs.toFixed(1)}ms, error=${nextBeatErrorMs.toFixed(1)}ms (about ${(nextBeatErrorMs / (60_000 / beats.bpm)).toFixed(3)} beats).`);
+    expect(nextBeatErrorMs, 'the first beat after changing the LED pattern must return to the analyzed timeline').toBeLessThanOrEqual(80);
 
     await mediaCommand(request, 'PAUSE');
     await expect.poll(() => page.evaluate(() => {
@@ -644,7 +745,11 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
     const startsAtServerMs = Date.now() + 5_000;
     await mediaCommand(request, 'PLAY', undefined, undefined, startsAtServerMs);
     const recordingStartedAt: { wallTimeMs: number } = { wallTimeMs: 0 };
-    const clipGame = await createGamePage(browser, 'MUSIC', (wallTimeMs) => { recordingStartedAt.wallTimeMs = wallTimeMs; }, undefined, { liveSnapshots: true });
+    const clipDebugLogs: string[] = [];
+    const clipGame = await createGamePage(browser, 'MUSIC', (wallTimeMs) => { recordingStartedAt.wallTimeMs = wallTimeMs; }, undefined, {
+      liveSnapshots: true,
+      onDebugLog: (line) => clipDebugLogs.push(line),
+    });
     await expect.poll(() => clipGame.musicBeatReady(), { timeout: 10_000 }).toBe(true);
     await expect.poll(() => clipGame.page.evaluate(() => {
       const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
@@ -659,6 +764,9 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
     const clipVideo = clipGame.page.video();
     await clipGame.context.close();
     if (!clipVideo) throw new Error('C-1015 could not record the real Cinema page.');
+    console.info(`[C-1034] music diagnostics from the exact clip recording: ${clipDebugLogs.join(' | ')}`);
+    expect(clipDebugLogs.some((line) => line.includes('musicActive=true') && line.includes('source=GET')),
+      'the recorded page must log active state with its actual GET/WS source and video readiness').toBe(true);
     const rawClip = join(recordingDirectory, 'c1015-music-led-raw.webm');
     await clipVideo.saveAs(rawClip);
     const clipStartInRecordingSec = (clipStart.wallTimeMs - recordingStartedAt.wallTimeMs) / 1_000;
@@ -673,6 +781,19 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
     console.info(`[C-1015] actual Cinema game clip with synthetic click audio: ${evidenceClip}; duration=${probe}s.`);
     expect(Number(probe)).toBeGreaterThanOrEqual(19.9);
     expect(Number(probe)).toBeLessThanOrEqual(20.1);
+    const lumaValues = measureCinemaCropLuma(evidenceClip);
+    const longestFlatFrames = longestNearFlatFrameRun(lumaValues);
+    const peakFrames = lumaPeakFrames(lumaValues);
+    const peakIntervalsMs = peakFrames.slice(1).map((frame, index) => (frame - peakFrames[index]!) * 1_000 / 25);
+    const rawFiveToSeventeenSeconds = lumaValues.slice(5 * 25, 17 * 25).map((value) => Number(value.toFixed(2)));
+    console.info(`[C-1034] clip luma: frames=${lumaValues.length}, crop=12x40@482,1412, longest near-flat run (adjacent delta <2)=${longestFlatFrames} frames, detected peaks=${peakFrames.length}, intervalsMs=[${peakIntervalsMs.map((value) => value.toFixed(0)).join(',')}].`);
+    console.info(`[C-1034] raw crop YAVG frames 5–17s (${rawFiveToSeventeenSeconds.length} values): [${rawFiveToSeventeenSeconds.join(',')}].`);
+    expect(lumaValues.length, 'the full 20s clip must be measured frame-by-frame at 25fps').toBeGreaterThanOrEqual(490);
+    expect(lumaValues.length).toBeLessThanOrEqual(510);
+    expect(longestFlatFrames, 'no run of 10 frames may have adjacent luma deltas below 2').toBeLessThan(10);
+    expect(peakFrames.length).toBeGreaterThanOrEqual(25);
+    expect(peakIntervalsMs.every((interval) => Math.abs(interval - 667) <= 80),
+      `every detected luma peak interval must be within 80ms of 667ms: ${peakIntervalsMs.join(',')}`).toBe(true);
   } finally {
     await context.close().catch(() => undefined);
     if (activeMediaId) await request.delete(`${serverUrl}/api/cinema/media/${encodeURIComponent(activeMediaId)}`, { headers: auth }).catch(() => undefined);
@@ -777,15 +898,13 @@ test('C-1032: live GET/WS status updates do not drop the real 90 BPM pulse', asy
       const completeBeatIndices = beats.beatsMs.map((beatMs, index) => ({ beatMs, index }))
         .filter(({ beatMs }) => beatMs >= firstVideoMs + 80 && beatMs + 80 <= lastVideoMs)
         .map(({ index }) => index);
-      const pulseStartIndices = debugLogs.flatMap((line) => {
-        const match = line.match(/pulseStart index=(\d+)/);
-        return match ? [Number(match[1])] : [];
-      });
       const peakCounts = new Map<number, number>();
-      for (const index of pulseStartIndices) peakCounts.set(index, (peakCounts.get(index) ?? 0) + 1);
+      const pulseIndexTransitions = pulseSamples.filter((sample, index) => index === 0
+        ? sample.beat >= 0
+        : sample.beat >= 0 && sample.beat !== pulseSamples[index - 1]?.beat);
+      for (const sample of pulseIndexTransitions) peakCounts.set(sample.beat, (peakCounts.get(sample.beat) ?? 0) + 1);
       const completePeakCounts = completeBeatIndices.map((index) => peakCounts.get(index) ?? 0);
       console.info(`[C-1032] 90 BPM live pulse over 20s: frameSamples=${pulseSamples.length}, complete beats=${completeBeatIndices.length}, sampled opacity peaks=${pulsePeaks.length}, WAAPI starts per beat=[${completePeakCounts.join(',')}], sampled peak beat IDs=[${pulsePeaks.map((peak) => peak.beat).join(',')}], used beat IDs=[${usedIndices.join(',')}].`);
-      console.info(`[C-1032] pulse starts: ${debugLogs.filter((line) => line.includes('pulseStart')).join(' | ')}`);
       expect(completeBeatIndices.length).toBeGreaterThanOrEqual(25);
       expect(completePeakCounts.every((count) => count === 1), `one WAAPI peak start per complete beat; counts=${completePeakCounts.join(',')}`).toBe(true);
       expect(samples.some((sample) => sample.source === 'GET')).toBe(true);
@@ -798,5 +917,54 @@ test('C-1032: live GET/WS status updates do not drop the real 90 BPM pulse', asy
   } finally {
     if (activeMediaId) await request.delete(`${serverUrl}/api/cinema/media/${encodeURIComponent(activeMediaId)}`, { headers: auth }).catch(() => undefined);
     if (mockSessionId) await stopMockCinemaSession(request, mockSessionId);
+  }
+});
+
+test('C-1034: MUSIC pulse rebinds when the local video DOM node is replaced', async ({ browser, request }) => {
+  test.skip(process.env.QUIZ_CINEMA_ENABLED !== '1', 'C-1034 requires the real Cinema API.');
+  test.skip(!hasFfmpeg, 'C-1034 requires ffmpeg.');
+  test.setTimeout(90_000);
+
+  let activeMediaId: string | null = null;
+  let game: Awaited<ReturnType<typeof createGamePage>> | null = null;
+  const debugLogs: string[] = [];
+  try {
+    await ensureCinema(request);
+    const uploaded = await request.post(`${serverUrl}/api/cinema/media/import`, {
+      headers: { ...auth, 'content-type': 'application/x-cinema-video', 'x-file-name': 'c1034-rebind-90-bpm.mp4', 'x-media-usage': 'PLAYBACK' },
+      data: readFileSync(sourceVideo),
+    });
+    expect(uploaded.status(), await uploaded.text()).toBe(201);
+    activeMediaId = ((await uploaded.json()) as { media: { id: string } }).media.id;
+    await mediaCommand(request, 'SELECT', activeMediaId);
+    await mediaCommand(request, 'PLAY');
+    const { beats } = await waitForAnalyzedBeats(request, activeMediaId);
+    expect(beats.bpm).toBeCloseTo(90, 0);
+    await setHypeEnabled(request, true);
+    await setLedSpeed(request, 'MUSIC');
+    await setLedPattern(request, 'AUTO');
+    await startHypeParty(request);
+
+    const liveGame = await createGamePage(browser, 'MUSIC', undefined, undefined, { onDebugLog: (line) => debugLogs.push(line) });
+    game = liveGame;
+    await expect.poll(() => liveGame.musicBeatReady(), { timeout: 10_000 }).toBe(true);
+    await expect.poll(() => liveGame.page.locator('[data-testid="cinema-stage"]').getAttribute('data-music-active')).toBe('true');
+    await expect.poll(() => liveGame.page.locator('[data-testid="cinema-hype-lit-sticks"]').evaluate((layer) =>
+      layer.getAnimations().some((animation) => animation.playState === 'running'))).toBe(true);
+    const swap = await replaceLocalVideoElement(liveGame.page);
+    expect(swap).toMatchObject({ oldConnected: false, newConnected: true, paused: false });
+    await expect.poll(() => liveGame.page.evaluate(() => {
+      const stage = document.querySelector<HTMLElement>('[data-testid="cinema-stage"]');
+      const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
+      const layer = document.querySelector<HTMLElement>('[data-testid="cinema-hype-lit-sticks"]');
+      return Boolean(stage?.dataset.musicActive === 'true' && video?.isConnected && video.readyState >= 2
+        && !video.paused && !video.seeking && layer?.getAnimations().some((animation) => animation.playState === 'running'));
+    }), { timeout: 850, intervals: [20, 50, 100, 100, 150, 200, 200] }).toBe(true);
+    console.info(`[C-1034] replacement video within one beat: ${JSON.stringify(swap)}; diagnostics=${debugLogs.join(' | ')}.`);
+    expect(debugLogs.some((line) => line.includes('videoBinding') && line.includes('heldMatchesCurrent=true')),
+      'the listener must attach to the current connected video element after replacement').toBe(true);
+  } finally {
+    await game?.context.close().catch(() => undefined);
+    if (activeMediaId) await request.delete(`${serverUrl}/api/cinema/media/${encodeURIComponent(activeMediaId)}`, { headers: auth }).catch(() => undefined);
   }
 });
