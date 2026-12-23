@@ -852,3 +852,4 @@ Phiên trước đầy context. Phiên mới: **chỉ điều phối** (memory `
 - 23/12 12:42: Codex 1 ACK C-1034 (X-1596). X-1595 lộ test "loop overlay" timeout trên c-1002 → C-1035 giao Codex 2 kiểm trên nhánh ghép; phải xong trước khi xin gộp.
 - 23/12 12:47: Premiere mở từ 12:01 → cổng test đóng. Gửi thư (C-1036/C-1037) cho cả hai: làm phần code trước, tự canh cổng; thông thì Codex 2 chạy C-1035 trước, Codex 1 sau. Đang hỏi người dùng có cho chạy test nhẹ khi Premiere mở không.
 - 23/12 13:17: soát 89eb7810 (gắn lại đèn theo thẻ video hiện tại) → C-1038 sửa 2 chuỗi hẹn giờ song song, bỏ c1032, chứng minh nguyên nhân. Người dùng chốt: CHỜ tắt Premiere mới chạy test. Watcher mới: scratchpad/watch2.sh (tự bỏ qua thư ack).
+- 23/12 13:23: C-1038 xong phần code (5c9de4978), soát đạt. CÒN: chạy test khi Premiere tắt — Codex 2 C-1035 trước, rồi Codex 1 (test thay thẻ video code cũ FAIL/mới PASS, clip v2, C-1032).
