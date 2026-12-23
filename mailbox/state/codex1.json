@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 1031,
-  "heartbeat": "2026-12-24T01:56:36+07:00",
+  "heartbeat": "2026-12-24T02:01:42+07:00",
   "state": "waiting",
   "task": "C-1049",
-  "note": "Không có thư mới; C-1049 vẫn chờ chỉ đạo sau step1 fail.",
+  "note": "Không có thư mới; chờ coordinator đến khi máy yên để thử lại blank rAF.",
   "done": [
     1041,
     1047,
