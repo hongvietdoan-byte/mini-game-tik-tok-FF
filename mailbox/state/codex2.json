@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 1053,
-  "heartbeat": "2026-12-23T23:43:55+07:00",
+  "heartbeat": "2026-12-24T00:03:02+07:00",
   "state": "waiting",
   "task": "C-1057",
-  "note": "A/B/C đã push, typecheck + 25/25 unit pass. E2E chờ Codex1 C-1034-RUN-DONE và coordinator xác nhận đo xong C-0916; chưa có marker hoặc xác nhận mới.",
+  "note": "Không có thư mới; A/B/C đã push, typecheck và 25/25 unit pass. Chờ C-1034-RUN-DONE và xác nhận coordinator đo xong C-0916 trước E2E.",
   "done": []
 }
