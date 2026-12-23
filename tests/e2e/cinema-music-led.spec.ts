@@ -20,6 +20,7 @@ const hasFfmpeg = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status 
 type BeatResult = { bpm: number | null; confidence: number; beatsMs: number[]; sections: Array<{ startMs: number; endMs: number; level: string }> };
 type PulseSample = {
   elapsedMs: number; videoMs: number; opacity: number; beat: number; animationTimeMs: number;
+  animationPlayState: string; animationPending: boolean; visibilityState: DocumentVisibilityState;
   active?: boolean; source?: string; speed?: string; readyState?: number; paused?: boolean; seeking?: boolean;
 };
 type LedPattern = 'AUTO' | 'STEADY' | 'BLINK' | 'ALT' | 'WAVE' | 'TWINKLE';
@@ -48,15 +49,27 @@ async function samplePulseOpacity(page: Page, durationMs = 10_000) {
     if (!layer || !video) throw new Error('C-1030 pulse wrapper or local video is missing.');
     const startedAt = performance.now();
     const samples: PulseSample[] = [];
+    const frameTimesMs: number[] = [];
+    let rafActive = true;
+    let rafId = 0;
+    const captureFrame = (frameMs: number) => {
+      frameTimesMs.push(frameMs);
+      if (rafActive) rafId = requestAnimationFrame(captureFrame);
+    };
+    rafId = requestAnimationFrame(captureFrame);
     while (performance.now() - startedAt < sampleDurationMs) {
+      const sampleNow = performance.now();
+      const animation = layer.getAnimations().find((candidate) => candidate.playState === 'running') ?? layer.getAnimations()[0];
       const opacity = Number.parseFloat(getComputedStyle(layer).opacity);
       samples.push({
-        elapsedMs: performance.now() - startedAt,
+        elapsedMs: sampleNow - startedAt,
         videoMs: video.currentTime * 1_000,
         opacity,
         beat: Number(layer.dataset.musicPulseIndex ?? '-1'),
-        animationTimeMs: opacity >= 0.9
-          ? Number(layer.getAnimations().find((animation) => animation.playState === 'running')?.currentTime ?? -1) : -1,
+        animationTimeMs: Number(animation?.currentTime ?? -1),
+        animationPlayState: animation?.playState ?? 'none',
+        animationPending: animation?.pending ?? false,
+        visibilityState: document.visibilityState,
         active: stage?.dataset.musicActive === 'true',
         source: stage?.dataset.cinemaSnapshotSource ?? 'MISSING',
         speed: stage?.dataset.hypeLedSpeed ?? 'MISSING',
@@ -66,7 +79,9 @@ async function samplePulseOpacity(page: Page, durationMs = 10_000) {
       });
       await new Promise((resolve) => setTimeout(resolve, 2));
     }
-    return samples;
+    rafActive = false;
+    cancelAnimationFrame(rafId);
+    return { samples, frameTimesMs };
   }, durationMs);
 }
 
@@ -490,6 +505,8 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
   await setLedSpeed(request, 'NORMAL');
 
   const { context, page, musicBeatReady, setSpeed, setPattern, setHypeEnabled: setPageHypeEnabled, freezeStateUpdates } = await createGamePage(browser, 'NORMAL');
+  await page.bringToFront();
+  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe('visible');
   let activeMediaId: string | null = mediaId;
   const cdp = await context.newCDPSession(page);
   await cdp.send('Performance.enable');
@@ -580,7 +597,8 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
     expect(alignment.maxErrorMs, 'LED pulse must stay within one 30fps frame plus media-clock error').toBeLessThanOrEqual(55);
     expect(alignmentP95ErrorMs, 'C-1015 p95 beat sync must stay within 80ms').toBeLessThanOrEqual(80);
 
-    const pulseSamples = await samplePulseOpacity(page);
+    const pulseTrace = await samplePulseOpacity(page);
+    const pulseSamples = pulseTrace.samples;
     const pulsePeaks = pulseEntries(pulseSamples);
     const pulseMinimum = Math.min(...pulseSamples.map((sample) => sample.opacity));
     const pulseMaximum = Math.max(...pulseSamples.map((sample) => sample.opacity));
@@ -600,12 +618,19 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
       return expectedMs === undefined ? [] : [peak.videoMs - expectedMs];
     });
     const pulsePeakPhasesMs = pulsePeaks.map((peak) => peak.animationTimeMs);
+    const pulseFrameGapsMs = pulseTrace.frameTimesMs.slice(1).map((frameMs, index) => frameMs - pulseTrace.frameTimesMs[index]!);
+    const maxPulseFrameGapMs = Math.max(0, ...pulseFrameGapsMs);
+    const firstFiveSamplesPerBeat = pulseIndexTransitions.map((transition) => {
+      const startIndex = pulseSamples.indexOf(transition);
+      const samples = pulseSamples.slice(startIndex, startIndex + 5);
+      return `beat=${transition.beat}[${samples.map((sample) => `${sample.opacity.toFixed(3)}@${sample.animationTimeMs.toFixed(1)}ms/${sample.animationPlayState}/pending=${sample.animationPending}`).join(';')}]`;
+    });
     console.info(`[C-1030] 90 BPM opacity pulse over 10s: samples=${pulseSamples.length}, complete beats=${completePulseIndices.length}, threshold peaks=${pulsePeaks.length}, minimum=${pulseMinimum.toFixed(3)}, maximum=${pulseMaximum.toFixed(3)}, complete beat IDs=[${completePulseIndices.join(', ')}], peak beat IDs=[${pulsePeaks.map((peak) => peak.beat).join(', ')}], peak lag raw video-clock=[${pulsePeakLagsMs.map((value) => value.toFixed(1)).join(', ')}]ms, WAAPI phase=[${pulsePeakPhasesMs.map((value) => value.toFixed(1)).join(', ')}]ms.`);
+    console.info(`[C-1046] rAF frame pacing: callbacks=${pulseTrace.frameTimesMs.length}, maxGapMs=${maxPulseFrameGapMs.toFixed(1)}, p95GapMs=${percentile(pulseFrameGapsMs, 0.95).toFixed(1)}, visibility=${[...new Set(pulseSamples.map((sample) => sample.visibilityState))].join(',')}; first five style samples per beat: ${firstFiveSamplesPerBeat.join(' ')}`);
     expect(pulseSamples.length).toBeGreaterThan(500);
     expect(pulsePeaks.length / 10, '90 BPM pulse must not exceed two peaks per second').toBeLessThanOrEqual(2);
     expect(completePulseIndices.length).toBeGreaterThanOrEqual(10);
     expect(completePeakCounts.every((count) => count === 1), `one real WAAPI pulse-index start per complete used beat; counts=${completePeakCounts.join(',')}`).toBe(true);
-    expect(pulseMaximum, 'the sampled pulse must still reach the >=0.95 peak range').toBeGreaterThanOrEqual(0.95);
     expect(pulseMinimum, 'pulse trough must stay at or above 0.45').toBeGreaterThanOrEqual(0.45);
     expect(pulseMinimum, 'pulse trough must stay at or below 0.55').toBeLessThanOrEqual(0.55);
     expect(pulsePeakPhasesMs.every((phase) => phase >= 0 && phase <= 60),
@@ -740,7 +765,7 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
       }
       console.info(`[C-1030] 150 BPM start state: ${JSON.stringify(pulse150Debug)}.`);
       expect(pulse150Debug.running, `150 BPM pulse did not start: ${JSON.stringify(pulse150Debug)}`).toBe(true);
-      const pulse150Samples = await samplePulseOpacity(pulse150Page.page);
+      const pulse150Samples = (await samplePulseOpacity(pulse150Page.page)).samples;
       const pulse150Peaks = pulseEntries(pulse150Samples);
       console.info(`[C-1030] 150 BPM dropped-beat opacity pulse over 10s: samples=${pulse150Samples.length}, threshold peaks=${pulse150Peaks.length}, rate=${(pulse150Peaks.length / 10).toFixed(2)}/s, minimum=${Math.min(...pulse150Samples.map((sample) => sample.opacity)).toFixed(3)}.`);
       expect(pulse150Peaks.length / 10, '150 BPM pulse must drop alternate beats and stay at or below two peaks per second').toBeLessThanOrEqual(2);
@@ -807,6 +832,7 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
     expect(peakFrames.length).toBeGreaterThanOrEqual(25);
     expect(peakIntervalsMs.every((interval) => Math.abs(interval - 667) <= 80),
       `every detected luma peak interval must be within 80ms of 667ms: ${peakIntervalsMs.join(',')}`).toBe(true);
+    expect(pulseMaximum, 'the sampled pulse must still reach the >=0.95 peak range').toBeGreaterThanOrEqual(0.95);
   } finally {
     await context.close().catch(() => undefined);
     await mediaCommand(request, 'PAUSE').catch(() => undefined);
@@ -873,7 +899,7 @@ test('C-1032: live GET/WS status updates do not drop the real 90 BPM pulse', asy
       await expect.poll(() => live.page.locator('[data-testid="cinema-stage"]').getAttribute('data-music-active')).toBe('true');
       debugLogs.length = 0;
       const startedAt = Date.now();
-      const pulseSamplesPromise = samplePulseOpacity(live.page, 20_000);
+      const pulseTracePromise = samplePulseOpacity(live.page, 20_000);
       const updates = [3_000, 8_000, 13_000, 18_000];
       const updatedPlayers: string[] = [];
       const observedLiveActionSnapshots: string[] = [];
@@ -888,10 +914,10 @@ test('C-1032: live GET/WS status updates do not drop the real 90 BPM pulse', asy
         await setLedPattern(request, pattern);
         await expect.poll(() => observedSnapshots.slice(snapshotCountBeforeCommand)
           .some((snapshot) => snapshot.source === expectedSnapshotSource && snapshot.pattern === pattern), { timeout: 5_000 }).toBe(true);
-        observedLiveActionSnapshots.push(`${expectedSnapshotSource}:${pattern}`);
+        observedLiveActionSnapshots.push(`${expectedSnapshotSource}:${pattern}:${index}:${playerId}`);
         updatedPlayers.push(playerId);
       }
-      const pulseSamples = await pulseSamplesPromise;
+      const pulseSamples = (await pulseTracePromise).samples;
       const samples = pulseSamples.flatMap((sample) => typeof sample.active === 'boolean' ? [{
         elapsedMs: sample.elapsedMs,
         active: sample.active,
@@ -927,7 +953,7 @@ test('C-1032: live GET/WS status updates do not drop the real 90 BPM pulse', asy
         'MUSIC speed and playback must remain active during the live run').toBe(true);
       expect(readyPlayingSamples / samples.length, 'at least 90% of frames must have a ready video outside brief seek transitions')
         .toBeGreaterThanOrEqual(0.9);
-      console.info(`[C-1032] live Hype snapshots received: players=${updatedPlayers.join(',')}, distinct source/pattern updates=${[...observedLiveActionSnapshots].join(',')}.`);
+      console.info(`[C-1032] live Hype snapshots received: players=${updatedPlayers.join(',')}, distinct source/pattern/index/player updates=${[...observedLiveActionSnapshots].join(',')}.`);
       expect(observedLiveActionSnapshots.length, 'overlay must receive at least three real Hype action updates').toBeGreaterThanOrEqual(3);
       const usedIndices = [...new Set(samples.flatMap((sample) => sample.pulseIndex === null ? [] : [sample.pulseIndex]))];
       expect(usedIndices.length).toBeGreaterThanOrEqual(25);
