@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 1031,
-  "heartbeat": "2026-12-23T15:42:35+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-23T16:08:19+07:00",
+  "state": "waiting",
   "task": "C-1034",
-  "note": "Codex 2 C-1035 da xong; dang do rerun C-1015 pulse peak theo C-1046, sau do full E2E va clip v2",
+  "note": "C-1035 report da co; dang cho 2 Playwright shard 1/2 va 2/2 cua phien khac dung de tranh chong. Da do C-1046: rAF thua 283-566ms, pulse peak van chua dat 0.95; 8787 dong, Premiere/HD-Player khong thay. Sau khi cong trong moi chay full va quay clip v2.",
   "done": [
     1041
   ]
