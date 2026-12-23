@@ -14,6 +14,8 @@ import {
 import { cinemaHypeStickGeometry } from './cinemaHypeStickGeometry';
 import { calculateCinemaResult, compactCinemaPollOptions, CINEMA_COPY, normalizeCinemaText } from './cinemaText';
 import { shouldPlayCinemaBackgroundVideo } from './cinemaBackground';
+import { fetchWithTimeout } from './cinemaReadTimeout';
+import { CINEMA_DRIVE_STABLE_WINDOW_MS, CinemaDriveRetryPolicy, isCinemaAbortError } from './cinemaDriveRetry';
 import { cinemaPollTimerText } from './cinemaPollTimer';
 import { CinemaFxLayer } from './CinemaFxLayer';
 import { CinemaMc } from './CinemaMc';
@@ -74,7 +76,7 @@ export function useCinemaState(enabled: boolean, pushed: CinemaStatePushPayload 
       if (refreshing) return;
       refreshing = true;
       try {
-        const response = await fetch('/api/cinema/state', { cache: 'no-store', signal: AbortSignal.timeout(3_000) });
+        const response = await fetchWithTimeout('/api/cinema/state', { cache: 'no-store' }, 3_000);
         if (!response.ok) return;
         const next = await response.json() as CinemaStateResponse;
         if (!next || !['QUIZ', 'CINEMA'].includes(next.appMode) || !Number.isFinite(next.serverTimeMs)
@@ -1202,10 +1204,10 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
   const warnedSpill = useRef(false);
   const reportedDriveReady = useRef(false);
   const reportedDriveError = useRef(false);
-  const driveRetryAttempted = useRef(false);
-  const driveRetryAtMs = useRef<number | null>(null);
-  const driveRetryCount = useRef(0);
-  const driveRetryTimer = useRef<number | null>(null);
+  const driveRetry = useRef(new CinemaDriveRetryPolicy());
+  const drivePendingSeek = useRef(false);
+  const driveRetryAwaitingStable = useRef(false);
+  const driveStableSinceMs = useRef<number | null>(null);
   const theme = useTheme();
   const [videoError, setVideoError] = useState(false);
   const [needsAudioGesture, setNeedsAudioGesture] = useState(false);
@@ -1236,6 +1238,8 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
   const resultFooter = result?.footer ?? '';
   const compactPollOptions = compactCinemaPollOptions(poll);
   const canShowVideo = viewState === 'PLAYING' || viewState === 'POLLC';
+  const drivePlayerVisible = Boolean(media.kind === 'DRIVE' && source && !videoError
+    && (canShowVideo || media.state === 'LOADING' || media.state === 'PAUSED' || media.state === 'PLAYING'));
   const retainRemotePlayer = media.kind === 'YOUTUBE' || media.kind === 'DRIVE';
   const globalVideo = viewState === 'POLLC' && !retainRemotePlayer;
   const retainPausedRemotePlayer = media.state === 'PAUSED' && retainRemotePlayer;
@@ -1249,16 +1253,24 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     setNeedsAudioGesture(false);
     reportedDriveReady.current = false;
     reportedDriveError.current = false;
-    driveRetryAttempted.current = false;
-    driveRetryAtMs.current = null;
-    driveRetryCount.current = 0;
-    if (driveRetryTimer.current !== null) window.clearTimeout(driveRetryTimer.current);
-    driveRetryTimer.current = null;
+    driveRetry.current.resetForMedia();
+    drivePendingSeek.current = false;
+    driveRetryAwaitingStable.current = false;
+    driveStableSinceMs.current = null;
     return () => {
-      if (driveRetryTimer.current !== null) window.clearTimeout(driveRetryTimer.current);
-      driveRetryTimer.current = null;
+      driveRetry.current.cancelPending();
+      drivePendingSeek.current = false;
+      driveRetryAwaitingStable.current = false;
+      driveStableSinceMs.current = null;
     };
   }, [media.mediaId]);
+  useEffect(() => {
+    if (drivePlayerVisible) return;
+    driveRetry.current.cancelPending();
+    drivePendingSeek.current = false;
+    driveRetryAwaitingStable.current = false;
+    driveStableSinceMs.current = null;
+  }, [drivePlayerVisible]);
   useEffect(() => {
     const element = video.current;
     if (!element) return;
@@ -1288,11 +1300,11 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
         element.currentTime = targetMs / 1000;
       }
       if (isPlaying) {
-        if (element.paused) void element.play().catch(async () => {
-          if (!active) return;
+        if (element.paused) void element.play().catch(async (error: unknown) => {
+          if (!active || isCinemaAbortError(error)) return;
           element.muted = true;
           try { await element.play(); if (active) setNeedsAudioGesture(true); }
-          catch { if (active) setVideoError(true); }
+          catch (retryError: unknown) { if (active && !isCinemaAbortError(retryError)) setVideoError(true); }
         });
       } else element.pause();
     };
@@ -1348,8 +1360,6 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
 
   const remotePlayerVisible = Boolean(media.kind === 'YOUTUBE' && media.mediaId && media.remoteId && !videoError
     && (canShowVideo || media.state === 'LOADING' || media.state === 'PAUSED' || media.state === 'PLAYING'));
-  const drivePlayerVisible = Boolean(media.kind === 'DRIVE' && source && !videoError
-    && (canShowVideo || media.state === 'LOADING' || media.state === 'PAUSED' || media.state === 'PLAYING'));
   const videoElement = remotePlayerVisible && media.mediaId && media.remoteId ? <CinemaYoutubePlayer
     key={media.mediaId}
     mediaId={media.mediaId}
@@ -1376,6 +1386,14 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     preload="auto"
     aria-label={normalizeCinemaText(CINEMA_COPY.videoLabel)}
     onLoadedMetadata={media.kind === 'DRIVE' ? (event) => {
+      if (drivePendingSeek.current) {
+        const serverNow = Date.now() + clockOffsetMs;
+        const startsAt = media.startsAtServerMs ?? serverNow;
+        const elapsed = media.state === 'PLAYING' ? Math.max(0, serverNow - startsAt) : 0;
+        const targetMs = Math.min(media.durationMs ?? Number.MAX_SAFE_INTEGER, media.positionMs + elapsed);
+        try { event.currentTarget.currentTime = targetMs / 1_000; } catch { /* The new source may not be seekable yet. */ }
+        drivePendingSeek.current = false;
+      }
       if (reportedDriveReady.current) return;
       const durationMs = Math.round(event.currentTarget.duration * 1_000);
       if (Number.isSafeInteger(durationMs) && durationMs >= 1_000 && durationMs <= 43_200_000) {
@@ -1386,27 +1404,29 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
       }
     } : undefined}
     onTimeUpdate={media.kind === 'DRIVE' ? (event) => {
-      if (driveRetryAttempted.current && !event.currentTarget.paused && driveRetryAtMs.current !== null
-        && Date.now() - driveRetryAtMs.current >= 15_000) {
-        driveRetryAttempted.current = false;
-        driveRetryAtMs.current = null;
+      if (driveRetryAwaitingStable.current && !event.currentTarget.paused && driveStableSinceMs.current !== null
+        && Date.now() - driveStableSinceMs.current >= CINEMA_DRIVE_STABLE_WINDOW_MS) {
+        driveRetry.current.markStablePlayback();
+        driveRetryAwaitingStable.current = false;
+        driveStableSinceMs.current = null;
       }
+    } : undefined}
+    onPlaying={media.kind === 'DRIVE' ? () => {
+      if (driveRetryAwaitingStable.current && driveStableSinceMs.current === null) driveStableSinceMs.current = Date.now();
     } : undefined}
     onError={media.kind === 'DRIVE' ? (event) => {
       const element = event.currentTarget;
-      if (!driveRetryAttempted.current && driveRetryCount.current < 5) {
-        driveRetryAttempted.current = true;
-        driveRetryAtMs.current = Date.now();
-        driveRetryCount.current += 1;
+      if (driveStableSinceMs.current !== null && Date.now() - driveStableSinceMs.current >= CINEMA_DRIVE_STABLE_WINDOW_MS)
+        driveRetry.current.markStablePlayback();
+      driveStableSinceMs.current = null;
+      driveRetryAwaitingStable.current = false;
+      const retry = driveRetry.current.schedule(() => {
+        if (video.current !== element) return;
+        drivePendingSeek.current = true;
+        driveRetryAwaitingStable.current = true;
         element.load();
-        driveRetryTimer.current = window.setTimeout(() => {
-          if (video.current !== element) return;
-          const serverNow = Date.now() + clockOffsetMs;
-          const startsAt = media.startsAtServerMs ?? serverNow;
-          const elapsed = media.state === 'PLAYING' ? Math.max(0, serverNow - startsAt) : 0;
-          const targetMs = Math.min(media.durationMs ?? Number.MAX_SAFE_INTEGER, media.positionMs + elapsed);
-          try { element.currentTime = targetMs / 1_000; } catch { /* Metadata may not be available until the retry completes. */ }
-        }, 1_000);
+      });
+      if (retry.kind !== 'exhausted') {
         return;
       }
       if (reportedDriveError.current) return;
@@ -1421,7 +1441,9 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     const element = video.current;
     if (!element) return;
     element.muted = false;
-    void element.play().then(() => setNeedsAudioGesture(false)).catch(() => setNeedsAudioGesture(true));
+    void element.play().then(() => setNeedsAudioGesture(false)).catch((error: unknown) => {
+      if (!isCinemaAbortError(error)) setNeedsAudioGesture(true);
+    });
   }}>{normalizeCinemaText(CINEMA_COPY.audioUnlock)}</button>;
 
   const retainedPlayer = videoElement
