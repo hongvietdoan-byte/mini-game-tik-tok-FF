@@ -186,6 +186,33 @@ test('C-0992 Đèn quẩy không che preview, khớp bố cục và lưu lại s
   const ledToggle = page.getByTestId('cinema-hype-led-toggle');
   await expect(ledToggle).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByTestId('cinema-hype-led-panel')).toHaveCount(0);
+  async function expectNarrowLiveContentFits(state: 'closed' | 'open', width: number) {
+    if (width > 1_100) return;
+    const metrics = await page.evaluate(() => {
+      const live = document.querySelector<HTMLElement>('[data-testid="cinema-col-live"]');
+      const card = document.querySelector<HTMLElement>('[data-testid="cinema-playback-card"]');
+      const load = document.querySelector<HTMLElement>('.cinema-load');
+      if (!live || !card || !load) throw new Error('Thiếu thẻ live, phát hoặc Đo tải để kiểm bbox khổ hẹp.');
+      const liveBounds = live.getBoundingClientRect();
+      const cardBounds = card.getBoundingClientRect();
+      const loadBounds = load.getBoundingClientRect();
+      const playback = Array.from(card.querySelectorAll<HTMLElement>(
+        '.cinema-controls button, .cinema-loop-toggle, .cinema-seek-row button, [data-testid="cinema-seek-slider"], [data-testid="cinema-main-video-volume-slider"]',
+      )).map((element) => {
+        const bounds = element.getBoundingClientRect();
+        return { label: element.getAttribute('aria-label') ?? element.textContent?.trim(), insideCard:
+          bounds.left >= cardBounds.left - 1 && bounds.right <= cardBounds.right + 1
+          && bounds.top >= cardBounds.top - 1 && bounds.bottom <= cardBounds.bottom + 1 };
+      });
+      return { liveScrollExcess: live.scrollHeight - live.clientHeight,
+        loadInsideLive: loadBounds.left >= liveBounds.left - 1 && loadBounds.right <= liveBounds.right + 1
+          && loadBounds.top >= liveBounds.top - 1 && loadBounds.bottom <= liveBounds.bottom + 1,
+        playback };
+    });
+    expect(metrics.liveScrollExcess, `${width}px ${state}: one-column live card must grow with content: ${JSON.stringify(metrics)}`).toBeLessThanOrEqual(1);
+    expect(metrics.loadInsideLive, `${width}px ${state}: load card was clipped outside live column`).toBe(true);
+    for (const control of metrics.playback) expect(control.insideCard, `${width}px ${state}: playback control clipped: ${JSON.stringify(control)}`).toBe(true);
+  }
 
   for (const width of [900, 1_100, 1_360, 1_920]) {
     await page.setViewportSize({ width, height: 1_000 });
@@ -207,6 +234,7 @@ test('C-0992 Đèn quẩy không che preview, khớp bố cục và lưu lại s
       }
     }
     expect(closedGridIntersections, `${width}px closed grid intersections: ${closedGridIntersections.join('; ')}`).toEqual([]);
+    await expectNarrowLiveContentFits('closed', width);
     const pollBefore = width === 1_920 ? await page.getByTestId('cinema-poll-panel').boundingBox() : null;
     const mcBefore = width === 1_920 ? await page.getByTestId('cinema-tabpanel').boundingBox() : null;
     await page.screenshot({ path: join(hypeLedEvidenceDirectory, `panel-closed-${width}.png`), fullPage: true });
@@ -319,6 +347,7 @@ test('C-0992 Đèn quẩy không che preview, khớp bố cục và lưu lại s
         viewportHeight: innerHeight };
     });
     expect(layoutChecks.intersections, `${width}px overlapping layout pairs: ${JSON.stringify(layoutChecks.intersections)}`).toEqual([]);
+    await expectNarrowLiveContentFits('open', width);
     if (width === 1_920) {
       expect(await page.getByTestId('cinema-poll-panel').boundingBox(), 'opening LED changed Poll bbox').toEqual(pollBefore);
       expect(await page.getByTestId('cinema-tabpanel').boundingBox(), 'opening LED changed MC bbox').toEqual(mcBefore);

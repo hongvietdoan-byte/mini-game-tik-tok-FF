@@ -29,7 +29,7 @@ function makeCinemaState(): { appMode: 'CINEMA' | 'QUIZ'; modeEpoch: number; rev
       revision: 3,
       loop: false,
       background: { mediaId: null },
-      media: { state: 'READY', mediaId: null, kind: null, remoteId: null, positionMs: 0, durationMs: null, paused: false, startsAtServerMs: null, error: null },
+      media: { state: 'READY', mediaId: null, kind: null, remoteId: null, isLive: false, positionMs: 0, durationMs: null, paused: false, startsAtServerMs: null, error: null },
       poll: { state: 'IDLE' }, audience: { variant: 'A', slots: [] },
       hype: { enabled: false, energy: 0, partyUntilMs: null, actions: [] },
       hypeLed: DEFAULT_CINEMA_HYPE_LED,

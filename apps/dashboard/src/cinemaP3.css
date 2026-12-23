@@ -235,6 +235,11 @@
   .cinema-tab-list button { flex: 1 1 30%; }
 }
 
+@media (max-width: 1100px) {
+  .cinema-dashboard-grid { grid-template-rows: auto; }
+  .cinema-col-live { height: auto; min-height: 0; overflow: visible; overscroll-behavior: auto; }
+}
+
 @media (min-width: 1400px) and (max-width: 1599px) and (max-height: 850px) {
   .cinema-dashboard-grid { grid-template-rows: 650px auto; }
   .cinema-col-live { height: 650px; }

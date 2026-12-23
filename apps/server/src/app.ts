@@ -93,6 +93,7 @@ import { registerCinemaRoutes } from './cinema/routes';
 import { Audience } from './audience';
 import { LiveSession } from './live/live-session';
 import { CinemaWsPublisher, type CinemaWsChange } from './cinema/cinema-ws-publisher';
+import { ProgramWindowMetricsStore } from './program-window-metrics';
 
 export const DEFAULT_ALLOWED_ORIGINS = [
   'http://127.0.0.1:5173',
@@ -188,6 +189,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   const mcChatPresetStore = new McChatPresetStore(join(dirname(store.path), 'mc-chat-presets.json'));
   const themeStore = new ThemeStore(opts.themesDir ?? join(dirname(store.path), 'themes'), dirname(store.path));
   const allowed = new Set(opts.allowedOrigins ?? DEFAULT_ALLOWED_ORIGINS);
+  const programWindowMetrics = new ProgramWindowMetricsStore(() => scheduler.now());
   const rawCommentRecorder = process.env.TIKTOK_RECORD_RAW_COMMENTS === '1'
     ? new TikTokRawCommentRecorder(join(process.cwd(), 'data'), () => scheduler.now())
     : null;
@@ -858,6 +860,19 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     const loopback = hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '[::1]';
     return loopback && (o === `http://${host}`);
   };
+  const strictLocalSameOrigin = (req: FastifyRequest) => {
+    const origin = req.headers.origin;
+    const host = req.headers.host;
+    if (typeof origin !== 'string' || typeof host !== 'string') return false;
+    try {
+      const parsedOrigin = new URL(origin);
+      const parsedHost = new URL(`http://${host}`);
+      return parsedOrigin.protocol === 'http:' && parsedOrigin.origin === parsedHost.origin &&
+        ['localhost', '127.0.0.1', '[::1]'].includes(parsedOrigin.hostname);
+    } catch {
+      return false;
+    }
+  };
 
   /** Bảo vệ admin: Origin hợp lệ (chống CSRF từ trang khác) + Bearer token. */
   function guard(req: FastifyRequest, reply: FastifyReply, mutating: boolean): boolean {
@@ -1311,6 +1326,27 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     sessionId: rt?.id ?? null,
     web: { dashboard: servedDashboard, overlay: servedOverlay },
   }));
+
+  app.post('/api/program-window/metrics', async (req, reply) => {
+    if (!strictLocalSameOrigin(req)) return reply.code(403).send({ ok: false, code: 'FORBIDDEN_ORIGIN' });
+    const parsed = z.object({
+      windowCode: z.string().uuid(),
+      width: z.number().int().min(1).max(16_384),
+      height: z.number().int().min(1).max(16_384),
+      devicePixelRatio: z.number().finite().gt(0).max(16),
+    }).strict().safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED' });
+    programWindowMetrics.record(parsed.data);
+    return reply.code(204).send();
+  });
+
+  app.get<{ Querystring: { windowCode?: string } }>('/api/program-window/metrics', async (req, reply) => {
+    if (!strictLocalSameOrigin(req)) return reply.code(403).send({ ok: false, code: 'FORBIDDEN_ORIGIN' });
+    const parsed = z.object({ windowCode: z.string().uuid().optional() }).strict().safeParse(req.query ?? {});
+    if (!parsed.success) return reply.code(422).send({ ok: false, code: 'VALIDATION_FAILED' });
+    const windows = programWindowMetrics.list();
+    return { windows: parsed.data.windowCode ? windows.filter((item) => item.windowCode === parsed.data.windowCode) : windows };
+  });
 
   app.get('/api/hud', async () => hudStore.get());
 

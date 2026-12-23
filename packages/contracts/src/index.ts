@@ -1417,6 +1417,7 @@ export const CinemaSnapshotSchema = z.object({
     mediaId: z.string().nullable(),
     kind: CinemaMediaKindSchema.nullable(),
     remoteId: z.string().trim().min(1).max(256).nullable().default(null),
+    isLive: z.boolean().default(false),
     positionMs: z.number().int().nonnegative(),
     durationMs: z.number().int().nonnegative().nullable(),
     paused: z.boolean(),
@@ -1536,6 +1537,7 @@ export const CinemaMediaRecordSchema = z.discriminatedUnion('kind', [
   }),
   CinemaMediaRecordBaseSchema.extend({
     kind: z.literal('YOUTUBE'),
+    isLive: z.boolean().default(false),
     remoteId: z.string().trim().min(1).max(256),
     fileName: z.null(),
     mimeType: z.null(),
@@ -1583,20 +1585,29 @@ export type CinemaMediaBeatsResponse = z.infer<typeof CinemaMediaBeatsResponseSc
 export const CinemaRemoteMediaRequestSchema = z.object({
   url: z.string().trim().min(1).max(2_048),
   label: z.string().trim().min(1).max(255).optional(),
+  live: z.boolean().optional(),
 }).strict();
 export type CinemaRemoteMediaRequest = z.infer<typeof CinemaRemoteMediaRequestSchema>;
 
 /** Overlay reports metadata only after a remote player successfully initializes. */
 export const CinemaRemoteMediaReadySchema = z.object({
-  durationMs: z.number().int().min(1_000).max(43_200_000),
+  durationMs: z.number().int().min(1_000).max(43_200_000).nullable(),
 }).strict();
 export type CinemaRemoteMediaReady = z.infer<typeof CinemaRemoteMediaReadySchema>;
 
 export const CinemaRemotePlayerErrorRequestSchema = z.object({
   code: z.number().int().min(0).max(150).optional(),
   positionMs: z.number().int().min(0).max(43_200_000).optional(),
+  attemptCount: z.number().int().min(1).max(1_000_000).optional(),
 }).strict();
 export type CinemaRemotePlayerErrorRequest = z.infer<typeof CinemaRemotePlayerErrorRequestSchema>;
+
+export const CinemaRemotePlayerRetryRequestSchema = z.object({
+  code: z.number().int().min(0).max(150).optional(),
+  attemptCount: z.number().int().min(1).max(1_000_000),
+  event: z.enum(['ERROR', 'RECONNECT']),
+}).strict();
+export type CinemaRemotePlayerRetryRequest = z.infer<typeof CinemaRemotePlayerRetryRequestSchema>;
 
 export const CinemaRemoteMediaErrorCodeSchema = z.enum([
   'CINEMA_REMOTE_URL_INVALID',

@@ -61,7 +61,7 @@ describe('dashboard Cinema WebSocket revisions', () => {
           modeSwitchDisabledReason: null,
           cinema: {
             revision: 6,
-            media: { state: 'PLAYING', mediaId: 'p6-video', kind: 'LOCAL', positionMs: 1_000, durationMs: 10_000, paused: false, startsAtServerMs: 1_796_788_576_000, error: null },
+            media: { state: 'PLAYING', mediaId: 'p6-video', kind: 'LOCAL', remoteId: null, isLive: false, positionMs: 1_000, durationMs: 10_000, paused: false, startsAtServerMs: 1_796_788_576_000, error: null },
             poll: {
               state: 'OPEN', questionId: 'p6-poll', title: 'Chọn đội', subtitle: null,
               options: [{ index: 0, label: 'Alpha' }, { index: 1, label: 'Bravo' }, { index: 2, label: 'Charlie' }],

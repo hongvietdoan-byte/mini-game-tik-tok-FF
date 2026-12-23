@@ -9,7 +9,7 @@ const media: CinemaMediaRecord[] = [{
   durationMs: 5_000, videoCodec: 'H.264', audioCodec: 'AAC', warning: null, source: 'FILE',
 }];
 const youtube: CinemaMediaRecord = {
-  id: 'youtube-1', label: 'Trailer', kind: 'YOUTUBE', usage: 'PLAYBACK', remoteId: 'abc123', fileName: null, mimeType: null, sizeBytes: 0,
+  id: 'youtube-1', label: 'Trailer', kind: 'YOUTUBE', usage: 'PLAYBACK', remoteId: 'abc123', isLive: false, fileName: null, mimeType: null, sizeBytes: 0,
   durationMs: null, videoCodec: null, audioCodec: null, warning: null, source: 'LINK',
 };
 const background: CinemaMediaRecord = {

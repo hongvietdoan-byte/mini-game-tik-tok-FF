@@ -47,7 +47,7 @@ const media: CinemaMediaRecord[] = [
   { id: 'p3-file-backstage', label: 'Hậu trường ngày 1', kind: 'LOCAL', usage: 'PLAYBACK', remoteId: null, fileName: 'hau-truong-ngay-1.webm', mimeType: 'video/webm', sizeBytes: 128_000_000, durationMs: 305_000, videoCodec: 'VP9', audioCodec: 'Opus', warning: null, source: 'FILE' },
 ];
 const remoteMedia: CinemaMediaRecord[] = [
-  { id: 'p3-youtube-highlight', label: 'YouTube · abcdefghijk', kind: 'YOUTUBE', usage: 'PLAYBACK', remoteId: 'abcdefghijk', fileName: null, mimeType: null, sizeBytes: 0, durationMs: null, videoCodec: null, audioCodec: null, warning: null, source: 'LINK' },
+  { id: 'p3-youtube-highlight', label: 'YouTube · abcdefghijk', kind: 'YOUTUBE', usage: 'PLAYBACK', remoteId: 'abcdefghijk', isLive: false, fileName: null, mimeType: null, sizeBytes: 0, durationMs: null, videoCodec: null, audioCodec: null, warning: null, source: 'LINK' },
   { id: 'p3-drive-highlight', label: 'Google Drive · drive_file_012345', kind: 'DRIVE', usage: 'PLAYBACK', remoteId: 'drive_file_012345', fileName: null, mimeType: null, sizeBytes: 0, durationMs: null, videoCodec: null, audioCodec: null, warning: null, source: 'LINK' },
 ];
 const rows: Array<Pick<P3LoadMetric, 'id' | 'label' | 'unit'>> = [
