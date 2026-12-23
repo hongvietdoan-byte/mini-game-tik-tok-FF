@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 1031,
-  "heartbeat": "2026-12-23T16:16:32+07:00",
+  "heartbeat": "2026-12-23T16:23:47+07:00",
   "state": "waiting",
   "task": "C-1034",
-  "note": "Typecheck xanh; dang cho Playwright shard 1/2 PID 72828 cua phien khac (shard 2/2 da dung). Khong tat/chong test; C2 status waiting, C-1035-RUN-DONE. Full E2E + clip v2 se chay ngay khi shard con lai dung.",
+  "note": "PID 72828 shard truoc da dung; hien co Playwright process PID 21084 chay cinema-p3-dashboard/cinema-p6-real tu 16:20:14. Khong chong/tat; 8787 dong. Full cinema-music-led + quay clip v2 se chay khi process nay dung; X-1611 hoi coordinator owner.",
   "done": [
     1041
   ]
