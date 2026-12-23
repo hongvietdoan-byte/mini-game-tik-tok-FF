@@ -1,4 +1,4 @@
-import { DEFAULT_CINEMA_FX, DEFAULT_CINEMA_HYPE_LED, SessionConfigSchema, type AppMode, type CinemaAudioCommand, type CinemaBackgroundCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaHypeLedSettings, type CinemaHypeState, type CinemaLiveConnection, type CinemaLoopCommand, type CinemaMediaDeleteResponse, type CinemaMediaJob, type CinemaMediaRecord, type CinemaMediaUsage, type CinemaPollOpenRequest, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot, type ConnectionStatus, type LiveSource, type McDirectorState } from '@quiz/contracts';
+import { CinemaMediaBeatsResponseSchema, DEFAULT_CINEMA_FX, DEFAULT_CINEMA_HYPE_LED, SessionConfigSchema, type AppMode, type CinemaAudioCommand, type CinemaBackgroundCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaHypeLedSettings, type CinemaHypeState, type CinemaLiveConnection, type CinemaLoopCommand, type CinemaMediaBeatsResponse, type CinemaMediaDeleteResponse, type CinemaMediaJob, type CinemaMediaRecord, type CinemaMediaUsage, type CinemaPollOpenRequest, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot, type ConnectionStatus, type LiveSource, type McDirectorState } from '@quiz/contracts';
 import { ApiError } from './api/client';
 import { p3CinemaFixture, type P3CinemaFixture, type P3CinemaJobView } from './mock/p3Fixtures';
 
@@ -145,6 +145,10 @@ export const cinemaApi = {
   listMedia(token: string) {
     if (p3Mock && p3Fixture) return Promise.resolve({ media: p3Fixture.media, jobs: p3Fixture.jobs });
     return request<CinemaMediaListResponse>('/api/cinema/media', token);
+  },
+  getMediaBeats(token: string, mediaId: string) {
+    return p3Request<CinemaMediaBeatsResponse>(`/api/cinema/media/${encodeURIComponent(mediaId)}/beats`, token)
+      .then((response) => CinemaMediaBeatsResponseSchema.parse(response));
   },
   deleteMedia(token: string, mediaId: string) {
     if (p3Mock && p3Fixture) {

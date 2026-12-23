@@ -79,6 +79,7 @@
 .cinema-hype-led-speeds button[aria-pressed="true"] { border-color:#d4af58; color:#ffe1a1; background:#302719; }
 .cinema-hype-led-speeds button:disabled,.cinema-hype-led-reset:disabled { opacity:.48; cursor:not-allowed; }
 .cinema-hype-led-speed-row.is-disabled .cinema-hype-led-speeds { opacity:.55; }
+.cinema-hype-led-beat-status { grid-column:2; margin-top:-5px; color:#f2d995; font-size:11px; line-height:1.35; }
 .cinema-hype-led-tap-message { color:#f2d995; font-size:12px; font-variant-numeric:tabular-nums; }
 .cinema-hype-led-brightness { display:grid; grid-template-columns:minmax(0,1fr) 42px; align-items:center; gap:9px; min-width:0; }
 .cinema-hype-led-brightness input { width:100%; min-width:0; accent-color:#d4af58; }

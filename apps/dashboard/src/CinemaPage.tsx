@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_HYPE_LED } from '@quiz/contracts';
-import type { AdminSnapshot, CinemaAudioCommand, CinemaCrowdVariant, CinemaFxSettings, CinemaHypeLedSettings, CinemaMediaRecord, CinemaSeatPaceSettings, CinemaWaitingMusicTrackId, ConnectionStatus, McDirectorState } from '@quiz/contracts';
+import type { AdminSnapshot, CinemaAudioCommand, CinemaCrowdVariant, CinemaFxSettings, CinemaHypeLedSettings, CinemaMediaBeatsResponse, CinemaMediaRecord, CinemaSeatPaceSettings, CinemaWaitingMusicTrackId, ConnectionStatus, McDirectorState } from '@quiz/contracts';
 import { ApiError, shouldMarkCinemaPushSeen } from './api/client';
 import type { CinemaWsUpdate, DashboardClient, McVoiceStatusCode, SocketStatus } from './api/client';
 import { cinemaApi, type CinemaLikeLeader, type CinemaMediaCommandInput, type CinemaStateResponse } from './cinemaApi';
@@ -16,6 +16,7 @@ import { useLoadBoard } from './load/useLoadBoard';
 import { cinemaPageStatus } from './p3Ui';
 import { sendWithSingleStaleRevisionRetry } from './cinemaCommand';
 import { cinemaMediaPositionAt, formatCinemaPlaybackTime } from './cinemaPlayback';
+import { cinemaBeatStatusMessage, cinemaMusicPreviewClockMs } from './cinemaMusicPreview';
 import { cinemaAutomaticProbeCandidates, cinemaPreviewSource, CINEMA_VIDEO_PROBE_UNKNOWN_MESSAGE, CINEMA_VIDEO_PLAYBACK_WARNING, createCinemaVideoProbeSession, type CinemaVideoProbePriority, type CinemaVideoProbeResult } from './cinemaVideoProbe';
 import { buildCommandEnvelope } from './logic';
 import { displayTikTokUsername, isValidTikTokUsername } from './tiktokSessionLogic';
@@ -94,6 +95,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const [ledTapMessage, setLedTapMessage] = useState('');
   const [ledPreviewReducedMotion, setLedPreviewReducedMotion] = useState(false);
   const [media, setMedia] = useState<CinemaMediaRecord[]>([]);
+  const [mediaBeatPreview, setMediaBeatPreview] = useState<{ mediaId: string; beats: CinemaMediaBeatsResponse } | null>(null);
   const [mediaHasLoaded, setMediaHasLoaded] = useState(false);
   const mediaHasLoadedRef = useRef(false);
   const knownMediaIdsRef = useRef(new Set<string>());
@@ -406,18 +408,38 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   }, [refresh]);
 
   const selected = media.find((item) => item.id === state?.cinema.media.mediaId) ?? null;
+  useEffect(() => {
+    let active = true;
+    if (!selected || selected.kind !== 'LOCAL' || selected.beatStatus !== 'READY') {
+      setMediaBeatPreview(null);
+      return () => { active = false; };
+    }
+    setMediaBeatPreview(null);
+    void cinemaApi.getMediaBeats(token, selected.id).then((beats) => {
+      if (active) setMediaBeatPreview({ mediaId: selected.id, beats });
+    }).catch(() => {
+      if (active) setMediaBeatPreview(null);
+    });
+    return () => { active = false; };
+  }, [selected?.beatStatus, selected?.id, selected?.kind, token]);
   const hype = state?.cinema.hype ?? { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
   const persistedHypeLed = state?.cinema.hypeLed ?? DEFAULT_CINEMA_HYPE_LED;
   const hypeLed = hypeLedDraft ?? persistedHypeLed;
   const visibleHypeLed = ledBrightnessDraft === null ? hypeLed : { ...hypeLed, brightnessPercent: ledBrightnessDraft };
   const previewHypeLed = ledPreviewReducedMotion ? { ...visibleHypeLed, pattern: 'STEADY' as const } : visibleHypeLed;
-  const ledPreviewFrame = ledFrame(clockNowServerMs, previewHypeLed);
   const mediaState = state?.cinema.media;
   const playbackPositionMs = mediaState ? cinemaMediaPositionAt(mediaState, clockNowServerMs) : 0;
+  const selectedBeats = selected && mediaBeatPreview?.mediaId === selected.id ? mediaBeatPreview.beats : null;
+  const musicPreviewClockMs = visibleHypeLed.speed === 'MUSIC' && selected
+    ? cinemaMusicPreviewClockMs({ beatStatus: selected.beatStatus, isPlaying: mediaState?.state === 'PLAYING', playbackPositionMs, beats: selectedBeats })
+    : null;
+  const ledPreviewClockMs = musicPreviewClockMs ?? clockNowServerMs;
+  const ledPreviewSettings = visibleHypeLed.speed === 'MUSIC' ? { ...previewHypeLed, speed: 'NORMAL' as const, tap: null } : previewHypeLed;
   const durationLabelMs = mediaState?.durationMs !== null && mediaState?.durationMs !== undefined
     && Number.isFinite(mediaState.durationMs) && mediaState.durationMs > 0 ? mediaState.durationMs : null;
   const seekDraftActive = seekDraggingRef.current || performance.now() < seekHoldUntilRef.current;
   const backgroundMediaId = state?.cinema.background?.mediaId ?? null;
+  const ledBeatStatusText = cinemaBeatStatusMessage(selected?.beatStatus);
   useEffect(() => {
     const isPlaying = mediaState?.state === 'PLAYING';
     videoProbeSessionRef.current?.setAutomaticPaused(isPlaying);
@@ -1061,8 +1083,11 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
                     onClick={() => updateHypeLed({ speed, tap: null })}>{label}</button>)}
                   <button type="button" data-testid="cinema-hype-led-tap" aria-pressed={visibleHypeLed.speed === 'TAP'}
                     disabled={!canControl || visibleHypeLed.pattern === 'STEADY'} onClick={tapLedBeat}>Gõ nhịp</button>
+                  <button type="button" data-testid="cinema-hype-led-music" aria-pressed={visibleHypeLed.speed === 'MUSIC'}
+                    disabled={!canControl} onClick={() => updateHypeLed({ speed: 'MUSIC', tap: null })}>Theo nhạc MV</button>
                   {ledTapMessage && <output className="cinema-hype-led-tap-message" aria-live="polite">{ledTapMessage}</output>}
                 </div>
+                {ledBeatStatusText && <output className="cinema-hype-led-beat-status" data-testid="cinema-hype-led-beat-status" aria-live="polite">{ledBeatStatusText}</output>}
               </div>
               <div className="cinema-hype-led-row">
                 <label htmlFor="cinema-hype-led-brightness">Độ sáng</label>
@@ -1077,9 +1102,9 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
             </div>
             <aside className="cinema-hype-led-preview-block">
               <span>6 que xem thử</span>
-              <div className="cinema-hype-led-preview" data-testid="cinema-hype-led-preview" data-frame-mode={ledPreviewFrame.mode}>
+              <div className="cinema-hype-led-preview" data-testid="cinema-hype-led-preview" data-frame-mode={ledFrame(ledPreviewClockMs, ledPreviewSettings).mode}>
                 {Array.from({ length: 6 }, (_, index) => {
-                  const stick = ledStickFrame(clockNowServerMs, previewHypeLed, `cinema-preview-${index + 1}`, index);
+                  const stick = ledStickFrame(ledPreviewClockMs, ledPreviewSettings, `cinema-preview-${index + 1}`, index);
                   return <i key={index} aria-hidden="true" style={{ backgroundColor: stick.color, opacity: stick.brightnessPercent / 100 }} />;
                 })}
               </div>
