@@ -926,19 +926,14 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
       const heads = [...document.querySelectorAll<HTMLElement>('[data-testid="cinema-audience-slot"]')];
       const sticks = [...document.querySelectorAll<HTMLElement>('[data-testid="cinema-hype-light-stick"]')];
       const names = [...document.querySelectorAll<HTMLElement>('.cinema-nameplates .cinema-nameplate')];
-      return { total: heads.length, sticks: sticks.length, everyEvenSeatHops: heads.filter((head) => Number(head.dataset.column) % 2 === 0).every((head) => head.dataset.hypeDance === 'on'),
-        everyEvenNameplateHops: names.filter((name) => Number(name.dataset.column) % 2 === 0).every((name) => name.classList.contains('cinema-hype-nameplate-dancer')),
-        noOddNameplateHops: names.filter((name) => Number(name.dataset.column) % 2 === 1).every((name) => !name.classList.contains('cinema-hype-nameplate-dancer')),
-        everySeatHasStick: heads.every((head) => sticks.some((stick) => stick.dataset.seatId === head.dataset.seatId)),
-        everySeatMoves: heads.every((head) => head.dataset.column && (Number(head.dataset.column) % 2 === 0
-          ? head.dataset.hypeDance === 'on' : sticks.some((stick) => stick.dataset.seatId === head.dataset.seatId))) };
+      return { total: heads.length, sticks: sticks.length, everySeatHops: heads.every((head) => head.dataset.hypeDance === 'on'),
+        everyNameplateHops: names.every((name) => name.classList.contains('cinema-hype-nameplate-dancer')),
+        everySeatHasStick: heads.every((head) => sticks.some((stick) => stick.dataset.seatId === head.dataset.seatId)) };
     });
     expect(partyMotionAudit.total).toBe(50);
-    expect(partyMotionAudit.everyEvenSeatHops).toBe(true);
-    expect(partyMotionAudit.everyEvenNameplateHops).toBe(true);
-    expect(partyMotionAudit.noOddNameplateHops).toBe(true);
+    expect(partyMotionAudit.everySeatHops).toBe(true);
+    expect(partyMotionAudit.everyNameplateHops).toBe(true);
     expect(partyMotionAudit.everySeatHasStick).toBe(true);
-    expect(partyMotionAudit.everySeatMoves).toBe(true);
     expect(partyMotionAudit.sticks).toBe(50);
     await expect(page.locator('.cinema-hype-party-layer, .cinema-nameplate-row')).toHaveCount(0);
     const firstPartyProgress = Number(await partyProgress.getAttribute('aria-valuenow'));
@@ -2456,6 +2451,65 @@ test('C-0927 keeps QUAY and DEN independent on one person through opposite actio
     audienceCount = 0;
     await expect(page.locator('[data-testid="cinema-audience-slot"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(0);
+  } finally {
+    audienceCount = previousAudienceCount;
+    activeCinemaHype = previousHype;
+  }
+});
+
+test('C-1049 paints every stick with its configured colour in all custom LED settings', async ({ page }) => {
+  test.setTimeout(70_000);
+  const previousAudienceCount = audienceCount;
+  const previousHype = activeCinemaHype;
+  const auto = ['#ff2f9a', '#12b8ff', '#ffc21a', '#35f05a', '#a24dff'];
+  const base = { colorMode: 'AUTO', colorA: '#ffc21a', colorB: '#35f05a', pattern: 'AUTO', speed: 'NORMAL', brightnessPercent: 100, tap: null as null | object };
+  const cases = [
+    { name: 'mặc định Vừa', led: { ...base, colorA: '#ff2f9a', colorB: '#12b8ff' }, ms: 1_000, allowed: auto, min: 1 },
+    { name: 'Nhanh', led: { ...base, speed: 'FAST' }, ms: 10_000, allowed: auto, min: 5 },
+    { name: 'Chậm', led: { ...base, speed: 'SLOW' }, ms: 5_600, allowed: auto, min: 3 },
+    { name: 'Gõ nhịp', led: { ...base, speed: 'TAP', tap: { periodMs: 450, anchorServerMs: 0 } }, ms: 4_000, allowed: auto, min: 3 },
+    { name: 'độ sáng 60', led: { ...base, brightnessPercent: 60 }, ms: 3_800, allowed: auto, min: 3 },
+    ...['STEADY', 'BLINK', 'ALT', 'WAVE', 'TWINKLE', 'AUTO'].flatMap((pattern) => [
+      { name: `Một màu ${pattern}`, led: { ...base, colorMode: 'SINGLE', pattern }, ms: 700, allowed: ['#ffc21a'], min: 1 },
+      { name: `Hai màu ${pattern}`, led: { ...base, colorMode: 'DUAL', pattern }, ms: 700, allowed: ['#ffc21a', '#35f05a'], min: 2 },
+      { name: `Mỗi người ${pattern}`, led: { ...base, colorMode: 'PER_PERSON', pattern }, ms: 700, allowed: auto, min: 5 },
+    ]),
+  ];
+  let led: object = cases[0]!.led;
+  try {
+    audienceCount = 50;
+    activeCinemaHype = { enabled: true, energy: 0, partyUntilMs: null, actions: Array.from({ length: 50 }, (_, index) => ({
+      playerId: `opaque-${index + 1}`, kind: 'DEN' as const, untilMs: Date.now() + 120_000,
+    })) };
+    setCurrentMode('WAITING');
+    await page.setViewportSize({ width: 1_080, height: 1_920 });
+    await intercept(page);
+    await page.unroute('**/api/cinema/state*');
+    await page.route('**/api/cinema/state*', (route) => {
+      const state = stateFor(currentMode);
+      return route.fulfill({ json: { ...state, cinema: { ...state.cinema, hypeLed: led } } });
+    });
+    await page.goto('/?mock=lobby&cinema=1&phase=WAITING');
+    await expect(page.getByTestId('cinema-hype-light-stick')).toHaveCount(48, { timeout: 15_000 });
+    for (const item of cases) {
+      led = item.led;
+      await page.waitForTimeout(900);
+      const seen = await page.evaluate(async (durationMs) => {
+        const colours = new Set<string>();
+        const end = performance.now() + durationMs;
+        while (performance.now() < end) {
+          for (const node of document.querySelectorAll('[data-testid="cinema-hype-light-stick"] > b')) {
+            const rgb = getComputedStyle(node).backgroundImage.match(/rgb\((\d+), (\d+), (\d+)\)/u);
+            colours.add(rgb ? `#${rgb.slice(1, 4).map((part) => Number(part).toString(16).padStart(2, '0')).join('')}` : 'missing');
+          }
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        return [...colours];
+      }, item.ms);
+      console.log(`C-1049 ${item.name}: ${seen.join(' ')}`);
+      expect.soft(seen.filter((colour) => !item.allowed.includes(colour)), `${item.name}: màu lạ`).toEqual([]);
+      expect.soft(seen.length, `${item.name}: số màu thấy được`).toBeGreaterThanOrEqual(item.min);
+    }
   } finally {
     audienceCount = previousAudienceCount;
     activeCinemaHype = previousHype;

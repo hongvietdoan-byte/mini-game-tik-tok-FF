@@ -20,7 +20,7 @@ describe('cinemaMusicPreviewClockMs', () => {
 describe('cinemaBeatStatusMessage', () => {
   it('shows the requested status text and leaves NONE/legacy media quiet', () => {
     expect(cinemaBeatStatusMessage('ANALYZING')).toBe('Đang đọc nhạc của MV…');
-    expect(cinemaBeatStatusMessage('READY')).toBe('Đèn theo nhạc MV');
+    expect(cinemaBeatStatusMessage('READY')).toBe('MV đã sẵn sàng để đèn theo nhạc');
     expect(cinemaBeatStatusMessage('LOW_CONFIDENCE')).toBe('MV này khó bắt nhịp, đèn chạy tốc độ Vừa');
     expect(cinemaBeatStatusMessage('FAILED')).toBe('MV này khó bắt nhịp, đèn chạy tốc độ Vừa');
     expect(cinemaBeatStatusMessage('UNSUPPORTED')).toBe('Chỉ dùng được với video tải lên');

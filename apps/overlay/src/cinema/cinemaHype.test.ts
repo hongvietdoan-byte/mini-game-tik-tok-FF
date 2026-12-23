@@ -106,7 +106,7 @@ describe('resolvePersonHype', () => {
     column,
   })))))('$name', ({ actions, party, column }) => {
     const actionKinds = new Set(actions.map((action) => action.kind));
-    const expectedDance = actionKinds.has('QUAY') || (party && column % 2 === 0);
+    const expectedDance = actionKinds.has('QUAY') || party;
     const expectedLight = actionKinds.has('DEN') || party;
     expect(resolvePersonHype(actions, party, { row: 1, column }, 1_000)).toEqual({ dance: expectedDance, light: expectedLight });
   });
