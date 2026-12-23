@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 1031,
-  "heartbeat": "2026-12-24T02:49:51+07:00",
+  "heartbeat": "2026-12-24T02:55:56+07:00",
   "state": "waiting",
   "task": "C-1049",
-  "note": "Không có thư mới; chờ coordinator đến 20:35.",
+  "note": "Không có thư mới; chờ coordinator.",
   "done": [
     1041,
     1047,
