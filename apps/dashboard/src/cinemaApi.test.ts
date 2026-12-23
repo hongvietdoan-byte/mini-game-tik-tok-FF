@@ -1,5 +1,49 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cinemaApi } from './cinemaApi';
+import { CinemaReadTimeoutError, CINEMA_READ_TIMEOUT_MS } from '../../overlay/src/cinema/cinemaReadTimeout';
+
+describe('Cinema API: bounded read requests', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ['state', () => cinemaApi.getState()],
+    ['media list', () => cinemaApi.listMedia('admin-secret')],
+    ['top likes', () => cinemaApi.getTopLikes('admin-secret')],
+  ])('times out the %s read after five seconds', async (_label, read) => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+    })));
+
+    const result = expect(read()).rejects.toBeInstanceOf(CinemaReadTimeoutError);
+    await vi.advanceTimersByTimeAsync(CINEMA_READ_TIMEOUT_MS);
+    await result;
+  });
+
+  it('does not add the read timeout to write commands', async () => {
+    vi.useFakeTimers();
+    let resolveFetch!: (response: Response) => void;
+    let requestSignal: AbortSignal | null | undefined;
+    vi.stubGlobal('fetch', vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      requestSignal = init?.signal;
+      return new Promise<Response>((resolve) => { resolveFetch = resolve; });
+    }));
+
+    let settled = false;
+    const write = cinemaApi.setLoop('admin-secret', true, 41).then((value) => { settled = true; return value; });
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(CINEMA_READ_TIMEOUT_MS);
+    expect(requestSignal).toBeUndefined();
+    expect(settled).toBe(false);
+    resolveFetch(new Response(JSON.stringify({ ok: true, commandId: 'loop', duplicate: false, appMode: 'CINEMA', modeEpoch: 1, revision: 42 }), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }));
+    await expect(write).resolves.toMatchObject({ revision: 42 });
+  });
+});
 
 describe('Cinema API: top likes', () => {
   afterEach(() => vi.unstubAllGlobals());

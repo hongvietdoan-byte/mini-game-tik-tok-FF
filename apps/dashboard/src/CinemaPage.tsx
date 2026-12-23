@@ -22,6 +22,8 @@ import { buildCommandEnvelope } from './logic';
 import { displayTikTokUsername, isValidTikTokUsername } from './tiktokSessionLogic';
 import { mcVoiceStatusPresentation } from './mcVoiceStatus';
 import { CINEMA_LED_COLORS, cinemaLedTapPeriodMs, ledFrame, ledStickFrame } from '../../overlay/src/cinema/ledShow';
+import { CinemaReadTimeoutError } from '../../overlay/src/cinema/cinemaReadTimeout';
+import { runSingleFlight } from './cinemaSingleFlight';
 
 function dateTimeLocal(value: number) {
   const date = new Date(value - new Date().getTimezoneOffset() * 60_000);
@@ -89,6 +91,7 @@ function MutedPreview({ state, media, probeStatus }: { state: CinemaStateRespons
 
 export function CinemaPage({ token, client, snapshot, isMock }: { token: string; client: DashboardClient; snapshot: AdminSnapshot | null; isMock: boolean }) {
   const [state, setState] = useState<CinemaStateResponse | null>(null);
+  const [readWarning, setReadWarning] = useState(false);
   const cinemaStateRef = useRef<CinemaStateResponse | null>(null);
   const [hypeLedDraft, setHypeLedDraft] = useState<CinemaHypeLedSettings | null>(null);
   const hypeLedDraftRef = useRef<CinemaHypeLedSettings>(DEFAULT_CINEMA_HYPE_LED);
@@ -149,6 +152,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const seekDraggingRef = useRef(false);
   const seekHoldUntilRef = useRef(0);
   const [busy, setBusy] = useState(false);
+  const refreshInFlightRef = useRef<Promise<void> | null>(null);
   const [message, setMessage] = useState('');
   const [dimDraft, setDimDraft] = useState<number | null>(null);
   const lastSentDim = useRef<number | null>(null);
@@ -331,14 +335,21 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     tabButtonRefs.current[nextIndex]?.focus();
   }
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(() => runSingleFlight(refreshInFlightRef, async () => {
     const refreshSequence = ++refreshSequenceRef.current;
     const requestedAt = Date.now();
     try {
-      const [next, list, likes] = await Promise.all([
+      const [stateResult, mediaResult, likesResult] = await Promise.allSettled([
         cinemaApi.getState(), token || isP3Mock ? cinemaApi.listMedia(token) : Promise.resolve({ media: [], jobs: [] }), cinemaApi.getTopLikes(token),
       ]);
+      if (stateResult.status === 'rejected') throw stateResult.reason;
+      if (mediaResult.status === 'rejected') throw mediaResult.reason;
+      if (likesResult.status === 'rejected') throw likesResult.reason;
+      const next = stateResult.value;
+      const list = mediaResult.value;
+      const likes = likesResult.value;
       if (refreshSequence !== refreshSequenceRef.current) return;
+      setReadWarning(false);
       if (cinemaStatePushAtRef.current <= requestedAt) {
         acceptCinemaState(next, Date.now());
       }
@@ -349,9 +360,10 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
         setLikeCountsApproximate(likes.approximate);
       }
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'Không tải được trạng thái Cinema.', 'error');
+      if (error instanceof CinemaReadTimeoutError || error instanceof TypeError) setReadWarning(true);
+      else notify(error instanceof Error ? error.message : 'Không tải được trạng thái Cinema.', 'error');
     }
-  }, [acceptCinemaState, isP3Mock, notify, token, updateMediaList]);
+  }), [acceptCinemaState, isP3Mock, notify, token, updateMediaList]);
 
   useEffect(() => client.subscribeCinema?.((update: CinemaWsUpdate) => {
     if (update.kind === 'status') {
@@ -1014,6 +1026,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     {message && <div className={'cinema-toast cinema-toast-' + messageKind} role={messageKind === 'error' ? 'alert' : 'status'}>
       <span>{message}</span><button type="button" aria-label="Đóng thông báo" onClick={() => setMessage('')}>×</button>
     </div>}
+    {readWarning && <div className="cinema-toast cinema-toast-info" data-testid="cinema-read-warning" role="status">Máy chủ chưa phản hồi, đang thử lại</div>}
     {state?.appMode !== 'CINEMA' && <div className="cinema-toast cinema-toast-info" role="note">Đổi sang Cinema bằng nút trên cùng để phát và điều khiển video.</div>}
     <div className={'cinema-dashboard-grid' + (ledPanelOpen ? ' is-led-panel-open' : '')} data-p3-mock={isP3Mock ? 'true' : undefined}>
       <section className="cinema-col-live" data-testid="cinema-col-live">

@@ -1,6 +1,7 @@
 import { CinemaMediaBeatsResponseSchema, DEFAULT_CINEMA_FX, DEFAULT_CINEMA_HYPE_LED, SessionConfigSchema, type AppMode, type CinemaAudioCommand, type CinemaBackgroundCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaHypeLedSettings, type CinemaHypeState, type CinemaLiveConnection, type CinemaLoopCommand, type CinemaMediaBeatsResponse, type CinemaMediaDeleteResponse, type CinemaMediaJob, type CinemaMediaRecord, type CinemaMediaUsage, type CinemaPollOpenRequest, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot, type ConnectionStatus, type LiveSource, type McDirectorState } from '@quiz/contracts';
 import { ApiError } from './api/client';
 import { p3CinemaFixture, type P3CinemaFixture, type P3CinemaJobView } from './mock/p3Fixtures';
+import { CINEMA_READ_TIMEOUT_MS, fetchWithTimeout } from '../../overlay/src/cinema/cinemaReadTimeout';
 
 export type CinemaStateResponse = {
   appMode: AppMode;
@@ -105,11 +106,12 @@ function p3Request<T>(path: string, token: string, init?: RequestInit) {
   return request<T>(path, token, init);
 }
 
-async function request<T>(path: string, token: string | null, init: RequestInit = {}): Promise<T> {
+async function request<T>(path: string, token: string | null, init: RequestInit = {}, timeoutMs?: number): Promise<T> {
   const headers = new Headers(init.headers);
   if (token) headers.set('Authorization', `Bearer ${token}`);
   if (init.body && typeof init.body === 'string' && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-  const response = await fetch(path, { ...init, headers });
+  const requestInit = { ...init, headers };
+  const response = timeoutMs === undefined ? await fetch(path, requestInit) : await fetchWithTimeout(path, requestInit, timeoutMs);
   const body = await response.json().catch(() => ({})) as Record<string, unknown>;
   if (!response.ok) throw new ApiError(typeof body.message === 'string' ? body.message : `Yêu cầu thất bại (${response.status}).`, response.status, typeof body.code === 'string' ? body.code : undefined, body);
   return body as T;
@@ -118,7 +120,7 @@ async function request<T>(path: string, token: string | null, init: RequestInit 
 export const cinemaApi = {
   getState() {
     if (p3Mock) return Promise.resolve(p3State());
-    return request<CinemaStateResponse>('/api/cinema/state', null);
+    return request<CinemaStateResponse>('/api/cinema/state', null, {}, CINEMA_READ_TIMEOUT_MS);
   },
   getP3LiveConnection() {
     if (!p3Mock) return null;
@@ -147,7 +149,7 @@ export const cinemaApi = {
   },
   listMedia(token: string) {
     if (p3Mock && p3Fixture) return Promise.resolve({ media: p3Fixture.media, jobs: p3Fixture.jobs });
-    return request<CinemaMediaListResponse>('/api/cinema/media', token);
+    return request<CinemaMediaListResponse>('/api/cinema/media', token, {}, CINEMA_READ_TIMEOUT_MS);
   },
   getMediaBeats(token: string, mediaId: string) {
     return p3Request<CinemaMediaBeatsResponse>(`/api/cinema/media/${encodeURIComponent(mediaId)}/beats`, token)
@@ -430,7 +432,7 @@ export const cinemaApi = {
   getTopLikes(token?: string) {
     if (p3Mock) return Promise.resolve({ leaders: [], approximate: true, refreshedEveryMs: 5_000 });
     if (!token) return Promise.resolve({ leaders: [], approximate: true, refreshedEveryMs: 5_000 });
-    return request<{ leaders: CinemaLikeLeader[]; approximate: boolean; refreshedEveryMs: number }>('/api/cinema/likes/top', token);
+    return request<{ leaders: CinemaLikeLeader[]; approximate: boolean; refreshedEveryMs: number }>('/api/cinema/likes/top', token, {}, CINEMA_READ_TIMEOUT_MS);
   },
   resetLikes(token: string, revision: number) {
     return request<CinemaAck>('/api/cinema/likes/reset', token, {

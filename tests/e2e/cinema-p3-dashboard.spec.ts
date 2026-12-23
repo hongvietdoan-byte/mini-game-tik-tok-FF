@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { createServer, type ViteDevServer } from '../../apps/dashboard/node_modules/vite/dist/node/index.js';
@@ -312,6 +312,49 @@ test('hàng tua và âm lượng không cắt chữ, giữ đủ bề rộng sli
   } finally {
     await context.close();
   }
+});
+
+test('C-1057 fits the 900–1100 px Cinema dashboard and preserves layout above 1100 px', async ({ page }) => {
+  const output = 'E:/temp/c-1057';
+  mkdirSync(output, { recursive: true });
+  const measurements: Array<Record<string, unknown>> = [];
+  for (const width of [899, 900, 1000, 1100, 1101, 1366]) {
+    await openScene(page, 2, [width, 900]);
+    const layout = await page.evaluate(() => {
+      const grid = document.querySelector<HTMLElement>('.cinema-dashboard-grid')!;
+      const box = (element: Element) => {
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height };
+      };
+      const children = Array.from(grid.children).filter((element) => (element as HTMLElement).getBoundingClientRect().width > 0).map(box);
+      const overlaps: Array<[number, number]> = [];
+      for (let left = 0; left < children.length; left += 1) for (let right = left + 1; right < children.length; right += 1) {
+        const a = children[left]!;
+        const b = children[right]!;
+        if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) overlaps.push([left, right]);
+      }
+      const clippedText = Array.from(grid.querySelectorAll<HTMLElement>('h1,h2,h3,p,span,b,strong,label,small,dt,dd,button'))
+        .filter((element) => element.getBoundingClientRect().width > 0 && element.getBoundingClientRect().height > 0
+          && element.textContent?.trim() && element.scrollWidth > element.clientWidth + 1)
+        .map((element) => element.textContent?.trim().slice(0, 80));
+      return {
+        pageWidth: document.documentElement.scrollWidth,
+        gridWidth: grid.clientWidth,
+        gridColumns: getComputedStyle(grid).gridTemplateColumns,
+        children,
+        overlaps,
+        clippedText,
+      };
+    });
+    measurements.push({ width, ...layout });
+    expect(layout.pageWidth, `${width}px horizontal page scroll`).toBeLessThanOrEqual(width);
+    expect(layout.overlaps, `${width}px overlapping dashboard columns`).toEqual([]);
+    expect(layout.clippedText, `${width}px clipped dashboard text`).toEqual([]);
+    if (width >= 900 && width <= 1100) expect(layout.gridColumns.trim().split(/\s+/u), `${width}px one-column layout`).toHaveLength(1);
+    if (width === 900 || width === 1000 || width === 1100)
+      await page.screenshot({ path: join(output, `cinema-${width}px.png`), fullPage: true, animations: 'disabled' });
+  }
+  writeFileSync(join(output, 'responsive-measurements.json'), `${JSON.stringify(measurements, null, 2)}\n`);
 });
 
 test('đổi nguồn TikTok ngay ở Cinema sau khi xác nhận dừng phiên, giữ video đang chọn', async ({ page }) => {
