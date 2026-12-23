@@ -1,6 +1,10 @@
-# Kế hoạch: một theme cho cả Quiz và Cinema, bảng điều khiển gọn hơn
+# Kế hoạch gộp: hệ thống theme chuẩn cho Quiz và Cinema
 
 Ngày 23/12/2026. Chỉ rà soát và lập kế hoạch, **chưa sửa dòng code nào**. Chờ người dùng duyệt.
+
+**Yêu cầu của người dùng (23/12):** một hệ thống nhất quán, có chuẩn chi tiết như bộ Quiz; thay da mỗi sự kiện đơn giản, tách khỏi code, không lỗi giao diện và không ảnh hưởng code.
+
+Bộ quy chuẩn chi tiết (mã ô, kích thước, màu, chữ, kiểm, quy trình): **[CHUAN-THEME.md](CHUAN-THEME.md)**. Tệp này nói vì sao và làm theo thứ tự nào.
 
 - **[Đã kiểm]**: đọc thẳng code trên `main` (`cbfa41dd4`), tệp theme trên máy, hoặc tra graphify rồi đối chiếu bằng `git grep`.
 - **[Suy đoán]**: chưa có bằng chứng trực tiếp.
@@ -10,9 +14,9 @@ Ngày 23/12/2026. Chỉ rà soát và lập kế hoạch, **chưa sửa dòng co
 ## 1. Tóm tắt
 
 1. **Quiz vẫn giao diện cũ vì Winterlands chưa được bấm chọn.** Gói ảnh đã có trên máy, nhưng cài đặt vẫn là `default`.
-2. **Winterlands mới có ảnh và chữ, chưa có màu.** Cả 55 màu vẫn là tím/vàng cũ. Chọn ngay thì khung băng sẽ đi với chữ và viền màu cũ.
-3. **Cinema có sẵn "ổ cắm" theme nhưng chưa nối dây.** Gói theme khai được 8 màu và 5 ảnh Cinema; màn Cinema chỉ dùng 1 ảnh (nền chờ).
-4. **Không cần làm hệ thống theme mới.** Hai chế độ đã dùng chung một theme đang chọn. Việc cần làm là nối phần Cinema vào đó.
+2. **Winterlands mới có ảnh và chữ, chưa có màu.** Cả 55 màu vẫn là tím/vàng cũ. Chọn ngay thì khung băng sẽ đi với chữ và viền màu cũ. Thực chất chỉ cần chọn 9 màu gốc, phần lớn mục còn lại là biến thể đậm nhạt.
+3. **Cinema có sẵn "ổ cắm" theme nhưng chưa nối dây.** Gói theme khai được 8 màu và 5 ảnh Cinema; màn Cinema chỉ đọc 1 ảnh (nền chờ), mà màn chờ chính thức lại chưa dùng ảnh đó.
+4. **Mở rộng chuẩn Quiz sang Cinema, không làm hệ thống thứ hai.** Quiz đã có 73 ô khung/biểu tượng/hiệu ứng được đánh mã, đo kích thước và kiểm tự động. Cinema sẽ dùng cùng cách, mã bắt đầu từ 101.
 5. **Bảng điều khiển chưa có chỗ dán link câu hỏi.** Chỉ có công cụ nhập Excel bằng dòng lệnh.
 6. **Có một lỗ hổng an toàn cần bịt trước:** khoá đổi theme chỉ nhìn trạng thái Quiz, nên vẫn đổi được theme khi Cinema đang chiếu MV.
 
@@ -58,7 +62,7 @@ Số tệp không phải số ảnh còn thiếu: mỗi thư mục có cả ản
 
 | Thành phần | Theo theme? | Bằng chứng |
 |---|---|---|
-| Ảnh nền màn hình chờ | **Có** | `CinemaStage.tsx:1207`, `:1231`, `:1550` |
+| Ảnh nền màn hình chờ | **Một phần**: chỉ màn dự phòng dùng; màn chờ chính dùng nền tối hoặc video nền | `CinemaStage.tsx:1207`, `:1231`, `:1550`; `cinema.css` `.cinema-idle-screen` |
 | MC (ảnh tĩnh, chuyển động) | **Có**, dùng chung với Quiz | `CinemaMc.tsx:43` → `v3/mc/mc-sequence-player.tsx:87` |
 | 8 màu Cinema | Khai và gửi tới màn hình, **không nơi nào dùng** | `packages/contracts/src/theme.ts:19-22`; `theme.tsx:168-172` |
 | Logo | Có ổ cắm, **chưa nối** | `CinemaStage.tsx:105`, `:1616`, `:1639`; `CinemaFxLayer.tsx:166` |
@@ -85,22 +89,45 @@ Trong bảng, tệp không ghi thư mục nằm ở `apps/overlay/src/cinema/`; 
 - Chỉ có một theme đang chọn cho cả game. Gói hỏng hoặc mất thì server quay về mặc định (`apps/server/src/theme-store.ts:371-378`).
 - **Lỗ hổng:** nút đổi chỉ bị khoá theo trạng thái Quiz (`themeManagement.ts:8-12`). Server không kiểm tra gì thêm (`apps/server/src/app.ts:1380-1389`). Đang chiếu MV hoặc đang mở bình chọn vẫn đổi được. Hiện ít hại vì Cinema gần như chưa đọc theme; **nối thêm màu và ảnh vào thì thành rủi ro thật**.
 
-## 3. Gói theme chung cho mỗi sự kiện
+### D. Hệ thống Quiz đang tốt ở đâu, hở ở đâu
 
-Một thư mục `data/themes/<tên-sự-kiện>/`, một nút **Dùng cho cả hai chế độ**.
+**Giữ lại [Đã kiểm]**
+- Mỗi ô có mã, kích thước, vùng giữ góc, vị trí theo cảnh (`slots.json`; `apps/overlay/src/theme-skins.ts`).
+- Lệnh tạo, kiểm, đóng gói, nhập gói (`package.json:29-34`). Danh sách việc và sơ đồ cho người làm hình do máy sinh ra.
+- Gói không được phép chứa CSS hay đổi vị trí khung.
+- Test có sẵn so theme mặc định từng điểm ảnh trên màn Quiz (`tests/e2e/overlay.spec.ts:304`).
 
-| Nhóm | Dùng chung | Riêng Quiz | Riêng Cinema |
-|---|---|---|---|
-| Bắt buộc | Logo; màu nền, màu nhấn, màu chữ | 55 màu (phần lớn pha từ bảng màu chung); nền sảnh, câu hỏi, chiến thắng; khung | 8 màu; ảnh nền chờ |
-| Nên có | MC; tên sự kiện, lời chào, lời kết | Ngai, cờ, biểu tượng, danh hiệu | Ảnh rạp + bộ lớp đèn, vải lụa |
-| Có thì tốt | Font | Bộ chibi, âm thanh, video nền | Ghế, chibi nhìn từ sau, hàng đầu, 2 bài nhạc chờ |
+**Cần vá trước khi nhân rộng [Đã kiểm bằng đọc code]**
 
-Quy tắc:
-- **Thiếu món nào thì món đó dùng mặc định**, các món khác vẫn đổi.
-- Logo Cinema: ưu tiên logo Cinema riêng, rồi logo chung, rồi logo hiện tại.
-- Ảnh rạp và lớp đèn đi **theo bộ**: thiếu một tấm hoặc sai kích thước thì cả bộ về mặc định, để đèn không lệch rạp.
-- Theme không được đổi bố cục, vị trí khung, câu hỏi, giọng đọc, luật ghế và màu đèn người dùng đã chọn.
-- Chưa bấm chọn theme mới thì màn hình phải **giống từng điểm ảnh** với hiện tại.
+| Lỗ hổng | Hậu quả | Vá ở đợt |
+|---|---|---|
+| Server đọc lại thư mục theme mỗi lần trả theme (`theme-store.ts:371-373`) | Sửa hoặc xoá một tệp khi đang live có thể làm **cả gói** rơi về mặc định | 1 |
+| Khoá đổi theme không biết Cinema đang chiếu | Đổi nhầm giữa buổi | 1 |
+| Màu đổi ngay, khung chờ tải ảnh xong mới đổi (`theme.tsx:158-250`) | Có thể thấy màn nửa cũ nửa mới | 1 |
+| Một tệp đã khai bị lỗi thì cả gói không dùng được | Đúng lúc kiểm, nhưng khi đang live thì phải giữ bản đã nạp | 1 |
+| Không báo ô chưa làm, màu chưa đổi | Winterlands "hợp lệ" nhưng vẫn tím/vàng | 2 |
+| Danh mục ô khai ở nhiều chỗ trong code | Thêm ô dễ sót chỗ | 2 |
+| Bộ nạp có ngoại lệ riêng cho K02, K20, K33 (`theme.tsx`) | Ngoại lệ tăng dần theo từng sự kiện | 2 |
+| Hai tài liệu cũ lệch nhau: `THEME.md` và bản nháp `THEME_PACK_SPEC.md` | Người mới đọc nhầm | 2 |
+
+## 3. Hệ thống đích
+
+```text
+Người làm hình ──► GÓI SỰ KIỆN ──► BỘ KIỂM ──► DUYỆT ẢNH ──► NÚT CHỌN ──► Quiz
+                  ảnh, màu, chữ    đỏ/vàng/xanh                    │        Cinema
+                                                                  └─ khoá khi đang live
+                        ▲
+                  DANH MỤC Ô (một chỗ trong code)
+                  mã, kích thước, vị trí, bộ, mặc định
+```
+
+- **Một gói** cho cả hai chế độ, **một danh mục ô**, **một bộ kiểm**, **một nút chọn**.
+- Mã Quiz giữ nguyên. Cinema thêm 10 ô nền/logo, 9 ô khung, 1 ô ghế, 2 bộ chibi, 2 bài nhạc, 10 dòng chữ và 18 màu.
+- Ba mức làm: cơ bản, đủ bộ, cao cấp. Sự kiện nhỏ không phải vẽ hết.
+- Thiếu ô nào thì ô đó dùng mặc định; bộ ảnh rạp và bộ lụa thì đủ bộ mới dùng.
+- `tools/cinema-theme.mjs` được thay bằng lệnh tạo gói chung.
+
+Chi tiết từng ô: [CHUAN-THEME.md](CHUAN-THEME.md) mục 4 và 5.
 
 ## 4. Bảng điều khiển
 
@@ -165,25 +192,34 @@ Hiện thanh trên có tới 9 nút trang ngang hàng nhau (`apps/dashboard/src/
 
 ## 5. Các đợt làm
 
-Mỗi đợt gộp riêng được. Code của Cinema chỉ bắt đầu **sau khi** nhánh `coordinator/nhac-cho-binh-chon` vào `main`, vì nhánh đó đang sửa cùng `CinemaStage.tsx`, `cinema.css`, `cinemaText.ts` và `CinemaPage.tsx`.
+Mỗi đợt gộp riêng được, có công tắc hoặc cách lùi riêng. Đợt 3 trở đi chỉ bắt đầu **sau khi** nhánh `coordinator/nhac-cho-binh-chon` vào `main`, vì nhánh đó đang sửa cùng `CinemaStage.tsx`, `cinema.css`, `cinemaText.ts` và `CinemaPage.tsx`.
 
 | Đợt | Việc | Xong khi | Cách lùi |
 |---|---|---|---|
-| **1. Winterlands cho Quiz** | Làm bộ màu băng; chụp sảnh, câu hỏi, công bố, chiến thắng; người dùng duyệt rồi mới chọn. Không sửa code | Gói báo Hợp lệ; chữ dễ đọc trên cả 4 cảnh; bố cục không xê dịch; người dùng duyệt ảnh | Chọn lại Mặc định; giữ bản sao `theme.json` cũ |
-| **2. Khoá an toàn khi đổi theme** | Server và nút cùng chặn khi Quiz đang chơi, Cinema đang chiếu hoặc bình chọn đang mở; sửa dòng "Theme Pack chưa triển khai" | Test: gọi thẳng server khi đang chiếu cũng bị từ chối, kèm lý do dễ hiểu | Hoàn tác một commit |
-| **3. Cinema: màu, logo, chữ** | Nối 8 màu và logo; thêm ô chữ Cinema vào gói. Mỗi chỗ giữ màu cũ làm dự phòng | Theme mặc định giống từng điểm ảnh; theme thử đổi đúng; thiếu màu/logo thì về cũ; đo tải không nặng hơn | Công tắc "Cinema theo theme", mặc định tắt |
-| **4. Một nút cho cả hai** | Trang Theme thêm ảnh xem trước Cinema, danh sách món còn thiếu, nút **Dùng cho cả hai chế độ** và **Về mặc định** | Chọn một lần, đổi chế độ qua lại vẫn đúng theme; thấy rõ món nào đang dùng mặc định | Tắt công tắc đợt 3; Quiz vẫn đổi như cũ |
-| **5. Cinema: ảnh rạp, vải, ghế, chibi, nhạc** | Nối ảnh theo bộ, kiểm kích thước và khung màn trước khi cho dùng; tải ảnh xong mới đổi | Video không lệch khung; thiếu ảnh thì cả bộ về cũ; đủ 50 ghế vẫn đạt mốc C-0916 | Bỏ nhóm ảnh Cinema khỏi gói hoặc tắt công tắc |
-| **6. Link câu hỏi** | Dán link Google Sheet → xem trước thêm/sửa/xoá → xác nhận → vào hàng chờ duyệt | Link sai báo rõ; không tự duyệt câu nào; có sao lưu; khoá khi đang chơi; dùng lại bộ nhập Excel | Công tắc mặc định tắt; khôi phục bản sao lưu |
-| **7. Bảng điều khiển gọn** | Người dùng duyệt mẫu hình → gom menu → màn Quiz → màn Cinema, mỗi bước một lần gộp | Đối chiếu đủ mọi dòng ở mục 4; thao tác khi live không quá 2 lần bấm; không tràn ở 900–1100 px | Giữ nút "Giao diện cũ" qua ít nhất một buổi live |
+| **0. Winterlands cho Quiz** | Chọn 9 màu băng, tính các màu còn lại vào `theme.json`; chụp 7 cảnh Quiz; người dùng duyệt rồi chọn. Không sửa code | Gói hợp lệ; chữ dễ đọc; khung không xê dịch; người dùng duyệt ảnh | Chọn lại Mặc định; giữ `theme.json` cũ |
+| **1. Đổi theme an toàn** | Server khoá đổi khi đang chơi/chiếu/bình chọn; giữ bản đã nạp trong bộ nhớ; tải xong mới đổi một lần; sửa dòng "chưa triển khai" | Test: gọi thẳng server khi đang chiếu bị từ chối; xoá tệp trong gói đang dùng thì hình không đổi; không có khung hình nửa cũ nửa mới | Hoàn tác commit; dữ liệu gói không đổi |
+| **2. Danh mục và bộ kiểm chung** | Gom danh mục ô về một chỗ (`packages/theme-core` đang trống); thêm mã Cinema; làm `theme:check`; theme thử màu chói ghi mã ô; gộp tài liệu cũ | Màn hình **không đổi điểm ảnh nào**; Winterlands bản cũ bị báo "chưa đổi màu"; gói cũ vẫn đọc được | Hoàn tác; lệnh cũ vẫn còn |
+| **3. Cinema Mức 1** | Nối 18 màu, logo ngang, 10 dòng chữ, nền màn chờ | Mặc định khớp từng điểm ảnh ở 8 cảnh; theme thử không còn sót màu cũ; tải máy không tăng | Công tắc "Cinema theo theme", mặc định tắt |
+| **4. Cinema Mức 2** | Bộ rạp, 9 ô khung | Video khớp lỗ màn chiếu; thiếu một tấm thì cả bộ về cũ; khung đúng ở cỡ nhỏ nhất và lớn nhất | Cùng công tắc; hoặc bỏ bộ khỏi gói |
+| **5. Cinema Mức 3** | Ghế, chibi, hàng đầu, lụa, nhạc chờ | Đủ 50 ghế vẫn đạt mốc C-0916; chân và ghế không lệch | Như trên |
+| **6. Trang Theme mới** | Xem trước cả hai chế độ; danh sách ô thiếu; nút **Dùng cho cả hai chế độ**, **Về mặc định** | Chọn một lần, đổi chế độ qua lại vẫn đúng; lý do khoá hiện rõ | Giữ trang cũ sau công tắc |
+| **7. Nghiệm thu bằng sự kiện thật** | Làm Winterlands đủ hai chế độ theo đúng 8 bước quy trình | **Không sửa dòng code nào**; phải sửa thì quay lại bổ sung chuẩn | Về mặc định |
+| **8. Link Google Sheet câu hỏi** | Dán link → xem trước thêm/sửa/xoá → xác nhận → hàng chờ duyệt | Link sai báo rõ; không tự duyệt câu nào; có sao lưu; khoá khi đang chơi | Công tắc mặc định tắt; khôi phục sao lưu |
+| **9. Bảng điều khiển gọn** | Duyệt mẫu hình → gom menu → màn Quiz → màn Cinema | Đủ mọi dòng ở mục 4; thao tác khi live tối đa 2 lần bấm; không tràn ở 900–1100 px | Nút "Giao diện cũ" qua ít nhất một buổi live |
 
-**Thứ tự nên làm:** 1 và 2 trước (thấy kết quả sớm, không đụng nhánh đang chờ) → 3 → 4 → 5. Đợt 6 độc lập, chen vào lúc nào cũng được. Đợt 7 làm sau ô kết nối TikTok và sửa bố cục 900–1100 px trong `PLAN-sau-live-2312.md` để khỏi sửa hai lần.
+**Thứ tự:** 0 và 1 làm trước, song song được. Tiếp theo 2 → 3 → 4 → 5 → 6 → 7. Đợt 8 độc lập. Đợt 9 làm cuối, sau ô kết nối TikTok và bố cục 900–1100 px trong `PLAN-sau-live-2312.md`.
+
+**Mốc dùng được sớm:** xong đợt 0 là Quiz có Winterlands. Xong đợt 3 là mỗi sự kiện đã đổi được màu, logo, chữ ở cả hai chế độ.
+
+**Thước đo cuối cùng:** một người không biết code làm được sự kiện mới chỉ bằng thay ảnh, chọn 9 màu, gõ chữ và bấm chọn.
 
 ## 6. Rủi ro
 
 | Rủi ro | Cách phòng |
 |---|---|
-| Đổi theme giữa buổi live làm chớp hình | Đợt 2 khoá trước khi nối thêm gì cho Cinema |
+| Đổi theme giữa buổi live làm chớp hình | Đợt 1 khoá trước khi nối thêm gì cho Cinema |
+| Chuẩn quá nặng, sự kiện nhỏ không kịp làm | Ba mức; Mức 1 không cần vẽ khung |
+| Bỏ màu ghi thẳng trong code làm lệch bản mặc định | So từng điểm ảnh 8 cảnh Cinema trước và sau mỗi lần gộp |
 | Cinema nặng thêm: nhánh đang chờ còn vượt mốc C-0916 | Không thêm hiệu ứng; đo trước/sau từng đợt; nặng hơn thì không gộp |
 | Ảnh rạp mới lệch khung màn hoặc lệch lớp đèn | Giao ảnh kèm khung mẫu; máy tự kiểm; đi theo bộ |
 | Màu băng nhạt làm chữ khó đọc | Kiểm độ tương phản, soi ảnh phóng to trước khi duyệt |
@@ -192,11 +228,13 @@ Mỗi đợt gộp riêng được. Code của Cinema chỉ bắt đầu **sau k
 | Google Sheet không mở quyền, hoặc đáp án lộ qua link công khai | Chỉ nhận link Google; không lưu link vào nhật ký; vẫn cho nhập tệp Excel từ máy |
 | Gom bảng điều khiển làm người vận hành tìm không ra nút | Có nút quay về giao diện cũ; tập trước một buổi thử |
 
-## 7. Câu cần người dùng chốt (đã chốt câu 1, còn câu 2 và 3)
+## 7. Câu cần người dùng chốt (còn câu 3 và 4)
 
 1. **"Đính link câu hỏi" là dán link Google Sheet để nạp cả bộ câu, hay gắn ảnh/video cho từng câu?**
    **ĐÃ CHỐT 23/12: link Google Sheet.** Câu nạp vào luôn ở trạng thái chờ duyệt.
-2. **Cinema đổi theo sự kiện tới mức nào trước?** (a) Màu, logo, chữ và nền chờ, giữ nguyên rạp; hay (b) vẽ lại cả rạp, ghế và khán giả ngay.
-   Khuyến nghị: (a) trước, (b) sau. Mức (a) ít ảnh phải vẽ và ít rủi ro lệch khung màn.
+2. **Cinema đổi theo sự kiện tới mức nào?**
+   **ĐÃ RÕ 23/12:** người dùng muốn hệ thống đầy đủ như Quiz. Chuẩn phủ mọi ô, từng sự kiện tự chọn mức 1, 2 hoặc 3.
 3. **Có đồng ý gom bảng điều khiển còn 3 mục Điều khiển / Chuẩn bị / Cài đặt không?**
    Khuyến nghị: đồng ý. Không bỏ chức năng nào; mẫu hình được gửi duyệt trước khi viết code.
+4. **Có duyệt chuẩn và thứ tự này để bắt đầu đợt 0 và đợt 1 không?**
+   Khuyến nghị: duyệt. Đợt 0 không sửa code, đợt 1 làm việc đổi theme an toàn hơn cho cả bản hiện tại.
