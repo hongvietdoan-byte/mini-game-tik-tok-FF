@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import { CINEMA_LAYOUT } from '@quiz/cinema-core';
@@ -14,8 +14,11 @@ const auth = { authorization: `Bearer ${adminToken}` };
 const sourceVideo = join(getE2eTempDirectory(), `c-1015-music-${process.pid}.mp4`);
 const clickWav = join(getE2eTempDirectory(), `c-1015-click-${process.pid}.wav`);
 const evidenceDirectory = 'E:/temp/c-1015';
-const evidenceClip = join(evidenceDirectory, 'c-1015-music-led-game-20s.mp4');
+const recordingDirectory = join(evidenceDirectory, `run-c-1030-${process.pid}-${Date.now()}`);
+const evidenceClip = join(evidenceDirectory, 'c-1015-music-led-v2-20s.mp4');
 const hasFfmpeg = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0;
+type BeatResult = { bpm: number | null; confidence: number; beatsMs: number[]; sections: Array<{ startMs: number; endMs: number; level: string }> };
+type PulseSample = { elapsedMs: number; videoMs: number; opacity: number; beat: number; animationTimeMs: number };
 const syntheticCharacterSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="273" height="640" viewBox="0 0 273 640">
   <circle cx="136" cy="112" r="70" fill="#f3c6aa"/><path d="M45 600V370q0-110 91-110t92 110v230Z" fill="#12b8ff"/>
   <path d="M70 96q12-92 66-92t67 92l-22 40-45-22-45 22Z" fill="#34221e"/>
@@ -26,6 +29,45 @@ function median(values: readonly number[]) {
   const sorted = [...values].sort((left, right) => left - right);
   const middle = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!;
+}
+
+function percentile(values: readonly number[], percentileValue: number) {
+  const sorted = [...values].sort((left, right) => left - right);
+  return sorted[Math.max(0, Math.ceil(sorted.length * percentileValue) - 1)] ?? 0;
+}
+
+async function samplePulseOpacity(page: Page, durationMs = 10_000) {
+  return page.evaluate(async (sampleDurationMs) => {
+    const layer = document.querySelector<HTMLElement>('[data-testid="cinema-hype-lit-sticks"]');
+    const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
+    if (!layer || !video) throw new Error('C-1030 pulse wrapper or local video is missing.');
+    const startedAt = performance.now();
+    const samples: PulseSample[] = [];
+    while (performance.now() - startedAt < sampleDurationMs) {
+      const opacity = Number.parseFloat(getComputedStyle(layer).opacity);
+      samples.push({
+        elapsedMs: performance.now() - startedAt,
+        videoMs: video.currentTime * 1_000,
+        opacity,
+        beat: Number(layer.dataset.musicPulseIndex ?? '-1'),
+        animationTimeMs: opacity >= 0.9
+          ? Number(layer.getAnimations().find((animation) => animation.playState === 'running')?.currentTime ?? -1) : -1,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    return samples;
+  }, durationMs);
+}
+
+function pulseEntries(samples: readonly PulseSample[]) {
+  const entries: PulseSample[] = [];
+  let abovePeak = false;
+  for (const sample of samples) {
+    const isAbovePeak = sample.opacity >= 0.95;
+    if (isAbovePeak && !abovePeak) entries.push(sample);
+    abovePeak = isAbovePeak;
+  }
+  return entries;
 }
 
 function writeSyntheticClickTrack(path: string, durationSec: number, bpm: number) {
@@ -92,6 +134,26 @@ async function setLedSpeed(request: APIRequestContext, speed: 'NORMAL' | 'MUSIC'
   expect(response.status(), await response.text()).toBe(200);
 }
 
+async function setLedPattern(request: APIRequestContext, pattern: 'AUTO' | 'STEADY') {
+  const state = await readCinemaState(request);
+  const response = await request.post(`${serverUrl}/api/cinema/hype/led`, { headers: auth, data: {
+    commandId: `c1015-pattern-${pattern.toLowerCase()}-${Date.now()}-${Math.random()}`,
+    expectedRevision: state.revision,
+    pattern,
+  } });
+  expect(response.status(), await response.text()).toBe(200);
+}
+
+async function setHypeEnabled(request: APIRequestContext, enabled: boolean) {
+  const state = await readCinemaState(request);
+  const response = await request.post(`${serverUrl}/api/cinema/hype`, { headers: auth, data: {
+    commandId: `c1015-hype-${enabled ? 'on' : 'off'}-${Date.now()}-${Math.random()}`,
+    expectedRevision: state.revision,
+    enabled,
+  } });
+  expect(response.status(), await response.text()).toBe(200);
+}
+
 async function waitForAnalyzedBeats(request: APIRequestContext, mediaId: string) {
   const deadline = Date.now() + 60_000;
   let lastStatus = 'ANALYZING';
@@ -107,8 +169,15 @@ async function waitForAnalyzedBeats(request: APIRequestContext, mediaId: string)
   throw new Error(`C-1015 beat analysis timed out with ${lastStatus}.`);
 }
 
-async function createGamePage(browser: Browser, speed: 'NORMAL' | 'MUSIC', onRecordingStart?: (wallTimeMs: number) => void) {
+async function createGamePage(
+  browser: Browser,
+  speed: 'NORMAL' | 'MUSIC',
+  onRecordingStart?: (wallTimeMs: number) => void,
+  beatOverride?: BeatResult,
+) {
   let speedNow = speed;
+  let patternNow: 'AUTO' | 'STEADY' = 'AUTO';
+  let hypeEnabled = true;
   const slots = CINEMA_LAYOUT.seats.slice(0, 50).map((seat, index) => ({
     slotId: seat.seatId,
     spriteId: seat.referenceSprite,
@@ -116,7 +185,7 @@ async function createGamePage(browser: Browser, speed: 'NORMAL' | 'MUSIC', onRec
     playerId: `c1015-music-${index + 1}`,
     tier: 'audience' as const,
   }));
-  const context = await browser.newContext({ viewport: { width: 1_080, height: 1_920 }, recordVideo: { dir: evidenceDirectory, size: { width: 1_080, height: 1_920 } } });
+  const context = await browser.newContext({ viewport: { width: 1_080, height: 1_920 }, recordVideo: { dir: recordingDirectory, size: { width: 1_080, height: 1_920 } } });
   onRecordingStart?.(Date.now());
   const page = await context.newPage();
   let musicBeatReady = false;
@@ -135,8 +204,8 @@ async function createGamePage(browser: Browser, speed: 'NORMAL' | 'MUSIC', onRec
       const response = await route.fetch();
       const body = await response.json() as { serverTimeMs: number; cinema: Record<string, any> };
       body.cinema.audience = { variant: 'A', slots };
-      body.cinema.hype = { enabled: true, energy: 65, partyUntilMs: body.serverTimeMs + 100_000, restUntilMs: body.serverTimeMs + 130_000, actions: [] };
-      body.cinema.hypeLed = { colorMode: 'AUTO', colorA: '#ff2f9a', colorB: '#12b8ff', pattern: 'BLINK', speed: speedNow, brightnessPercent: 80, tap: null };
+      body.cinema.hype = { enabled: hypeEnabled, energy: 65, partyUntilMs: body.serverTimeMs + 100_000, restUntilMs: body.serverTimeMs + 130_000, actions: [] };
+      body.cinema.hypeLed = { colorMode: 'AUTO', colorA: '#ff2f9a', colorB: '#12b8ff', pattern: patternNow, speed: speedNow, brightnessPercent: 100, tap: null };
       await route.fulfill({ response, body: JSON.stringify(body) });
     } catch {
       await route.abort().catch(() => undefined);
@@ -145,7 +214,7 @@ async function createGamePage(browser: Browser, speed: 'NORMAL' | 'MUSIC', onRec
   await page.route('**/api/cinema/media/*/beats', async (route) => {
     const response = await route.fetch();
     if (response.ok() && response.headers()['x-cinema-beat-status'] === 'READY') musicBeatReady = true;
-    await route.fulfill({ response });
+    await route.fulfill({ response, ...(beatOverride ? { body: JSON.stringify(beatOverride) } : {}) });
   });
   await page.goto('/?role=program');
   await expect(page.getByTestId('cinema-stage')).toBeVisible();
@@ -157,12 +226,15 @@ async function createGamePage(browser: Browser, speed: 'NORMAL' | 'MUSIC', onRec
     speedNow = next;
     if (next === 'MUSIC') musicBeatReady = false;
     freezeState = false;
-  }, freezeStateUpdates: () => { freezeState = true; } };
+  }, setPattern: (next: 'AUTO' | 'STEADY') => { patternNow = next; freezeState = false; },
+  setHypeEnabled: (next: boolean) => { hypeEnabled = next; freezeState = false; },
+  freezeStateUpdates: () => { freezeState = true; } };
 }
 
 test.beforeAll(() => {
   mkdirSync(getE2eTempDirectory(), { recursive: true });
   mkdirSync(evidenceDirectory, { recursive: true });
+  mkdirSync(recordingDirectory);
   writeSyntheticClickTrack(clickWav, 180, 90);
   execFileSync('ffmpeg', [
     '-hide_banner', '-loglevel', 'error', '-y', '-threads', '1', '-filter_threads', '1',
@@ -176,6 +248,12 @@ test.beforeAll(() => {
 test.afterAll(() => {
   rmSync(clickWav, { force: true });
   rmSync(sourceVideo, { force: true });
+  for (const file of readdirSync(recordingDirectory)) {
+    if (file === 'c1015-music-led-raw.webm' || /^page@.*\.webm$/i.test(file)) {
+      try { rmSync(join(recordingDirectory, file), { force: true }); } catch { /* A recorder still closing owns this exact test artifact. */ }
+    }
+  }
+  try { rmdirSync(recordingDirectory); } catch { /* Keep unexpected non-test files untouched. */ }
 });
 
 test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays within CPU budget', async ({ browser, request }) => {
@@ -207,7 +285,7 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
   expect(hype.status(), await hype.text()).toBe(200);
   await setLedSpeed(request, 'NORMAL');
 
-  const { context, page, musicBeatReady, setSpeed, freezeStateUpdates } = await createGamePage(browser, 'NORMAL');
+  const { context, page, musicBeatReady, setSpeed, setPattern, setHypeEnabled: setPageHypeEnabled, freezeStateUpdates } = await createGamePage(browser, 'NORMAL');
   let activeMediaId: string | null = mediaId;
   const cdp = await context.newCDPSession(page);
   await cdp.send('Performance.enable');
@@ -222,9 +300,15 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
       const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
       return Boolean(video && video.readyState >= 2 && !video.paused && video.currentTime > 1);
     }), { timeout: 10_000 }).toBe(true);
+    const hasRunningPulse = () => page.evaluate(() => {
+      const layer = document.querySelector<HTMLElement>('[data-testid="cinema-hype-lit-sticks"]');
+      return Boolean(layer?.getAnimations().some((animation) => animation.playState === 'running'));
+    });
+    await expect.poll(() => hasRunningPulse()).toBe(false);
     freezeStateUpdates();
     const normalSamples: number[] = [];
     const musicSamples: number[] = [];
+    const pairDeltas: number[] = [];
     let currentSpeed: 'NORMAL' | 'MUSIC' = 'NORMAL';
     for (const speed of ['NORMAL', 'MUSIC', 'NORMAL', 'MUSIC', 'NORMAL', 'MUSIC'] as const) {
       if (speed !== currentSpeed) {
@@ -247,14 +331,19 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
       const elapsed = performance.now() - started;
       const after = await readTaskDuration();
       const cpuPercent = (after - before) / (elapsed / 1_000) * 100;
-      (speed === 'MUSIC' ? musicSamples : normalSamples).push(cpuPercent);
+      if (speed === 'MUSIC') {
+        musicSamples.push(cpuPercent);
+        pairDeltas.push(cpuPercent - normalSamples[normalSamples.length - 1]!);
+      } else normalSamples.push(cpuPercent);
       console.info(`[C-1015] Chromium TaskDuration / wall: ${speed} sample ${speed === 'MUSIC' ? musicSamples.length : normalSamples.length}=${cpuPercent.toFixed(3)}% (50 seats).`);
     }
     const normalCpuPercent = median(normalSamples);
     const musicCpuPercent = median(musicSamples);
     const cpuDeltaPp = musicCpuPercent - normalCpuPercent;
-    console.info(`[C-1015] Chromium TaskDuration / wall median (n=${normalSamples.length} each): NORMAL=${normalCpuPercent.toFixed(3)}%, MUSIC=${musicCpuPercent.toFixed(3)}%, delta=${cpuDeltaPp.toFixed(3)} pp (50 seats).`);
-    expect(cpuDeltaPp, `MUSIC overlay exceeded NORMAL by ${cpuDeltaPp.toFixed(3)} percentage points`).toBeLessThanOrEqual(0.5);
+    const pairedMedianDeltaPp = median(pairDeltas);
+    console.info(`[C-1015] Chromium TaskDuration / wall: NORMAL=[${normalSamples.map((value) => value.toFixed(3)).join(', ')}]%, MUSIC=[${musicSamples.map((value) => value.toFixed(3)).join(', ')}]%, pair delta=[${pairDeltas.map((value) => value.toFixed(3)).join(', ')}] pp; medians NORMAL=${normalCpuPercent.toFixed(3)}%, MUSIC=${musicCpuPercent.toFixed(3)}%, raw median delta=${cpuDeltaPp.toFixed(3)} pp, paired median delta=${pairedMedianDeltaPp.toFixed(3)} pp (50 seats).`);
+    expect(pairDeltas, 'C-1015 CPU gate requires three alternating NORMAL/MUSIC pairs').toHaveLength(3);
+    expect(pairedMedianDeltaPp, `median paired MUSIC delta exceeded 0.5pp: ${pairedMedianDeltaPp.toFixed(3)} pp`).toBeLessThanOrEqual(0.5);
 
     const alignment = await page.evaluate(async (beatTimes) => {
       const stage = document.querySelector<HTMLElement>('[data-testid="cinema-stage"]');
@@ -277,13 +366,152 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
       }
       return { samples, maxErrorMs: Math.max(0, ...samples.map((sample) => sample.errorMs)) };
     }, beats.beatsMs);
-    console.info(`[C-1015] analyzed beat alignment: count=${alignment.samples.length}, maxError=${alignment.maxErrorMs.toFixed(1)} ms, bpm=${beats.bpm}, confidence=${beats.confidence.toFixed(3)}.`);
+    const alignmentErrors = alignment.samples.map((sample) => sample.errorMs);
+    const alignmentMedianErrorMs = median(alignmentErrors);
+    const alignmentP95ErrorMs = percentile(alignmentErrors, 0.95);
+    console.info(`[C-1015] analyzed beat alignment raw errors: count=${alignment.samples.length}, median=${alignmentMedianErrorMs.toFixed(1)} ms, p95=${alignmentP95ErrorMs.toFixed(1)} ms, max=${alignment.maxErrorMs.toFixed(1)} ms, bpm=${beats.bpm}, confidence=${beats.confidence.toFixed(3)}.`);
     console.info(`[C-1015] largest beat errors: ${[...alignment.samples].sort((left, right) => right.errorMs - left.errorMs).slice(0, 5)
       .map((sample) => `#${sample.beat}:${sample.videoMs.toFixed(1)}-${sample.expectedMs.toFixed(1)}=${sample.errorMs.toFixed(1)}ms`).join(', ')}.`);
     expect(alignment.samples, 'at least 40 distinct analyzed beats must reach the live game').toHaveLength(40);
     expect(alignment.maxErrorMs, 'LED pulse must stay within one 30fps frame plus media-clock error').toBeLessThanOrEqual(55);
+    expect(alignmentP95ErrorMs, 'C-1015 p95 beat sync must stay within 80ms').toBeLessThanOrEqual(80);
+
+    const pulseSamples = await samplePulseOpacity(page);
+    const pulsePeaks = pulseEntries(pulseSamples);
+    const pulseMinimum = Math.min(...pulseSamples.map((sample) => sample.opacity));
+    const pulseMaximum = Math.max(...pulseSamples.map((sample) => sample.opacity));
+    const firstPulseVideoMs = pulseSamples[0]?.videoMs ?? 0;
+    const lastPulseVideoMs = pulseSamples[pulseSamples.length - 1]?.videoMs ?? firstPulseVideoMs;
+    const completePulseIndices = beats.beatsMs.map((beatMs, index) => ({ beatMs, index }))
+      .filter(({ beatMs }) => beatMs >= firstPulseVideoMs + 80 && beatMs + 80 <= lastPulseVideoMs)
+      .map(({ index }) => index);
+    const peakCountsByBeat = new Map<number, number>();
+    for (const peak of pulsePeaks) peakCountsByBeat.set(peak.beat, (peakCountsByBeat.get(peak.beat) ?? 0) + 1);
+    const completePeakCounts = completePulseIndices.map((index) => peakCountsByBeat.get(index) ?? 0);
+    const pulsePeakLagsMs = pulsePeaks.flatMap((peak) => {
+      const expectedMs = beats.beatsMs[peak.beat];
+      return expectedMs === undefined ? [] : [peak.videoMs - expectedMs];
+    });
+    const pulsePeakPhasesMs = pulsePeaks.map((peak) => peak.animationTimeMs);
+    console.info(`[C-1030] 90 BPM opacity pulse over 10s: samples=${pulseSamples.length}, complete beats=${completePulseIndices.length}, threshold peaks=${pulsePeaks.length}, minimum=${pulseMinimum.toFixed(3)}, maximum=${pulseMaximum.toFixed(3)}, complete beat IDs=[${completePulseIndices.join(', ')}], peak beat IDs=[${pulsePeaks.map((peak) => peak.beat).join(', ')}], peak lag raw video-clock=[${pulsePeakLagsMs.map((value) => value.toFixed(1)).join(', ')}]ms, WAAPI phase=[${pulsePeakPhasesMs.map((value) => value.toFixed(1)).join(', ')}]ms.`);
+    expect(pulseSamples.length).toBeGreaterThan(500);
+    expect(pulsePeaks.length / 10, '90 BPM pulse must not exceed two peaks per second').toBeLessThanOrEqual(2);
+    expect(completePulseIndices.length).toBeGreaterThanOrEqual(10);
+    expect(completePeakCounts.every((count) => count === 1), `one >=0.95 peak per complete used beat; counts=${completePeakCounts.join(',')}`).toBe(true);
+    expect(pulseMinimum, 'pulse trough must stay at or above 0.45').toBeGreaterThanOrEqual(0.45);
+    expect(pulseMinimum, 'pulse trough must stay at or below 0.55').toBeLessThanOrEqual(0.55);
+    expect(pulsePeakPhasesMs.every((phase) => phase >= 0 && phase <= 60),
+      'each real opacity peak must occur within the first 60ms of its beat animation').toBe(true);
+    expect(pulsePeakLagsMs.every((lag) => lag >= -alignment.maxErrorMs - 8 && lag <= 60 + alignment.maxErrorMs + (1_000 / 30)),
+      'video-currentTime peak timestamps must stay within 60ms plus beat-sync error and one sampled video frame').toBe(true);
+
+    await setLedPattern(request, 'STEADY');
+    setPattern('STEADY');
+    await expect.poll(() => hasRunningPulse()).toBe(false);
+    await expect.poll(() => page.locator('[data-testid="cinema-hype-lit-sticks"]').evaluate((layer) => getComputedStyle(layer).opacity)).toBe('1');
+    await setLedPattern(request, 'AUTO');
+    setPattern('AUTO');
+    await expect.poll(() => hasRunningPulse()).toBe(true);
+
+    await mediaCommand(request, 'PAUSE');
+    await expect.poll(() => page.evaluate(() => {
+      const layer = document.querySelector<HTMLElement>('[data-testid="cinema-hype-lit-sticks"]');
+      return layer ? { opacity: getComputedStyle(layer).opacity, running: layer.getAnimations().some((animation) => animation.playState === 'running') } : null;
+    })).toEqual({ opacity: '1', running: false });
+    const seekPositionMs = Math.round(beats.beatsMs[60]!) + 250;
+    await mediaCommand(request, 'SEEK', undefined, seekPositionMs);
+    await mediaCommand(request, 'PLAY', undefined, undefined, Date.now() - 500);
+    await expect.poll(() => page.evaluate((positionMs) => {
+      const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
+      return Boolean(video && !video.paused && video.currentTime * 1_000 >= positionMs);
+    }, seekPositionMs), { timeout: 10_000 }).toBe(true);
+    let seekPulseDebug: Record<string, unknown> = {};
+    const seekPulseDeadline = Date.now() + 5_000;
+    while (Date.now() < seekPulseDeadline) {
+      seekPulseDebug = await page.evaluate(() => {
+        const layer = document.querySelector<HTMLElement>('[data-testid="cinema-hype-lit-sticks"]');
+        const stage = document.querySelector<HTMLElement>('[data-testid="cinema-stage"]');
+        const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
+        return {
+          running: Boolean(layer?.getAnimations().some((animation) => animation.playState === 'running')),
+          opacity: layer ? getComputedStyle(layer).opacity : 'missing',
+          pulse: layer?.dataset.musicPulseIndex ?? null,
+          ledMode: stage?.dataset.hypeLedMode ?? null,
+          ledBeat: stage?.dataset.hypeLedBeat ?? null,
+          videoMs: video ? Math.round(video.currentTime * 1_000) : null,
+          paused: video?.paused ?? null,
+          seeking: video?.seeking ?? null,
+        };
+      });
+      if (seekPulseDebug.running) break;
+      await page.waitForTimeout(250);
+    }
+    console.info(`[C-1030] post-seek poll: ${JSON.stringify(seekPulseDebug)}.`);
+    expect(seekPulseDebug.running, `post-seek pulse did not start: ${JSON.stringify(seekPulseDebug)}`).toBe(true);
+    const seekPhase = await page.evaluate(() => {
+      const layer = document.querySelector<HTMLElement>('[data-testid="cinema-hype-lit-sticks"]');
+      const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
+      const animation = layer?.getAnimations().find((candidate) => candidate.playState === 'running');
+      const effect = animation?.effect as KeyframeEffect | undefined;
+      const frames = effect?.getKeyframes() ?? [];
+      return { beat: Number(layer?.dataset.musicPulseIndex ?? '-1'), currentTime: Number(animation?.currentTime ?? 0), duration: Number(effect?.getTiming().duration ?? 0), opacity: Number.parseFloat(layer ? getComputedStyle(layer).opacity : '1'), videoMs: (video?.currentTime ?? 0) * 1_000, playbackRate: video?.playbackRate ?? 1, peakOffset: Number(frames[1]?.offset ?? 0) };
+    });
+    const seekPhaseErrorMs = Math.abs(seekPhase.currentTime * seekPhase.playbackRate - (seekPhase.videoMs - beats.beatsMs[seekPhase.beat]!));
+    console.info(`[C-1030] seek phase: beat=${seekPhase.beat}, video=${seekPhase.videoMs.toFixed(1)}ms, WAAPI phase=${seekPhase.currentTime.toFixed(1)}/${seekPhase.duration.toFixed(1)}ms, playbackRate=${seekPhase.playbackRate}, phase error=${seekPhaseErrorMs.toFixed(1)}ms, opacity=${seekPhase.opacity.toFixed(3)}.`);
+    expect(seekPhase.beat).toBeGreaterThanOrEqual(0);
+    expect(seekPhase.currentTime).toBeGreaterThan(0);
+    expect(seekPhase.currentTime).toBeLessThan(seekPhase.duration);
+    expect(seekPhaseErrorMs, 'seek into a beat must resume at the correct WAAPI phase').toBeLessThanOrEqual(80);
+    expect(seekPhase.peakOffset * seekPhase.duration).toBeCloseTo(20, 0);
+    await mediaCommand(request, 'PAUSE');
+    await expect.poll(() => page.locator('[data-testid="cinema-hype-lit-sticks"]').evaluate((layer) => getComputedStyle(layer).opacity)).toBe('1');
+
+    await page.evaluate(() => {
+      const layer = document.querySelector<HTMLElement>('[data-testid="cinema-hype-lit-sticks"]');
+      (window as unknown as { __c1015PulseLayer?: HTMLElement }).__c1015PulseLayer = layer ?? undefined;
+    });
+    await setHypeEnabled(request, false);
+    setPageHypeEnabled(false);
+    await expect(page.locator('[data-testid="cinema-hype-lit-sticks"]')).toHaveCount(0);
+    const unmountedPulse = await page.evaluate(() => {
+      const layer = (window as unknown as { __c1015PulseLayer?: HTMLElement }).__c1015PulseLayer;
+      return layer ? { opacity: getComputedStyle(layer).opacity, animations: layer.getAnimations().filter((animation) => animation.playState === 'running').length } : null;
+    });
+    expect(unmountedPulse).toEqual({ opacity: '', animations: 0 });
 
     await context.close();
+    await setHypeEnabled(request, true);
+    await setLedPattern(request, 'AUTO');
+    await mediaCommand(request, 'PLAY', undefined, undefined, Date.now() - 500);
+    const beats150: BeatResult = { bpm: 150, confidence: 0.99, beatsMs: Array.from({ length: 450 }, (_, index) => index * 400), sections: [] };
+    const pulse150Page = await createGamePage(browser, 'MUSIC', undefined, beats150);
+    try {
+      await expect.poll(() => pulse150Page.musicBeatReady(), { timeout: 10_000 }).toBe(true);
+      let pulse150Debug: Record<string, unknown> = {};
+      const pulse150Deadline = Date.now() + 10_000;
+      while (Date.now() < pulse150Deadline) {
+        pulse150Debug = await pulse150Page.page.evaluate(() => {
+          const layer = document.querySelector<HTMLElement>('[data-testid="cinema-hype-lit-sticks"]');
+          const stage = document.querySelector<HTMLElement>('[data-testid="cinema-stage"]');
+          const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
+          return { running: Boolean(layer?.getAnimations().some((animation) => animation.playState === 'running')),
+            opacity: layer ? getComputedStyle(layer).opacity : 'missing', pulse: layer?.dataset.musicPulseIndex ?? null,
+            beat: stage?.dataset.hypeLedBeat ?? null, videoMs: video ? Math.round(video.currentTime * 1_000) : null,
+            paused: video?.paused ?? null, seeking: video?.seeking ?? null };
+        });
+        if (pulse150Debug.running) break;
+        await pulse150Page.page.waitForTimeout(250);
+      }
+      console.info(`[C-1030] 150 BPM start state: ${JSON.stringify(pulse150Debug)}.`);
+      expect(pulse150Debug.running, `150 BPM pulse did not start: ${JSON.stringify(pulse150Debug)}`).toBe(true);
+      const pulse150Samples = await samplePulseOpacity(pulse150Page.page);
+      const pulse150Peaks = pulseEntries(pulse150Samples);
+      console.info(`[C-1030] 150 BPM dropped-beat opacity pulse over 10s: samples=${pulse150Samples.length}, threshold peaks=${pulse150Peaks.length}, rate=${(pulse150Peaks.length / 10).toFixed(2)}/s, minimum=${Math.min(...pulse150Samples.map((sample) => sample.opacity)).toFixed(3)}.`);
+      expect(pulse150Peaks.length / 10, '150 BPM pulse must drop alternate beats and stay at or below two peaks per second').toBeLessThanOrEqual(2);
+    } finally {
+      await pulse150Page.context.close();
+    }
+
     await mediaCommand(request, 'PAUSE', undefined, 0);
     await mediaCommand(request, 'SEEK', undefined, 0);
     const startsAtServerMs = Date.now() + 5_000;
@@ -304,7 +532,7 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
     const clipVideo = clipGame.page.video();
     await clipGame.context.close();
     if (!clipVideo) throw new Error('C-1015 could not record the real Cinema page.');
-    const rawClip = join(evidenceDirectory, 'c1015-music-led-raw.webm');
+    const rawClip = join(recordingDirectory, 'c1015-music-led-raw.webm');
     await clipVideo.saveAs(rawClip);
     const clipStartInRecordingSec = (clipStart.wallTimeMs - recordingStartedAt.wallTimeMs) / 1_000;
     const sourceAudioStartSec = clipStart.sourceVideoTimeSec;
