@@ -842,3 +842,4 @@ Phiên trước đầy context. Phiên mới: **chỉ điều phối** (memory `
 - 23/12 08:05: C-1019 `94a88462` ĐẠT: đo trong game (cũ có phụ đề 19/20 mẫu, mới 0/20, gồm tạm dừng/phát lại). Gói YouTube live + Edge SẴN SÀNG GỘP, đang hỏi người dùng. Thư kế tiếp: **C-1022**.
 - 23/12 08:10: NGƯỜI DÙNG CHỐT: CHỜ gộp YouTube live CÙNG đèn quẩy (gộp main 1 lần, vẫn phải hỏi duyệt lúc đủ). C-1022 Codex 2 tạo nhánh ghép `codex2/c-1022-ghep` sau C-1020; Codex 1 đưa C-1015 lên trên; full E2E một lần cuối. Thư kế tiếp: **C-1024**.
 - 23/12 08:25: C-1020 `4495f620` màn hẹp đạt; tôi chạy lại 4 test trượt: C-0907, C-0986, C-0927 trượt thật do que mẫu A/giảm chuyển động, C-0896 đạt khi chạy riêng; "Độ cháy" tràn khung ở 1920 → C-1024 (Codex 2, trên nhánh ghép C-1022). Thư kế tiếp: **C-1025**.
+- 23/12 08:45: NGƯỜI DÙNG YÊU CẦU: lần gộp nào cũng phải kiểm code bằng graphify (trước gộp trên nhánh ghép, sau gộp trên main), báo kết quả kèm. C-1025 gửi Codex 2. Thư kế tiếp: **C-1026**.
