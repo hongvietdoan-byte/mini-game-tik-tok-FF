@@ -70,14 +70,6 @@ export function cinemaLedMusicSectionFactor(level: CinemaLedMusicSection['level'
   return level === 'HIGH' ? 1 : level === 'MID' ? 0.8 : 0.65;
 }
 
-/** Wake on the first 30fps frame at/after a music boundary instead of polling 1ms for currentTime. */
-export function cinemaLedMusicFrameDelayMs(mediaDeltaMs: number, playbackRate = 1) {
-  if (!Number.isFinite(mediaDeltaMs) || !Number.isFinite(playbackRate) || playbackRate <= 0) return 34;
-  const frameMs = 1_000 / 30;
-  const framesUntilBoundary = Math.max(1, Math.ceil(Math.max(0, mediaDeltaMs) / frameMs));
-  return (framesUntilBoundary * frameMs) / playbackRate + 1;
-}
-
 function median(values: readonly number[]) {
   const sorted = [...values].sort((left, right) => left - right);
   const middle = Math.floor(sorted.length / 2);
