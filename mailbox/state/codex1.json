@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 1031,
-  "heartbeat": "2026-12-24T04:13:49+07:00",
+  "heartbeat": "2026-12-24T04:20:59+07:00",
   "state": "waiting",
   "task": "C-1049",
-  "note": "Không có C-0916-DONE; C-1060 cho coordinator tới 04:20, chờ tới 04:30 nếu chưa có thư.",
+  "note": "Đã ACK C-1059. Chờ coordinator nhả C-0916; lúc 04:18 +07 ports 18897/15321 và Playwright C-0916 còn hoạt động, không chạy test trùng.",
   "done": [
     1041,
     1047,
