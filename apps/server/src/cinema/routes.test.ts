@@ -1,6 +1,6 @@
 import Fastify from 'fastify';
 import type { IncomingMessage } from 'node:http';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -9,6 +9,7 @@ import { Store } from '@quiz/persistence';
 import { ManualScheduler } from '@quiz/live-adapters';
 import { CinemaRuntime } from './cinema-runtime';
 import { CinemaMediaLibrary } from './media-library';
+import { CinemaBeatAnalysis } from './beat-analysis';
 import { DriveMediaProxy } from './drive-media-proxy';
 import { DEFAULT_CINEMA_HYPE_LED, type CinemaLiveConnection, type CinemaMediaJob } from '@quiz/contracts';
 import type { CinemaMediaLinkJobs } from './media-link-jobs';
@@ -26,6 +27,58 @@ afterEach(async () => {
 });
 
 describe('Cinema routes', () => {
+  it('serves beats from the dedicated endpoint and marks remote beats unsupported', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cinema-beat-route-'));
+    directories.push(directory);
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, directory, () => 1000,
+      async () => ({ durationMs: 8_000, videoCodec: 'h264', audioCodec: 'aac' }), async () => 1_000_000_000);
+    const media = await library.addFromStream('beat.mp4', Readable.from([Buffer.from('test-audio')]), undefined, 'FILE', undefined, 10);
+    const remote = library.addRemote('YOUTUBE', 'abcdefghijk');
+    const runtime = new CinemaRuntime(store, library, () => 1000, () => null);
+    const app = Fastify();
+    const beatAnalysis = new CinemaBeatAnalysis(library, () => false, {
+      runner: async (_inputPath, outputPath) => {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        await writeFile(outputPath, JSON.stringify({
+          bpm: 90, confidence: 0.8, beatsMs: [0, 667, 1_333],
+          sections: [{ startMs: 0, endMs: 8_000, level: 'MID' }], energy: [],
+        }), 'utf8');
+      },
+    });
+    runtime.changeMode({ commandId: 'beats-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+    await registerCinemaRoutes({
+      app, runtime, library, beatAnalysis, sameOrigin: () => true, now: () => 1000,
+      guard: () => true, broadcast: () => undefined, mockLikes: noMockLikes(),
+    });
+    try {
+      const selected = await app.inject({ method: 'POST', url: '/api/cinema/commands', payload: {
+        commandId: 'beats-select', expectedRevision: runtime.revision, type: 'SELECT', mediaId: media.id,
+      } });
+      expect(selected.statusCode).toBe(200);
+      expect(beatAnalysis.status(library.get(media.id)!)).toBe('ANALYZING');
+      const pending = await app.inject(`/api/cinema/media/${media.id}/beats`);
+      expect(pending.statusCode).toBe(202);
+      expect(pending.json()).toMatchObject({ ok: true, beatStatus: 'ANALYZING' });
+      const until = Date.now() + 2_000;
+      let ready = await app.inject(`/api/cinema/media/${media.id}/beats`);
+      while (ready.statusCode === 202 && Date.now() < until) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        ready = await app.inject(`/api/cinema/media/${media.id}/beats`);
+      }
+      expect(ready.statusCode).toBe(200);
+      expect(ready.headers['x-cinema-beat-status']).toBe('READY');
+      expect(ready.json()).toEqual({ bpm: 90, confidence: 0.8, beatsMs: [0, 667, 1_333], sections: [{ startMs: 0, endMs: 8_000, level: 'MID' }] });
+      const unsupported = await app.inject(`/api/cinema/media/${remote.id}/beats`);
+      expect(unsupported.statusCode).toBe(422);
+      expect(unsupported.json()).toMatchObject({ code: 'CINEMA_BEATS_UNSUPPORTED', beatStatus: 'UNSUPPORTED' });
+      expect((await app.inject('/api/cinema/media')).json().media).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: media.id, beatStatus: 'READY' }),
+        expect.objectContaining({ id: remote.id, beatStatus: 'UNSUPPORTED' }),
+      ]));
+    } finally { await app.close(); runtime.dispose(); store.close(); }
+  });
+
   it('guards, revisions, persists, and exposes the repeat-video setting', async () => {
     const store = new Store(':memory:');
     const library = new CinemaMediaLibrary(store, 'unused', () => 1_000);

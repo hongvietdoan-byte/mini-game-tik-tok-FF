@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { ChangeAppModeSchema, CinemaAudioCommandRequestSchema, CinemaAudioStatusSchema, CinemaAudienceSettingsSchema, CinemaBackgroundCommandSchema, CinemaCrowdSettingsSchema, CinemaCrowdVariantSchema, CinemaFxCommandSchema, CinemaHypeCommandSchema, CinemaHypeLedCommandSchema, CinemaHypePartyCommandSchema, CinemaLikeResetSchema, CinemaLoopCommandSchema, CinemaMediaCommandSchema, CinemaMediaLinkRequestSchema, CinemaMediaUsageSchema, CinemaMockLikesSchema, CinemaPollDisplayRequestSchema, CinemaPollOpenRequestSchema, CinemaRemoteMediaReadySchema, CinemaRemoteMediaRequestSchema, CinemaRemotePlayerErrorRequestSchema, CinemaSeatPaceCommandSchema, McVisibilityRequestSchema } from '@quiz/contracts';
 import type { CinemaLiveConnection, CinemaSnapshot } from '@quiz/contracts';
 import type { CinemaRuntime } from './cinema-runtime';
+import type { CinemaBeatAnalysis } from './beat-analysis';
 import type { CinemaMockLikeLoad } from './mock-like-load';
 
 type CinemaMockLikesController = Pick<CinemaMockLikeLoad, 'snapshot' | 'start' | 'stop'>;
@@ -28,6 +29,7 @@ export async function registerCinemaRoutes(options: {
   app: FastifyInstance;
   runtime: CinemaRuntime;
   library: CinemaMediaLibrary;
+  beatAnalysis?: CinemaBeatAnalysis;
   mediaJobs?: CinemaMediaLinkJobs;
   driveMedia?: DriveMediaProxy;
   guard: CinemaGuard;
@@ -38,9 +40,10 @@ export async function registerCinemaRoutes(options: {
   liveConnection?: () => CinemaLiveConnection;
   decorateSnapshot?: (snapshot: CinemaSnapshot, nowMs: number) => CinemaSnapshot;
 }) {
-  const { app, runtime, library, mediaJobs, driveMedia, guard, sameOrigin, now, broadcast, liveConnection, decorateSnapshot } = options;
+  const { app, runtime, library, beatAnalysis, mediaJobs, driveMedia, guard, sameOrigin, now, broadcast, liveConnection, decorateSnapshot } = options;
   const { mockLikes } = options;
   if (mediaJobs) app.addHook('onClose', async () => mediaJobs.dispose());
+  if (beatAnalysis) app.addHook('onClose', async () => beatAnalysis.dispose());
   app.addContentTypeParser('application/x-cinema-video', (_request, payload, done) => done(null, payload));
 
   app.get<{ Querystring: { crowd?: string } }>('/api/cinema/state', async (request) => {
@@ -134,7 +137,31 @@ export async function registerCinemaRoutes(options: {
 
   app.get('/api/cinema/media', async (request, reply) => {
     if (!guard(request, reply, false)) return reply;
-    return { media: await library.list(), jobs: mediaJobs?.list() ?? [] };
+    const records = await library.list();
+    return {
+      media: records.map((record) => ({ ...record, beatStatus: beatAnalysis?.status(record) ?? (record.kind === 'LOCAL' ? 'NONE' : 'UNSUPPORTED') })),
+      jobs: mediaJobs?.list() ?? [],
+    };
+  });
+
+  app.get<{ Params: { mediaId: string } }>('/api/cinema/media/:mediaId/beats', async (request, reply) => {
+    if (!guard(request, reply, false)) return reply;
+    const record = library.get(request.params.mediaId);
+    if (!record) return reply.code(404).send({ ok: false, code: 'CINEMA_MEDIA_NOT_FOUND', message: 'Không tìm thấy video.' });
+    if (!beatAnalysis) return reply.code(503).send({ ok: false, code: 'CINEMA_BEAT_ANALYSIS_UNAVAILABLE', message: 'Phân tích nhịp chưa khả dụng.' });
+    const status = beatAnalysis.status(record);
+    reply.header('x-cinema-beat-status', status);
+    if (status === 'UNSUPPORTED')
+      return reply.code(422).send({ ok: false, code: 'CINEMA_BEATS_UNSUPPORTED', beatStatus: status });
+    if (status === 'FAILED')
+      return reply.code(422).send({ ok: false, code: 'CINEMA_BEATS_FAILED', beatStatus: status });
+    if (status === 'NONE') beatAnalysis.request(record.id);
+    const result = beatAnalysis.result(record.id);
+    if (!result) {
+      reply.header('x-cinema-beat-status', beatAnalysis.status(record));
+      return reply.code(202).send({ ok: true, beatStatus: 'ANALYZING' });
+    }
+    return reply.code(200).send(result);
   });
 
   app.post('/api/cinema/media/link', async (request, reply) => {
@@ -157,7 +184,7 @@ export async function registerCinemaRoutes(options: {
       const mediaSource = parseCinemaRemoteUrl(parsed.data.url);
       const media = library.addRemote(mediaSource.kind, mediaSource.remoteId, parsed.data.label);
       broadcast();
-      return reply.code(201).send({ ok: true, media });
+      return reply.code(201).send({ ok: true, media: { ...media, beatStatus: 'UNSUPPORTED' } });
     } catch (error) {
       return cinemaError(reply, error);
     }
@@ -208,6 +235,7 @@ export async function registerCinemaRoutes(options: {
   app.delete<{ Params: { mediaId: string } }>('/api/cinema/media/:mediaId', async (request, reply) => {
     if (!guard(request, reply, true)) return reply;
     try {
+      await beatAnalysis?.cancel(request.params.mediaId);
       await runtime.deleteMedia(request.params.mediaId);
       broadcast();
       return reply.code(200).send({ ok: true, mediaId: request.params.mediaId });
@@ -237,8 +265,9 @@ export async function registerCinemaRoutes(options: {
         throw new CinemaMediaError('Kích thước video không hợp lệ.', 422, 'CINEMA_MEDIA_SIZE_INVALID');
       const media = await library.addFromStream(decodedName, request.body as unknown as Readable, label, 'FILE', controller.signal, expectedBytes, parsedUsage.data);
       await runtime.prepareImportedMedia(media.id, media.durationMs);
+      beatAnalysis?.request(media.id);
       broadcast();
-      return reply.code(201).send({ ok: true, media });
+      return reply.code(201).send({ ok: true, media: { ...media, beatStatus: beatAnalysis?.status(media) ?? 'NONE' } });
     } catch (error) {
       return cinemaError(reply, error);
     } finally {
@@ -295,7 +324,13 @@ export async function registerCinemaRoutes(options: {
     const positionMs = ack.ok && (command.type === 'PLAY' || command.type === 'PAUSE' || command.type === 'SEEK')
       ? runtime.snapshot(undefined, false).media.positionMs : requestedPositionMs;
     logCinemaAction(command.type, ack.ok, ack.ok ? undefined : ack.code, positionMs);
-    if (ack.ok) broadcast();
+    if (ack.ok) {
+      if (command.type === 'SELECT' || command.type === 'NEXT') {
+        const selectedMediaId = runtime.snapshot(undefined, false).media.mediaId;
+        if (selectedMediaId) beatAnalysis?.request(selectedMediaId);
+      }
+      broadcast();
+    }
     return reply.code(ack.ok ? 200 : 409).send(ack);
   });
 

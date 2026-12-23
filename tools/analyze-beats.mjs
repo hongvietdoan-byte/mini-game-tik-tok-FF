@@ -10,6 +10,13 @@ const FFT_SIZE = 512;
 const HOP_SIZE = 220;
 const MIN_BPM = 70;
 const MAX_BPM = 180;
+const activeChildren = new Set();
+
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.on(signal, () => {
+    for (const child of activeChildren) child.kill();
+  });
+}
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
@@ -334,8 +341,20 @@ export function analyzeSamples(samples, sampleRate = SAMPLE_RATE) {
   return analyzer.finish();
 }
 
+export function summarizeBeatAnalysis(analysis) {
+  return {
+    bpm: analysis.bpm,
+    confidence: analysis.confidence,
+    beatsMs: analysis.beatsMs,
+    sections: analysis.sections.filter((section) => section.level === 'MID' || section.level === 'HIGH'),
+  };
+}
+
 async function spawnBelowNormal(command, args, options = {}) {
   const child = spawn(command, args, { windowsHide: true, ...options });
+  activeChildren.add(child);
+  child.once('close', () => activeChildren.delete(child));
+  child.once('error', () => activeChildren.delete(child));
   await new Promise((resolveReady, rejectReady) => {
     child.once('spawn', resolveReady);
     child.once('error', rejectReady);
@@ -444,6 +463,7 @@ function parseArguments(argv) {
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
     if (arg === '--help' || arg === '-h') return { help: true };
+    if (arg === '--summary') { values.summary = true; continue; }
     if (!['--input', '--output', '--click-output', '--ffmpeg'].includes(arg)) throw new Error(`Unknown option: ${arg}`);
     const value = argv[index + 1];
     if (!value || value.startsWith('--')) throw new Error(`Missing value for ${arg}`);
@@ -456,7 +476,7 @@ function parseArguments(argv) {
 }
 
 function helpText() {
-  return 'Usage: node tools/analyze-beats.mjs --input <audio-or-video> [--output <json>] [--click-output <m4a>] [--ffmpeg <path>]';
+  return 'Usage: node tools/analyze-beats.mjs --input <audio-or-video> [--output <json>] [--summary] [--click-output <m4a>] [--ffmpeg <path>]';
 }
 
 async function main(argv) {
@@ -472,14 +492,15 @@ async function main(argv) {
   const startedAt = performance.now();
   try {
     const analysis = await decodeToAnalyzer(inputPath, ffmpegPath);
+    const output = options.summary ? summarizeBeatAnalysis(analysis) : analysis;
     peakRssBytes = Math.max(peakRssBytes, process.memoryUsage().rss);
     const elapsedMs = performance.now() - startedAt;
     if (options.output) {
       const outputPath = resolve(options.output);
       await mkdir(dirname(outputPath), { recursive: true });
-      await writeFile(outputPath, `${JSON.stringify(analysis, null, 2)}\n`, 'utf8');
+      await writeFile(outputPath, `${JSON.stringify(output, null, 2)}\n`, 'utf8');
     } else {
-      process.stdout.write(`${JSON.stringify(analysis, null, 2)}\n`);
+      process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
     }
     if (options.clickOutput) {
       const clickOutputPath = resolve(options.clickOutput);

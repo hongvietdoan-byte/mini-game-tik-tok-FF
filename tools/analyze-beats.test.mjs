@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { analyzeSamples, SAMPLE_RATE } from './analyze-beats.mjs';
+import { analyzeSamples, SAMPLE_RATE, summarizeBeatAnalysis } from './analyze-beats.mjs';
 
 function syntheticBeatTrack(bpm, seconds = 18, seed = 0x51f15e) {
   let state = seed >>> 0;
@@ -74,4 +74,17 @@ test('silence and non-rhythmic noise return low confidence without throwing', ()
   }
   const noisy = analyzeSamples(noise);
   assert.ok(noisy.confidence < 0.25, `unexpected confidence=${noisy.confidence}, bpm=${noisy.bpm}`);
+});
+
+test('summary output keeps only public beat data and MID/HIGH sections', () => {
+  assert.deepEqual(summarizeBeatAnalysis({
+    bpm: 110, confidence: 0.8, beatsMs: [0, 545.5], energy: [0.1, 0.9],
+    sections: [
+      { startMs: 0, endMs: 4_000, level: 'LOW' },
+      { startMs: 4_000, endMs: 8_000, level: 'MID' },
+    ],
+  }), {
+    bpm: 110, confidence: 0.8, beatsMs: [0, 545.5],
+    sections: [{ startMs: 4_000, endMs: 8_000, level: 'MID' }],
+  });
 });

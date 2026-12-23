@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, rename, rm, stat, statfs } from 'node:fs/promises';
+import { mkdir, readdir, rename, rm, stat, statfs } from 'node:fs/promises';
 import { basename, extname, join, resolve, sep } from 'node:path';
 import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -125,6 +125,7 @@ export class CinemaMediaLibrary {
       }
       try { await stat(this.pathFor(row.file_rel_path)); records.push(toRecord(row)); }
       catch {
+        await this.removeBeatSidecars(row.file_rel_path);
         this.store.raw.prepare('DELETE FROM cinema_media WHERE id = ?').run(row.id);
       }
     }
@@ -192,7 +193,10 @@ export class CinemaMediaLibrary {
   async delete(mediaId: string): Promise<void> {
     const row = this.store.raw.prepare('SELECT id, kind, file_rel_path FROM cinema_media WHERE id = ?').get(mediaId) as Pick<MediaRow, 'id' | 'file_rel_path' | 'kind'> | undefined;
     if (!row) throw new CinemaMediaError('Không tìm thấy video trong thư viện.', 404, 'CINEMA_MEDIA_NOT_FOUND');
-    if (row.kind !== 'YOUTUBE' && row.kind !== 'DRIVE') await rm(this.pathFor(row.file_rel_path), { force: true });
+    if (row.kind !== 'YOUTUBE' && row.kind !== 'DRIVE') {
+      await rm(this.pathFor(row.file_rel_path), { force: true });
+      await this.removeBeatSidecars(row.file_rel_path);
+    }
     const result = this.store.raw.prepare('DELETE FROM cinema_media WHERE id = ?').run(mediaId);
     if (Number(result.changes) === 0)
       throw new CinemaMediaError('Không tìm thấy video trong thư viện.', 404, 'CINEMA_MEDIA_NOT_FOUND');
@@ -266,6 +270,17 @@ export class CinemaMediaLibrary {
     if (!candidate.startsWith(`${this.directory}${sep}`))
       throw new CinemaMediaError('Đường dẫn video vượt khỏi thư mục cho phép.', 400, 'CINEMA_MEDIA_PATH_INVALID');
     return candidate;
+  }
+
+  private async removeBeatSidecars(fileRelPath: string): Promise<void> {
+    if (!fileRelPath || basename(fileRelPath) !== fileRelPath || /[\\/\0]/u.test(fileRelPath)) return;
+    let files: string[];
+    try { files = await readdir(this.directory); }
+    catch { return; }
+    const prefix = `${fileRelPath}.`;
+    await Promise.all(files
+      .filter((file) => file.startsWith(prefix) && (file.includes('.beats.json') || file.endsWith('.beats.json')))
+      .map((file) => rm(join(this.directory, file), { force: true }).catch(() => undefined)));
   }
 }
 

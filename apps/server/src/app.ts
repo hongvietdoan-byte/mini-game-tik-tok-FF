@@ -86,6 +86,7 @@ import { CinemaMockLikeLoad } from './cinema/mock-like-load';
 import { CinemaCharacterEnricher, loadCinemaBackSpriteIds } from './cinema/character-enrichment';
 import { CinemaMediaLibrary } from './cinema/media-library';
 import { CinemaMediaLinkJobs } from './cinema/media-link-jobs';
+import { CinemaBeatAnalysis } from './cinema/beat-analysis';
 import { DriveMediaProxy } from './cinema/drive-media-proxy';
 import { shouldAllowPrivateMediaLinks } from './cinema/private-media-link-opt-in';
 import { registerCinemaRoutes } from './cinema/routes';
@@ -306,6 +307,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   let appStateSequence = 0;
   const audience = new Audience(store);
   const cinemaMedia = new CinemaMediaLibrary(store, opts.cinemaMediaDir ?? join(dirname(store.path), 'cinema', 'media'), () => scheduler.now());
+  let cinemaBeatAnalysis: CinemaBeatAnalysis | undefined;
   const allowPrivateCinemaMediaLinks = shouldAllowPrivateMediaLinks(process.env);
   if (cinemaEnabled && allowPrivateCinemaMediaLinks)
     console.warn('[security] E2E-only private Cinema media links are enabled for this run.');
@@ -315,7 +317,10 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
       () => scheduler.now(),
       {
         onChange: () => cinemaWsPublisher.publish('admin'),
-        onImported: (media) => cinema.prepareImportedMedia(media.id, media.durationMs),
+        onImported: async (media) => {
+          await cinema.prepareImportedMedia(media.id, media.durationMs);
+          cinemaBeatAnalysis?.request(media.id);
+        },
         ...(allowPrivateCinemaMediaLinks ? { allowPrivateAddressesInTests: true } : {}),
       },
     )
@@ -331,6 +336,11 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     return { state: snapshot.state, roundNumber: snapshot.round.roundNumber };
   }, (name, playerId) => nameFilter.evaluateTransient(name, playerId, scheduler.now()).safeDisplayName,
   (change) => pushCinemaSnapshots(change), (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle), cinemaEnabled);
+  cinemaBeatAnalysis = cinemaEnabled ? new CinemaBeatAnalysis(
+    cinemaMedia,
+    () => cinema.snapshot(undefined, false).media.state === 'PLAYING',
+    { analyzerScriptPath: join(opts.repositoryRoot ?? process.cwd(), 'tools', 'analyze-beats.mjs') },
+  ) : undefined;
   const mockLikes = new CinemaMockLikeLoad({
     now: () => scheduler.now(),
     setTimeout: (fn, delayMs) => scheduler.setTimeout(fn, delayMs),
@@ -876,7 +886,7 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   });
 
   if (cinemaEnabled) await registerCinemaRoutes({
-    app, runtime: cinema, library: cinemaMedia, mediaJobs: cinemaMediaJobs, driveMedia: cinemaDriveMedia, guard, now: () => scheduler.now(),
+    app, runtime: cinema, library: cinemaMedia, beatAnalysis: cinemaBeatAnalysis, mediaJobs: cinemaMediaJobs, driveMedia: cinemaDriveMedia, guard, now: () => scheduler.now(),
     broadcast: (change) => change === 'admin' ? cinemaWsPublisher.publish('admin') : pushCinemaSnapshots(change ?? 'all'),
     mockLikes,
     liveConnection: currentLiveConnection,
