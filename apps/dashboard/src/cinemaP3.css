@@ -140,8 +140,8 @@
   .cinema-control-card .cinema-controls { flex: 0 0 auto; align-items: center; }
   .cinema-control-card .cinema-controls button { min-height: 39px; }
   .cinema-control-card .cinema-seek-row { flex: 0 0 40px; min-height: 40px; }
-  .cinema-control-card .cinema-hype-control { box-sizing: border-box; flex: 0 0 auto; width: max-content; max-width: 100%; min-width: 0; min-height: 39px; flex-wrap: nowrap; gap: 6px; padding: 4px 8px; }
-  .cinema-control-card .cinema-hype-copy { flex: 0 0 auto; }
+  .cinema-control-card .cinema-hype-control { box-sizing: border-box; flex: 1 1 100%; width: 100%; max-width: 100%; min-width: 0; min-height: 39px; flex-wrap: wrap; gap: 6px; padding: 4px 8px; }
+  .cinema-control-card .cinema-hype-copy { flex: 1 1 140px; min-width: 0; }
   .cinema-control-card .cinema-hype-copy small { display: none; }
   .cinema-control-card .cinema-hype-energy { display: flex; gap: 3px; font-size: 9px; }
   .cinema-control-card .cinema-hype-energy b { font-size: 12px; }

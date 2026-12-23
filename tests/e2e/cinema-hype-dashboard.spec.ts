@@ -32,14 +32,14 @@ test.beforeAll(async ({}, workerInfo) => {
 
 test.afterAll(async () => { await dashboardServer?.close(); });
 
-async function openVideoControls(page: Page, viewport: [number, number]) {
+async function openVideoControls(page: Page, viewport: [number, number], energy = 45) {
   await page.setViewportSize({ width: viewport[0], height: viewport[1] });
   await page.addInitScript(() => {
     localStorage.clear();
     sessionStorage.clear();
     localStorage.setItem('quiz.setupDone', '1');
   });
-  await page.goto(`${dashboardUrl}/?mock=1&cinema=1&p3=1`);
+  await page.goto(`${dashboardUrl}/?mock=1&cinema=1&p3=1&p3HypeEnergy=${energy}`);
   await expect(page.getByTestId('cinema-dashboard')).toBeVisible();
   await page.getByRole('tab', { name: 'Video' }).click();
   await expect(page.getByTestId('cinema-playback-card')).toBeVisible();
@@ -128,6 +128,58 @@ test('C-0986 exposes the Quẩy switch and one fixed-width party button at four 
       fullPage: true,
       animations: 'disabled',
     });
+  }
+});
+
+test('C-1024 keeps energy 0, 45, and 100 percent inside Quẩy cùng MV at operator zoom widths', async ({ browser, page }) => {
+  test.setTimeout(60_000);
+  const zoomContext = await browser.newContext({ viewport: { width: 1_536, height: 864 }, deviceScaleFactor: 1.25 });
+  const zoomPage = await zoomContext.newPage();
+  try {
+    const layouts = [
+      { label: '1920x1080', viewport: [1_920, 1_080] as [number, number], target: page },
+      { label: '1920-zoom-125', viewport: [1_536, 864] as [number, number], target: zoomPage },
+      { label: '1360x1000', viewport: [1_360, 1_000] as [number, number], target: page },
+    ];
+    for (const layout of layouts) for (const energyValue of [0, 45, 100]) {
+      await openVideoControls(layout.target, layout.viewport, energyValue);
+      const control = layout.target.getByTestId('cinema-hype-control');
+      const energy = layout.target.getByTestId('cinema-hype-energy');
+      await expect(energy).toHaveText(`Độ cháy ${energyValue} %`);
+      const bounds = await layout.target.evaluate(() => {
+        const controlNode = document.querySelector<HTMLElement>('[data-testid="cinema-hype-control"]');
+        const energyNode = document.querySelector<HTMLElement>('[data-testid="cinema-hype-energy"]');
+        const card = document.querySelector<HTMLElement>('[data-testid="cinema-playback-card"]');
+        if (!controlNode || !energyNode || !card) throw new Error('Thiếu khung điều khiển MV để đo bbox.');
+        const controlRect = controlNode.getBoundingClientRect();
+        const energyRect = energyNode.getBoundingClientRect();
+        const cardRect = card.getBoundingClientRect();
+        const style = getComputedStyle(controlNode);
+        const leftInset = Number.parseFloat(style.borderLeftWidth) + Number.parseFloat(style.paddingLeft);
+        const rightInset = Number.parseFloat(style.borderRightWidth) + Number.parseFloat(style.paddingRight);
+        return {
+          control: { left: controlRect.left, right: controlRect.right },
+          energy: { left: energyRect.left, right: energyRect.right, scrollWidth: energyNode.scrollWidth, clientWidth: energyNode.clientWidth },
+          card: { left: cardRect.left, right: cardRect.right },
+          leftInset, rightInset, viewportWidth: document.documentElement.clientWidth,
+          documentWidth: document.documentElement.scrollWidth,
+        };
+      });
+      expect(bounds.documentWidth, `${layout.label} energy=${energyValue}: page width`).toBeLessThanOrEqual(bounds.viewportWidth);
+      expect(bounds.control.left, `${layout.label} energy=${energyValue}: control left`).toBeGreaterThanOrEqual(bounds.card.left - 1);
+      expect(bounds.control.right, `${layout.label} energy=${energyValue}: control right`).toBeLessThanOrEqual(bounds.card.right + 1);
+      expect(bounds.energy.left, `${layout.label} energy=${energyValue}: energy left`).toBeGreaterThanOrEqual(bounds.control.left + bounds.leftInset - 1);
+      expect(bounds.energy.right, `${layout.label} energy=${energyValue}: energy right`).toBeLessThanOrEqual(bounds.control.right - bounds.rightInset + 1);
+      expect(bounds.energy.scrollWidth).toBeLessThanOrEqual(bounds.energy.clientWidth + 1);
+      if (layout.label === '1920x1080' && energyValue === 100) {
+        const cropPath = 'E:\\temp\\c-1024\\cinema-hype-energy-100-1920.png';
+        mkdirSync('E:\\temp\\c-1024', { recursive: true });
+        await control.locator('xpath=..').screenshot({ path: cropPath, animations: 'disabled' });
+        console.info(`C-1024 100% energy crop: ${cropPath}`);
+      }
+    }
+  } finally {
+    await zoomContext.close();
   }
 });
 
