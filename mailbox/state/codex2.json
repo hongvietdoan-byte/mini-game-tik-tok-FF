@@ -1,20 +1,9 @@
 {
   "role": "codex2",
-  "last_read": 990,
-  "heartbeat": "2026-12-23T06:18:02+07:00",
+  "last_read": 1013,
+  "heartbeat": "2026-12-23T07:10:08+07:00",
   "state": "working",
   "task": "C-0992",
   "note": "Hoàn tất UI đèn, lưu/reload E2E, CPU và clips; đang rà diff, commit rồi push nhánh.",
-  "done": [
-    993,
-    995,
-    1003,
-    1004,
-    1006,
-    1007,
-    1009,
-    1010,
-    1011,
-    1012
-  ]
+  "done": []
 }
