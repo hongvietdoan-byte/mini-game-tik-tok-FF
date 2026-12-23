@@ -4,6 +4,7 @@ import { CinemaMediaError } from './media-library';
 export type ParsedCinemaRemoteMedia = {
   kind: Exclude<CinemaMediaKind, 'LOCAL'>;
   remoteId: string;
+  isLive: boolean;
 };
 
 const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/u;
@@ -33,7 +34,7 @@ export function parseCinemaRemoteUrl(value: string): ParsedCinemaRemoteMedia {
       if (url.pathname === '/watch') id = url.searchParams.get('v') ?? undefined;
       else if (['shorts', 'embed', 'live'].includes(parts[0] ?? '')) id = parts[1];
     }
-    return { kind: 'YOUTUBE', remoteId: videoId(id, 'YOUTUBE') };
+    return { kind: 'YOUTUBE', remoteId: videoId(id, 'YOUTUBE'), isLive: url.pathname.split('/').filter(Boolean)[0] === 'live' };
   }
 
   if (['drive.google.com', 'docs.google.com'].includes(host)) {
@@ -42,7 +43,7 @@ export function parseCinemaRemoteUrl(value: string): ParsedCinemaRemoteMedia {
     if (parts[0] === 'file' && parts[1] === 'd') id = parts[2];
     else if (parts[0] === 'open' || parts[0] === 'uc') id = url.searchParams.get('id') ?? undefined;
     if (!id) throw new CinemaMediaError('Chỉ hỗ trợ liên kết tệp Google Drive; thư mục không được hỗ trợ.', 422, 'CINEMA_REMOTE_SOURCE_UNSUPPORTED');
-    return { kind: 'DRIVE', remoteId: videoId(id, 'DRIVE') };
+    return { kind: 'DRIVE', remoteId: videoId(id, 'DRIVE'), isLive: false };
   }
 
   throw new CinemaMediaError('Chỉ hỗ trợ liên kết YouTube hoặc tệp Google Drive.', 422, 'CINEMA_REMOTE_SOURCE_UNSUPPORTED');

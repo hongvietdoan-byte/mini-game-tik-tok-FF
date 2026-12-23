@@ -8,7 +8,12 @@ describe('remote Cinema URL recognition', () => {
     'https://youtube.com/shorts/abcdefghijk',
     'https://www.youtube-nocookie.com/embed/abcdefghijk',
   ])('extracts a YouTube ID without retaining the URL: %s', (url) => {
-    expect(parseCinemaRemoteUrl(url)).toEqual({ kind: 'YOUTUBE', remoteId: 'abcdefghijk' });
+    expect(parseCinemaRemoteUrl(url)).toEqual({ kind: 'YOUTUBE', remoteId: 'abcdefghijk', isLive: false });
+  });
+
+  it('recognizes a live route without retaining its URL', () => {
+    expect(parseCinemaRemoteUrl('https://www.youtube.com/live/abcdefghijk?feature=share'))
+      .toEqual({ kind: 'YOUTUBE', remoteId: 'abcdefghijk', isLive: true });
   });
 
   it.each([
@@ -16,7 +21,7 @@ describe('remote Cinema URL recognition', () => {
     'https://drive.google.com/open?id=file_id-012345',
     'https://drive.google.com/uc?export=download&id=file_id-012345',
   ])('recognizes Google Drive file URLs: %s', (url) => {
-    expect(parseCinemaRemoteUrl(url)).toEqual({ kind: 'DRIVE', remoteId: 'file_id-012345' });
+    expect(parseCinemaRemoteUrl(url)).toEqual({ kind: 'DRIVE', remoteId: 'file_id-012345', isLive: false });
   });
 
   it('rejects Drive folders, malformed IDs, and unrelated providers with stable codes', () => {

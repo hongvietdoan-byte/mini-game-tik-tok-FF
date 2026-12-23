@@ -105,6 +105,54 @@ describe('Cinema routes', () => {
     } finally { await app.close(); runtime.dispose(); store.close(); }
   });
 
+  it('keeps live duration unknown, allows play/pause without seek or duration ending, and reports live end safely', async () => {
+    const store = new Store(':memory:');
+    let now = 1_000;
+    const library = new CinemaMediaLibrary(store, 'unused', () => now);
+    const runtime = new CinemaRuntime(store, library, () => now, () => null);
+    runtime.changeMode({ commandId: 'live-route-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+    const app = Fastify();
+    const broadcast = vi.fn();
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await registerCinemaRoutes({
+      app, runtime, library, sameOrigin: (request) => request.headers.origin === 'http://localhost', now: () => now,
+      guard: () => true, broadcast, mockLikes: noMockLikes(),
+    });
+    try {
+      const added = await app.inject({ method: 'POST', url: '/api/cinema/media/remote', payload: { url: 'https://www.youtube.com/live/abcdefghijk' } });
+      expect(added.statusCode).toBe(201);
+      expect(added.json().media).toMatchObject({ kind: 'YOUTUBE', isLive: true, durationMs: null });
+      const explicitlyLive = await app.inject({ method: 'POST', url: '/api/cinema/media/remote', payload: { url: 'https://youtu.be/lmnopqrstuv', live: true } });
+      expect(explicitlyLive.json().media).toMatchObject({ kind: 'YOUTUBE', isLive: true });
+      const id = added.json().media.id as string;
+      expect((await runtime.changeMedia({ commandId: 'live-route-select', expectedRevision: runtime.revision, type: 'SELECT', mediaId: id })).ok).toBe(true);
+      expect(runtime.snapshot().media).toMatchObject({ state: 'LOADING', isLive: true, durationMs: null });
+      expect(await runtime.changeMedia({ commandId: 'live-route-before-ready', expectedRevision: runtime.revision, type: 'PLAY' }))
+        .toMatchObject({ ok: false, code: 'CINEMA_MEDIA_NOT_READY' });
+      const ready = await app.inject({ method: 'POST', url: `/api/cinema/media/${id}/ready`, headers: { origin: 'http://localhost' }, payload: { durationMs: null } });
+      expect(ready.statusCode).toBe(204);
+      expect(runtime.snapshot().media).toMatchObject({ state: 'READY', durationMs: null, isLive: true });
+      expect((await runtime.changeMedia({ commandId: 'live-route-play', expectedRevision: runtime.revision, type: 'PLAY' })).ok).toBe(true);
+      expect((await runtime.changeMedia({ commandId: 'live-route-pause', expectedRevision: runtime.revision, type: 'PAUSE' })).ok).toBe(true);
+      expect((await runtime.changeMedia({ commandId: 'live-route-resume', expectedRevision: runtime.revision, type: 'PLAY' })).ok).toBe(true);
+      expect(await runtime.changeMedia({ commandId: 'live-route-seek', expectedRevision: runtime.revision, type: 'SEEK', positionMs: 500 }))
+        .toMatchObject({ ok: false, code: 'CINEMA_LIVE_SEEK_UNSUPPORTED' });
+      now += 5 * 60_000;
+      expect(await runtime.reconcileMediaFile()).toBe(false);
+      expect(runtime.snapshot().media.state).toBe('PLAYING');
+
+      expect((await app.inject({ method: 'POST', url: `/api/cinema/media/${id}/player-retry`, headers: { origin: 'http://localhost' },
+        payload: { code: 5, attemptCount: 3, event: 'ERROR' } })).statusCode).toBe(204);
+      expect((await app.inject({ method: 'POST', url: `/api/cinema/media/${id}/player-retry`, headers: { origin: 'http://localhost' },
+        payload: { code: 5, attemptCount: 3, event: 'RECONNECT' } })).statusCode).toBe(204);
+      expect(log.mock.calls.map((call) => String(call[1])).join(' ')).not.toContain('youtube.com');
+      expect(log.mock.calls.map((call) => String(call[1])).join(' ')).toContain('"attemptCount":3');
+      expect(runtime.reportRemoteMediaEnded(id)).toBe(true);
+      expect(runtime.snapshot().media).toMatchObject({ state: 'ENDED', error: 'Buổi live đã kết thúc', durationMs: null });
+      expect(broadcast).toHaveBeenCalled();
+    } finally { log.mockRestore(); await app.close(); runtime.dispose(); store.close(); }
+  });
+
   it('logs the runtime playback position after successful PLAY, PAUSE, and SEEK commands', async () => {
     const store = new Store(':memory:');
     let now = 1_000;
