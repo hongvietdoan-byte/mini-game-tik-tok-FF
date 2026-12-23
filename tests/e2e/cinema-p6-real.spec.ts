@@ -500,6 +500,25 @@ test('C-0992 lưu sáu clip 6 giây với 50 khán giả, phòng tối 55% và q
     playerId: `c0992-led-preview-${index + 1}`, tier: 'audience' as const,
   }));
   const overlayPort = Number(process.env.PLAYWRIGHT_OVERLAY_PORT ?? 15_176);
+  const auditSampleASticks = async (page: Page) => page.evaluate(() => {
+    const audience = new Map(Array.from(document.querySelectorAll<HTMLElement>('[data-testid="cinema-audience-slot"][data-seat-id]'))
+      .map((person) => [person.dataset.seatId ?? '', person]));
+    const energyBar = document.querySelector<HTMLElement>('.cinema-hype-bar:not(.is-prompt-only)');
+    if (!energyBar) throw new Error('C-1014 không tìm thấy thanh Độ cháy để kiểm vùng an toàn.');
+    const barBottom = energyBar.getBoundingClientRect().bottom;
+    return Array.from(document.querySelectorAll<HTMLElement>('[data-testid="cinema-hype-light-stick"]')).map((stick) => {
+      const person = audience.get(stick.dataset.seatId ?? '');
+      if (!person) throw new Error(`C-1014 thiếu nhân vật của ghế ${stick.dataset.seatId ?? '(rỗng)'}.`);
+      const headWidth = Number(stick.dataset.stickHeadWidth);
+      const stickTop = Number(stick.dataset.stickTop);
+      const exposed = Number(stick.dataset.stickNameplateExposedHeight);
+      const nameplateTop = Number(person.dataset.nameplateTop);
+      const visibleProtrusion = Math.max(0, Math.min(exposed, nameplateTop - stickTop));
+      return { row: Number(stick.dataset.row), seatId: stick.dataset.seatId, headWidth, visibleProtrusion,
+        requiredProtrusion: headWidth * 0.55, stickTop, barBottom };
+    });
+  });
+
   for (const pattern of patterns) {
     let cachedState: { serverTimeMs: number; cinema: Record<string, any> } | null = null;
     let freezeStateUpdates = false;
@@ -536,6 +555,63 @@ test('C-0992 lưu sáu clip 6 giây với 50 khán giả, phòng tối 55% và q
     await expect(page.getByTestId('cinema-stage')).toBeVisible();
     await expect(page.getByTestId('cinema-hype-light-stick')).toHaveCount(50, { timeout: 15_000 });
     await expect.poll(() => page.locator('.cinema-nameplate[data-ready]').count(), { timeout: 30_000 }).toBe(50);
+    await page.waitForTimeout(600);
+    const stickAudit = await auditSampleASticks(page);
+    const rowOne = stickAudit.filter((stick) => stick.row === 1);
+    const rowsTwoToSix = stickAudit.filter((stick) => stick.row >= 2 && stick.row <= 6);
+    const passingRowsTwoToSix = rowsTwoToSix.filter((stick) => stick.visibleProtrusion >= 12
+      && stick.visibleProtrusion + 0.5 >= stick.requiredProtrusion);
+    console.info(`[C-1014] que mẫu A trừ bảng tên: hàng 1=${rowOne.filter((stick) => stick.visibleProtrusion >= 12).length}/${rowOne.length} >=12px; hàng 2-6=${passingRowsTwoToSix.length}/${rowsTwoToSix.length} >=max(12px, 0.55×headWidth);`);
+    expect(rowOne, 'C-1014 row-one sample count').toHaveLength(10);
+    expect(rowsTwoToSix, 'C-1014 rows two through six sample count').toHaveLength(40);
+    expect(passingRowsTwoToSix.map((stick) => stick.seatId),
+      `C-1014 insufficient exposed sample-A sticks: ${JSON.stringify(rowsTwoToSix.filter((stick) => !passingRowsTwoToSix.includes(stick)))}`)
+      .toHaveLength(40);
+
+    if (pattern === 'AUTO') {
+      const motionAudit = await page.evaluate(async () => {
+        const stick = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="cinema-hype-light-stick"]'))
+          .find((element) => element.parentElement?.dataset.hypeDance === 'on');
+        const energyBar = document.querySelector<HTMLElement>('.cinema-hype-bar:not(.is-prompt-only)');
+        if (!stick?.parentElement || !energyBar) throw new Error('C-1014 không tìm thấy ghế đang nhún hoặc thanh Độ cháy.');
+        const seatId = stick.dataset.seatId ?? '';
+        const person = document.querySelector<HTMLElement>(`[data-testid="cinema-audience-slot"][data-seat-id="${CSS.escape(seatId)}"]`);
+        if (!person) throw new Error(`C-1014 thiếu nhân vật đang nhún ở ghế ${seatId}.`);
+        const transformValues = (element: HTMLElement) => {
+          const style = getComputedStyle(element);
+          const translate = style.translate === 'none' ? [0, 0] : style.translate.split(/\s+/u).map(Number.parseFloat);
+          const scale = style.scale === 'none' ? [1, 1] : style.scale.split(/\s+/u).map(Number.parseFloat);
+          return [translate[0] ?? 0, translate[1] ?? 0, scale[0] ?? 1, scale[1] ?? 1,
+            style.rotate === 'none' ? 0 : Number.parseFloat(style.rotate)];
+        };
+        const stickFrame = stick.parentElement;
+        const relativeErrors: number[] = [];
+        const stickY: number[] = [];
+        const clearances: number[] = [];
+        const barBottom = energyBar.getBoundingClientRect().bottom;
+        const blur = Number(stick.dataset.stickBlur) + 3;
+        const startedAt = performance.now();
+        await new Promise<void>((resolve) => {
+          const sample = () => {
+            const stickTransform = transformValues(stickFrame);
+            const personTransform = transformValues(person);
+            relativeErrors.push(Math.max(...stickTransform.map((value, index) => Math.abs(value - personTransform[index]!))));
+            stickY.push(stickTransform[1]!);
+            clearances.push(stick.getBoundingClientRect().top - blur - barBottom);
+            if (performance.now() - startedAt >= 650) { resolve(); return; }
+            requestAnimationFrame(sample);
+          };
+          requestAnimationFrame(sample);
+        });
+        return { seatId, samples: relativeErrors.length, maxRelativeTransformError: Math.max(...relativeErrors),
+          movementRange: Math.max(...stickY) - Math.min(...stickY), minEnergyBarClearance: Math.min(...clearances) };
+      });
+      console.info(`[C-1014] chuyển động que theo nhân vật và cách thanh Độ cháy: ${JSON.stringify(motionAudit)}`);
+      expect(motionAudit.samples).toBeGreaterThan(20);
+      expect(motionAudit.movementRange, 'C-1014 selected dancer must visibly hop').toBeGreaterThan(4);
+      expect(motionAudit.maxRelativeTransformError, 'C-1014 stick and person must share the same hop transform').toBeLessThan(0.5);
+      expect(motionAudit.minEnergyBarClearance, 'C-1014 stick glow must stay below the energy bar').toBeGreaterThanOrEqual(0);
+    }
     const lightSettings = await page.evaluate(() => ({
       roomDim: Number.parseFloat(getComputedStyle(document.querySelector<HTMLElement>('[data-testid="cinema-house-dim"]')!).opacity),
       stickOpacity: document.querySelector<HTMLElement>('[data-testid="cinema-hype-light-stick"]')?.style.getPropertyValue('--hype-stick-opacity'),

@@ -637,7 +637,8 @@ const CinemaHypeLitStick = memo(function CinemaHypeLitStick({ item, person, rend
   useLayoutEffect(() => { reconcileRef.current?.(); }, [danceStartTime, hop, motionEnabled, person.dance]);
 
   const { frameLeft, frameTop, frameWidth, frameHeight, pivotX, pivotY, stickTop, stickHeight,
-    stickWidth, stickPivotX, stickPivotY, stickSide, stickGroup, stickExposedHeight, blur } = geometry;
+    stickNameplateExposedHeight, stickHeadWidth, stickWidth, stickPivotX, stickPivotY, stickSide,
+    stickGroup, stickExposedHeight, blur } = geometry;
   const phaseMs = ((Date.now() + clockOffsetMs) % 1_200 + 1_200) % 1_200;
   const led = ledStickFrame(Date.now() + clockOffsetMs, motionEnabled ? ledSettings : { ...ledSettings, pattern: 'STEADY' },
     item.playerId ?? personKey, item.seat.column);
@@ -650,8 +651,9 @@ const CinemaHypeLitStick = memo(function CinemaHypeLitStick({ item, person, rend
       data-player-id={item.playerId ?? ''} data-seat-id={item.seat.seatId} data-row={item.seat.row} data-column={item.seat.column}
       data-led-group={stickGroup} data-hype-stick-state="shown" data-hype-animated={motionEnabled ? 'true' : 'false'}
       data-hype-glow-alpha="0.55" data-stick-top={stickTop} data-stick-height={stickHeight} data-stick-pivot-x={stickPivotX}
-      data-stick-pivot-y={stickPivotY} data-stick-width={stickWidth} data-stick-side={stickSide}
-      data-stick-exposed-height={stickExposedHeight} aria-hidden="true"
+      data-stick-pivot-y={stickPivotY} data-stick-width={stickWidth} data-stick-head-width={stickHeadWidth}
+      data-stick-blur={blur} data-stick-side={stickSide} data-stick-exposed-height={stickExposedHeight}
+      data-stick-nameplate-exposed-height={stickNameplateExposedHeight} aria-hidden="true"
       style={{ left: `${stickPivotX - frameLeft - stickWidth / 2}px`, top: `${stickTop - frameTop}px`, width: `${stickWidth}px`,
         height: `${stickExposedHeight}px`, transformOrigin: `50% ${stickHeight}px`, '--hype-stick-color': led.color,
         '--hype-stick-opacity': String(led.brightnessPercent / 100),
