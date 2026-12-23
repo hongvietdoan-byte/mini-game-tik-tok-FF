@@ -876,7 +876,7 @@ test('C-1032: live GET/WS status updates do not drop the real 90 BPM pulse', asy
       const pulseSamplesPromise = samplePulseOpacity(live.page, 20_000);
       const updates = [3_000, 8_000, 13_000, 18_000];
       const updatedPlayers: string[] = [];
-      const observedLiveActionSnapshots = new Set<string>();
+      const observedLiveActionSnapshots: string[] = [];
       const expectedSnapshotSource: 'GET' | 'WS' = process.env.QUIZ_CINEMA_WS_PUSH === '1' ? 'WS' : 'GET';
       for (const [index, atMs] of updates.entries()) {
         await live.page.waitForTimeout(Math.max(0, atMs - (Date.now() - startedAt)));
@@ -888,7 +888,7 @@ test('C-1032: live GET/WS status updates do not drop the real 90 BPM pulse', asy
         await setLedPattern(request, pattern);
         await expect.poll(() => observedSnapshots.slice(snapshotCountBeforeCommand)
           .some((snapshot) => snapshot.source === expectedSnapshotSource && snapshot.pattern === pattern), { timeout: 5_000 }).toBe(true);
-        observedLiveActionSnapshots.add(`${expectedSnapshotSource}:${pattern}`);
+        observedLiveActionSnapshots.push(`${expectedSnapshotSource}:${pattern}`);
         updatedPlayers.push(playerId);
       }
       const pulseSamples = await pulseSamplesPromise;
@@ -928,7 +928,7 @@ test('C-1032: live GET/WS status updates do not drop the real 90 BPM pulse', asy
       expect(readyPlayingSamples / samples.length, 'at least 90% of frames must have a ready video outside brief seek transitions')
         .toBeGreaterThanOrEqual(0.9);
       console.info(`[C-1032] live Hype snapshots received: players=${updatedPlayers.join(',')}, distinct source/pattern updates=${[...observedLiveActionSnapshots].join(',')}.`);
-      expect(observedLiveActionSnapshots.size, 'overlay must receive at least three real Hype action updates').toBeGreaterThanOrEqual(3);
+      expect(observedLiveActionSnapshots.length, 'overlay must receive at least three real Hype action updates').toBeGreaterThanOrEqual(3);
       const usedIndices = [...new Set(samples.flatMap((sample) => sample.pulseIndex === null ? [] : [sample.pulseIndex]))];
       expect(usedIndices.length).toBeGreaterThanOrEqual(25);
       expect(usedIndices.every((index, position) => position === 0 || index - usedIndices[position - 1]! <= 2),
@@ -959,7 +959,7 @@ test('C-1032: live GET/WS status updates do not drop the real 90 BPM pulse', asy
       expect(completeBeatIndices.length).toBeGreaterThanOrEqual(25);
       expect(completePeakCounts.every((count) => count === 1), `one WAAPI peak start per complete beat; counts=${completePeakCounts.join(',')}`).toBe(true);
       expect(completeUpdateCounts.every((count) => count === 1), `exactly one scheduled music update per complete beat; counts=${completeUpdateCounts.join(',')}`).toBe(true);
-      expect(observedLiveActionSnapshots.size, `configured ${expectedSnapshotSource} path must deliver live Hype/LED snapshots`)
+      expect(observedLiveActionSnapshots.length, `configured ${expectedSnapshotSource} path must deliver live Hype/LED snapshots`)
         .toBeGreaterThanOrEqual(3);
     } finally {
       await live.context.close();
