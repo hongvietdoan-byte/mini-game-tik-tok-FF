@@ -15,7 +15,9 @@ const sourceVideo = join(getE2eTempDirectory(), `c-1015-music-${process.pid}.mp4
 const clickWav = join(getE2eTempDirectory(), `c-1015-click-${process.pid}.wav`);
 const evidenceDirectory = 'E:/temp/c-1015';
 const recordingDirectory = join(evidenceDirectory, `run-c-1030-${process.pid}-${Date.now()}`);
-const evidenceClip = join(evidenceDirectory, 'c-1015-music-led-v2-20s.mp4');
+const realtimeEvidenceClip = join(evidenceDirectory, 'c-1015-realtime-20s.mp4');
+const c1015FixedFrameEvidenceClip = join(evidenceDirectory, 'c-1015-fixed-frame-20s.mp4');
+const c1049FixedFrameEvidenceClip = join(evidenceDirectory, 'c-1049-tung-khung-20s.mp4');
 const hasFfmpeg = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0;
 type BeatResult = { bpm: number | null; confidence: number; beatsMs: number[]; sections: Array<{ startMs: number; endMs: number; level: string }> };
 type PulseSample = {
@@ -912,6 +914,7 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
     const recordingStartedAt: { wallTimeMs: number } = { wallTimeMs: 0 };
     const clipDebugLogs: string[] = [];
     const captureFramesInsteadOfRecordVideo = process.env.C1049_FRAME_CAPTURE === '1';
+    const evidenceClip = captureFramesInsteadOfRecordVideo ? c1015FixedFrameEvidenceClip : realtimeEvidenceClip;
     const clipGame = await createGamePage(browser, 'MUSIC', (wallTimeMs) => { recordingStartedAt.wallTimeMs = wallTimeMs; }, undefined, {
       liveSnapshots: true,
       onDebugLog: (line) => clipDebugLogs.push(line),
@@ -999,6 +1002,7 @@ test('C-1049: separate real-game frame pacing from recordVideo', async ({ browse
   test.skip(process.env.QUIZ_CINEMA_ENABLED !== '1', 'C-1049 requires the real Cinema API.');
   test.skip(!hasFfmpeg, 'C-1049 requires ffmpeg.');
   const frameCaptureFallback = process.env.C1049_FRAME_CAPTURE === '1';
+  const evidenceClip = frameCaptureFallback ? c1049FixedFrameEvidenceClip : realtimeEvidenceClip;
   test.setTimeout(frameCaptureFallback ? 420_000 : 180_000);
 
   let activeMediaId: string | null = null;
