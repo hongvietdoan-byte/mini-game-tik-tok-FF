@@ -19,6 +19,7 @@ const evidenceClip = join(evidenceDirectory, 'c-1015-music-led-v2-20s.mp4');
 const hasFfmpeg = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0;
 type BeatResult = { bpm: number | null; confidence: number; beatsMs: number[]; sections: Array<{ startMs: number; endMs: number; level: string }> };
 type PulseSample = { elapsedMs: number; videoMs: number; opacity: number; beat: number; animationTimeMs: number };
+type LedPattern = 'AUTO' | 'STEADY' | 'BLINK' | 'ALT' | 'WAVE' | 'TWINKLE';
 const syntheticCharacterSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="273" height="640" viewBox="0 0 273 640">
   <circle cx="136" cy="112" r="70" fill="#f3c6aa"/><path d="M45 600V370q0-110 91-110t92 110v230Z" fill="#12b8ff"/>
   <path d="M70 96q12-92 66-92t67 92l-22 40-45-22-45 22Z" fill="#34221e"/>
@@ -134,7 +135,7 @@ async function setLedSpeed(request: APIRequestContext, speed: 'NORMAL' | 'MUSIC'
   expect(response.status(), await response.text()).toBe(200);
 }
 
-async function setLedPattern(request: APIRequestContext, pattern: 'AUTO' | 'STEADY') {
+async function setLedPattern(request: APIRequestContext, pattern: LedPattern) {
   const state = await readCinemaState(request);
   const response = await request.post(`${serverUrl}/api/cinema/hype/led`, { headers: auth, data: {
     commandId: `c1015-pattern-${pattern.toLowerCase()}-${Date.now()}-${Math.random()}`,
@@ -174,6 +175,7 @@ async function createGamePage(
   speed: 'NORMAL' | 'MUSIC',
   onRecordingStart?: (wallTimeMs: number) => void,
   beatOverride?: BeatResult,
+  options: { liveSnapshots?: boolean; onDebugLog?: (line: string) => void } = {},
 ) {
   let speedNow = speed;
   let patternNow: 'AUTO' | 'STEADY' = 'AUTO';
@@ -188,6 +190,10 @@ async function createGamePage(
   const context = await browser.newContext({ viewport: { width: 1_080, height: 1_920 }, recordVideo: { dir: recordingDirectory, size: { width: 1_080, height: 1_920 } } });
   onRecordingStart?.(Date.now());
   const page = await context.newPage();
+  page.on('console', (message) => {
+    const line = message.text();
+    if (line.startsWith('[C-1032]')) options.onDebugLog?.(line);
+  });
   let musicBeatReady = false;
   let freezeState = false;
   const fulfillSyntheticCharacter = (route: import('@playwright/test').Route) => route.fulfill({
@@ -204,8 +210,10 @@ async function createGamePage(
       const response = await route.fetch();
       const body = await response.json() as { serverTimeMs: number; cinema: Record<string, any> };
       body.cinema.audience = { variant: 'A', slots };
-      body.cinema.hype = { enabled: hypeEnabled, energy: 65, partyUntilMs: body.serverTimeMs + 100_000, restUntilMs: body.serverTimeMs + 130_000, actions: [] };
-      body.cinema.hypeLed = { colorMode: 'AUTO', colorA: '#ff2f9a', colorB: '#12b8ff', pattern: patternNow, speed: speedNow, brightnessPercent: 100, tap: null };
+      if (!options.liveSnapshots) {
+        body.cinema.hype = { enabled: hypeEnabled, energy: 65, partyUntilMs: body.serverTimeMs + 100_000, restUntilMs: body.serverTimeMs + 130_000, actions: [] };
+        body.cinema.hypeLed = { colorMode: 'AUTO', colorA: '#ff2f9a', colorB: '#12b8ff', pattern: patternNow, speed: speedNow, brightnessPercent: 100, tap: null };
+      }
       await route.fulfill({ response, body: JSON.stringify(body) });
     } catch {
       await route.abort().catch(() => undefined);
@@ -216,7 +224,7 @@ async function createGamePage(
     if (response.ok() && response.headers()['x-cinema-beat-status'] === 'READY') musicBeatReady = true;
     await route.fulfill({ response, ...(beatOverride ? { body: JSON.stringify(beatOverride) } : {}) });
   });
-  await page.goto('/?role=program');
+  await page.goto(options.liveSnapshots ? '/?role=program&c1032=1' : '/?role=program');
   await expect(page.getByTestId('cinema-stage')).toBeVisible();
   await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(50, { timeout: 20_000 });
   await expect(page.getByTestId('cinema-hype-light-stick')).toHaveCount(50, { timeout: 20_000 });
@@ -563,5 +571,98 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
   } finally {
     await context.close().catch(() => undefined);
     if (activeMediaId) await request.delete(`${serverUrl}/api/cinema/media/${encodeURIComponent(activeMediaId)}`, { headers: auth }).catch(() => undefined);
+  }
+});
+
+test('C-1032: live GET/WS status updates do not drop the real 90 BPM pulse', async ({ browser, request }) => {
+  test.skip(process.env.QUIZ_CINEMA_ENABLED !== '1', 'C-1032 requires the real Cinema API.');
+  test.skip(!hasFfmpeg, 'C-1032 requires ffmpeg.');
+  test.setTimeout(120_000);
+
+  await ensureCinema(request);
+  const uploaded = await request.post(`${serverUrl}/api/cinema/media/import`, {
+    headers: { ...auth, 'content-type': 'application/x-cinema-video', 'x-file-name': 'c1032-live-status-clicks.mp4', 'x-media-usage': 'PLAYBACK' },
+    data: readFileSync(sourceVideo),
+  });
+  expect(uploaded.status(), await uploaded.text()).toBe(201);
+  const activeMediaId = (await uploaded.json() as { media: { id: string } }).media.id;
+  try {
+    await mediaCommand(request, 'SELECT', activeMediaId);
+    await mediaCommand(request, 'PLAY');
+    const { beats } = await waitForAnalyzedBeats(request, activeMediaId);
+    expect(beats.bpm).toBeCloseTo(90, 0);
+    await setHypeEnabled(request, true);
+    await setLedSpeed(request, 'MUSIC');
+    await setLedPattern(request, 'AUTO');
+
+    const debugLogs: string[] = [];
+    const live = await createGamePage(browser, 'MUSIC', undefined, undefined, {
+      liveSnapshots: true,
+      onDebugLog: (line) => debugLogs.push(line),
+    });
+    try {
+      await expect.poll(() => live.musicBeatReady()).toBe(true);
+      await expect.poll(() => live.page.locator('[data-testid="cinema-stage"]').getAttribute('data-music-active')).toBe('true');
+      const samples: Array<{
+        elapsedMs: number;
+        active: boolean;
+        pulseIndex: number | null;
+        source: string;
+        speed: string;
+        readyState: number;
+        paused: boolean;
+        seeking: boolean;
+      }> = [];
+      const startedAt = Date.now();
+      const updates = [
+        { atMs: 3_000, pattern: 'BLINK' as const },
+        { atMs: 8_000, pattern: 'ALT' as const },
+        { atMs: 13_000, pattern: 'TWINKLE' as const },
+        { atMs: 18_000, pattern: 'AUTO' as const },
+      ];
+      let nextUpdate = 0;
+      while (Date.now() - startedAt < 20_000) {
+        const sample = await live.page.evaluate(() => {
+          const stage = document.querySelector<HTMLElement>('[data-testid="cinema-stage"]');
+          const layer = document.querySelector<HTMLElement>('[data-testid="cinema-hype-lit-sticks"]');
+          const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
+          return {
+            active: stage?.dataset.musicActive === 'true',
+            pulseIndex: layer?.dataset.musicPulseIndex ? Number(layer.dataset.musicPulseIndex) : null,
+            source: stage?.dataset.cinemaSnapshotSource ?? 'MISSING',
+            speed: stage?.dataset.hypeLedSpeed ?? 'MISSING',
+            readyState: video?.readyState ?? 0,
+            paused: video?.paused ?? true,
+            seeking: video?.seeking ?? false,
+          };
+        });
+        samples.push({ elapsedMs: Date.now() - startedAt, ...sample });
+        if (nextUpdate < updates.length && Date.now() - startedAt >= updates[nextUpdate]!.atMs) {
+          await setLedPattern(request, updates[nextUpdate]!.pattern);
+          nextUpdate += 1;
+        }
+        await live.page.waitForTimeout(50);
+      }
+      expect(nextUpdate, 'four real Cinema setting updates must occur during the live sample').toBe(4);
+      expect(samples.length).toBeGreaterThanOrEqual(300);
+      const activeSamples = samples.filter((sample) => sample.active || sample.pulseIndex !== null).length;
+      console.info(`[C-1032] non-frozen 20s continuity: samples=${samples.length}, active-or-pulse=${activeSamples}/${samples.length}, updates=${nextUpdate}, sources=${[...new Set(samples.map((sample) => sample.source))].join(',')}, speeds=${[...new Set(samples.map((sample) => sample.speed))].join(',')}.`);
+      console.info(`[C-1032] non-frozen state transitions: ${debugLogs.join(' | ')}`);
+      expect(activeSamples, '100% of 20s samples must retain active music timeline or pulse index').toBe(samples.length);
+      expect(samples.every((sample) => sample.speed === 'MUSIC' && sample.readyState >= 2 && !sample.paused && !sample.seeking),
+        'unexpected speed/media/video state must be absent during the live run').toBe(true);
+      const usedIndices = [...new Set(samples.flatMap((sample) => sample.pulseIndex === null ? [] : [sample.pulseIndex]))];
+      expect(usedIndices.length).toBeGreaterThanOrEqual(25);
+      expect(usedIndices.every((index, position) => position === 0 || index - usedIndices[position - 1]! <= 2),
+        `no more than one used beat may be missing: ${usedIndices.join(',')}`).toBe(true);
+      expect(samples.some((sample) => sample.source === 'GET')).toBe(true);
+      expect(samples.some((sample) => sample.source === 'WS')).toBe(true);
+      expect(debugLogs.some((line) => line.includes('source=GET'))).toBe(true);
+      expect(debugLogs.some((line) => line.includes('source=WS'))).toBe(true);
+    } finally {
+      await live.context.close();
+    }
+  } finally {
+    await request.delete(`${serverUrl}/api/cinema/media/${encodeURIComponent(activeMediaId)}`, { headers: auth }).catch(() => undefined);
   }
 });
