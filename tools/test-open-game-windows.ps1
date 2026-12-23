@@ -224,11 +224,22 @@ try {
   Assert-Equal (Wait-LaunchCount -Expected 2) 2 'First run expected two fake profile launches'
   $firstLaunches = @(Get-Content -LiteralPath $fakeLaunchLog)
   Assert-Equal $firstLaunches.Count 2 'First run must launch exactly the program and dashboard windows'
-  foreach ($arguments in $firstLaunches) {
-    foreach ($switch in @('--guest', '--disable-sync', '--no-first-run')) {
+  $expectedProfiles = @(
+    (Join-Path $normalRoot 'data\edge-program-profile'),
+    (Join-Path $normalRoot 'data\edge-dashboard-profile')
+  )
+  for ($index = 0; $index -lt $firstLaunches.Count; $index++) {
+    $arguments = $firstLaunches[$index]
+    if ([regex]::IsMatch($arguments, '(?:^|\s)--guest(?:\s|$)')) {
+      throw 'New Edge windows must not use Guest Mode.'
+    }
+    foreach ($switch in @('--disable-sync', '--no-first-run')) {
       if (-not [regex]::IsMatch($arguments, ('(?:^|\s){0}(?:\s|$)' -f [regex]::Escape($switch)))) {
         throw "New Edge windows must include $switch."
       }
+    }
+    if (-not (Test-UserDataDirCommandLine -CommandLine $arguments -ExpectedPath $expectedProfiles[$index])) {
+      throw "New Edge window did not preserve its user-data-dir profile: $($expectedProfiles[$index])"
     }
     if ([regex]::IsMatch($arguments, '(?:^|\s)--remote-debugging-port(?:=|\s|$)')) {
       throw 'New Edge windows must not enable remote debugging.'

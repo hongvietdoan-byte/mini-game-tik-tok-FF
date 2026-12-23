@@ -10,6 +10,7 @@ type YoutubePlayer = {
   setVolume?(volume: number): void;
   mute?(): void;
   unMute?(): void;
+  unloadModule?(moduleName: string): void;
   destroy(): void;
 };
 type YoutubePlayerEvent = { target: YoutubePlayer };
@@ -34,10 +35,42 @@ export function cinemaYoutubePlayerVars(origin: string): Record<string, number |
     playsinline: 1,
     rel: 0,
     origin,
-    // YouTube documents 1 as "show captions by default"; 0 avoids forcing them on.
-    // The remaining default is the viewer's YouTube preference; the API has no documented force-off option.
-    // https://developers.google.com/youtube/player_parameters#cc_load_policy
-    cc_load_policy: 0,
+  };
+}
+
+/**
+ * Best-effort caption suppression for YouTube players. `unloadModule('captions')`
+ * is undocumented; failures must never interrupt playback.
+ */
+export function createYoutubeCaptionSuppressor(
+  schedule: (callback: () => void, delayMs: number) => number = (callback, delayMs) => window.setTimeout(callback, delayMs),
+  cancel: (timer: number) => void = (timer) => window.clearTimeout(timer),
+) {
+  let retryTimer: number | null = null;
+  let disposed = false;
+  const unloadCaptions = (instance: YoutubePlayer) => {
+    try {
+      instance.unloadModule?.('captions');
+    } catch {
+      // This undocumented best-effort command must not interrupt video playback.
+    }
+  };
+
+  return {
+    playing(instance: YoutubePlayer) {
+      if (disposed) return;
+      if (retryTimer !== null) cancel(retryTimer);
+      unloadCaptions(instance);
+      retryTimer = schedule(() => {
+        retryTimer = null;
+        if (!disposed) unloadCaptions(instance);
+      }, 3_000);
+    },
+    dispose() {
+      disposed = true;
+      if (retryTimer !== null) cancel(retryTimer);
+      retryTimer = null;
+    },
   };
 }
 
@@ -193,6 +226,7 @@ export function CinemaYoutubePlayer({
     let syncTimer = 0;
     let retryTimer = 0;
     let stableTimer = 0;
+    const captionSuppressor = createYoutubeCaptionSuppressor();
     let retryCount = 0;
     let liveHasPlayed = false;
     let liveStartedAtMs = 0;
@@ -293,6 +327,7 @@ export function CinemaYoutubePlayer({
           },
           onError: handleError,
           onStateChange: (event) => {
+            if (event.data === 1) captionSuppressor.playing(event.target);
             if (isLive && event.data === 0) {
               const nowMs = Date.now();
               if (liveEndedReconnectPending) return;
@@ -423,6 +458,7 @@ export function CinemaYoutubePlayer({
       window.clearInterval(syncTimer);
       if (retryTimer) window.clearTimeout(retryTimer);
       if (stableTimer) window.clearTimeout(stableTimer);
+      captionSuppressor.dispose();
       player.current?.destroy();
       player.current = null;
       playbackCommand.current = null;

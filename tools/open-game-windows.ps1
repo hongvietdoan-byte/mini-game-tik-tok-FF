@@ -283,10 +283,7 @@ $programArguments = @(
   "--app=$programUrl",
   '--autoplay-policy=no-user-gesture-required',
   '--no-first-run',
-  # Chromium switches: --guest launches Guest Mode; --disable-sync disables browser-data sync.
-  # https://chromium.googlesource.com/chromium/src/+/refs/tags/126.0.6447.0/chrome/common/chrome_switches.cc
   # https://chromium.googlesource.com/chromium/src/+/refs/heads/main/components/sync/base/command_line_switches.h
-  '--guest',
   '--disable-sync',
   "--window-size=$Width,$Height",
   ('--user-data-dir="{0}"' -f $programProfile)
@@ -294,7 +291,6 @@ $programArguments = @(
 $dashboardArguments = @(
   "--app=$dashboardUrl",
   '--no-first-run',
-  '--guest',
   '--disable-sync',
   ('--user-data-dir="{0}"' -f $dashboardProfile)
 )

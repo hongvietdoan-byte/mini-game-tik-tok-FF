@@ -63,6 +63,7 @@ async function installRoutes(page: Page, kind: 'LOCAL' | 'YOUTUBE' | 'DRIVE', me
               setTimeout(() => options.events.onStateChange({ data: 1, target: player }), 0);
             },
             playVideo() { window.__cinemaYoutubeCalls.push(['play']); setTimeout(() => options.events.onStateChange({ data: 1, target: player }), 0); },
+            unloadModule(moduleName) { window.__cinemaYoutubeCalls.push(['unloadModule', moduleName]); },
             pauseVideo() { window.__cinemaYoutubeCalls.push(['pause']); }, destroy() {},
           };
           window.__cinemaYoutubePlayer = player;
@@ -168,6 +169,20 @@ test('YouTube uses the fake IFrame API, synchronizes playback, and reports ready
   expect(calls.some((call) => call[0] === 'seek' && Number(call[1]) >= 2)).toBe(true);
   expect(await page.getByTestId('cinema-background-video').count()).toBe(0);
   expect(await page.getByTestId('cinema-stage').getAttribute('data-spill')).toBe('off');
+});
+
+test('YouTube suppresses captions when PLAYING', async ({ page }) => {
+  await installRoutes(page, 'YOUTUBE');
+  await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
+  await waitForYoutubeMock(page);
+
+  const unloadCalls = () => page.evaluate(() => (window as unknown as { __cinemaYoutubeCalls: unknown[][] })
+    .__cinemaYoutubeCalls.filter((call) => call[0] === 'unloadModule'));
+  const beforePlaying = (await unloadCalls()).length;
+  await page.evaluate(() => (window as unknown as { __cinemaYoutubeEmitState: (code: number) => void }).__cinemaYoutubeEmitState(1));
+  const immediateCount = (await unloadCalls()).length;
+  expect(immediateCount).toBeGreaterThan(beforePlaying);
+  expect(await unloadCalls()).toContainEqual(['unloadModule', 'captions']);
 });
 
 test('YouTube player failures are reported to the media route without loading remote scripts from the network', async ({ page }) => {
