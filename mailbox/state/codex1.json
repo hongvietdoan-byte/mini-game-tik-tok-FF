@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 1031,
-  "heartbeat": "2026-12-23T20:42:18+07:00",
+  "heartbeat": "2026-12-23T20:43:58+07:00",
   "state": "waiting",
   "task": "C-1049",
-  "note": "C-1051 đã áp dụng: C-1032 key fix đã push; fallback chụp frame chuẩn bị nhưng chưa chạy. Chờ thư Máy đã rảnh (lần 2) trước mọi đo.",
+  "note": "Người dùng báo máy rảnh nhưng 18897 vẫn LISTEN (PID 55520, node E:\\temp\\wt-vao-ghe), còn Playwright; chưa đo. Đã báo coordinator, chờ gate đóng.",
   "done": [
     1041,
     1047
