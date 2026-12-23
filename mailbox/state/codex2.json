@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 1053,
-  "heartbeat": "2026-12-24T02:52:40+07:00",
-  "state": "waiting",
-  "task": "C-1057",
-  "note": "Không có thư mới; chưa thấy C-1034-RUN-DONE. Giữ E2E C-1057 chờ đúng gate, unit/typecheck đã pass.",
+  "heartbeat": "2026-12-24T03:14:21+07:00",
+  "state": "working",
+  "task": "C-1058",
+  "note": "Đã ACK; chỉ chỉnh ba điểm trên worktree C-1057, chưa chạy test/build tới C-0916-DONE hoặc 04:00. Sau đó E2E chờ C-1049-TURN-DONE hoặc 05:30 khi không có browser test chạy.",
   "done": []
 }
