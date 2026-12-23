@@ -24,3 +24,9 @@ Việc: làm nhẹ phần nhún 50 người, đo xen kẽ lại, đạt thì xin
 16. YouTube live + cửa sổ Edge (đã xong code, lùi lại; cần cho phép mở Edge thật). 17. Mẫu đèn disco. 18. Mẫu pháo bông. 19. Mẫu "Đấu hai bên" (mẫu cũ không duyệt).
 
 Đã vào game (`889171821`): đủ 8 mục Đợt 1 (22/12), que đèn mẫu A, bảng Đèn quẩy.
+
+## E. Người dùng thêm (sau 21:10) — phiên phụ "theme-chung-2-mode" rà soát bằng graphify, chỉ lập kế hoạch
+20. Quiz: vẫn giao diện cũ, chưa có Winterlands, chưa có phần đính link câu hỏi trên dashboard.
+21. Cinema: tối ưu giao diện để đổi theme mỗi đợt sự kiện giống Quiz.
+22. Nhất quán hai chế độ: một chủ đề đổi cho cả hai; dashboard tối giản, dễ dùng hơn.
+Kết quả: `docs/PLAN-theme-chung-2-che-do.md` trên nhánh riêng, chờ người dùng duyệt.
