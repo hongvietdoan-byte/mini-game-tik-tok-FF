@@ -30,3 +30,8 @@ Việc: làm nhẹ phần nhún 50 người, đo xen kẽ lại, đạt thì xin
 21. Cinema: tối ưu giao diện để đổi theme mỗi đợt sự kiện giống Quiz.
 22. Nhất quán hai chế độ: một chủ đề đổi cho cả hai; dashboard tối giản, dễ dùng hơn.
 Kết quả: `docs/PLAN-theme-chung-2-che-do.md` trên nhánh riêng, chờ người dùng duyệt.
+
+## F. Người dùng chốt 23/12 22:35: CHỈ LÀM CINEMA TRƯỚC
+- Hoãn, giữ plan: 20, 21, 22 (mục E), Winterlands Quiz (`docs/PLAN-winterlands-ui.md`), Google Sheet C-1053.
+- Thứ tự Cinema: (1) Đèn theo nhạc MV — Codex 1; (2) đo lại độ mượt, xin duyệt gộp nhóm A; (3) nhóm C: 8, 12, 13 — Codex 2 (C-1057); (4) 10 nhật ký — Codex 1 sau C-1049; (5) 9 mép tóc, 11 video ẩn; (6) full E2E, xin gộp.
+- Chờ người dùng: 16–19.
