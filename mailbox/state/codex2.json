@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 1020,
-  "heartbeat": "2026-12-23T12:44:27+07:00",
-  "state": "waiting",
+  "heartbeat": "2026-12-23T12:46:30+07:00",
+  "state": "working",
   "task": "C-1035",
-  "note": "C-0806 gate đang bị chặn bởi Adobe Premiere Pro 2026 PID 20532; chờ app đóng trước browser tests",
+  "note": "Browser gate đang đóng; đang làm yêu cầu C-1037: Graphify + code diff để truy khả năng timeout loop video",
   "done": [
     1024,
     1025,
