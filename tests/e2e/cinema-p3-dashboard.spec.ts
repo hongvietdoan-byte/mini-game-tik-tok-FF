@@ -455,7 +455,8 @@ test('C-1057 connect/disconnect keeps the playing video, open poll and audience 
   const pollRows = poll.getByTestId('cinema-poll-bar-row');
   await expect(page.getByRole('button', { name: 'Tạm dừng' })).toBeEnabled();
   await expect(poll).toContainText('Bạn là fan của KOL nào?');
-  await expect(pollRows).toHaveCount(6);
+  await expect(pollRows).not.toHaveCount(0);
+  const initialPollRows = await pollRows.allTextContents();
 
   await page.getByRole('tab', { name: 'Khán giả' }).click();
   const variantA = page.getByRole('group', { name: 'Phương án khán giả' }).getByRole('button', { name: 'A' });
@@ -463,21 +464,21 @@ test('C-1057 connect/disconnect keeps the playing video, open poll and audience 
   await page.getByRole('tab', { name: 'Hệ thống' }).click();
   const connection = page.getByTestId('cinema-tiktok-connection');
   await page.getByTestId('cinema-tiktok-username').fill('@source_default');
-  await connection.getByRole('button', { name: 'Kết nối' }).click();
+  await connection.getByRole('button', { name: 'Kết nối', exact: true }).click();
   await expect(connection).toContainText('Đang kết nối');
-  await expect(page.getByRole('button', { name: 'Kết nối' })).toBeEnabled();
+  await expect(connection.getByRole('button', { name: 'Kết nối', exact: true })).toBeEnabled();
 
   const assertCinemaState = async () => {
     await expect(page.getByRole('button', { name: 'Tạm dừng' })).toBeEnabled();
     await expect(playbackCard.locator('h2')).toHaveText(selectedVideo ?? '');
     await expect(poll).toContainText('Bạn là fan của KOL nào?');
-    await expect(pollRows).toHaveCount(6);
+    await expect(pollRows).toHaveText(initialPollRows);
     await page.getByRole('tab', { name: 'Khán giả' }).click();
     await expect(page.getByRole('group', { name: 'Phương án khán giả' }).getByRole('button', { name: 'A' })).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('tab', { name: 'Hệ thống' }).click();
   };
   await assertCinemaState();
-  await connection.getByRole('button', { name: 'Ngắt' }).click();
+  await connection.getByRole('button', { name: 'Ngắt', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Tiếp tục' }).click();
   await expect(connection).toContainText('Chưa kết nối');
   await expect(connection.getByRole('button', { name: 'Kết nối' })).toBeEnabled();
