@@ -1270,7 +1270,7 @@ test('C-0916 measures hardware-GPU Quẩy CPU and frame drops during local PLAYI
       await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-media-state', 'PLAYING');
       await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(50);
       if (scenario === 'party') {
-        await expect(page.locator('[data-testid="cinema-audience-slot"].cinema-hype-dancer')).toHaveCount(24);
+        await expect(page.locator('[data-testid="cinema-audience-slot"].cinema-hype-dancer')).toHaveCount(50);
         await expect(page.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(50);
       } else if (scenario === 'quay24-with-lights') {
         await expect(page.locator('[data-testid="cinema-audience-slot"].cinema-hype-dancer')).toHaveCount(24);
