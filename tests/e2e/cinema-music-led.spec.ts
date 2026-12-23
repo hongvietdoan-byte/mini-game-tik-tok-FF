@@ -852,6 +852,7 @@ test('C-1032: live GET/WS status updates do not drop the real 90 BPM pulse', asy
           pulse: stage?.querySelector('[data-testid="cinema-hype-lit-sticks"]')?.getAttribute('data-music-pulse-index') ?? null };
       }))}`);
       await expect.poll(() => live.page.locator('[data-testid="cinema-stage"]').getAttribute('data-music-active')).toBe('true');
+      debugLogs.length = 0;
       const startedAt = Date.now();
       const pulseSamplesPromise = samplePulseOpacity(live.page, 20_000);
       const updates = [3_000, 8_000, 13_000, 18_000];
@@ -904,9 +905,20 @@ test('C-1032: live GET/WS status updates do not drop the real 90 BPM pulse', asy
         : sample.beat >= 0 && sample.beat !== pulseSamples[index - 1]?.beat);
       for (const sample of pulseIndexTransitions) peakCounts.set(sample.beat, (peakCounts.get(sample.beat) ?? 0) + 1);
       const completePeakCounts = completeBeatIndices.map((index) => peakCounts.get(index) ?? 0);
+      const updateCounts = new Map<number, number>();
+      for (const line of debugLogs) {
+        const match = line.match(/\[CinemaMusic\] update .* beat=(\d+)/);
+        if (match) {
+          const index = Number(match[1]);
+          updateCounts.set(index, (updateCounts.get(index) ?? 0) + 1);
+        }
+      }
+      const completeUpdateCounts = completeBeatIndices.map((index) => updateCounts.get(index) ?? 0);
       console.info(`[C-1032] 90 BPM live pulse over 20s: frameSamples=${pulseSamples.length}, complete beats=${completeBeatIndices.length}, sampled opacity peaks=${pulsePeaks.length}, WAAPI starts per beat=[${completePeakCounts.join(',')}], sampled peak beat IDs=[${pulsePeaks.map((peak) => peak.beat).join(',')}], used beat IDs=[${usedIndices.join(',')}].`);
+      console.info(`[C-1038] scheduled updates per complete beat=[${completeUpdateCounts.join(',')}].`);
       expect(completeBeatIndices.length).toBeGreaterThanOrEqual(25);
       expect(completePeakCounts.every((count) => count === 1), `one WAAPI peak start per complete beat; counts=${completePeakCounts.join(',')}`).toBe(true);
+      expect(completeUpdateCounts.every((count) => count === 1), `exactly one scheduled music update per complete beat; counts=${completeUpdateCounts.join(',')}`).toBe(true);
       expect(samples.some((sample) => sample.source === 'GET')).toBe(true);
       expect(samples.some((sample) => sample.source === 'WS')).toBe(true);
       expect(debugLogs.some((line) => line.includes('source=GET'))).toBe(true);

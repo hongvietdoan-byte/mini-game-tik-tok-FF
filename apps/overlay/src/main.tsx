@@ -248,7 +248,7 @@ function App() {
   const mockCinemaEnabled = mockScene !== null && query.get('cinema') === '1';
   const { snapshot: networkSnapshot, connection, serverTimeMs, clockOffsetMs, cinemaState, appState } = useSnapshot(mockScene, overlayRole, audioState, requestedMcState, mockCinemaEnabled);
   const cinemaEnabled = networkSnapshot?.features?.cinema === true || appState?.features.cinema === true;
-  const cinemaRuntime = useCinemaState(cinemaEnabled, cinemaState, connection === 'connected', mockScene !== null || query.get('c1032') === '1');
+  const cinemaRuntime = useCinemaState(cinemaEnabled, cinemaState, connection === 'connected', mockScene !== null);
   const hudConfig = useLiveHudConfig(networkSnapshot?.hudVersion, mockScene !== null);
   useEffect(() => {
     if (requestedMock !== 'cycle') return;

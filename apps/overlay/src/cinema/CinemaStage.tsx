@@ -995,7 +995,7 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
     };
     const update = (videoFramePositionMs?: number) => {
       if (!active) return;
-      timer = null;
+      cancelScheduledUpdate();
       const now = Date.now() + clockOffsetRef.current;
       const isMediaPlaying = media.state === 'PLAYING'
         && (media.startsAtServerMs === null || media.startsAtServerMs <= now);
@@ -1005,6 +1005,8 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
       const musicTimeline = ledSettings.speed === 'MUSIC' && beats && beats.confidence >= 0.3
         && beats.bpm !== null && isMediaPlaying && videoPositionMs !== null
         ? cinemaLedMusicTimeline(videoPositionMs, beats.bpm, beats.beatsMs) : null;
+      if (musicTimeline && window.__cinemaMusicDebugLog)
+        emitCinemaMusicDebug(`[CinemaMusic] update source=${snapshotSourceRef.current} media=${media.mediaId ?? 'null'} beat=${musicTimeline.pulseIndex} videoMs=${videoPositionMs?.toFixed(1) ?? 'null'}`);
       const musicActive = musicTimeline !== null;
       stage.dataset.musicActive = String(musicActive);
       stage.dataset.hypeLedSpeed = ledSettings.speed;
@@ -1150,7 +1152,7 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
       element[listener]('ended', onEnded);
       element[listener]('ratechange', onRateChange);
     };
-    const bindCurrentVideo = () => {
+    const bindCurrentVideo = (scheduleUpdate = true) => {
       const nextVideo = ledSettings.speed === 'MUSIC' && media.kind === 'LOCAL'
         ? stage.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]') : null;
       if (nextVideo === video) return;
@@ -1161,12 +1163,14 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
       if (video) attachVideoListeners(video, 'addEventListener');
       pulseNeedsRephase = true;
       emitCinemaMusicDebug(`[CinemaMusic] videoBinding source=${snapshotSourceRef.current} media=${media.mediaId ?? 'null'} previousConnected=${previousVideo?.isConnected ?? false} nextConnected=${video?.isConnected ?? false} heldMatchesCurrent=${video === stage.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]')} readyState=${video?.readyState ?? null} paused=${video?.paused ?? null} seeking=${video?.seeking ?? null}`);
-      cancelScheduledUpdate();
-      timer = window.setTimeout(update, 0);
+      if (scheduleUpdate) {
+        cancelScheduledUpdate();
+        timer = window.setTimeout(update, 0);
+      }
     };
-    const videoObserver = new MutationObserver(bindCurrentVideo);
+    const videoObserver = new MutationObserver(() => bindCurrentVideo());
     videoObserver.observe(stage, { childList: true, subtree: true });
-    bindCurrentVideo();
+    bindCurrentVideo(false);
     update();
     return () => {
       active = false;
