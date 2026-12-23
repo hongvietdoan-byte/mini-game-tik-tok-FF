@@ -809,14 +809,14 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
   const mediaTimelineKey = `${media.mediaId ?? ''}:${media.kind ?? ''}:${media.state}:${media.startsAtServerMs ?? ''}`;
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get('c1032') !== '1') return;
-    console.info(`[C-1032] snapshot source=${snapshotSource} speed=${ledSettings.speed} media=${media.mediaId ?? 'null'} kind=${media.kind} state=${media.state} startsAtServerMs=${media.startsAtServerMs ?? 'null'}`);
-  }, [ledSettingsKey, mediaTimelineKey, snapshotSource]);
+    console.info(`[C-1032] snapshot source=${snapshotSource} speed=${ledSettings.speed} media=${media.mediaId ?? 'null'} kind=${media.kind} state=${media.state} positionMs=${media.positionMs} startsAtServerMs=${media.startsAtServerMs ?? 'null'} hype=${hype?.enabled ? 'on' : 'off'} partyUntilMs=${hype?.partyUntilMs ?? 'null'} actions=${hype?.actions.length ?? 0}`);
+  }, [hype?.actions.length, hype?.enabled, hype?.partyUntilMs, ledSettingsKey, mediaTimelineKey, snapshotSource]);
   const [musicBeatData, setMusicBeatData] = useState<{ mediaId: string; result: CinemaMediaBeatsResponse } | null>(null);
   useEffect(() => {
     let active = true;
     let retryTimer = 0;
     const mediaId = media.mediaId;
-    setMusicBeatData(null);
+    setMusicBeatData((current) => current?.mediaId === mediaId ? current : null);
     if (ledSettings.speed !== 'MUSIC' || media.kind !== 'LOCAL' || !mediaId) return () => { active = false; };
 
     const poll = async () => {
@@ -978,11 +978,31 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
       });
     };
     if (!hype?.enabled || !hasLight) {
+      if (new URLSearchParams(window.location.search).get('c1032') === '1') {
+        console.info(`[C-1032] musicActive=false source=${snapshotSourceRef.current} reason=${JSON.stringify({
+          speed: ledSettings.speed,
+          beatData: musicBeatData?.mediaId === media.mediaId ? 'ready' : 'null',
+          mediaState: media.state,
+          startsAtServerMs: media.startsAtServerMs,
+          videoReadyState: null,
+          videoPaused: null,
+          videoSeeking: null,
+          timeline: false,
+          hypeEnabled: hype?.enabled ?? false,
+          partyActive,
+          nowServerMs: serverNowMs,
+          partyUntilServerMs: hype?.partyUntilMs ?? null,
+          audienceSlots: snapshot.audience.slots.length,
+          occupiedSlots: audienceLayout.filter((item) => item.occupant).length,
+          hasLight,
+        })}`);
+      }
       clear();
       return;
     }
-    const refresh = () => {
+    const refresh = (cause: string) => {
       if (!active) return;
+      if (debugMusic) console.info(`[C-1032] videoRefresh cause=${cause} source=${snapshotSourceRef.current} videoMs=${video ? (video.currentTime * 1_000).toFixed(1) : 'null'} readyState=${video?.readyState ?? 'null'} paused=${video?.paused ?? 'null'} seeking=${video?.seeking ?? 'null'}`);
       pulseNeedsRephase = true;
       if (video?.seeking) cancelMusicPulse();
       cancelScheduledUpdate();
@@ -1080,6 +1100,7 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
               (videoPositionMs - activeBeatPositionMs) / playbackRate));
             pulseIndex = musicTimeline.pulseIndex;
             litSticks.dataset.musicPulseIndex = String(pulseIndex);
+            if (debugMusic) console.info(`[C-1032] pulseStart index=${pulseIndex} videoMs=${videoPositionMs.toFixed(1)} beatMs=${activeBeatPositionMs.toFixed(1)} phaseMs=${Number(pulseAnimation.currentTime ?? 0).toFixed(1)} durationMs=${durationMs.toFixed(1)} consecutive=${isConsecutiveBeat}`);
             pulseNeedsRephase = false;
           } catch {
             cancelMusicPulse();
@@ -1125,22 +1146,28 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
         }
       }
     };
-    video?.addEventListener('playing', refresh);
-    video?.addEventListener('pause', refresh);
-    video?.addEventListener('seeking', refresh);
-    video?.addEventListener('seeked', refresh);
-    video?.addEventListener('ended', refresh);
-    video?.addEventListener('ratechange', refresh);
+    const onPlaying = () => refresh('playing');
+    const onPause = () => refresh('pause');
+    const onSeeking = () => refresh('seeking');
+    const onSeeked = () => refresh('seeked');
+    const onEnded = () => refresh('ended');
+    const onRateChange = () => refresh('ratechange');
+    video?.addEventListener('playing', onPlaying);
+    video?.addEventListener('pause', onPause);
+    video?.addEventListener('seeking', onSeeking);
+    video?.addEventListener('seeked', onSeeked);
+    video?.addEventListener('ended', onEnded);
+    video?.addEventListener('ratechange', onRateChange);
     update();
     return () => {
       active = false;
       cancelScheduledUpdate();
-      video?.removeEventListener('playing', refresh);
-      video?.removeEventListener('pause', refresh);
-      video?.removeEventListener('seeking', refresh);
-      video?.removeEventListener('seeked', refresh);
-      video?.removeEventListener('ended', refresh);
-      video?.removeEventListener('ratechange', refresh);
+      video?.removeEventListener('playing', onPlaying);
+      video?.removeEventListener('pause', onPause);
+      video?.removeEventListener('seeking', onSeeking);
+      video?.removeEventListener('seeked', onSeeked);
+      video?.removeEventListener('ended', onEnded);
+      video?.removeEventListener('ratechange', onRateChange);
       clear();
     };
   }, [hasLight, hype?.enabled, ledSettingsKey, mediaTimelineKey, musicBeatData, motionEnabled, stageRef]);
@@ -1263,7 +1290,14 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
       const startsAt = media.startsAtServerMs ?? currentServerTime;
       const elapsed = media.state === 'PLAYING' ? Math.max(0, currentServerTime - startsAt) : 0;
       const targetMs = Math.min(media.durationMs ?? Number.MAX_SAFE_INTEGER, media.positionMs + elapsed);
-      if (Math.abs(element.currentTime * 1000 - targetMs) > 750) element.currentTime = targetMs / 1000;
+      const driftMs = element.currentTime * 1000 - targetMs;
+      if (Math.abs(driftMs) > 750) {
+        if (new URLSearchParams(window.location.search).get('c1032') === '1') {
+          const source = document.querySelector<HTMLElement>('[data-testid="cinema-stage"]')?.dataset.cinemaSnapshotSource ?? 'UNKNOWN';
+          console.info(`[C-1032] videoSyncSeek source=${source} media=${media.mediaId ?? 'null'} positionMs=${media.positionMs} startsAtServerMs=${startsAt} nowServerMs=${currentServerTime} currentMs=${(element.currentTime * 1_000).toFixed(1)} targetMs=${targetMs.toFixed(1)} driftMs=${driftMs.toFixed(1)}`);
+        }
+        element.currentTime = targetMs / 1000;
+      }
       if (isPlaying) {
         if (element.paused) void element.play().catch(async () => {
           if (!active) return;
