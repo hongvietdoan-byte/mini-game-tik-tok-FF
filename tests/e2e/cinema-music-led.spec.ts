@@ -245,12 +245,26 @@ test.beforeAll(() => {
   ], { stdio: 'pipe' });
 });
 
-test.afterAll(() => {
+async function removeTestArtifactWithRetry(path: string) {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      rmSync(path, { force: true });
+      return;
+    } catch (error) {
+      lastError = error;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }
+  throw lastError;
+}
+
+test.afterAll(async () => {
   rmSync(clickWav, { force: true });
   rmSync(sourceVideo, { force: true });
   for (const file of readdirSync(recordingDirectory)) {
     if (file === 'c1015-music-led-raw.webm' || /^page@.*\.webm$/i.test(file)) {
-      try { rmSync(join(recordingDirectory, file), { force: true }); } catch { /* A recorder still closing owns this exact test artifact. */ }
+      await removeTestArtifactWithRetry(join(recordingDirectory, file));
     }
   }
   try { rmdirSync(recordingDirectory); } catch { /* Keep unexpected non-test files untouched. */ }
