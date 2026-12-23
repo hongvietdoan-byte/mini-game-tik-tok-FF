@@ -149,15 +149,18 @@ function longestNearFlatFrameRun(values: readonly number[]) {
 }
 
 function lumaPeakFrames(values: readonly number[]) {
+  // At 25 fps one beat is about 16.7 frames. Use a right-hand prominence window
+  // just under half a beat so a slowly fading pulse still counts as a peak.
+  const rightWindowFrames = 8;
   const smoothed = values.map((_, index) => {
     const window = values.slice(Math.max(0, index - 1), Math.min(values.length, index + 2));
     return window.reduce((sum, value) => sum + value, 0) / window.length;
   });
   const candidates: number[] = [];
-  for (let index = 5; index < smoothed.length - 5; index += 1) {
+  for (let index = 5; index < smoothed.length - rightWindowFrames; index += 1) {
     const level = smoothed[index]!;
     const leftFloor = Math.min(...smoothed.slice(index - 5, index));
-    const rightFloor = Math.min(...smoothed.slice(index + 1, index + 6));
+    const rightFloor = Math.min(...smoothed.slice(index + 1, index + rightWindowFrames + 1));
     if (level >= smoothed[index - 1]! && level >= smoothed[index + 1]!
       && (level > smoothed[index - 1]! || level > smoothed[index + 1]!)
       && level - leftFloor >= 5 && level - rightFloor >= 5) candidates.push(index);
@@ -763,11 +766,19 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
     expect.soft(rephaseErrorMs, 'pattern changes may not carry pulse phase drift into the next beat').toBeLessThanOrEqual(80);
     const nextRephasedBeat = expectedRephasedBeat + 1;
     expect.soft(nextRephasedBeat).toBeLessThan(beats.beatsMs.length);
-    await page.waitForFunction((targetBeat) => {
+    const nextBeatVideoMs = await page.evaluate((targetBeat) => new Promise<number>((resolve, reject) => {
       const layer = document.querySelector<HTMLElement>('[data-testid="cinema-hype-lit-sticks"]');
-      return Number(layer?.dataset.musicPulseIndex ?? '-1') >= targetBeat;
-    }, nextRephasedBeat, { timeout: 1_500, polling: 10 });
-    const nextBeatVideoMs = await page.evaluate(() => (document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]')?.currentTime ?? 0) * 1_000);
+      const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
+      if (!layer || !video) { reject(new Error('C-1033 next-beat video or pulse layer is missing.')); return; }
+      const deadline = performance.now() + 1_500;
+      const capture = () => {
+        const currentBeat = Number(layer.dataset.musicPulseIndex ?? '-1');
+        if (currentBeat >= targetBeat) { resolve(video.currentTime * 1_000); return; }
+        if (performance.now() >= deadline) { reject(new Error(`C-1033 next beat ${targetBeat} was not observed; last=${currentBeat}.`)); return; }
+        requestAnimationFrame(capture);
+      };
+      requestAnimationFrame(capture);
+    }), nextRephasedBeat);
     const nextBeatErrorMs = Math.abs(nextBeatVideoMs - beats.beatsMs[nextRephasedBeat]!);
     console.info(`[C-1033] next beat after pattern change: expected=${beats.beatsMs[nextRephasedBeat]!.toFixed(1)}ms, actual=${nextBeatVideoMs.toFixed(1)}ms, error=${nextBeatErrorMs.toFixed(1)}ms (about ${(nextBeatErrorMs / (60_000 / beats.bpm)).toFixed(3)} beats).`);
     expect.soft(nextBeatErrorMs, 'the first beat after changing the LED pattern must return to the analyzed timeline').toBeLessThanOrEqual(80);
