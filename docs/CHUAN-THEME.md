@@ -1,6 +1,6 @@
 # Chuẩn theme sự kiện: một gói cho cả Quiz và Cinema
 
-Bản 1, 23/12/2026. **Chờ người dùng duyệt.** Kế hoạch thi công: [PLAN-theme-chung-2-che-do.md](PLAN-theme-chung-2-che-do.md).
+Bản 1, 23/12/2026. **Chờ người dùng duyệt.** Làm theo từng bước: [PLAN-THI-CONG-theme.md](PLAN-THI-CONG-theme.md). Lý do và hiện trạng: [PLAN-theme-chung-2-che-do.md](PLAN-theme-chung-2-che-do.md).
 
 Nhãn dùng trong tài liệu:
 - **[Có]**: đang chạy thật trong game.
@@ -87,7 +87,9 @@ Sáu màu có ý nghĩa cố định, không tự đổi theo sự kiện: đáp
 
 ### 4.2 Màu Cinema
 
-Tám mục đầu đã khai trong gói **[Có]** nhưng màn Cinema chưa đọc. Các mục sau là **[Mới]**. Không điền thì suy từ 9 màu gốc; theme mặc định luôn giữ đúng giá trị dưới đây.
+Tám mục đầu đã khai trong gói **[Có]** nhưng màn Cinema chưa đọc. Các mục sau là **[Mới]**. Không điền thì suy từ 9 màu gốc; theme mặc định luôn giữ đúng hình đang có.
+
+Mỗi mục là **một màu đặc**, ghi dạng `#rrggbb` hoặc `rgb(...)`. Độ mờ do game giữ. Chỉ `cinema.top` và `cinema.hype-fill` được dùng chuyển sắc.
 
 | Mục | Dùng ở | Mặc định |
 |---|---|---|
@@ -96,18 +98,19 @@ Tám mục đầu đã khai trong gói **[Có]** nhưng màn Cinema chưa đọc
 | `cinema.frame` | Viền bảng, thanh, bóng MC | `#f0c86e` |
 | `cinema.floor` | Sàn | `#06060a` |
 | `cinema.lighting` | Quầng sáng quanh khung, bậc ghế | `rgb(255, 170, 60)` |
-| `cinema.crowd` | Nền bảng tên khán giả | `rgba(0, 0, 0, .92)` |
+| `cinema.crowd` | Nền bảng tên khán giả | `rgb(0, 0, 0)` |
 | `cinema.text` | Chữ chính | `#faf4e6` |
 | `cinema.gold` | Tiêu đề, số, đồng hồ | `#f0c86e` |
 | `cinema.text-muted` | Chữ phụ | `#c8c8d7` |
-| `cinema.panel` | Nền bảng bình chọn, kết quả, MC | `rgba(8, 10, 22, .88)` |
-| `cinema.row` | Nền từng hàng kết quả | `rgba(255, 255, 255, .07)` |
+| `cinema.panel` | Nền bảng bình chọn, kết quả, MC | `rgb(8, 10, 22)` |
+| `cinema.row` | Nền từng hàng kết quả, ô lựa chọn | `rgb(255, 255, 255)` |
 | `cinema.bar-track` | Rãnh thanh phần trăm | `rgb(40, 40, 56)` |
 | `cinema.bar-fill` | Phần đã đầy | `rgb(245, 185, 70)` |
 | `cinema.chip` | Nền ô đồng hồ, ô tổng phiếu | `rgb(60, 30, 6)` |
 | `cinema.top` | Nền bảng tên hạng đầu | chuyển sắc vàng |
 | `cinema.top-text` | Chữ bảng tên hạng đầu | `#2d1605` |
 | `cinema.step-line` | Vạch sáng bậc ghế, mép sàn | `rgb(255, 214, 140)` |
+| `cinema.screen-glow` | Ánh sáng dưới màn chiếu khi không bình chọn | `rgb(40, 120, 255)` |
 | `cinema.hype-fill` | Thanh độ cháy | chuyển sắc cam vàng |
 
 **Không theo theme:** màu đèn quẩy (người dùng chọn trên bảng điều khiển) và ánh hắt của video (lấy từ chính video).
@@ -157,7 +160,8 @@ Kích thước đo từ ảnh đang dùng. Khung hình chuẩn 1080×1920; ảnh
 | Vát bốn góc | 16 | 32 |
 
 - Logo nằm ở ô 420×121 tại (330, 105): chừa nền yên phía sau, không vẽ chi tiết rối.
-- Năm tấm đèn vẽ đè đúng từng điểm ảnh lên N101. Đổi N101 thì phải làm lại cả năm.
+- Bóng đèn phải giữ đúng chỗ như ảnh rạp mẫu: điểm lấp lánh và vệt sáng nằm cố định trong game.
+- Năm tấm đèn vẽ đè đúng từng điểm ảnh lên N101. Đổi N101 thì phải làm lại cả năm (N102–N106).
 - Hàng ghế nằm từ khoảng y = 992 đến 1712: không vẽ sẵn ghế hoặc người vào nền.
 - L101 không có thì dùng L01 thu vừa ô. Logo vuông sẽ nhỏ, nên mọi sự kiện có Cinema nên làm L101.
 - Hiện game còn nạp hai ảnh sáng lụa trái/phải nhưng CSS đang tắt hẳn, nên không đưa vào chuẩn.
@@ -278,7 +282,8 @@ Mỗi cảnh dùng **tên dài nhất, câu dài nhất**. So với theme mặc 
 | Quiz đang chơi, Cinema đang chiếu, hoặc bình chọn đang mở | Từ chối đổi, nói rõ lý do. Khoá ở server, không chỉ ở nút |
 | Đang tải ảnh | Giữ nguyên theme cũ. Tải xong hết mới đổi một lần |
 | Một ảnh tải lỗi | Ô đó, hoặc cả bộ chứa nó, dùng mặc định; bảng điều khiển báo mã ô |
-| Tệp trong gói bị sửa hoặc xoá khi đang live | Tiếp tục dùng bản đã nạp, không đọc lại ổ đĩa |
+| `theme.json` bị sửa hỏng khi đang live | Tiếp tục dùng bản đã nạp trong bộ nhớ |
+| Một ảnh bị xoá khi đang live | Chỉ ô đó, hoặc bộ chứa nó, về mặc định; phần còn lại giữ nguyên |
 | Khởi động lại mà gói hỏng | Dùng mặc định và báo đỏ trên bảng điều khiển |
 | Muốn lùi | Một nút **Về mặc định**, theo cùng khoá an toàn |
 

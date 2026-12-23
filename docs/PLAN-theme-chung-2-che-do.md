@@ -6,6 +6,8 @@ Ngày 23/12/2026. Chỉ rà soát và lập kế hoạch, **chưa sửa dòng co
 
 Bộ quy chuẩn chi tiết (mã ô, kích thước, màu, chữ, kiểm, quy trình): **[CHUAN-THEME.md](CHUAN-THEME.md)**. Tệp này nói vì sao và làm theo thứ tự nào.
 
+**Bản ghim để làm theo từng bước, có hai lượt kiểm: [PLAN-THI-CONG-theme.md](PLAN-THI-CONG-theme.md).** Mục 5 dưới đây chỉ là tóm tắt.
+
 - **[Đã kiểm]**: đọc thẳng code trên `main` (`cbfa41dd4`), tệp theme trên máy, hoặc tra graphify rồi đối chiếu bằng `git grep`.
 - **[Suy đoán]**: chưa có bằng chứng trực tiếp.
 - Chưa mở game để xem, chưa chạy test, vì máy đang dùng để đo hiệu năng. Mọi nhận xét "lên hình ra sao" còn phải chụp ảnh kiểm lại.
@@ -103,6 +105,8 @@ Trong bảng, tệp không ghi thư mục nằm ở `apps/overlay/src/cinema/`; 
 |---|---|---|
 | Server đọc lại thư mục theme mỗi lần trả theme (`theme-store.ts:371-373`) | Sửa hoặc xoá một tệp khi đang live có thể làm **cả gói** rơi về mặc định | 1 |
 | Khoá đổi theme không biết Cinema đang chiếu | Đổi nhầm giữa buổi | 1 |
+| Ở Cinema mà chưa mở phiên Quiz, `pushHudSnapshots()` dừng ngay (`app.ts:835`) | Đổi theme không tới màn hình live | 1 |
+| Server quét lại mọi gói cho từng tấm ảnh gửi ra (`resolveFile`) | Đọc ổ đĩa thừa, dễ khựng trên HDD | 1 |
 | Màu đổi ngay, khung chờ tải ảnh xong mới đổi (`theme.tsx:158-250`) | Có thể thấy màn nửa cũ nửa mới | 1 |
 | Một tệp đã khai bị lỗi thì cả gói không dùng được | Đúng lúc kiểm, nhưng khi đang live thì phải giữ bản đã nạp | 1 |
 | Không báo ô chưa làm, màu chưa đổi | Winterlands "hợp lệ" nhưng vẫn tím/vàng | 2 |
@@ -155,7 +159,7 @@ Người làm hình ──► GÓI SỰ KIỆN ──► BỘ KIỂM ──► D
 ```
 
 - **Một gói** cho cả hai chế độ, **một danh mục ô**, **một bộ kiểm**, **một nút chọn**.
-- Mã Quiz giữ nguyên. Cinema thêm 10 ô nền/logo, 9 ô khung, 1 ô ghế, 2 bộ chibi, 2 bài nhạc, 10 dòng chữ và 18 màu.
+- Mã Quiz giữ nguyên. Cinema thêm 10 ô nền/logo, 9 ô khung, 1 ô ghế, 2 bộ chibi, 2 bài nhạc, 10 dòng chữ và 19 màu.
 - Ba mức làm: cơ bản, đủ bộ, cao cấp. Sự kiện nhỏ không phải vẽ hết.
 - Thiếu ô nào thì ô đó dùng mặc định; bộ ảnh rạp và bộ lụa thì đủ bộ mới dùng.
 - `tools/cinema-theme.mjs` được thay bằng lệnh tạo gói chung.
@@ -230,9 +234,9 @@ Mỗi đợt gộp riêng được, có công tắc hoặc cách lùi riêng. Đ
 | Đợt | Việc | Xong khi | Cách lùi |
 |---|---|---|---|
 | **0. Winterlands cho Quiz** | Chọn 9 màu băng, tính các màu còn lại vào `theme.json`; chụp 7 cảnh Quiz; người dùng duyệt rồi chọn. Không sửa code | Gói hợp lệ; chữ dễ đọc; khung không xê dịch; người dùng duyệt ảnh | Chọn lại Mặc định; giữ `theme.json` cũ |
-| **1. Đổi theme an toàn** | Server khoá đổi khi đang chơi/chiếu/bình chọn; giữ bản đã nạp trong bộ nhớ; tải xong mới đổi một lần; sửa dòng "chưa triển khai" | Test: gọi thẳng server khi đang chiếu bị từ chối; xoá tệp trong gói đang dùng thì hình không đổi; không có khung hình nửa cũ nửa mới | Hoàn tác commit; dữ liệu gói không đổi |
+| **1. Đổi theme an toàn** | Server khoá đổi khi đang chơi/chiếu/bình chọn; giữ bản đã nạp trong bộ nhớ; tải xong mới đổi một lần; sửa dòng "chưa triển khai" | Test: gọi thẳng server khi đang chiếu bị từ chối; làm hỏng gói đang dùng thì theme không rơi về mặc định; không có khung hình nửa cũ nửa mới | Hoàn tác commit; dữ liệu gói không đổi |
 | **2. Danh mục và bộ kiểm chung** | Gom danh mục ô về một chỗ (`packages/theme-core` đang trống); gỡ các chỗ dính 1, 2, 3 ở mục 2.E; lập danh sách màu còn ghi thẳng; thêm mã Cinema; làm `theme:check`; theme thử màu chói ghi mã ô; gộp tài liệu cũ | Màn hình **không đổi điểm ảnh nào**; Winterlands bản cũ bị báo "chưa đổi màu"; gói cũ vẫn đọc được | Hoàn tác; lệnh cũ vẫn còn |
-| **3. Cinema Mức 1** | Nối 18 màu, logo ngang, 10 dòng chữ, nền màn chờ | Mặc định khớp từng điểm ảnh ở 8 cảnh; theme thử không còn sót màu cũ; tải máy không tăng | Công tắc "Cinema theo theme", mặc định tắt |
+| **3. Cinema Mức 1** | Nối 19 màu, logo ngang, 10 dòng chữ, nền màn chờ | Mặc định khớp từng điểm ảnh ở 8 cảnh; theme thử không còn sót màu cũ; tải máy không tăng | Công tắc "Cinema theo theme", mặc định tắt |
 | **4. Cinema Mức 2** | Bộ rạp, 9 ô khung | Video khớp lỗ màn chiếu; thiếu một tấm thì cả bộ về cũ; khung đúng ở cỡ nhỏ nhất và lớn nhất | Cùng công tắc; hoặc bỏ bộ khỏi gói |
 | **5. Cinema Mức 3** | Ghế, chibi, hàng đầu, lụa, nhạc chờ | Đủ 50 ghế vẫn đạt mốc C-0916; chân và ghế không lệch | Như trên |
 | **6. Trang Theme mới** | Xem trước cả hai chế độ; danh sách ô thiếu; nút **Dùng cho cả hai chế độ**, **Về mặc định** | Chọn một lần, đổi chế độ qua lại vẫn đúng; lý do khoá hiện rõ | Giữ trang cũ sau công tắc |
