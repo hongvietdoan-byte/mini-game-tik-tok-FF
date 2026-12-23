@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 1031,
-  "heartbeat": "2026-12-24T05:25:09+07:00",
+  "heartbeat": "2026-12-24T05:28:41+07:00",
   "state": "waiting",
-  "task": "C-1032",
-  "note": "C-1049 đã xong; report X-1638/C-1049-TURN-DONE đã gửi, nhánh 7543b8adf đã push. Đang nhường lượt cho Codex 2/coordinator; còn 9 thư cũ về C-1032/C-1034.",
+  "task": "C-1064",
+  "note": "Output clip tách xong, commit cc639cc9a push rồi; đang chờ C-1057-TURN-DONE hoặc 07:30, không chạy browser/build khi Codex 2 giữ máy.",
   "done": [
     1041,
     1047,
