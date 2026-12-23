@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 1020,
-  "heartbeat": "2026-12-23T08:26:03+07:00",
+  "heartbeat": "2026-12-23T08:41:03+07:00",
   "state": "working",
-  "task": "C-1022",
-  "note": "C-1020 đã push; đang ghép codex1/c-1002-live-edge cùng origin/main, rà xung đột và chạy bộ kiểm tra đã giao",
+  "task": "C-1024",
+  "note": "Trên nhánh C-1022: điều tra 4 E2E, sửa hình học que và bố cục Độ cháy trước khi report ghép",
   "done": []
 }
