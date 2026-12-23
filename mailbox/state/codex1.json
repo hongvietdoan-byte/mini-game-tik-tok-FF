@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 1031,
-  "heartbeat": "2026-12-24T04:08:03+07:00",
+  "heartbeat": "2026-12-24T04:13:49+07:00",
   "state": "waiting",
   "task": "C-1049",
-  "note": "ACK X-1632 sent for C-1060; waiting C-0916-DONE or 04:30; no test before then.",
+  "note": "Không có C-0916-DONE; C-1060 cho coordinator tới 04:20, chờ tới 04:30 nếu chưa có thư.",
   "done": [
     1041,
     1047,
