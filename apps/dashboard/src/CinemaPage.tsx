@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { CINEMA_WAITING_MUSIC_TRACKS } from '@quiz/contracts';
-import type { AdminSnapshot, CinemaAudioCommand, CinemaCrowdVariant, CinemaFxSettings, CinemaMediaRecord, CinemaSeatPaceSettings, CinemaWaitingMusicTrackId, ConnectionStatus, McDirectorState } from '@quiz/contracts';
+import { CINEMA_WAITING_MUSIC_TRACKS, DEFAULT_CINEMA_HYPE_LED } from '@quiz/contracts';
+import type { AdminSnapshot, CinemaAudioCommand, CinemaCrowdVariant, CinemaFxSettings, CinemaHypeLedSettings, CinemaMediaBeatsResponse, CinemaMediaRecord, CinemaSeatPaceSettings, CinemaWaitingMusicTrackId, ConnectionStatus, McDirectorState } from '@quiz/contracts';
 import { ApiError, shouldMarkCinemaPushSeen } from './api/client';
 import type { CinemaWsUpdate, DashboardClient, McVoiceStatusCode, SocketStatus } from './api/client';
 import { cinemaApi, type CinemaLikeLeader, type CinemaMediaCommandInput, type CinemaStateResponse } from './cinemaApi';
@@ -16,10 +16,12 @@ import { useLoadBoard } from './load/useLoadBoard';
 import { cinemaPageStatus } from './p3Ui';
 import { sendWithSingleStaleRevisionRetry } from './cinemaCommand';
 import { cinemaMediaPositionAt, formatCinemaPlaybackTime } from './cinemaPlayback';
+import { cinemaBeatStatusMessage, cinemaMusicPreviewClockMs } from './cinemaMusicPreview';
 import { cinemaAutomaticProbeCandidates, cinemaPreviewSource, CINEMA_VIDEO_PROBE_UNKNOWN_MESSAGE, CINEMA_VIDEO_PLAYBACK_WARNING, createCinemaVideoProbeSession, type CinemaVideoProbePriority, type CinemaVideoProbeResult } from './cinemaVideoProbe';
 import { buildCommandEnvelope } from './logic';
 import { displayTikTokUsername, isValidTikTokUsername } from './tiktokSessionLogic';
 import { mcVoiceStatusPresentation } from './mcVoiceStatus';
+import { CINEMA_LED_COLORS, cinemaLedTapPeriodMs, ledFrame, ledStickFrame } from '../../overlay/src/cinema/ledShow';
 
 function dateTimeLocal(value: number) {
   const date = new Date(value - new Date().getTimezoneOffset() * 60_000);
@@ -82,7 +84,18 @@ function MutedPreview({ state, media, probeStatus }: { state: CinemaStateRespons
 
 export function CinemaPage({ token, client, snapshot, isMock }: { token: string; client: DashboardClient; snapshot: AdminSnapshot | null; isMock: boolean }) {
   const [state, setState] = useState<CinemaStateResponse | null>(null);
+  const cinemaStateRef = useRef<CinemaStateResponse | null>(null);
+  const [hypeLedDraft, setHypeLedDraft] = useState<CinemaHypeLedSettings | null>(null);
+  const hypeLedDraftRef = useRef<CinemaHypeLedSettings>(DEFAULT_CINEMA_HYPE_LED);
+  const hypeLedPendingRef = useRef(0);
+  const hypeLedQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const hypeLedTapTimesRef = useRef<number[]>([]);
+  const [ledPanelOpen, setLedPanelOpen] = useState(false);
+  const [ledBrightnessDraft, setLedBrightnessDraft] = useState<number | null>(null);
+  const [ledTapMessage, setLedTapMessage] = useState('');
+  const [ledPreviewReducedMotion, setLedPreviewReducedMotion] = useState(false);
   const [media, setMedia] = useState<CinemaMediaRecord[]>([]);
+  const [mediaBeatPreview, setMediaBeatPreview] = useState<{ mediaId: string; beats: CinemaMediaBeatsResponse } | null>(null);
   const [mediaHasLoaded, setMediaHasLoaded] = useState(false);
   const mediaHasLoadedRef = useRef(false);
   const knownMediaIdsRef = useRef(new Set<string>());
@@ -180,6 +193,8 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     const monotonicMs = performance.now();
     const serverTimeMs = next.serverTimeMs + Math.max(0, Date.now() - receivedAtMs);
     serverClockAnchorRef.current = { serverTimeMs, monotonicMs };
+    cinemaStateRef.current = next;
+    if (hypeLedPendingRef.current === 0) hypeLedDraftRef.current = next.cinema.hypeLed ?? DEFAULT_CINEMA_HYPE_LED;
     setClockNowServerMs(serverTimeMs);
     setState(next);
     if (!seekDraggingRef.current && monotonicMs >= seekHoldUntilRef.current) {
@@ -195,6 +210,13 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   useEffect(() => () => {
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
     if (mainVideoVolumeCommitTimerRef.current !== null) window.clearTimeout(mainVideoVolumeCommitTimerRef.current);
+  }, []);
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setLedPreviewReducedMotion(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
   }, []);
   useEffect(() => {
     try { localStorage.setItem('quiz.cinemaTab', activeTab); } catch { /* Storage may be disabled in an embedded browser. */ }
@@ -386,13 +408,38 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   }, [refresh]);
 
   const selected = media.find((item) => item.id === state?.cinema.media.mediaId) ?? null;
+  useEffect(() => {
+    let active = true;
+    if (!selected || selected.kind !== 'LOCAL' || selected.beatStatus !== 'READY') {
+      setMediaBeatPreview(null);
+      return () => { active = false; };
+    }
+    setMediaBeatPreview(null);
+    void cinemaApi.getMediaBeats(token, selected.id).then((beats) => {
+      if (active) setMediaBeatPreview({ mediaId: selected.id, beats });
+    }).catch(() => {
+      if (active) setMediaBeatPreview(null);
+    });
+    return () => { active = false; };
+  }, [selected?.beatStatus, selected?.id, selected?.kind, token]);
   const hype = state?.cinema.hype ?? { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
+  const persistedHypeLed = state?.cinema.hypeLed ?? DEFAULT_CINEMA_HYPE_LED;
+  const hypeLed = hypeLedDraft ?? persistedHypeLed;
+  const visibleHypeLed = ledBrightnessDraft === null ? hypeLed : { ...hypeLed, brightnessPercent: ledBrightnessDraft };
+  const previewHypeLed = ledPreviewReducedMotion ? { ...visibleHypeLed, pattern: 'STEADY' as const } : visibleHypeLed;
   const mediaState = state?.cinema.media;
   const playbackPositionMs = mediaState ? cinemaMediaPositionAt(mediaState, clockNowServerMs) : 0;
+  const selectedBeats = selected && mediaBeatPreview?.mediaId === selected.id ? mediaBeatPreview.beats : null;
+  const musicPreviewClockMs = visibleHypeLed.speed === 'MUSIC' && selected
+    ? cinemaMusicPreviewClockMs({ beatStatus: selected.beatStatus, isPlaying: mediaState?.state === 'PLAYING', playbackPositionMs, beats: selectedBeats })
+    : null;
+  const ledPreviewClockMs = musicPreviewClockMs ?? clockNowServerMs;
+  const ledPreviewSettings = visibleHypeLed.speed === 'MUSIC' ? { ...previewHypeLed, speed: 'NORMAL' as const, tap: null } : previewHypeLed;
   const durationLabelMs = mediaState?.durationMs !== null && mediaState?.durationMs !== undefined
     && Number.isFinite(mediaState.durationMs) && mediaState.durationMs > 0 ? mediaState.durationMs : null;
   const seekDraftActive = seekDraggingRef.current || performance.now() < seekHoldUntilRef.current;
   const backgroundMediaId = state?.cinema.background?.mediaId ?? null;
+  const ledBeatStatusText = cinemaBeatStatusMessage(selected?.beatStatus);
   useEffect(() => {
     const isPlaying = mediaState?.state === 'PLAYING';
     videoProbeSessionRef.current?.setAutomaticPaused(isPlaying);
@@ -531,6 +578,70 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Không thể bật cả rạp quẩy.', 'error');
     } finally { setBusy(false); }
+  }
+
+  function updateHypeLed(patch: Partial<CinemaHypeLedSettings>) {
+    if (!state || (!token && !isP3Mock)) return;
+    const optimistic = { ...hypeLedDraftRef.current, ...patch };
+    hypeLedDraftRef.current = optimistic;
+    setHypeLedDraft(optimistic);
+    hypeLedPendingRef.current += 1;
+    const sendPatch = async () => {
+      const current = cinemaStateRef.current;
+      if (!current) throw new Error('Chưa tải được trạng thái Cinema.');
+      const ack = await sendWithSingleStaleRevisionRetry(
+        current.revision,
+        (revision) => cinemaApi.setHypeLed(token, patch, revision),
+        () => cinemaApi.getState(),
+        (fresh) => acceptCinemaState(fresh, Date.now()),
+        (error) => error instanceof ApiError && error.code === 'STALE_REVISION',
+      );
+      if (!ack.ok) throw new Error(ack.message ?? 'Không cập nhật được cài đặt đèn quẩy.');
+      const latest = cinemaStateRef.current;
+      if (latest && ack.revision >= latest.revision) {
+        acceptCinemaState({
+          ...latest,
+          revision: ack.revision,
+          cinema: { ...latest.cinema, hypeLed: { ...(latest.cinema.hypeLed ?? DEFAULT_CINEMA_HYPE_LED), ...patch } },
+        }, Date.now());
+      }
+      await refresh();
+    };
+    hypeLedQueueRef.current = hypeLedQueueRef.current.then(sendPatch).catch(async (error: unknown) => {
+      try { await refresh(); } catch { /* Keep the last confirmed server value for rollback. */ }
+      notify(error instanceof Error ? error.message : 'Không cập nhật được cài đặt đèn quẩy.', 'error');
+    }).finally(() => {
+      hypeLedPendingRef.current = Math.max(0, hypeLedPendingRef.current - 1);
+      if (hypeLedPendingRef.current === 0) {
+        const latest = cinemaStateRef.current?.cinema.hypeLed ?? DEFAULT_CINEMA_HYPE_LED;
+        hypeLedDraftRef.current = latest;
+        setHypeLedDraft(null);
+      }
+    });
+  }
+
+  function commitLedBrightness() {
+    if (ledBrightnessDraft === null) return;
+    const next = ledBrightnessDraft;
+    setLedBrightnessDraft(null);
+    updateHypeLed({ brightnessPercent: next });
+  }
+
+  function tapLedBeat() {
+    const anchor = serverClockAnchorRef.current;
+    const now = Math.round(anchor.serverTimeMs + Math.max(0, performance.now() - anchor.monotonicMs));
+    let taps = hypeLedTapTimesRef.current;
+    if (taps.length > 0 && now - taps[taps.length - 1]! > 2_000) taps = [];
+    taps = [...taps, now].slice(-9);
+    hypeLedTapTimesRef.current = taps;
+    if (taps.length < 4) {
+      setLedTapMessage(`Gõ thêm ${4 - taps.length} lần`);
+      return;
+    }
+    const periodMs = cinemaLedTapPeriodMs(taps);
+    if (periodMs === null) return;
+    setLedTapMessage(`Nhịp: ${Math.round(60_000 / periodMs)}/phút`);
+    updateHypeLed({ speed: 'TAP', tap: { periodMs, anchorServerMs: now } });
   }
 
   async function updateFx(patch: Partial<CinemaFxSettings>, options: { quiet?: boolean } = {}): Promise<boolean> {
@@ -899,29 +1010,108 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       <span>{message}</span><button type="button" aria-label="Đóng thông báo" onClick={() => setMessage('')}>×</button>
     </div>}
     {state?.appMode !== 'CINEMA' && <div className="cinema-toast cinema-toast-info" role="note">Đổi sang Cinema bằng nút trên cùng để phát và điều khiển video.</div>}
-    <div className="cinema-dashboard-grid" data-p3-mock={isP3Mock ? 'true' : undefined}>
+    <div className={'cinema-dashboard-grid' + (ledPanelOpen ? ' is-led-panel-open' : '')} data-p3-mock={isP3Mock ? 'true' : undefined}>
       <section className="cinema-col-live" data-testid="cinema-col-live">
         <section className="cinema-card cinema-control-card" data-testid="cinema-playback-card">
           <div className="cinema-card-title">
             <div><span className="eyebrow">ĐIỀU KHIỂN PHÁT</span><h2>{selected?.label ?? 'Chưa chọn video'}</h2></div>
-            <div className="cinema-hype-control" data-testid="cinema-hype-control">
-              <div className="cinema-hype-copy"><b>Quẩy cùng MV</b><small data-testid="cinema-hype-help">Người xem gõ "quẩy" để nhún và giơ đèn · bật tới khi bạn tắt</small></div>
-              <div className="cinema-hype-actions">
-                <button className="cinema-hype-toggle" type="button" role="switch" aria-label="Quẩy cùng MV"
-                  aria-checked={hype.enabled} data-testid="cinema-hype-toggle" disabled={!canControl}
-                  title="Người xem gõ quẩy để nhún và giơ đèn; bật tới khi bạn tắt."
-                  onClick={() => void updateHype(!hype.enabled)}>{hype.enabled ? 'ĐANG BẬT' : 'ĐANG TẮT'}</button>
-                <button className="cinema-hype-party-button" type="button" data-testid="cinema-hype-party"
-                  disabled={!canControl || !hype.enabled || hypePartySecondsRemaining > 0}
-                  title={!hype.enabled ? 'Bật Quẩy trước' : hypePartySecondsRemaining > 0
-                    ? `Đang quẩy · ${hypePartySecondsRemaining}s` : 'Bật cả rạp quẩy trong 10 giây'}
-                  onClick={() => void startHypeParty()}>
-                  {hypePartySecondsRemaining > 0 ? `Đang quẩy · ${hypePartySecondsRemaining}s` : 'Cả rạp quẩy'}
-                </button>
+            <div className="cinema-hype-stack">
+              <div className="cinema-hype-control" data-testid="cinema-hype-control">
+                <div className="cinema-hype-copy"><b>Quẩy cùng MV</b><small data-testid="cinema-hype-help">Người xem gõ "quẩy" để nhún và giơ đèn · bật tới khi bạn tắt</small></div>
+                <div className="cinema-hype-actions">
+                  <button className="cinema-hype-toggle" type="button" role="switch" aria-label="Quẩy cùng MV"
+                    aria-checked={hype.enabled} data-testid="cinema-hype-toggle" disabled={!canControl}
+                    title="Người xem gõ quẩy để nhún và giơ đèn; bật tới khi bạn tắt."
+                    onClick={() => void updateHype(!hype.enabled)}>{hype.enabled ? 'ĐANG BẬT' : 'ĐANG TẮT'}</button>
+                  <button className="cinema-hype-party-button" type="button" data-testid="cinema-hype-party"
+                    disabled={!canControl || !hype.enabled || hypePartySecondsRemaining > 0}
+                    title={!hype.enabled ? 'Bật Quẩy trước' : hypePartySecondsRemaining > 0
+                      ? `Đang quẩy · ${hypePartySecondsRemaining}s` : 'Bật cả rạp quẩy trong 10 giây'}
+                    onClick={() => void startHypeParty()}>
+                    {hypePartySecondsRemaining > 0 ? `Đang quẩy · ${hypePartySecondsRemaining}s` : 'Cả rạp quẩy'}
+                  </button>
+                  <button className="cinema-hype-led-button" type="button" data-testid="cinema-hype-led-toggle"
+                    aria-expanded={ledPanelOpen} aria-controls="cinema-hype-led-panel"
+                    onClick={() => setLedPanelOpen((open) => !open)}>Đèn</button>
+                </div>
+                <span className="cinema-hype-energy" data-testid="cinema-hype-energy">Độ cháy <b>{hype.energy} %</b></span>
               </div>
-              <span className="cinema-hype-energy" data-testid="cinema-hype-energy">Độ cháy <b>{hype.energy} %</b></span>
             </div>
           </div>
+          {ledPanelOpen && <section id="cinema-hype-led-panel" className="cinema-hype-led-panel" data-testid="cinema-hype-led-panel" aria-label="Đèn quẩy">
+            <h3 className="cinema-hype-led-heading">Đèn quẩy</h3>
+            <div className="cinema-hype-led-controls">
+              <div className="cinema-hype-led-row">
+                <label htmlFor="cinema-hype-led-color-mode">Màu</label>
+                <select id="cinema-hype-led-color-mode" aria-label="Màu đèn quẩy" value={visibleHypeLed.colorMode} disabled={!canControl}
+                  onChange={(event) => updateHypeLed({ colorMode: event.currentTarget.value as CinemaHypeLedSettings['colorMode'] })}>
+                  <option value="AUTO">Tự đổi</option><option value="SINGLE">Một màu</option><option value="DUAL">Hai màu</option><option value="PER_PERSON">Mỗi người một màu</option>
+                </select>
+              </div>
+              {(visibleHypeLed.colorMode === 'SINGLE' || visibleHypeLed.colorMode === 'DUAL') && <div className="cinema-hype-led-row cinema-hype-led-color-row">
+                <span className="cinema-hype-led-label">{visibleHypeLed.colorMode === 'DUAL' ? 'Màu A' : 'Màu'}</span>
+                <div className="cinema-hype-led-colors">
+                  {CINEMA_LED_COLORS.map((color) => <button key={color} type="button" className="cinema-hype-led-swatch"
+                    style={{ backgroundColor: color }} aria-label={`Chọn màu ${color}`} aria-pressed={visibleHypeLed.colorA === color}
+                    disabled={!canControl} onClick={() => updateHypeLed({ colorA: color })} />)}
+                  <input type="color" aria-label="Màu tự chọn A" value={visibleHypeLed.colorA} disabled={!canControl}
+                    onChange={(event) => updateHypeLed({ colorA: event.currentTarget.value })} />
+                </div>
+                {visibleHypeLed.colorMode === 'DUAL' && <>
+                  <span className="cinema-hype-led-label">Màu B</span>
+                  <div className="cinema-hype-led-colors">
+                    {CINEMA_LED_COLORS.map((color) => <button key={color} type="button" className="cinema-hype-led-swatch"
+                      style={{ backgroundColor: color }} aria-label={`Chọn màu B ${color}`} aria-pressed={visibleHypeLed.colorB === color}
+                      disabled={!canControl} onClick={() => updateHypeLed({ colorB: color })} />)}
+                    <input type="color" aria-label="Màu tự chọn B" value={visibleHypeLed.colorB} disabled={!canControl}
+                      onChange={(event) => updateHypeLed({ colorB: event.currentTarget.value })} />
+                  </div>
+                </>}
+              </div>}
+              <div className="cinema-hype-led-row">
+                <label htmlFor="cinema-hype-led-pattern">Kiểu sáng</label>
+                <select id="cinema-hype-led-pattern" aria-label="Kiểu sáng đèn quẩy" value={visibleHypeLed.pattern} disabled={!canControl}
+                  onChange={(event) => updateHypeLed({ pattern: event.currentTarget.value as CinemaHypeLedSettings['pattern'] })}>
+                  <option value="AUTO">Tự đổi</option><option value="STEADY">Sáng đều</option><option value="BLINK">Nháy</option><option value="ALT">Xen kẽ</option><option value="WAVE">Sóng</option><option value="TWINKLE">Lấp lánh</option>
+                </select>
+              </div>
+              <div className={'cinema-hype-led-row cinema-hype-led-speed-row' + (visibleHypeLed.pattern === 'STEADY' ? ' is-disabled' : '')}>
+                <span className="cinema-hype-led-label">Tốc độ</span>
+                <div className="cinema-hype-led-speeds">
+                  {([['SLOW', 'Chậm'], ['NORMAL', 'Vừa'], ['FAST', 'Nhanh']] as const).map(([speed, label]) => <button key={speed} type="button"
+                    aria-pressed={visibleHypeLed.speed === speed} disabled={!canControl || visibleHypeLed.pattern === 'STEADY'}
+                    onClick={() => updateHypeLed({ speed, tap: null })}>{label}</button>)}
+                  <button type="button" data-testid="cinema-hype-led-tap" aria-pressed={visibleHypeLed.speed === 'TAP'}
+                    disabled={!canControl || visibleHypeLed.pattern === 'STEADY'} onClick={tapLedBeat}>Gõ nhịp</button>
+                  <button type="button" data-testid="cinema-hype-led-music" aria-pressed={visibleHypeLed.speed === 'MUSIC'}
+                    disabled={!canControl} onClick={() => updateHypeLed({ speed: 'MUSIC', tap: null })}>Theo nhạc MV</button>
+                  {ledTapMessage && <output className="cinema-hype-led-tap-message" aria-live="polite">{ledTapMessage}</output>}
+                </div>
+                {ledBeatStatusText && <output className="cinema-hype-led-beat-status" data-testid="cinema-hype-led-beat-status" aria-live="polite">{ledBeatStatusText}</output>}
+              </div>
+              <div className="cinema-hype-led-row">
+                <label htmlFor="cinema-hype-led-brightness">Độ sáng</label>
+                <div className="cinema-hype-led-brightness">
+                  <input id="cinema-hype-led-brightness" data-testid="cinema-hype-led-brightness" type="range" min="40" max="100" step="1"
+                    value={ledBrightnessDraft ?? hypeLed.brightnessPercent} disabled={!canControl}
+                    onChange={(event) => setLedBrightnessDraft(Number(event.currentTarget.value))}
+                    onPointerUp={commitLedBrightness} onPointerCancel={commitLedBrightness} onKeyUp={commitLedBrightness} onBlur={commitLedBrightness} />
+                  <output>{ledBrightnessDraft ?? hypeLed.brightnessPercent}%</output>
+                </div>
+              </div>
+            </div>
+            <aside className="cinema-hype-led-preview-block">
+              <span>6 que xem thử</span>
+              <div className="cinema-hype-led-preview" data-testid="cinema-hype-led-preview" data-frame-mode={ledFrame(ledPreviewClockMs, ledPreviewSettings).mode}>
+                {Array.from({ length: 6 }, (_, index) => {
+                  const stick = ledStickFrame(ledPreviewClockMs, ledPreviewSettings, `cinema-preview-${index + 1}`, index);
+                  return <i key={index} aria-hidden="true" style={{ backgroundColor: stick.color, opacity: stick.brightnessPercent / 100 }} />;
+                })}
+              </div>
+              <button className="cinema-hype-led-reset" type="button" disabled={!canControl}
+                onClick={() => { hypeLedTapTimesRef.current = []; setLedTapMessage(''); setLedBrightnessDraft(null); updateHypeLed(DEFAULT_CINEMA_HYPE_LED); }}>Về mặc định</button>
+            </aside>
+          </section>}
           <MutedPreview state={state} media={selected} probeStatus={selected ? videoProbeStatuses[selected.id] : undefined} />
           {selected?.warning && <p className="cinema-warning cinema-warning-panel">{selected.warning}</p>}
           {mediaState?.error && <p className="cinema-warning cinema-warning-panel" role="alert">{mediaState.error}. Overlay sẽ giữ nền chờ.</p>}

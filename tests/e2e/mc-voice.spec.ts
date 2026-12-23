@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { CinemaStatePushPayloadSchema, DEFAULT_CINEMA_FX, type CinemaSnapshot, type McVoiceCue, type PublicSnapshot } from '@quiz/contracts';
+import { CinemaStatePushPayloadSchema, DEFAULT_CINEMA_FX, DEFAULT_CINEMA_HYPE_LED, type CinemaSnapshot, type McVoiceCue, type PublicSnapshot } from '@quiz/contracts';
 import { makeMockSnapshot } from '../../apps/overlay/src/mock/snapshots';
 import type { CinemaStateResponse } from '../../apps/overlay/src/cinema/CinemaStage';
 
@@ -189,6 +189,7 @@ function makeCinemaState(mediaState: 'READY' | 'PLAYING'): CinemaStateResponse {
       },
       poll: { state: 'IDLE' }, audience: { variant: 'A', slots: [] },
       hype: { enabled: false, energy: 0, partyUntilMs: null, actions: [] },
+      hypeLed: DEFAULT_CINEMA_HYPE_LED,
       likeRules: { audienceThreshold: 100 },
       mc: { visible: false, mode: 'MANUAL_HIDE', text: null, pose: 'IDLE', cueId: null, autoHideAfterMs: 4_000 },
       lighting: 'WAITING', fx: { ...DEFAULT_CINEMA_FX, waitingMusicVolumePercent: 100 },

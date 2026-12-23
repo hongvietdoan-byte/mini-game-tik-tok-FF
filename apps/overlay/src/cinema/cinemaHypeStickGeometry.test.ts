@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CINEMA_LAYOUT } from '@quiz/cinema-core';
 import { cinemaAudienceLayout } from './cinemaAudience';
-import { cinemaHypeStickGeometry } from './cinemaHypeStickGeometry';
+import { CINEMA_HYPE_STICK_NAMEPLATE_PROTRUSION_RATIO, cinemaHypeStickGeometry } from './cinemaHypeStickGeometry';
 
 const slots = Array.from({ length: 50 }, (_, index) => ({
   slotId: `cinema-seat-${index + 1}`,
@@ -47,5 +47,24 @@ describe('Cinema hype stick geometry', () => {
     });
     expect(rendered.frameHeight).toBe(fallback.frameHeight * 2);
     expect(rendered.hopHeight).toBe(fallback.hopHeight);
+  });
+
+  it('keeps all sample-A sticks in rows 2-6 exposed above their labels by at least 55% of head width', () => {
+    const layout = cinemaAudienceLayout(slots);
+    const rowTwoToSix = layout.filter((item) => item.occupant && item.seat.row >= 2);
+    const measurements = rowTwoToSix.map((item) => {
+      const width = item.headWidth ?? item.chairWidth * 0.68;
+      const rendered = {
+        dataUrl: '', left: item.seat.x - width / 2, top: item.headTop!, width,
+        height: item.headHeight ?? width, alphaTopByX: Array.from({ length: Math.ceil(width) }, () => 8),
+      };
+      const geometry = cinemaHypeStickGeometry(item, rendered);
+      return { row: item.seat.row, seat: item.seat.seatId, width, protrusion: geometry.stickNameplateExposedHeight,
+        required: width * CINEMA_HYPE_STICK_NAMEPLATE_PROTRUSION_RATIO,
+        barClearance: geometry.stickTop - geometry.blur - (987 + geometry.hopHeight * 0.13 + 10) };
+    });
+    const passing = measurements.filter((item) => item.protrusion >= 12 && item.protrusion + 0.5 >= item.required && item.barClearance >= 0);
+    expect(rowTwoToSix).toHaveLength(40);
+    expect(passing, JSON.stringify(measurements.filter((item) => !passing.includes(item)))).toHaveLength(40);
   });
 });

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type AnimationEvent as ReactAnimationEvent, type CSSProperties, type RefObject } from 'react';
-import type { CinemaSnapshot, CinemaStatePushPayload, CinemaStateView } from '@quiz/contracts';
+import { DEFAULT_CINEMA_HYPE_LED, type CinemaHypeLedSettings, type CinemaSnapshot, type CinemaStatePushPayload, type CinemaStateView } from '@quiz/contracts';
 import { resolveHouseLights } from '@quiz/cinema-core';
 import { useTheme } from '../theme';
 import {
@@ -22,7 +22,7 @@ import { CinemaPushRevisionGate, shouldAcceptCinemaHttpPoll } from './cinemaRevi
 import { resolveCinemaViewState, shouldRenderCinemaResult, shouldUseCinemaResultPreview, type CinemaScreenViewState } from './cinemaViewState';
 import { cinemaEnterDelays } from './cinemaEnter';
 import { cinemaHypeHintText, resolveCinemaHypeBarView, resolveCinemaHypeMotion, resolvePersonHype, type CinemaHypeState, type CinemaPersonHype } from './cinemaHype';
-import { ledFrame, nextCinemaLedBoundary } from './ledShow';
+import { isLegacyCinemaLedSettings, ledFrame, ledStickFrame, nextCinemaLedBoundary } from './ledShow';
 import './cinema.css';
 
 export type CinemaStateResponse = Omit<CinemaStateView, 'cinema'> & {
@@ -560,10 +560,11 @@ const CinemaNameplates = memo(CinemaNameplatesView, (previous, next) => previous
       && slot.likeCount === other.likeCount && slot.rank === other.rank);
   }));
 
-const CinemaHypeLitStick = memo(function CinemaHypeLitStick({ item, person, rendered, motionEnabled, danceStartTime, clockOffsetMs }: {
+const CinemaHypeLitStick = memo(function CinemaHypeLitStick({ item, person, rendered, ledSettings, motionEnabled, danceStartTime, clockOffsetMs }: {
   item: CinemaAudiencePosition;
   person: CinemaPersonHype;
   rendered: RenderedCinemaChibi;
+  ledSettings: CinemaHypeLedSettings;
   motionEnabled: boolean;
   danceStartTime: number;
   clockOffsetMs: number;
@@ -636,8 +637,11 @@ const CinemaHypeLitStick = memo(function CinemaHypeLitStick({ item, person, rend
   useLayoutEffect(() => { reconcileRef.current?.(); }, [danceStartTime, hop, motionEnabled, person.dance]);
 
   const { frameLeft, frameTop, frameWidth, frameHeight, pivotX, pivotY, stickTop, stickHeight,
-    stickWidth, stickPivotX, stickPivotY, stickSide, stickGroup, stickExposedHeight, blur } = geometry;
+    stickNameplateExposedHeight, stickHeadWidth, stickWidth, stickPivotX, stickPivotY, stickSide,
+    stickGroup, stickExposedHeight, blur } = geometry;
   const phaseMs = ((Date.now() + clockOffsetMs) % 1_200 + 1_200) % 1_200;
+  const led = ledStickFrame(Date.now() + clockOffsetMs, motionEnabled ? ledSettings : { ...ledSettings, pattern: 'STEADY' },
+    item.playerId ?? personKey, item.seat.column);
   return <div ref={frameRef} className={`cinema-hype-lit-person${person.dance && motionEnabled ? ' cinema-hype-dancer' : ''}`}
     data-player-id={item.playerId ?? ''} data-seat-id={item.seat.seatId} data-person-key={personKey}
     data-row={item.seat.row} data-hop-height={geometry.hopHeight} data-hype-dance={person.dance ? 'on' : 'off'} aria-hidden="true"
@@ -647,10 +651,12 @@ const CinemaHypeLitStick = memo(function CinemaHypeLitStick({ item, person, rend
       data-player-id={item.playerId ?? ''} data-seat-id={item.seat.seatId} data-row={item.seat.row} data-column={item.seat.column}
       data-led-group={stickGroup} data-hype-stick-state="shown" data-hype-animated={motionEnabled ? 'true' : 'false'}
       data-hype-glow-alpha="0.55" data-stick-top={stickTop} data-stick-height={stickHeight} data-stick-pivot-x={stickPivotX}
-      data-stick-pivot-y={stickPivotY} data-stick-width={stickWidth} data-stick-side={stickSide}
-      data-stick-exposed-height={stickExposedHeight} aria-hidden="true"
+      data-stick-pivot-y={stickPivotY} data-stick-width={stickWidth} data-stick-head-width={stickHeadWidth}
+      data-stick-blur={blur} data-stick-side={stickSide} data-stick-exposed-height={stickExposedHeight}
+      data-stick-nameplate-exposed-height={stickNameplateExposedHeight} aria-hidden="true"
       style={{ left: `${stickPivotX - frameLeft - stickWidth / 2}px`, top: `${stickTop - frameTop}px`, width: `${stickWidth}px`,
-        height: `${stickExposedHeight}px`, transformOrigin: `50% ${stickHeight}px`, '--hype-stick-color': '#ff2f9a',
+        height: `${stickExposedHeight}px`, transformOrigin: `50% ${stickHeight}px`, '--hype-stick-color': led.color,
+        '--hype-stick-opacity': String(led.brightnessPercent / 100),
         '--hype-stick-blur': `${blur}px`, '--hype-column-delay': `${120 * item.seat.column}ms`,
         '--hype-stick-wave-phase': `${phaseMs}ms` } as CSSProperties}>
       <b aria-hidden="true" />
@@ -658,11 +664,12 @@ const CinemaHypeLitStick = memo(function CinemaHypeLitStick({ item, person, rend
   </div>;
 });
 
-function CinemaHypeLitSticks({ layout, personByKey, renderedPeople, danceStartTimes, motionEnabled, clockOffsetMs }: {
+function CinemaHypeLitSticks({ layout, personByKey, renderedPeople, danceStartTimes, ledSettings, motionEnabled, clockOffsetMs }: {
   layout: CinemaAudiencePosition[];
   personByKey: ReadonlyMap<string, CinemaPersonHype>;
   renderedPeople: ReadonlyMap<string, CinemaPersonRenderState>;
   danceStartTimes: ReadonlyMap<string, number>;
+  ledSettings: CinemaHypeLedSettings;
   motionEnabled: boolean;
   clockOffsetMs: number;
 }) {
@@ -674,7 +681,7 @@ function CinemaHypeLitSticks({ layout, personByKey, renderedPeople, danceStartTi
       const renderState = renderedPeople.get(personKey);
       if (!person?.light || !renderState?.rendered || !renderState.settled || !renderState.entered) return null;
       return <CinemaHypeLitStick key={personKey} item={item} person={person} rendered={renderState.rendered}
-        motionEnabled={motionEnabled} danceStartTime={danceStartTimes.get(personKey) ?? 0} clockOffsetMs={clockOffsetMs} />;
+        ledSettings={ledSettings} motionEnabled={motionEnabled} danceStartTime={danceStartTimes.get(personKey) ?? 0} clockOffsetMs={clockOffsetMs} />;
     })}
   </section>;
 }
@@ -768,7 +775,7 @@ function CinemaHypeBar({ energy, partyUntilMs, restUntilMs, clockOffsetMs, colli
 }
 
 function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnabled, collisionVersion, stageRef, mediaPlaying }: {
-  snapshot: Pick<CinemaSnapshot, 'audience' | 'likeRules'>;
+  snapshot: Pick<CinemaSnapshot, 'audience' | 'likeRules' | 'hypeLed'>;
   hype?: CinemaHypeState;
   clockOffsetMs: number;
   lightFxEnabled: boolean;
@@ -785,6 +792,8 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
     .map((item) => `${cinemaPersonKey(item)}:${cinemaPersonRenderSignature(item)}`).join('\n');
   const clockOffsetRef = useRef(clockOffsetMs);
   clockOffsetRef.current = clockOffsetMs;
+  const ledSettings = snapshot.hypeLed ?? DEFAULT_CINEMA_HYPE_LED;
+  const ledSettingsKey = JSON.stringify(ledSettings);
   const serverNowMs = hypeNowMs;
   const resolvedMotion = useMemo(() => resolveCinemaHypeMotion(hype, serverNowMs), [hype, serverNowMs]);
   const nextExpiryMs = hype?.enabled ? resolvedMotion.nextExpiryMs : null;
@@ -879,62 +888,77 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
   }, []);
   useEffect(() => {
     const stage = stageRef.current;
-    if (!stage || !hype?.enabled || !motionEnabled || !hasLight) {
-      if (stage) {
-        delete stage.dataset.hypeLedMode;
-        delete stage.dataset.hypeLedBeat;
-        delete stage.dataset.hypeLedBright;
-        stage.style.removeProperty('--hype-led-a');
-        stage.style.removeProperty('--hype-led-b');
-        stage.style.removeProperty('--hype-wave-phase');
-      }
-      return;
-    }
+    if (!stage) return;
     let timer = 0;
     let active = true;
-    let previousMode: string | null = null;
+    const clear = () => {
+      delete stage.dataset.hypeLedMode;
+      delete stage.dataset.hypeLedBeat;
+      delete stage.dataset.hypeLedBright;
+      delete stage.dataset.hypeLedCustom;
+      stage.style.removeProperty('--hype-led-a');
+      stage.style.removeProperty('--hype-led-b');
+      stage.style.removeProperty('--hype-wave-phase');
+      stage.querySelectorAll<HTMLElement>('.cinema-hype-lit-stick').forEach((stick) => {
+        stick.style.removeProperty('--hype-stick-opacity');
+      });
+    };
+    if (!hype?.enabled || !hasLight) {
+      clear();
+      return;
+    }
+    const effectiveSettings = motionEnabled ? ledSettings : { ...ledSettings, pattern: 'STEADY' as const };
+    const legacyAuto = motionEnabled && isLegacyCinemaLedSettings(ledSettings);
     const update = () => {
       if (!active) return;
       const now = Date.now() + clockOffsetRef.current;
-      const frame = ledFrame(now);
-      const beat = Math.floor(now / 600);
-      if (previousMode !== frame.mode) {
-        if (frame.mode === 'wave') {
-          const phase = `${now % 1_200}ms`;
-          stage.style.setProperty('--hype-wave-phase', phase);
-          for (const stick of stage.querySelectorAll<HTMLElement>('.cinema-hype-lit-stick'))
-            stick.style.setProperty('--hype-stick-wave-phase', phase);
-        }
-        previousMode = frame.mode;
-      }
+      const frame = ledFrame(now, effectiveSettings);
+      const beatMs = ledSettings.speed === 'TAP' ? ledSettings.tap?.periodMs ?? 600
+        : ledSettings.speed === 'SLOW' ? 900 : ledSettings.speed === 'FAST' ? 400 : 600;
+      const anchor = ledSettings.speed === 'TAP' ? ledSettings.tap?.anchorServerMs ?? 0 : 0;
+      const beat = Math.floor((now - anchor) / beatMs);
       stage.dataset.hypeLedMode = frame.mode;
       stage.dataset.hypeLedBeat = String(beat);
       stage.dataset.hypeLedBright = beat % 2 === 0 ? 'high' : 'low';
-      stage.style.setProperty('--hype-led-a', frame.colorA);
-      stage.style.setProperty('--hype-led-b', frame.colorB);
-      timer = window.setTimeout(update, Math.max(1, nextCinemaLedBoundary(now) - now));
+      if (legacyAuto) {
+        delete stage.dataset.hypeLedCustom;
+        stage.style.setProperty('--hype-led-a', frame.colorA);
+        stage.style.setProperty('--hype-led-b', frame.colorB);
+      } else {
+        stage.dataset.hypeLedCustom = 'true';
+        for (const stick of stage.querySelectorAll<HTMLElement>('.cinema-hype-lit-stick')) {
+          const playerId = stick.dataset.playerId ?? stick.dataset.seatId ?? '';
+          const column = Number(stick.dataset.column ?? 0);
+          const sample = ledStickFrame(now, effectiveSettings, playerId, column);
+          stick.style.setProperty('--hype-stick-color', sample.color);
+          stick.style.setProperty('--hype-stick-opacity', String(sample.brightnessPercent / 100));
+        }
+      }
+      if (frame.mode === 'wave' && legacyAuto) {
+        const phase = `${now % 1_200}ms`;
+        stage.style.setProperty('--hype-wave-phase', phase);
+        for (const stick of stage.querySelectorAll<HTMLElement>('.cinema-hype-lit-stick'))
+          stick.style.setProperty('--hype-stick-wave-phase', phase);
+      }
+      if (motionEnabled && effectiveSettings.pattern !== 'STEADY')
+        timer = window.setTimeout(update, Math.max(1, nextCinemaLedBoundary(now, effectiveSettings) - now));
     };
     update();
     return () => {
       active = false;
       window.clearTimeout(timer);
-      delete stage.dataset.hypeLedMode;
-      delete stage.dataset.hypeLedBeat;
-      delete stage.dataset.hypeLedBright;
-      stage.style.removeProperty('--hype-led-a');
-      stage.style.removeProperty('--hype-led-b');
-      stage.style.removeProperty('--hype-wave-phase');
+      clear();
     };
-  }, [hasLight, hype?.enabled, motionEnabled, stageRef]);
+  }, [hasLight, hype?.enabled, ledSettingsKey, motionEnabled, stageRef]);
   return <>
     {hype?.enabled && <div className="cinema-hype-party-glow" data-active={partyActive ? 'true' : 'false'} data-testid="cinema-hype-party-glow" aria-hidden="true" />}
     <Audience snapshot={snapshot} layout={audienceLayout} personByKey={personByKey} renderedPeople={renderedPeople}
       onPersonEntered={onPersonEntered} danceStartTimes={danceStartTimes} motionEnabled={motionEnabled}
       motionKey={motionKey} stageRef={stageRef} />
     {hype?.enabled && hasLight && <CinemaHypeLitSticks layout={audienceLayout} personByKey={personByKey}
-      renderedPeople={renderedPeople} danceStartTimes={danceStartTimes} motionEnabled={motionEnabled} clockOffsetMs={clockOffsetMs} />}
-    <CinemaNameplates snapshot={snapshot} personByKey={personByKey} renderedPeople={renderedPeople}
-      motionEnabled={motionEnabled} motionKey={motionKey} />
+      renderedPeople={renderedPeople} danceStartTimes={danceStartTimes} ledSettings={ledSettings}
+      motionEnabled={motionEnabled} clockOffsetMs={clockOffsetMs} />}
+    <CinemaNameplates snapshot={snapshot} personByKey={personByKey} motionEnabled={motionEnabled} motionKey={motionKey} />
     {(hype?.enabled || mediaPlaying) && <CinemaHypeBar energy={hype?.energy ?? 0} partyUntilMs={hype?.partyUntilMs ?? null} restUntilMs={hype?.restUntilMs}
       clockOffsetMs={clockOffsetMs} collisionVersion={collisionVersion} audienceThreshold={snapshot.likeRules?.audienceThreshold ?? 100}
       enabled={hype?.enabled ?? false} mediaPlaying={mediaPlaying} />}

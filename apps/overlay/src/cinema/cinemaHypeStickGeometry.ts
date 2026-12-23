@@ -9,6 +9,8 @@ export type CinemaHypeStickGeometry = {
   pivotY: number;
   stickTop: number;
   stickHeight: number;
+  stickNameplateExposedHeight: number;
+  stickHeadWidth: number;
   stickWidth: number;
   stickPivotX: number;
   stickPivotY: number;
@@ -18,6 +20,9 @@ export type CinemaHypeStickGeometry = {
   blur: number;
   hopHeight: number;
 };
+
+/** Sample A keeps the glowing tip visibly above each audience nameplate. */
+export const CINEMA_HYPE_STICK_NAMEPLATE_PROTRUSION_RATIO = 0.55;
 
 export function cinemaHypeStickGeometry(
   item: CinemaAudiencePosition,
@@ -41,8 +46,13 @@ export function cinemaHypeStickGeometry(
   const stickWidth = Math.max(8, headWidth * 0.12);
   const hopHeight = item.headHeight ?? item.headWidth ?? frameHeight;
   const hopAllowance = hopHeight * 0.13;
-  const stickTop = Math.max(994, item.seat.row === 1 ? 987 + blur + hopAllowance + 1 : 0,
-    Math.min(headTop - headHeight * 0.4, item.nameplateTop - headHeight * 0.2));
+  // The whole glow must stay below the 987px energy-bar edge, even at the
+  // dancer's highest hop; the sample-A tip still clears the label by 55% of
+  // the character-head width wherever the bar safety margin permits it.
+  const minimumStickTop = 987 + blur + hopAllowance + 10;
+  const desiredNameplateTop = item.nameplateTop - headWidth * CINEMA_HYPE_STICK_NAMEPLATE_PROTRUSION_RATIO;
+  const stickTop = Math.max(994, minimumStickTop,
+    Math.min(headTop - headHeight * 0.4, desiredNameplateTop));
   const stickHeight = Math.max(1, stickAnchorY - stickTop);
   const stickSide = item.seat.row % 2 === 1 ? -1 : 1;
   const angles = [stickSide * 10 - 5, stickSide * 10 + 5].map((degrees) => degrees * Math.PI / 180);
@@ -53,11 +63,15 @@ export function cinemaHypeStickGeometry(
   const stickPivotX = minimumPivotX <= maximumPivotX
     ? Math.max(minimumPivotX, Math.min(maximumPivotX, stickAnchorX))
     : item.chairLeft + item.chairWidth / 2;
+  const stickExposedHeight = rendered
+    ? cinemaStickExposedHeight(rendered, stickPivotX, stickTop, stickHeight) : 0;
+  const stickNameplateExposedHeight = Math.max(0, Math.min(stickExposedHeight, item.nameplateTop - stickTop));
   return {
-    frameLeft, frameTop, frameWidth, frameHeight, pivotX, pivotY, stickTop, stickHeight, stickWidth,
+    frameLeft, frameTop, frameWidth, frameHeight, pivotX, pivotY, stickTop, stickHeight,
+    stickNameplateExposedHeight, stickHeadWidth: headWidth, stickWidth,
     stickPivotX, stickPivotY: stickAnchorY, stickSide,
     stickGroup: (item.seat.row + item.seat.column) % 2 === 0 ? 'a' : 'b',
-    stickExposedHeight: rendered ? cinemaStickExposedHeight(rendered, stickPivotX, stickTop, stickHeight) : 0,
+    stickExposedHeight,
     blur, hopHeight,
   };
 }

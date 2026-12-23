@@ -1,4 +1,4 @@
-import { DEFAULT_CINEMA_FX, SessionConfigSchema, type AppMode, type CinemaAudioCommand, type CinemaBackgroundCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaHypeState, type CinemaLiveConnection, type CinemaLoopCommand, type CinemaMediaDeleteResponse, type CinemaMediaJob, type CinemaMediaRecord, type CinemaMediaUsage, type CinemaPollOpenRequest, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot, type ConnectionStatus, type LiveSource, type McDirectorState } from '@quiz/contracts';
+import { CinemaMediaBeatsResponseSchema, DEFAULT_CINEMA_FX, DEFAULT_CINEMA_HYPE_LED, SessionConfigSchema, type AppMode, type CinemaAudioCommand, type CinemaBackgroundCommand, type CinemaCrowdVariant, type CinemaFxSettings, type CinemaHypeLedSettings, type CinemaHypeState, type CinemaLiveConnection, type CinemaLoopCommand, type CinemaMediaBeatsResponse, type CinemaMediaDeleteResponse, type CinemaMediaJob, type CinemaMediaRecord, type CinemaMediaUsage, type CinemaPollOpenRequest, type CinemaSeatPaceCommand, type CinemaSeatPaceSettings, type CinemaSnapshot, type ConnectionStatus, type LiveSource, type McDirectorState } from '@quiz/contracts';
 import { ApiError } from './api/client';
 import { p3CinemaFixture, type P3CinemaFixture, type P3CinemaJobView } from './mock/p3Fixtures';
 
@@ -58,6 +58,7 @@ let p3Fx = { ...DEFAULT_CINEMA_FX };
 let p3HypeEnabled = false;
 let p3HypePartyUntilMs: number | null = null;
 let p3HypeRestUntilMs: number | null = null;
+let p3HypeLed: CinemaHypeLedSettings = { ...DEFAULT_CINEMA_HYPE_LED };
 let p3LiveUsername: string | null = p3Mock ? p3Params.get('p3LiveSource')?.trim() || null : null;
 
 function p3Ack(): CinemaAck {
@@ -86,6 +87,7 @@ function p3State(): CinemaStateResponse {
     audience: { variant: p3CrowdVariant, slots: [] },
     likeRules: { audienceThreshold: 100 },
     hype: { enabled: p3HypeEnabled, energy: 45, partyUntilMs: p3HypePartyUntilMs, restUntilMs: p3HypeRestUntilMs, actions: [] },
+    hypeLed: { ...p3HypeLed },
     mc: p3Fixture.mc,
     lighting: 'WAITING',
     fx: p3Fx,
@@ -143,6 +145,10 @@ export const cinemaApi = {
   listMedia(token: string) {
     if (p3Mock && p3Fixture) return Promise.resolve({ media: p3Fixture.media, jobs: p3Fixture.jobs });
     return request<CinemaMediaListResponse>('/api/cinema/media', token);
+  },
+  getMediaBeats(token: string, mediaId: string) {
+    return p3Request<CinemaMediaBeatsResponse>(`/api/cinema/media/${encodeURIComponent(mediaId)}/beats`, token)
+      .then((response) => CinemaMediaBeatsResponseSchema.parse(response));
   },
   deleteMedia(token: string, mediaId: string) {
     if (p3Mock && p3Fixture) {
@@ -378,6 +384,17 @@ export const cinemaApi = {
     }
     return p3Request<CinemaAck>('/api/cinema/hype', token, {
       method: 'POST', body: JSON.stringify({ commandId: crypto.randomUUID(), expectedRevision: revision, enabled }),
+    });
+  },
+  setHypeLed(token: string, patch: Partial<CinemaHypeLedSettings>, revision: number) {
+    if (p3Mock) {
+      if (revision !== p3Revision) throw new ApiError('Trạng thái Cinema vừa thay đổi. Hãy thử lại.', 409, 'STALE_REVISION');
+      p3HypeLed = { ...p3HypeLed, ...patch };
+      p3Revision += 1;
+      return Promise.resolve(p3Ack());
+    }
+    return p3Request<CinemaAck>('/api/cinema/hype/led', token, {
+      method: 'POST', body: JSON.stringify({ commandId: crypto.randomUUID(), expectedRevision: revision, ...patch }),
     });
   },
   startHypeParty(token: string | null, revision: number) {
