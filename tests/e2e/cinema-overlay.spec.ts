@@ -234,12 +234,13 @@ async function fulfillDriveRetryMedia(route: Route) {
   }, body: media.subarray(start, end + 1) });
 }
 
-async function openDriveRetryPage(page: Page, abortEveryRequest = false) {
+async function openDriveRetryPage(page: Page, abortEveryRequest = false, initialFailureCount = 1) {
   let mediaId = 'cinema-drive-retry-a';
   let revision = 10;
-  let abortNextRequest = true;
+  let failuresRemaining = initialFailureCount;
   let streamRequests = 0;
   let playerErrors = 0;
+  let expectedServerPositionMs = 0;
   await page.clock.install({ time: new Date('2026-12-07T00:00:00.000Z') });
   await page.addInitScript(() => {
     const originalLoad = HTMLMediaElement.prototype.load;
@@ -251,11 +252,16 @@ async function openDriveRetryPage(page: Page, abortEveryRequest = false) {
     };
   });
   setCurrentMode('PLAYING');
-  await intercept(page, false, 100, { mediaId: () => mediaId, revision: () => revision });
+  await intercept(page, false, 100, { mediaId: () => mediaId, revision: () => revision }, (state) => {
+    if (state.cinema.media.state === 'PLAYING') {
+      expectedServerPositionMs = state.cinema.media.positionMs
+        + Math.max(0, state.serverTimeMs - (state.cinema.media.startsAtServerMs ?? state.serverTimeMs));
+    }
+  });
   await page.route('**/cinema/stream/*', async (route) => {
     streamRequests += 1;
-    if (abortEveryRequest || abortNextRequest) {
-      abortNextRequest = false;
+    if (abortEveryRequest || failuresRemaining > 0) {
+      if (!abortEveryRequest) failuresRemaining -= 1;
       await route.abort('failed');
       return;
     }
@@ -274,10 +280,11 @@ async function openDriveRetryPage(page: Page, abortEveryRequest = false) {
     video,
     get streamRequests() { return streamRequests; },
     get playerErrors() { return playerErrors; },
+    get expectedServerPositionSeconds() { return expectedServerPositionMs / 1_000; },
     async loadCalls() {
       return page.evaluate(() => (window as Window & { __driveRetryLoadCalls?: number }).__driveRetryLoadCalls ?? 0);
     },
-    failNextRequest() { abortNextRequest = true; },
+    failNextRequest() { failuresRemaining = Math.max(1, failuresRemaining); },
     async changeMedia() {
       mediaId = 'cinema-drive-retry-b';
       revision += 1;
@@ -3370,6 +3377,19 @@ test('Drive retries an aborted stream once without reporting a player error', as
   expect(drive.playerErrors).toBe(0);
 });
 
+test('Drive recovers after two source errors at the server-clock position without player-error', async ({ page }) => {
+  test.setTimeout(30_000);
+  const drive = await openDriveRetryPage(page, false, 2);
+  const video = page.getByTestId('cinema-drive-video');
+
+  await expect.poll(() => drive.streamRequests, { timeout: 15_000 }).toBe(3);
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.readyState >= 2 && node.currentTime > 0))
+    .toBe(true);
+  const currentTime = await video.evaluate((node: HTMLVideoElement) => node.currentTime);
+  expect(Math.abs(currentTime - drive.expectedServerPositionSeconds)).toBeLessThanOrEqual(1);
+  expect(drive.playerErrors).toBe(0);
+});
+
 test('Drive can retry a later abort after fifteen seconds of active playback', async ({ page }) => {
   const drive = await openDriveRetryPage(page);
   await expect.poll(() => drive.loadCalls()).toBe(1);
@@ -3385,12 +3405,14 @@ test('Drive can retry a later abort after fifteen seconds of active playback', a
   expect(drive.playerErrors).toBe(0);
 });
 
-test('Drive reports a player error on the next abort when no stable playback follows its retry', async ({ page }) => {
+test('Drive reports a player error after three consecutive retries fail', async ({ page }) => {
+  test.setTimeout(30_000);
   const drive = await openDriveRetryPage(page, true);
 
-  await expect.poll(() => drive.playerErrors).toBe(1);
-  expect(await drive.loadCalls()).toBe(1);
-  expect(drive.streamRequests).toBe(2);
+  await expect.poll(() => drive.streamRequests, { timeout: 20_000 }).toBe(4);
+  await expect.poll(() => drive.playerErrors, { timeout: 5_000 }).toBe(1);
+  expect(drive.streamRequests, 'one initial attempt plus exactly three retries').toBe(4);
+  expect(drive.playerErrors).toBe(1);
 });
 
 test('Drive stops retrying after five stable retry attempts for one media item', async ({ page }) => {

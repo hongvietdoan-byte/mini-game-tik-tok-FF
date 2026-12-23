@@ -201,6 +201,7 @@ test('Drive stream retries once after a transient 429 without reporting a player
 });
 
 test('Drive stream failures notify the selected remote media', async ({ page }) => {
+  test.setTimeout(30_000);
   const reports = await capturePlayerReports(page);
   await installRoutes(page, 'DRIVE', 'LOADING');
   let attempts = 0;
@@ -210,11 +211,12 @@ test('Drive stream failures notify the selected remote media', async ({ page }) 
   });
   await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
 
-  await expect.poll(() => reports.some((item) => item.url.endsWith('/player-error'))).toBe(true);
+  await expect.poll(() => attempts, { timeout: 20_000 }).toBe(4);
+  await expect.poll(() => reports.some((item) => item.url.endsWith('/player-error')), { timeout: 5_000 }).toBe(true);
   expect(reports.find((item) => item.url.endsWith('/player-error'))).toMatchObject({
     url: '/api/cinema/media/remote-drive/player-error', method: 'POST', body: '{}',
   });
-  expect(attempts, 'stream lỗi được tải ban đầu và retry đúng một lần').toBe(2);
+  expect(attempts, 'stream lỗi được tải ban đầu và retry đúng ba lần').toBe(4);
 });
 
 test('loop overlay resets LOCAL three times and fake YouTube/Drive twice without showing the waiting screen', async ({ page }) => {
