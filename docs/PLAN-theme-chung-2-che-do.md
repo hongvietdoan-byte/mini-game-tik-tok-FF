@@ -52,7 +52,7 @@ Số tệp không phải số ảnh còn thiếu: mỗi thư mục có cả ản
 - [Đã kiểm] Trang Duyệt câu hỏi có lọc, duyệt, từ chối, duyệt hàng loạt và chủ đề ưu tiên. Không có ô dán link hay nhập tệp; mục sửa câu ghi "sắp có" (`apps/dashboard/src/QuestionReviewPage.tsx:166`).
 - [Đã kiểm] Đã có bộ nhập Excel chạy bằng dòng lệnh: xem trước, sao lưu, rồi mới ghi; câu mới hoặc câu sửa quay về "chờ duyệt" (`packages/persistence/src/question-xlsx-import.ts:402`, `docs/HUONG_DAN_LIVE.md:80-87`).
 - [Đã kiểm] Ô dán link hiện có chỉ dành cho video Cinema (`apps/dashboard/src/CinemaLibraryPanel.tsx:243-247`).
-- [Suy đoán] Cách hiểu hợp lý nhất: **dán link một bảng câu hỏi (Google Sheet) để nạp cả bộ**. Có thể hiểu khác là gắn ảnh/video cho từng câu. Hai việc này khác hẳn nhau nên để ở câu hỏi 1.
+- [Người dùng đã chốt 23/12] Nghĩa là **dán link Google Sheet để nạp cả bộ câu hỏi**, không phải gắn ảnh/video cho từng câu.
 
 ### B. Cinema: phần nào đổi theo theme
 
@@ -174,7 +174,7 @@ Mỗi đợt gộp riêng được. Code của Cinema chỉ bắt đầu **sau k
 | **3. Cinema: màu, logo, chữ** | Nối 8 màu và logo; thêm ô chữ Cinema vào gói. Mỗi chỗ giữ màu cũ làm dự phòng | Theme mặc định giống từng điểm ảnh; theme thử đổi đúng; thiếu màu/logo thì về cũ; đo tải không nặng hơn | Công tắc "Cinema theo theme", mặc định tắt |
 | **4. Một nút cho cả hai** | Trang Theme thêm ảnh xem trước Cinema, danh sách món còn thiếu, nút **Dùng cho cả hai chế độ** và **Về mặc định** | Chọn một lần, đổi chế độ qua lại vẫn đúng theme; thấy rõ món nào đang dùng mặc định | Tắt công tắc đợt 3; Quiz vẫn đổi như cũ |
 | **5. Cinema: ảnh rạp, vải, ghế, chibi, nhạc** | Nối ảnh theo bộ, kiểm kích thước và khung màn trước khi cho dùng; tải ảnh xong mới đổi | Video không lệch khung; thiếu ảnh thì cả bộ về cũ; đủ 50 ghế vẫn đạt mốc C-0916 | Bỏ nhóm ảnh Cinema khỏi gói hoặc tắt công tắc |
-| **6. Link câu hỏi** | Theo câu trả lời 1. Với Google Sheet: dán link → xem trước thêm/sửa/xoá → xác nhận → vào hàng chờ duyệt | Link sai báo rõ; không tự duyệt câu nào; có sao lưu; khoá khi đang chơi; dùng lại bộ nhập Excel | Công tắc mặc định tắt; khôi phục bản sao lưu |
+| **6. Link câu hỏi** | Dán link Google Sheet → xem trước thêm/sửa/xoá → xác nhận → vào hàng chờ duyệt | Link sai báo rõ; không tự duyệt câu nào; có sao lưu; khoá khi đang chơi; dùng lại bộ nhập Excel | Công tắc mặc định tắt; khôi phục bản sao lưu |
 | **7. Bảng điều khiển gọn** | Người dùng duyệt mẫu hình → gom menu → màn Quiz → màn Cinema, mỗi bước một lần gộp | Đối chiếu đủ mọi dòng ở mục 4; thao tác khi live không quá 2 lần bấm; không tràn ở 900–1100 px | Giữ nút "Giao diện cũ" qua ít nhất một buổi live |
 
 **Thứ tự nên làm:** 1 và 2 trước (thấy kết quả sớm, không đụng nhánh đang chờ) → 3 → 4 → 5. Đợt 6 độc lập, chen vào lúc nào cũng được. Đợt 7 làm sau ô kết nối TikTok và sửa bố cục 900–1100 px trong `PLAN-sau-live-2312.md` để khỏi sửa hai lần.
@@ -192,10 +192,10 @@ Mỗi đợt gộp riêng được. Code của Cinema chỉ bắt đầu **sau k
 | Google Sheet không mở quyền, hoặc đáp án lộ qua link công khai | Chỉ nhận link Google; không lưu link vào nhật ký; vẫn cho nhập tệp Excel từ máy |
 | Gom bảng điều khiển làm người vận hành tìm không ra nút | Có nút quay về giao diện cũ; tập trước một buổi thử |
 
-## 7. Ba câu cần người dùng chốt
+## 7. Câu cần người dùng chốt (đã chốt câu 1, còn câu 2 và 3)
 
 1. **"Đính link câu hỏi" là dán link Google Sheet để nạp cả bộ câu, hay gắn ảnh/video cho từng câu?**
-   Khuyến nghị: link Google Sheet. Câu nạp vào luôn ở trạng thái chờ duyệt.
+   **ĐÃ CHỐT 23/12: link Google Sheet.** Câu nạp vào luôn ở trạng thái chờ duyệt.
 2. **Cinema đổi theo sự kiện tới mức nào trước?** (a) Màu, logo, chữ và nền chờ, giữ nguyên rạp; hay (b) vẽ lại cả rạp, ghế và khán giả ngay.
    Khuyến nghị: (a) trước, (b) sau. Mức (a) ít ảnh phải vẽ và ít rủi ro lệch khung màn.
 3. **Có đồng ý gom bảng điều khiển còn 3 mục Điều khiển / Chuẩn bị / Cài đặt không?**
