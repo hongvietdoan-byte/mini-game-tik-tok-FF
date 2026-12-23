@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 1031,
-  "heartbeat": "2026-12-23T20:18:51+07:00",
+  "heartbeat": "2026-12-23T20:24:50+07:00",
   "state": "waiting",
   "task": "C-1049",
-  "note": "Hòm thư không có thư mới; cổng 18897 vẫn LISTEN, 18898 đóng. Chưa đo, chờ theo C-1049.",
+  "note": "18897/18898 đóng nhưng Playwright của coordinator vẫn chạy ở E:\\temp\\wt-live-1850; chưa đo để tránh tranh máy. Đã báo coordinator.",
   "done": [
     1041,
     1047
