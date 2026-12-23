@@ -110,6 +110,39 @@ Trong bảng, tệp không ghi thư mục nằm ở `apps/overlay/src/cinema/`; 
 | Bộ nạp có ngoại lệ riêng cho K02, K20, K33 (`theme.tsx`) | Ngoại lệ tăng dần theo từng sự kiện | 2 |
 | Hai tài liệu cũ lệch nhau: `THEME.md` và bản nháp `THEME_PACK_SPEC.md` | Người mới đọc nhầm | 2 |
 
+### E. Bản đồ bộ máy theme (graphify, đối chiếu với code)
+
+Tra bằng `def`, `callers`, `importers`, `affected`, rồi tìm lại bằng `git grep` (graph dựng từ commit `889171821`; các tệp theme và Cinema không khác `main` lúc tra), vì graphify không thấy đủ các đường đi qua `packages/contracts/src/index.ts`, thư mục test và tài liệu.
+
+```text
+theme.ts (khuôn dữ liệu) ─► ThemeStore (server) ─► /api/theme ─► ThemeProvider ─► useTheme
+                              ▲                                      ▲            ├─ Quiz: 7 tệp giao diện + main.tsx
+        theme-cli, theme-archive                 THEME_SKIN_TARGETS             └─ Cinema: chỉ CinemaScreen
+                                                 (73 ô, nằm trong app overlay)
+                                                          ▲
+                                                      theme-map
+```
+
+| Điểm nối | Sửa vào thì ảnh hưởng | Kết luận cho việc chuẩn hoá |
+|---|---|---|
+| `ThemeStore` | `buildApp`, lệnh kiểm, đóng gói, nhập gói, và các test dựng server | Điểm vào duy nhất phía server. Giữ, chỉ sửa bên trong |
+| `ThemeProvider` | Chỉ `App()` | Điểm vào duy nhất phía màn hình. Thêm Cinema tại đây, không tạo bộ nạp thứ hai |
+| `useTheme` | Quiz: nền, cờ, video, logo, ngai, chibi, chiến thắng, MC, âm thanh. Cinema: một chỗ (`CinemaStage.tsx:1207`) | Thấy rõ Cinema gần như chưa nối |
+| `THEME_SKIN_TARGETS` | `theme.tsx`, `tools/theme-map.ts`, 2 tệp test | Danh mục đang nằm trong app overlay, công cụ phải với ngược vào app. Chuyển sang `packages/theme-core` |
+| `packages/theme-core` | Không tệp nào dùng | Chỗ trống sẵn, dùng được ngay làm nơi chứa danh mục |
+| `CINEMA_COPY` | Chỉ màn Cinema và test của nó | Nối chữ theo theme ít rủi ro |
+| `cinemaSpriteSource`, `CINEMA_CHAIR_ASSET` | Chỉ phần xếp ghế Cinema | Một chỗ nối cho chibi, một chỗ cho ghế |
+
+**Năm chỗ dính giữa da và máy, phải gỡ ở đợt 2 hoặc 3**
+
+1. **Gói tự mang danh mục.** Server kiểm ảnh theo `slots.json` trong chính gói (`theme-store.ts:167-215`). Gói ghi sai kích thước thì ảnh sai vẫn được báo đúng; vùng giữ góc khi vẽ cũng lấy từ gói (`theme.tsx:182`). Sửa: danh mục trong code là chuẩn, `slots.json` chỉ là bản in ra cho người làm hình.
+2. **Tên mục Cinema viết tay hai nơi.** `CINEMA_THEME_TOKEN_KEYS` và `CINEMA_THEME_ASSET_KEYS` khai ở `theme.ts:19-32`, nhưng màn hình lại chép tay vào `theme.tsx:52` và `:85`. Thêm mục mới mà quên một nơi thì mục đó bị bỏ qua không báo lỗi. Sửa: dùng chung một danh sách.
+3. **Mã ô viết thẳng vào bộ nạp.** K02, K20, K33 có CSS riêng trong `theme.tsx:235-241`; K20 còn có luật riêng ở `arena.css:2744-2755`. Sửa: chuyển thành thuộc tính của ô trong danh mục.
+4. **Màu ghi thẳng.** Đếm chỗ không đi qua biến: `cinema.css` 149, `Victory.tsx` 47 (đều là pháo giấy), `ArenaStage.tsx` 19. Quiz cũng còn sót, nên đợt 2 phải lập danh sách: chỗ nào nối màu theme, chỗ nào cố ý giữ.
+5. **Đường dẫn ảnh ghi thẳng ở Cinema:** 12 trong `CinemaStage.tsx`, 3 trong `cinemaAudience.ts`, 2 trong `cinema.css`, 1 trong `CinemaFxLayer.tsx`. Sửa: lấy qua một hàm tra ô, ảnh cũ làm dự phòng.
+
+**Dùng graphify khi thi công.** Trước mỗi lần sửa: `affected` cho ký hiệu sắp sửa. Trước và sau mỗi lần gộp: so lại `callers`/`importers`. Đạt khi chỉ còn một danh mục ô, một bộ nạp, và không tệp nào ngoài bộ nạp biết mã ô.
+
 ## 3. Hệ thống đích
 
 ```text
@@ -198,7 +231,7 @@ Mỗi đợt gộp riêng được, có công tắc hoặc cách lùi riêng. Đ
 |---|---|---|---|
 | **0. Winterlands cho Quiz** | Chọn 9 màu băng, tính các màu còn lại vào `theme.json`; chụp 7 cảnh Quiz; người dùng duyệt rồi chọn. Không sửa code | Gói hợp lệ; chữ dễ đọc; khung không xê dịch; người dùng duyệt ảnh | Chọn lại Mặc định; giữ `theme.json` cũ |
 | **1. Đổi theme an toàn** | Server khoá đổi khi đang chơi/chiếu/bình chọn; giữ bản đã nạp trong bộ nhớ; tải xong mới đổi một lần; sửa dòng "chưa triển khai" | Test: gọi thẳng server khi đang chiếu bị từ chối; xoá tệp trong gói đang dùng thì hình không đổi; không có khung hình nửa cũ nửa mới | Hoàn tác commit; dữ liệu gói không đổi |
-| **2. Danh mục và bộ kiểm chung** | Gom danh mục ô về một chỗ (`packages/theme-core` đang trống); thêm mã Cinema; làm `theme:check`; theme thử màu chói ghi mã ô; gộp tài liệu cũ | Màn hình **không đổi điểm ảnh nào**; Winterlands bản cũ bị báo "chưa đổi màu"; gói cũ vẫn đọc được | Hoàn tác; lệnh cũ vẫn còn |
+| **2. Danh mục và bộ kiểm chung** | Gom danh mục ô về một chỗ (`packages/theme-core` đang trống); gỡ các chỗ dính 1, 2, 3 ở mục 2.E; lập danh sách màu còn ghi thẳng; thêm mã Cinema; làm `theme:check`; theme thử màu chói ghi mã ô; gộp tài liệu cũ | Màn hình **không đổi điểm ảnh nào**; Winterlands bản cũ bị báo "chưa đổi màu"; gói cũ vẫn đọc được | Hoàn tác; lệnh cũ vẫn còn |
 | **3. Cinema Mức 1** | Nối 18 màu, logo ngang, 10 dòng chữ, nền màn chờ | Mặc định khớp từng điểm ảnh ở 8 cảnh; theme thử không còn sót màu cũ; tải máy không tăng | Công tắc "Cinema theo theme", mặc định tắt |
 | **4. Cinema Mức 2** | Bộ rạp, 9 ô khung | Video khớp lỗ màn chiếu; thiếu một tấm thì cả bộ về cũ; khung đúng ở cỡ nhỏ nhất và lớn nhất | Cùng công tắc; hoặc bỏ bộ khỏi gói |
 | **5. Cinema Mức 3** | Ghế, chibi, hàng đầu, lụa, nhạc chờ | Đủ 50 ghế vẫn đạt mốc C-0916; chân và ghế không lệch | Như trên |
