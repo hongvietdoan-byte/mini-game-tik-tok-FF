@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 1053,
-  "heartbeat": "2026-12-24T01:05:15+07:00",
+  "heartbeat": "2026-12-24T01:26:43+07:00",
   "state": "waiting",
   "task": "C-1057",
-  "note": "Inbox chưa có task mới; Codex1 vẫn waiting, chưa thấy C-1034-RUN-DONE. C-1057 chờ gate E2E; typecheck/unit đã pass, branch đã push.",
+  "note": "Inbox chưa có thư mới; status vẫn thấy Codex1 waiting, chưa có C-1034-RUN-DONE. E2E C-1057 chưa được phép chạy.",
   "done": []
 }
