@@ -844,3 +844,4 @@ Phiên trước đầy context. Phiên mới: **chỉ điều phối** (memory `
 - 23/12 08:25: C-1020 `4495f620` màn hẹp đạt; tôi chạy lại 4 test trượt: C-0907, C-0986, C-0927 trượt thật do que mẫu A/giảm chuyển động, C-0896 đạt khi chạy riêng; "Độ cháy" tràn khung ở 1920 → C-1024 (Codex 2, trên nhánh ghép C-1022). Thư kế tiếp: **C-1025**.
 - 23/12 08:45: NGƯỜI DÙNG YÊU CẦU: lần gộp nào cũng phải kiểm code bằng graphify (trước gộp trên nhánh ghép, sau gộp trên main), báo kết quả kèm. C-1025 gửi Codex 2. Thư kế tiếp: **C-1026**.
 - 23/12 08:50: Codex 1 hiểu nhầm tin cũ (X-1582, định làm lại phần A) → C-1026. Thực tế C-1015: B `87a01a1c`, merge `1e04da4e`, C đang dở trong worktree. Thư kế tiếp: **C-1027**.
+- 23/12 09:27: C-1015 phần C dự kiến ~09:55; C-1027 cho ngưỡng khớp nhịp p95 ≤ 80 ms nếu 20 phút không xuống dưới 55. Thư kế tiếp: **C-1028**.
