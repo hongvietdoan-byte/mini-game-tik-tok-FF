@@ -198,22 +198,24 @@ async function captureCinemaFramesAtFixedVideoTimes(page: Page, outputDirectory:
       video.playbackRate = 1;
       await video.play();
     }, targetTimeSec);
-    const expectedBeat = beatTimesMs.reduce((latest, beatMs, beat) => beatMs <= targetTimeSec * 1_000 ? beat : latest, -1);
+    let expectedBeat = -1;
+    let frameState: Record<string, unknown> | null = null;
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      await page.clock.runFor(34);
+      frameState = await page.evaluate(() => {
+        const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
+        const stage = document.querySelector<HTMLElement>('[data-testid="cinema-stage"]');
+        const layer = document.querySelector<HTMLElement>('[data-testid="cinema-hype-lit-sticks"]');
+        return { currentTime: video?.currentTime, readyState: video?.readyState, paused: video?.paused, seeking: video?.seeking,
+          connected: video?.isConnected, musicActive: stage?.dataset.musicActive, pulseIndex: Number(layer?.dataset.musicPulseIndex ?? '-1'),
+          source: stage?.dataset.cinemaSnapshotSource };
+      });
+      const frameVideoMs = Number(frameState.currentTime) * 1_000;
+      expectedBeat = beatTimesMs.reduce((latest, beatMs, beat) => beatMs <= frameVideoMs ? beat : latest, -1);
+      if (expectedBeat >= 0 && frameState.musicActive === 'true' && frameState.paused === false
+        && frameState.seeking === false && frameState.pulseIndex === expectedBeat) break;
+    }
     if (expectedBeat >= 0) {
-      let frameState: Record<string, unknown> | null = null;
-      for (let attempt = 0; attempt < 6; attempt += 1) {
-        await page.clock.runFor(34);
-        frameState = await page.evaluate(() => {
-          const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
-          const stage = document.querySelector<HTMLElement>('[data-testid="cinema-stage"]');
-          const layer = document.querySelector<HTMLElement>('[data-testid="cinema-hype-lit-sticks"]');
-          return { currentTime: video?.currentTime, readyState: video?.readyState, paused: video?.paused, seeking: video?.seeking,
-            connected: video?.isConnected, musicActive: stage?.dataset.musicActive, pulseIndex: Number(layer?.dataset.musicPulseIndex ?? '-1'),
-            source: stage?.dataset.cinemaSnapshotSource };
-        });
-        if (frameState.musicActive === 'true' && frameState.paused === false && frameState.seeking === false
-          && frameState.pulseIndex === expectedBeat) break;
-      }
       if (frameState?.musicActive !== 'true' || frameState.paused !== false || frameState.seeking !== false
         || frameState.pulseIndex !== expectedBeat)
         throw new Error(`C-1049 fixed-frame pulse wait failed at frame ${index}/${frameCount}, target=${targetTimeSec.toFixed(3)}s, expectedBeat=${expectedBeat}, state=${JSON.stringify(frameState)}, recentLogs=${JSON.stringify(debugLogs.slice(-8))}.`);
