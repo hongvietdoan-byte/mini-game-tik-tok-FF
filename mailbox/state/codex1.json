@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 1031,
-  "heartbeat": "2026-12-23T20:45:06+07:00",
+  "heartbeat": "2026-12-23T20:46:12+07:00",
   "state": "waiting",
   "task": "C-1049",
-  "note": "Đã đọc thư; C-1032 key fix đã push 88ae05903 và frame-capture helper đã soạn. Theo yêu cầu, dừng mọi đo khoảng 15 phút; không chạy test.",
+  "note": "Đã kiểm hòm thư, chưa có thư 'Máy đã rảnh (lần 2)'. Bước 4 C-1032 đã làm; tiếp tục chờ theo C-1051, không đo.",
   "done": [
     1041,
     1047
