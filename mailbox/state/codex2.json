@@ -1,12 +1,13 @@
 {
   "role": "codex2",
   "last_read": 1020,
-  "heartbeat": "2026-12-23T09:39:00+07:00",
+  "heartbeat": "2026-12-23T09:40:24+07:00",
   "state": "working",
   "task": "C-1028",
   "note": "Đã mở rộng routes.test.ts cho retry/reconnect, negative cases và trạng thái phát bất biến; đang xác minh",
   "done": [
     1024,
-    1025
+    1025,
+    1028
   ]
 }
