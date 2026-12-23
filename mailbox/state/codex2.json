@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 1039,
-  "heartbeat": "2026-12-23T15:17:13+07:00",
-  "state": "blocked",
-  "task": "C-1035",
-  "note": "C-0806 đang đóng: HD-Player PID 46160; 8787 đóng. Sửa test bắt seeked đã sẵn trong worktree, watcher chưa khởi chạy test; tự kiểm cổng tiếp.",
+  "heartbeat": "2026-12-23T15:17:51+07:00",
+  "state": "waiting",
+  "task": "C-1022",
+  "note": "C-1035-RUN-DONE; report Y-1604 pushed at e6f33f51. C-1022 remains waiting for C-1015 handoff.",
   "done": []
 }
