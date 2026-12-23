@@ -4,6 +4,8 @@ export const CINEMA_LED_COLORS = ['#ff2f9a', '#12b8ff', '#ffc21a', '#35f05a', '#
 export type CinemaLedMode = 'same' | 'alt' | 'wave';
 export type CinemaLedFrame = { mode: CinemaLedMode; colorA: string; colorB: string };
 export type CinemaLedStickFrame = { color: string; brightnessPercent: number; group: 'a' | 'b' };
+export type CinemaLedMusicSection = { startMs: number; endMs: number; level: 'MID' | 'HIGH' };
+export type CinemaLedMusicTimeline = { virtualNowMs: number; pulseIndex: number; nextBeatPositionMs: number };
 
 const LEGACY_BEAT_MS = 600;
 const BEATS_PER_MODE = 8;
@@ -27,6 +29,53 @@ export function cinemaLedBeatMs(settings: CinemaHypeLedSettings) {
   if (settings.speed === 'FAST') return 400;
   if (settings.speed === 'TAP') return settings.tap?.periodMs ?? LEGACY_BEAT_MS;
   return LEGACY_BEAT_MS;
+}
+
+/** MUSIC remains the legacy NORMAL speed until ready beat data is actively driving a playing local video. */
+export function cinemaLedSettingsForPlayback(settings: CinemaHypeLedSettings, musicActive: boolean): CinemaHypeLedSettings {
+  return settings.speed === 'MUSIC' && !musicActive ? { ...settings, speed: 'NORMAL' } : settings;
+}
+
+/** Map true video position to the stable 600ms LED pattern clock, skipping alternate beats above 120 BPM. */
+export function cinemaLedMusicTimeline(positionMs: number, bpm: number, beatsMs: readonly number[]): CinemaLedMusicTimeline | null {
+  if (!Number.isFinite(positionMs) || !Number.isFinite(bpm) || bpm < 70 || bpm > 180 || beatsMs.length === 0) return null;
+  const stride = bpm > 120 ? 2 : 1;
+  const pulseCount = Math.ceil(beatsMs.length / stride);
+  const pulseAt = (index: number) => beatsMs[index * stride]!;
+  let low = 0;
+  let high = pulseCount;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (pulseAt(middle) <= positionMs) low = middle + 1;
+    else high = middle;
+  }
+  const pulseIndex = low - 1;
+  if (pulseIndex < 0) return { virtualNowMs: 0, pulseIndex: -1, nextBeatPositionMs: pulseAt(0) };
+
+  const pulseStartMs = pulseAt(pulseIndex);
+  const nextBeatPositionMs = pulseIndex + 1 < pulseCount
+    ? pulseAt(pulseIndex + 1) : pulseStartMs + (60_000 / bpm) * stride;
+  const intervalMs = nextBeatPositionMs - pulseStartMs;
+  if (!Number.isFinite(intervalMs) || intervalMs <= 0) return null;
+  const phase = Math.max(0, Math.min(1, (positionMs - pulseStartMs) / intervalMs));
+  return { virtualNowMs: pulseIndex * LEGACY_BEAT_MS + phase * LEGACY_BEAT_MS, pulseIndex, nextBeatPositionMs };
+}
+
+export function cinemaLedMusicSectionAt(positionMs: number, sections: readonly CinemaLedMusicSection[]) {
+  return sections.find((section) => positionMs >= section.startMs && positionMs < section.endMs)?.level ?? null;
+}
+
+/** MID is a lighter wash, HIGH uses the configured full brightness, and unclassified spans stay visible. */
+export function cinemaLedMusicSectionFactor(level: CinemaLedMusicSection['level'] | null) {
+  return level === 'HIGH' ? 1 : level === 'MID' ? 0.8 : 0.65;
+}
+
+/** Wake on the first 30fps frame at/after a music boundary instead of polling 1ms for currentTime. */
+export function cinemaLedMusicFrameDelayMs(mediaDeltaMs: number, playbackRate = 1) {
+  if (!Number.isFinite(mediaDeltaMs) || !Number.isFinite(playbackRate) || playbackRate <= 0) return 34;
+  const frameMs = 1_000 / 30;
+  const framesUntilBoundary = Math.max(1, Math.ceil(Math.max(0, mediaDeltaMs) / frameMs));
+  return (framesUntilBoundary * frameMs) / playbackRate + 1;
 }
 
 function median(values: readonly number[]) {

@@ -42,13 +42,13 @@ function matchRate(expected, actual) {
   return within40Ms / expected.length;
 }
 
-for (const bpm of [90, 120, 140]) {
+for (const bpm of [90, 110, 128, 150]) {
   test(`tracks noisy ${bpm} BPM without a half/double tempo`, () => {
     const seconds = 18;
     const periodMs = 60_000 / bpm;
     const result = analyzeSamples(syntheticBeatTrack(bpm, seconds));
     assert.ok(result.bpm !== null, `confidence=${result.confidence}`);
-    assert.ok(Math.abs(result.bpm - bpm) <= 2, `expected ${bpm}, got ${result.bpm}`);
+    assert.ok(Math.abs(result.bpm - bpm) / bpm <= 0.02, `expected ${bpm}, got ${result.bpm}`);
     assert.ok(result.bpm > bpm * 0.75 && result.bpm < bpm * 1.25, 'tempo must not be half or double');
     const expected = Array.from({ length: Math.floor((seconds * 1_000 - 40) / periodMs) + 1 }, (_, index) => index * periodMs);
     assert.ok(matchRate(expected, result.beatsMs) >= 0.95, `matched ${(matchRate(expected, result.beatsMs) * 100).toFixed(1)}%; confidence=${result.confidence}`);

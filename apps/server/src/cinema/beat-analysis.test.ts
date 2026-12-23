@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -55,7 +57,66 @@ async function waitForStatus(analysis: CinemaBeatAnalysis, library: CinemaMediaL
   expect(analysis.status(library.get(mediaId)!)).toBe(expected);
 }
 
+async function writeSyntheticMusicVideo(directory: string) {
+  const sampleRate = 22_050;
+  const durationSec = 36;
+  const sampleCount = durationSec * sampleRate;
+  const wavPath = join(directory, 'music-clicks.wav');
+  const videoPath = join(directory, 'music-clicks.mp4');
+  const wav = Buffer.alloc(44 + sampleCount * 2);
+  wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVE', 8);
+  wav.write('fmt ', 12); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22); wav.writeUInt32LE(sampleRate, 24);
+  wav.writeUInt32LE(sampleRate * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+  wav.write('data', 36); wav.writeUInt32LE(sampleCount * 2, 40);
+  const clickSamples = Math.round(sampleRate * 0.035);
+  for (let beatMs = 0; beatMs < durationSec * 1_000; beatMs += 60_000 / 90) {
+    const start = Math.round(beatMs * sampleRate / 1_000);
+    for (let offset = 0; offset < clickSamples && start + offset < sampleCount; offset++) {
+      const envelope = Math.exp(-offset / (sampleRate * 0.008)) * (1 - offset / clickSamples);
+      const sample = Math.round(Math.sin(2 * Math.PI * 1_200 * offset / sampleRate) * envelope * 13_000);
+      wav.writeInt16LE(sample, 44 + (start + offset) * 2);
+    }
+  }
+  await writeFile(wavPath, wav);
+  execFileSync('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-y', '-threads', '1', '-filter_threads', '1',
+    '-f', 'lavfi', '-i', `testsrc2=size=320x180:rate=15:duration=${durationSec}`,
+    '-f', 's16le', '-ar', String(sampleRate), '-ac', '1', '-i', wavPath,
+    '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency',
+    '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '64k', '-shortest', '-movflags', '+faststart', videoPath,
+  ], { stdio: 'pipe' });
+  return videoPath;
+}
+
 describe('Cinema beat analysis', () => {
+  it.skipIf(spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status !== 0)(
+    'keeps server event-loop p99 within 10ms of idle while the real analyzer worker processes video', async () => {
+      const { directory, library } = await fixture();
+      const videoPath = await writeSyntheticMusicVideo(directory);
+      const media = await library.addFromStream('music-clicks.mp4', Readable.from([await readFile(videoPath)]), undefined, 'FILE');
+      const analysis = new CinemaBeatAnalysis(library, () => false);
+      const delay = monitorEventLoopDelay({ resolution: 10 });
+      try {
+        delay.enable();
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        const idleP99Ms = delay.percentile(99) / 1e6;
+        delay.reset();
+        analysis.request(media.id);
+        await waitForStatus(analysis, library, media.id, 'READY');
+        const measuredForMs = Date.now();
+        while (Date.now() - measuredForMs < 1_500) await new Promise((resolve) => setTimeout(resolve, 10));
+        const analysisP99Ms = delay.percentile(99) / 1e6;
+        console.info(`[C-1015] server event-loop delay p99 idle=${idleP99Ms.toFixed(2)} ms, analyzing=${analysisP99Ms.toFixed(2)} ms, delta=${(analysisP99Ms - idleP99Ms).toFixed(2)} ms.`);
+        expect(analysisP99Ms, 'analyzer worker must not stall the API event loop').toBeLessThanOrEqual(idleP99Ms + 10);
+        expect(analysis.result(media.id)?.beatsMs.length ?? 0).toBeGreaterThanOrEqual(40);
+      } finally {
+        delay.disable();
+        await analysis.dispose();
+      }
+    },
+  );
+
   it('waits while playback is active and processes queued local videos one at a time', async () => {
     const { library, addLocal } = await fixture();
     const first = await addLocal();

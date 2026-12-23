@@ -1,0 +1,291 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
+import { CINEMA_LAYOUT } from '@quiz/cinema-core';
+import { getE2eTempDirectory } from './assets';
+import { getE2eServerUrl } from './server-config';
+
+const serverUrl = getE2eServerUrl();
+const runId = process.env.QUIZ_E2E_RUN_ID ?? String(process.pid);
+const serverDataDirectory = resolve(getE2eTempDirectory(), `server-data-${runId}`);
+const adminToken = readFileSync(join(serverDataDirectory, 'admin-token.txt'), 'utf8').trim();
+const auth = { authorization: `Bearer ${adminToken}` };
+const sourceVideo = join(getE2eTempDirectory(), `c-1015-music-${process.pid}.mp4`);
+const clickWav = join(getE2eTempDirectory(), `c-1015-click-${process.pid}.wav`);
+const evidenceDirectory = 'E:/temp/c-1015';
+const evidenceClip = join(evidenceDirectory, 'c-1015-music-led-game-20s.mp4');
+const hasFfmpeg = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0;
+
+function writeSyntheticClickTrack(path: string, durationSec: number, bpm: number) {
+  const sampleRate = 22_050;
+  const sampleCount = durationSec * sampleRate;
+  const wav = Buffer.alloc(44 + sampleCount * 2);
+  wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVE', 8);
+  wav.write('fmt ', 12); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22); wav.writeUInt32LE(sampleRate, 24);
+  wav.writeUInt32LE(sampleRate * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+  wav.write('data', 36); wav.writeUInt32LE(sampleCount * 2, 40);
+  const clickSamples = Math.round(sampleRate * 0.035);
+  const periodMs = 60_000 / bpm;
+  for (let beatMs = 0; beatMs < durationSec * 1_000; beatMs += periodMs) {
+    const start = Math.round(beatMs * sampleRate / 1_000);
+    for (let offset = 0; offset < clickSamples && start + offset < sampleCount; offset++) {
+      const envelope = Math.exp(-offset / (sampleRate * 0.008)) * (1 - offset / clickSamples);
+      const sample = Math.round(Math.sin(2 * Math.PI * 1_200 * offset / sampleRate) * envelope * 13_000);
+      wav.writeInt16LE(sample, 44 + (start + offset) * 2);
+    }
+  }
+  writeFileSync(path, wav);
+}
+
+async function readCinemaState(request: APIRequestContext) {
+  const response = await request.get(`${serverUrl}/api/cinema/state`);
+  expect(response.ok(), await response.text()).toBe(true);
+  return await response.json() as { appMode: string; modeEpoch: number; revision: number; cinema: { media: { state: string; mediaId: string | null } } };
+}
+
+async function ensureCinema(request: APIRequestContext) {
+  let state = await readCinemaState(request);
+  if (state.appMode !== 'CINEMA') {
+    const response = await request.patch(`${serverUrl}/api/cinema/mode`, { headers: auth, data: {
+      commandId: `c1015-mode-${Date.now()}`, expectedRevision: state.modeEpoch, appMode: 'CINEMA',
+    } });
+    expect(response.status(), await response.text()).toBe(200);
+    state = await readCinemaState(request);
+  }
+  return state;
+}
+
+async function mediaCommand(request: APIRequestContext, type: 'SELECT' | 'PLAY' | 'PAUSE' | 'SEEK', mediaId?: string, positionMs?: number, startsAtServerMs?: number) {
+  const state = await readCinemaState(request);
+  const response = await request.post(`${serverUrl}/api/cinema/commands`, { headers: auth, data: {
+    commandId: `c1015-${type.toLowerCase()}-${Date.now()}-${Math.random()}`,
+    expectedRevision: state.revision,
+    type,
+    ...(type === 'SELECT' ? { mediaId } : {}),
+    ...(type === 'SEEK' ? { positionMs } : {}),
+    ...(type === 'PLAY' ? { startsAtServerMs: startsAtServerMs ?? Date.now() + 1_000 } : {}),
+    ...(type === 'PAUSE' && positionMs !== undefined ? { positionMs } : {}),
+  } });
+  expect(response.status(), await response.text()).toBe(200);
+}
+
+async function setLedSpeed(request: APIRequestContext, speed: 'NORMAL' | 'MUSIC') {
+  const state = await readCinemaState(request);
+  const response = await request.post(`${serverUrl}/api/cinema/hype/led`, { headers: auth, data: {
+    commandId: `c1015-led-${speed.toLowerCase()}-${Date.now()}-${Math.random()}`,
+    expectedRevision: state.revision,
+    speed,
+  } });
+  expect(response.status(), await response.text()).toBe(200);
+}
+
+async function waitForAnalyzedBeats(request: APIRequestContext, mediaId: string) {
+  const deadline = Date.now() + 60_000;
+  let lastStatus = 'ANALYZING';
+  while (Date.now() < deadline) {
+    const response = await request.get(`${serverUrl}/api/cinema/media/${encodeURIComponent(mediaId)}/beats`);
+    lastStatus = response.headers()['x-cinema-beat-status'] ?? 'MISSING';
+    if (response.status() === 200) return { status: lastStatus, beats: await response.json() as {
+      bpm: number | null; confidence: number; beatsMs: number[]; sections: Array<{ startMs: number; endMs: number; level: string }>;
+    } };
+    if (response.status() !== 202) throw new Error(`C-1015 beat API ${response.status()}: ${await response.text()}`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error(`C-1015 beat analysis timed out with ${lastStatus}.`);
+}
+
+async function createGamePage(browser: Browser, speed: 'NORMAL' | 'MUSIC', onRecordingStart?: (wallTimeMs: number) => void) {
+  let speedNow = speed;
+  const slots = CINEMA_LAYOUT.seats.slice(0, 50).map((seat, index) => ({
+    slotId: seat.seatId,
+    spriteId: seat.referenceSprite,
+    safeDisplayName: `Khán giả ${index + 1}`,
+    playerId: `c1015-music-${index + 1}`,
+    tier: 'audience' as const,
+  }));
+  const context = await browser.newContext({ viewport: { width: 1_080, height: 1_920 }, recordVideo: { dir: evidenceDirectory, size: { width: 1_080, height: 1_920 } } });
+  onRecordingStart?.(Date.now());
+  const page = await context.newPage();
+  let musicBeatReady = false;
+  await page.route('**/api/cinema/state*', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json() as { serverTimeMs: number; cinema: Record<string, any> };
+    body.cinema.audience = { variant: 'A', slots };
+    body.cinema.hype = { enabled: true, energy: 65, partyUntilMs: body.serverTimeMs + 100_000, restUntilMs: body.serverTimeMs + 130_000, actions: [] };
+    body.cinema.hypeLed = { colorMode: 'AUTO', colorA: '#ff2f9a', colorB: '#12b8ff', pattern: 'BLINK', speed: speedNow, brightnessPercent: 80, tap: null };
+    await route.fulfill({ response, body: JSON.stringify(body) });
+  });
+  await page.route('**/api/cinema/media/*/beats', async (route) => {
+    const response = await route.fetch();
+    if (response.ok() && response.headers()['x-cinema-beat-status'] === 'READY') musicBeatReady = true;
+    await route.fulfill({ response });
+  });
+  await page.goto('/?role=program');
+  await expect(page.getByTestId('cinema-stage')).toBeVisible();
+  await expect(page.getByTestId('cinema-hype-light-stick')).toHaveCount(50, { timeout: 20_000 });
+  await expect.poll(() => page.locator('.cinema-nameplate[data-ready]').count(), { timeout: 30_000 }).toBe(50);
+  await expect(page.getByTestId('cinema-screen-video')).toBeVisible();
+  return { context, page, musicBeatReady: () => musicBeatReady, setSpeed: (next: 'NORMAL' | 'MUSIC') => {
+    speedNow = next;
+    if (next === 'MUSIC') musicBeatReady = false;
+  } };
+}
+
+test.beforeAll(() => {
+  mkdirSync(getE2eTempDirectory(), { recursive: true });
+  mkdirSync(evidenceDirectory, { recursive: true });
+  writeSyntheticClickTrack(clickWav, 100, 90);
+  execFileSync('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-y', '-threads', '1', '-filter_threads', '1',
+    '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=100',
+    '-f', 's16le', '-ar', '22050', '-ac', '1', '-i', clickWav,
+    '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency',
+    '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k', '-shortest', '-movflags', '+faststart', sourceVideo,
+  ], { stdio: 'pipe' });
+});
+
+test.afterAll(() => {
+  rmSync(clickWav, { force: true });
+  rmSync(sourceVideo, { force: true });
+});
+
+test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays within CPU budget', async ({ browser, request }) => {
+  test.skip(process.env.QUIZ_CINEMA_ENABLED !== '1', 'C-1015 music E2E requires the real Cinema API.');
+  test.skip(!hasFfmpeg, 'C-1015 music E2E requires ffmpeg.');
+  test.setTimeout(180_000);
+
+  await ensureCinema(request);
+  const uploaded = await request.post(`${serverUrl}/api/cinema/media/import`, {
+    headers: { ...auth, 'content-type': 'application/x-cinema-video', 'x-file-name': 'c1015-synthetic-clicks.mp4', 'x-media-usage': 'PLAYBACK' },
+    data: readFileSync(sourceVideo),
+  });
+  expect(uploaded.status(), await uploaded.text()).toBe(201);
+  const mediaId = (await uploaded.json() as { media: { id: string } }).media.id;
+  await mediaCommand(request, 'SELECT', mediaId);
+  await mediaCommand(request, 'PLAY');
+  const { status: analysisStatus, beats } = await waitForAnalyzedBeats(request, mediaId);
+  expect(analysisStatus, 'real server-side beat analysis must become READY').toBe('READY');
+  expect(beats.bpm).not.toBeNull();
+  expect(Math.abs((beats.bpm ?? 0) - 90) / 90, 'synthetic clicks must be analyzed within 2% of 90 BPM').toBeLessThanOrEqual(0.02);
+  expect(beats.confidence).toBeGreaterThanOrEqual(0.3);
+  expect(beats.beatsMs.length).toBeGreaterThanOrEqual(40);
+  if (!beats.bpm) throw new Error('C-1015 analysis returned no tempo.');
+
+  const hypeState = await readCinemaState(request);
+  const hype = await request.post(`${serverUrl}/api/cinema/hype`, { headers: auth, data: {
+    commandId: `c1015-hype-${Date.now()}`, expectedRevision: hypeState.revision, enabled: true,
+  } });
+  expect(hype.status(), await hype.text()).toBe(200);
+  await setLedSpeed(request, 'NORMAL');
+
+  const { context, page, musicBeatReady, setSpeed } = await createGamePage(browser, 'NORMAL');
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Performance.enable');
+  try {
+    const readTaskDuration = async () => {
+      const result = await cdp.send('Performance.getMetrics') as { metrics: Array<{ name: string; value: number }> };
+      const metric = result.metrics.find((item) => item.name === 'TaskDuration');
+      if (!metric) throw new Error('Chromium did not provide TaskDuration.');
+      return metric.value;
+    };
+    await expect.poll(() => page.evaluate(() => {
+      const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
+      return Boolean(video && video.readyState >= 2 && !video.paused && video.currentTime > 1);
+    }), { timeout: 10_000 }).toBe(true);
+    const normalSamples: number[] = [];
+    const musicSamples: number[] = [];
+    let currentSpeed: 'NORMAL' | 'MUSIC' = 'NORMAL';
+    for (const speed of ['NORMAL', 'MUSIC', 'NORMAL', 'MUSIC'] as const) {
+      if (speed !== currentSpeed) {
+        await setLedSpeed(request, speed);
+        setSpeed(speed);
+        currentSpeed = speed;
+        await page.waitForTimeout(1_000);
+      }
+      if (speed === 'MUSIC') {
+        await expect.poll(() => musicBeatReady(), { timeout: 10_000 }).toBe(true);
+        await expect.poll(() => page.locator('[data-testid="cinema-stage"]').getAttribute('data-hype-led-beat'), { timeout: 10_000 }).not.toBeNull();
+      }
+      const before = await readTaskDuration();
+      const started = performance.now();
+      await page.waitForTimeout(10_000);
+      const elapsed = performance.now() - started;
+      const after = await readTaskDuration();
+      const cpuPercent = (after - before) / (elapsed / 1_000) * 100;
+      (speed === 'MUSIC' ? musicSamples : normalSamples).push(cpuPercent);
+      console.info(`[C-1015] Chromium TaskDuration / wall: ${speed} sample ${speed === 'MUSIC' ? musicSamples.length : normalSamples.length}=${cpuPercent.toFixed(3)}% (50 seats).`);
+    }
+    const normalCpuPercent = normalSamples.reduce((sum, value) => sum + value, 0) / normalSamples.length;
+    const musicCpuPercent = musicSamples.reduce((sum, value) => sum + value, 0) / musicSamples.length;
+    const cpuDeltaPp = musicCpuPercent - normalCpuPercent;
+    console.info(`[C-1015] Chromium TaskDuration / wall mean: NORMAL=${normalCpuPercent.toFixed(3)}%, MUSIC=${musicCpuPercent.toFixed(3)}%, delta=${cpuDeltaPp.toFixed(3)} pp (50 seats).`);
+    expect(cpuDeltaPp, `MUSIC overlay exceeded NORMAL by ${cpuDeltaPp.toFixed(3)} percentage points`).toBeLessThanOrEqual(0.5);
+
+    const alignment = await page.evaluate(async (beatTimes) => {
+      const stage = document.querySelector<HTMLElement>('[data-testid="cinema-stage"]');
+      const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
+      if (!stage || !video) throw new Error('C-1015 game video/stage missing.');
+      const samples: Array<{ beat: number; videoMs: number; expectedMs: number; errorMs: number }> = [];
+      let lastBeat = Number(stage.dataset.hypeLedBeat ?? '-1');
+      const startedAt = performance.now();
+      while (samples.length < 40 && performance.now() - startedAt < 32_000) {
+        const beat = Number(stage.dataset.hypeLedBeat ?? '-1');
+        if (Number.isInteger(beat) && beat >= 0 && beat !== lastBeat) {
+          const expectedMs = beatTimes[beat];
+          if (expectedMs !== undefined) {
+            const videoMs = video.currentTime * 1_000;
+            samples.push({ beat, videoMs, expectedMs, errorMs: Math.abs(videoMs - expectedMs) });
+          }
+          lastBeat = beat;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 8));
+      }
+      return { samples, maxErrorMs: Math.max(0, ...samples.map((sample) => sample.errorMs)) };
+    }, beats.beatsMs);
+    console.info(`[C-1015] analyzed beat alignment: count=${alignment.samples.length}, maxError=${alignment.maxErrorMs.toFixed(1)} ms, bpm=${beats.bpm}, confidence=${beats.confidence.toFixed(3)}.`);
+    expect(alignment.samples, 'at least 40 distinct analyzed beats must reach the live game').toHaveLength(40);
+    expect(alignment.maxErrorMs, 'LED pulse must stay within one 30fps frame plus media-clock error').toBeLessThanOrEqual(55);
+
+    await context.close();
+    await mediaCommand(request, 'PAUSE', undefined, 0);
+    await mediaCommand(request, 'SEEK', undefined, 0);
+    const startsAtServerMs = Date.now() + 5_000;
+    await mediaCommand(request, 'PLAY', undefined, undefined, startsAtServerMs);
+    const recordingStartedAt: { wallTimeMs: number } = { wallTimeMs: 0 };
+    const clipGame = await createGamePage(browser, 'MUSIC', (wallTimeMs) => { recordingStartedAt.wallTimeMs = wallTimeMs; });
+    await expect.poll(() => clipGame.musicBeatReady(), { timeout: 10_000 }).toBe(true);
+    await expect.poll(() => clipGame.page.evaluate(() => {
+      const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
+      return Boolean(video && video.readyState >= 2 && !video.paused && video.currentTime > 0.5);
+    }), { timeout: 10_000 }).toBe(true);
+    await clipGame.page.waitForTimeout(Math.max(0, startsAtServerMs - Date.now()) + 1_000);
+    const clipStart = await clipGame.page.evaluate(() => ({
+      wallTimeMs: Date.now(),
+      sourceVideoTimeSec: document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]')?.currentTime ?? 0,
+    }));
+    await clipGame.page.waitForTimeout(20_500);
+    const clipVideo = clipGame.page.video();
+    await clipGame.context.close();
+    if (!clipVideo) throw new Error('C-1015 could not record the real Cinema page.');
+    const rawClip = join(evidenceDirectory, 'c1015-music-led-raw.webm');
+    await clipVideo.saveAs(rawClip);
+    const clipStartInRecordingSec = (clipStart.wallTimeMs - recordingStartedAt.wallTimeMs) / 1_000;
+    const sourceAudioStartSec = clipStart.sourceVideoTimeSec;
+    execFileSync('ffmpeg', [
+      '-hide_banner', '-loglevel', 'error', '-y', '-ss', String(clipStartInRecordingSec), '-i', rawClip,
+      '-ss', String(sourceAudioStartSec), '-i', sourceVideo, '-t', '20', '-map', '0:v:0', '-map', '1:a:0',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28', '-c:a', 'aac', '-b:a', '96k', '-shortest',
+      '-movflags', '+faststart', evidenceClip,
+    ], { stdio: 'pipe' });
+    const probe = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', evidenceClip], { encoding: 'utf8' }).trim();
+    console.info(`[C-1015] actual Cinema game clip with synthetic click audio: ${evidenceClip}; duration=${probe}s.`);
+    expect(Number(probe)).toBeGreaterThanOrEqual(19.9);
+    expect(Number(probe)).toBeLessThanOrEqual(20.1);
+  } finally {
+    await context.close().catch(() => undefined);
+    const state = await readCinemaState(request);
+    await request.delete(`${serverUrl}/api/cinema/media/${encodeURIComponent(state.cinema.media.mediaId ?? '')}`, { headers: auth }).catch(() => undefined);
+  }
+});

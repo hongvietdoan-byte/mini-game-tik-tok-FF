@@ -145,7 +145,8 @@ export async function registerCinemaRoutes(options: {
   });
 
   app.get<{ Params: { mediaId: string } }>('/api/cinema/media/:mediaId/beats', async (request, reply) => {
-    if (!guard(request, reply, false)) return reply;
+    // The public Cinema overlay consumes this endpoint without an admin bearer token.
+    // It exposes only beat timing for an already-addressed media UUID, never media files or user data.
     const record = library.get(request.params.mediaId);
     if (!record) return reply.code(404).send({ ok: false, code: 'CINEMA_MEDIA_NOT_FOUND', message: 'Không tìm thấy video.' });
     if (!beatAnalysis) return reply.code(503).send({ ok: false, code: 'CINEMA_BEAT_ANALYSIS_UNAVAILABLE', message: 'Phân tích nhịp chưa khả dụng.' });
@@ -157,8 +158,8 @@ export async function registerCinemaRoutes(options: {
       return reply.code(422).send({ ok: false, code: 'CINEMA_BEATS_FAILED', beatStatus: status });
     if (status === 'NONE') beatAnalysis.request(record.id);
     const result = beatAnalysis.result(record.id);
+    reply.header('x-cinema-beat-status', beatAnalysis.status(record));
     if (!result) {
-      reply.header('x-cinema-beat-status', beatAnalysis.status(record));
       return reply.code(202).send({ ok: true, beatStatus: 'ANALYZING' });
     }
     return reply.code(200).send(result);

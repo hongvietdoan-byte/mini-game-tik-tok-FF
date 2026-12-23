@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type AnimationEvent as ReactAnimationEvent, type CSSProperties, type RefObject } from 'react';
-import { DEFAULT_CINEMA_HYPE_LED, type CinemaHypeLedSettings, type CinemaSnapshot, type CinemaStatePushPayload, type CinemaStateView } from '@quiz/contracts';
+import { CinemaMediaBeatsResponseSchema, DEFAULT_CINEMA_HYPE_LED, type CinemaHypeLedSettings, type CinemaMediaBeatsResponse, type CinemaSnapshot, type CinemaStatePushPayload, type CinemaStateView } from '@quiz/contracts';
 import { resolveHouseLights } from '@quiz/cinema-core';
 import { useTheme } from '../theme';
 import {
@@ -22,7 +22,10 @@ import { CinemaPushRevisionGate, shouldAcceptCinemaHttpPoll } from './cinemaRevi
 import { resolveCinemaViewState, shouldRenderCinemaResult, shouldUseCinemaResultPreview, type CinemaScreenViewState } from './cinemaViewState';
 import { cinemaEnterDelays } from './cinemaEnter';
 import { cinemaHypeHintText, resolveCinemaHypeBarView, resolveCinemaHypeMotion, resolvePersonHype, type CinemaHypeState, type CinemaPersonHype } from './cinemaHype';
-import { isLegacyCinemaLedSettings, ledFrame, ledStickFrame, nextCinemaLedBoundary } from './ledShow';
+import {
+  cinemaLedMusicFrameDelayMs, cinemaLedMusicSectionAt, cinemaLedMusicSectionFactor, cinemaLedMusicTimeline, cinemaLedSettingsForPlayback,
+  isLegacyCinemaLedSettings, ledFrame, ledStickFrame, nextCinemaLedBoundary,
+} from './ledShow';
 import './cinema.css';
 
 export type CinemaStateResponse = Omit<CinemaStateView, 'cinema'> & {
@@ -775,7 +778,7 @@ function CinemaHypeBar({ energy, partyUntilMs, restUntilMs, clockOffsetMs, colli
 }
 
 function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnabled, collisionVersion, stageRef, mediaPlaying }: {
-  snapshot: Pick<CinemaSnapshot, 'audience' | 'likeRules' | 'hypeLed'>;
+  snapshot: Pick<CinemaSnapshot, 'audience' | 'likeRules' | 'hypeLed' | 'media'>;
   hype?: CinemaHypeState;
   clockOffsetMs: number;
   lightFxEnabled: boolean;
@@ -794,6 +797,39 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
   clockOffsetRef.current = clockOffsetMs;
   const ledSettings = snapshot.hypeLed ?? DEFAULT_CINEMA_HYPE_LED;
   const ledSettingsKey = JSON.stringify(ledSettings);
+  const media = snapshot.media;
+  // Position snapshots change on every HTTP/WS poll; do not tear down and rebuild 50 LED styles for those clock samples.
+  const mediaTimelineKey = `${media.mediaId ?? ''}:${media.kind ?? ''}:${media.state}:${media.startsAtServerMs ?? ''}`;
+  const [musicBeatData, setMusicBeatData] = useState<{ mediaId: string; result: CinemaMediaBeatsResponse } | null>(null);
+  useEffect(() => {
+    let active = true;
+    let retryTimer = 0;
+    const mediaId = media.mediaId;
+    setMusicBeatData(null);
+    if (ledSettings.speed !== 'MUSIC' || media.kind !== 'LOCAL' || !mediaId) return () => { active = false; };
+
+    const poll = async () => {
+      try {
+        const response = await fetch(`/api/cinema/media/${encodeURIComponent(mediaId)}/beats`);
+        if (!active) return;
+        if (response.status === 202) {
+          retryTimer = window.setTimeout(() => { retryTimer = 0; void poll(); }, 1_000);
+          return;
+        }
+        if (!response.ok || response.headers.get('x-cinema-beat-status') !== 'READY') return;
+        const parsed = CinemaMediaBeatsResponseSchema.safeParse(await response.json());
+        if (!active || !parsed.success || parsed.data.bpm === null || parsed.data.confidence < 0.3) return;
+        setMusicBeatData({ mediaId, result: parsed.data });
+      } catch {
+        // Analysis and fetch errors leave the normal LED speed active.
+      }
+    };
+    void poll();
+    return () => {
+      active = false;
+      if (retryTimer) window.clearTimeout(retryTimer);
+    };
+  }, [ledSettings.speed, media.kind, media.mediaId]);
   const serverNowMs = hypeNowMs;
   const resolvedMotion = useMemo(() => resolveCinemaHypeMotion(hype, serverNowMs), [hype, serverNowMs]);
   const nextExpiryMs = hype?.enabled ? resolvedMotion.nextExpiryMs : null;
@@ -886,11 +922,12 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
     query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
-    let timer = 0;
+    let timer: number | null = null;
     let active = true;
+    const beats = musicBeatData?.mediaId === media.mediaId ? musicBeatData.result : null;
     const clear = () => {
       delete stage.dataset.hypeLedMode;
       delete stage.dataset.hypeLedBeat;
@@ -907,16 +944,35 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
       clear();
       return;
     }
-    const effectiveSettings = motionEnabled ? ledSettings : { ...ledSettings, pattern: 'STEADY' as const };
-    const legacyAuto = motionEnabled && isLegacyCinemaLedSettings(ledSettings);
+    const refresh = () => {
+      if (!active) return;
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(update, 0);
+    };
     const update = () => {
       if (!active) return;
+      timer = null;
       const now = Date.now() + clockOffsetRef.current;
-      const frame = ledFrame(now, effectiveSettings);
-      const beatMs = ledSettings.speed === 'TAP' ? ledSettings.tap?.periodMs ?? 600
-        : ledSettings.speed === 'SLOW' ? 900 : ledSettings.speed === 'FAST' ? 400 : 600;
-      const anchor = ledSettings.speed === 'TAP' ? ledSettings.tap?.anchorServerMs ?? 0 : 0;
-      const beat = Math.floor((now - anchor) / beatMs);
+      const video = media.kind === 'LOCAL' ? stage.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]') : null;
+      const isMediaPlaying = media.state === 'PLAYING'
+        && (media.startsAtServerMs === null || media.startsAtServerMs <= now);
+      const videoPositionMs = video && video.readyState >= 2 && !video.paused && !video.ended
+        && Number.isFinite(video.currentTime) ? video.currentTime * 1_000 : null;
+      const musicTimeline = ledSettings.speed === 'MUSIC' && beats && beats.confidence >= 0.3
+        && beats.bpm !== null && isMediaPlaying && videoPositionMs !== null
+        ? cinemaLedMusicTimeline(videoPositionMs, beats.bpm, beats.beatsMs) : null;
+      const musicActive = musicTimeline !== null;
+      const playbackSettings = cinemaLedSettingsForPlayback(ledSettings, musicActive);
+      const effectiveSettings = motionEnabled ? playbackSettings : { ...playbackSettings, pattern: 'STEADY' as const };
+      const legacyAuto = motionEnabled && isLegacyCinemaLedSettings(playbackSettings);
+      const frameNow = musicTimeline?.virtualNowMs ?? now;
+      const frame = ledFrame(frameNow, effectiveSettings);
+      const beatMs = effectiveSettings.speed === 'TAP' ? effectiveSettings.tap?.periodMs ?? 600
+        : effectiveSettings.speed === 'SLOW' ? 900 : effectiveSettings.speed === 'FAST' ? 400 : 600;
+      const anchor = effectiveSettings.speed === 'TAP' ? effectiveSettings.tap?.anchorServerMs ?? 0 : 0;
+      const beat = musicTimeline?.pulseIndex ?? Math.floor((now - anchor) / beatMs);
+      const sectionFactor = motionEnabled && musicActive && beats && videoPositionMs !== null
+        ? cinemaLedMusicSectionFactor(cinemaLedMusicSectionAt(videoPositionMs, beats.sections)) : 1;
       stage.dataset.hypeLedMode = frame.mode;
       stage.dataset.hypeLedBeat = String(beat);
       stage.dataset.hypeLedBright = beat % 2 === 0 ? 'high' : 'low';
@@ -929,9 +985,9 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
         for (const stick of stage.querySelectorAll<HTMLElement>('.cinema-hype-lit-stick')) {
           const playerId = stick.dataset.playerId ?? stick.dataset.seatId ?? '';
           const column = Number(stick.dataset.column ?? 0);
-          const sample = ledStickFrame(now, effectiveSettings, playerId, column);
+          const sample = ledStickFrame(frameNow, effectiveSettings, playerId, column);
           stick.style.setProperty('--hype-stick-color', sample.color);
-          stick.style.setProperty('--hype-stick-opacity', String(sample.brightnessPercent / 100));
+          stick.style.setProperty('--hype-stick-opacity', String((sample.brightnessPercent * sectionFactor) / 100));
         }
       }
       if (frame.mode === 'wave' && legacyAuto) {
@@ -940,16 +996,40 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
         for (const stick of stage.querySelectorAll<HTMLElement>('.cinema-hype-lit-stick'))
           stick.style.setProperty('--hype-stick-wave-phase', phase);
       }
-      if (motionEnabled && effectiveSettings.pattern !== 'STEADY')
-        timer = window.setTimeout(update, Math.max(1, nextCinemaLedBoundary(now, effectiveSettings) - now));
+      if (motionEnabled && (effectiveSettings.pattern !== 'STEADY' || musicActive)) {
+        const nextSectionPositionMs = musicActive && beats && videoPositionMs !== null
+          ? beats.sections.reduce((next, section) => {
+            for (const boundary of [section.startMs, section.endMs])
+              if (boundary > videoPositionMs && boundary < next) next = boundary;
+            return next;
+          }, Number.POSITIVE_INFINITY)
+          : Number.POSITIVE_INFINITY;
+        const nextMusicPositionMs = musicTimeline
+          ? Math.min(musicTimeline.nextBeatPositionMs, nextSectionPositionMs) : Number.POSITIVE_INFINITY;
+        timer = window.setTimeout(update, musicActive && musicTimeline && video && videoPositionMs !== null
+          ? cinemaLedMusicFrameDelayMs(nextMusicPositionMs - videoPositionMs, Math.max(0.25, video.playbackRate))
+          : Math.max(1, nextCinemaLedBoundary(now, effectiveSettings) - now));
+      }
     };
+    const video = ledSettings.speed === 'MUSIC' && media.kind === 'LOCAL'
+      ? stage.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]') : null;
+    video?.addEventListener('playing', refresh);
+    video?.addEventListener('pause', refresh);
+    video?.addEventListener('seeking', refresh);
+    video?.addEventListener('seeked', refresh);
+    video?.addEventListener('ended', refresh);
     update();
     return () => {
       active = false;
-      window.clearTimeout(timer);
+      if (timer !== null) window.clearTimeout(timer);
+      video?.removeEventListener('playing', refresh);
+      video?.removeEventListener('pause', refresh);
+      video?.removeEventListener('seeking', refresh);
+      video?.removeEventListener('seeked', refresh);
+      video?.removeEventListener('ended', refresh);
       clear();
     };
-  }, [hasLight, hype?.enabled, ledSettingsKey, motionEnabled, stageRef]);
+  }, [hasLight, hype?.enabled, ledSettingsKey, mediaTimelineKey, musicBeatData, motionEnabled, stageRef]);
   return <>
     {hype?.enabled && <div className="cinema-hype-party-glow" data-active={partyActive ? 'true' : 'false'} data-testid="cinema-hype-party-glow" aria-hidden="true" />}
     <Audience snapshot={snapshot} layout={audienceLayout} personByKey={personByKey} renderedPeople={renderedPeople}
