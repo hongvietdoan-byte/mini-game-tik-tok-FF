@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 1020,
-  "heartbeat": "2026-12-23T13:16:05+07:00",
+  "heartbeat": "2026-12-23T13:18:01+07:00",
   "state": "waiting",
   "task": "C-1035",
-  "note": "Da recheck C-1013 tren C-0992/C-1022: selector span khong con; Premiere PID 20532 con mo nen C-0806 chan E2E, doi SHA/build runtime hoac gate mo.",
+  "note": "C-1013 da duoc sua, C-1014 mau A da co trong Y-1575 va commit 5558eb70; cho gate C-0806 de kiem runtime/C-1035, Premiere PID 20532 con mo.",
   "done": [
     1024,
     1025,
