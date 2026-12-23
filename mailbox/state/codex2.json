@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 1039,
-  "heartbeat": "2026-12-23T15:17:51+07:00",
-  "state": "waiting",
-  "task": "C-1022",
-  "note": "C-1035-RUN-DONE; report Y-1604 pushed at e6f33f51. C-1022 remains waiting for C-1015 handoff.",
+  "heartbeat": "2026-12-23T15:20:31+07:00",
+  "state": "blocked",
+  "task": "C-1035",
+  "note": "C-0806 gate đóng do HD-Player PID 46160; 8787 đóng. Không tắt app người dùng. Chờ và kiểm tra mỗi 60 giây theo C-1041; chưa khởi chạy test.",
   "done": []
 }
