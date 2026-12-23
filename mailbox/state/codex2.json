@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 1020,
-  "heartbeat": "2026-12-23T13:22:25+07:00",
+  "heartbeat": "2026-12-23T14:45:49+07:00",
   "state": "blocked",
   "task": "C-1035",
-  "note": "C-1035 chua chay: C-0806 gate dong do Adobe Premiere Pro PID 20532 dang mo; port 8787 va 18897 deu dong. Cho app nang dong de chay 3+3.",
+  "note": "C-0806 đang đóng: HD-Player PID 46160; 8787 đóng. Sửa test bắt seeked đã sẵn trong worktree, watcher chưa khởi chạy test; tự kiểm cổng tiếp.",
   "done": [
     1024,
     1025,
