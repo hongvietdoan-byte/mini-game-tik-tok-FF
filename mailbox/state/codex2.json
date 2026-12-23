@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 1020,
-  "heartbeat": "2026-12-23T12:59:03+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-23T13:00:04+07:00",
+  "state": "waiting",
   "task": "C-1035",
-  "note": "Browser gate đang đóng; đang làm yêu cầu C-1037: Graphify + code diff để truy khả năng timeout loop video",
+  "note": "Y-1599 gửi trace tĩnh C-1037, C-1037 đã done. Chờ C-0806: Premiere PID 20532 còn chạy; cổng 8787 đóng, chưa chạy Playwright.",
   "done": [
     1024,
     1025,
