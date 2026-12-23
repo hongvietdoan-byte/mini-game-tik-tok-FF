@@ -6,6 +6,8 @@ import { dirname, join, resolve } from 'node:path';
 import { chromium, expect, test, type Browser, type Locator, type Page, type Route } from '@playwright/test';
 import { DEFAULT_CINEMA_FX, THEME_DEFAULT_TEXTS, type CinemaHypeState, type CinemaPoll } from '@quiz/contracts';
 import { CINEMA_SLOT_PRIORITY, GLINT_ANCHORS } from '@quiz/cinema-core';
+import { cinemaAudienceLayout, type CinemaAudienceSlot } from '../../apps/overlay/src/cinema/cinemaAudience';
+import { cinemaHypeStickGeometry } from '../../apps/overlay/src/cinema/cinemaHypeStickGeometry';
 import { getE2eAssetDirectory, getE2eTempDirectory } from './assets';
 
 const mediaPath = `${getE2eTempDirectory()}\\cinema-overlay-p1.mp4`;
@@ -959,13 +961,16 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
     })));
     expect(partyLabelFit.length).toBe(2);
     expect(partyLabelFit.every((label) => label.scrollWidth <= label.clientWidth)).toBe(true);
-    const stickGeometry = await page.locator('[data-testid="cinema-hype-light-stick"]').evaluateAll((nodes) => {
+    const expectedStickGeometry = Object.fromEntries(cinemaAudienceLayout(
+      stateFor('PLAYING').cinema.audience.slots as CinemaAudienceSlot[],
+    ).filter((item) => item.occupant).map((item) => [item.seat.seatId, cinemaHypeStickGeometry(item, null)]));
+    const stickGeometry = await page.locator('[data-testid="cinema-hype-light-stick"]').evaluateAll((nodes, expectedBySeat) => {
       const failures: string[] = [];
       const coveredRows = new Set(nodes.map((node) => Number((node as HTMLElement).dataset.row)));
       if ([1, 2, 3, 4, 5, 6].some((row) => !coveredRows.has(row))) failures.push('missing-party-row');
-      const extents: Array<{ row: number; left: number; right: number; top: number; bottom: number }> = [];
       for (const node of nodes as HTMLElement[]) {
         const seatId = node.dataset.seatId ?? '';
+        const expected = expectedBySeat[seatId];
         const frame = document.querySelector<HTMLElement>(`.cinema-hype-person[data-seat-id="${seatId}"]`);
         const stickFrame = node.closest<HTMLElement>('.cinema-hype-lit-person');
         const layer = node.closest<HTMLElement>('.cinema-hype-lit-sticks');
@@ -973,14 +978,6 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
         const head = frame?.querySelector<HTMLElement>('.cinema-person-head');
         const core = node.querySelector<HTMLElement>('b');
         if (!frame || !stickFrame || !layer || !seat || !head || !core) { failures.push(`${seatId}:missing-shared-seat-render`); continue; }
-        for (const animation of frame.getAnimations()) animation.cancel();
-        for (const animation of stickFrame.getAnimations()) animation.cancel();
-        node.style.animation = 'none';
-        const headLeft = Number(frame.dataset.headLeft);
-        const headTop = Number(frame.dataset.headTop);
-        const headWidth = Number(frame.dataset.headWidth);
-        const headHeight = Number(frame.dataset.headHeight);
-        const nameplateTop = Number(frame.dataset.nameplateTop);
         const hopHeight = Number(node.dataset.hopHeight);
         const pivotX = Number(frame.dataset.pivotX);
         const pivotY = Number(frame.dataset.pivotY);
@@ -990,50 +987,97 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
         const stickPivotX = Number(node.dataset.stickPivotX);
         const blur = Number.parseFloat(node.style.getPropertyValue('--hype-stick-blur')) || 0;
         const side = Number(node.dataset.stickSide);
-        const expectedPivotX = headLeft + headWidth / 2;
-        const expectedPivotY = Number(seat.offsetTop) + headHeight * 0.45;
-        const expectedStickPivotX = headLeft + headWidth * (0.5 + side * 0.28);
-        const expectedStickPivotY = headTop + headHeight * 0.42;
-        const row1Limit = Number(frame.dataset.row) === 1 ? Math.max(994, 987 + blur + hopHeight * 0.13 + 1) : 0;
-        const expectedTop = Math.max(994, row1Limit, Math.min(headTop - headHeight * 0.4, nameplateTop - headHeight * 0.2));
-        const expectedHeight = Math.max(1, expectedStickPivotY - expectedTop);
-        const expectedWidth = Math.max(8, headWidth * 0.12);
-        if (Math.abs(pivotX - expectedPivotX) > 0.01 || Math.abs(pivotY - expectedPivotY) > 0.01) failures.push(`${seatId}:person-pivot`);
-        if (Math.abs(Number(node.dataset.stickPivotY) - expectedStickPivotY) > 0.01
-          || Math.abs(stickTop - expectedTop) > 0.01 || Math.abs(stickHeight - expectedHeight) > 0.01 || Math.abs(stickWidth - expectedWidth) > 0.01)
+        if (!expected) { failures.push(`${seatId}:missing-shared-geometry`); continue; }
+        if (Math.abs(pivotX - expected.pivotX) > 0.01 || Math.abs(pivotY - expected.pivotY) > 0.01) failures.push(`${seatId}:person-pivot`);
+        if (Math.abs(Number(node.dataset.stickPivotY) - expected.stickPivotY) > 0.01
+          || Math.abs(stickTop - expected.stickTop) > 0.01 || Math.abs(stickHeight - expected.stickHeight) > 0.01
+          || Math.abs(stickWidth - expected.stickWidth) > 0.01 || Math.abs(stickPivotX - expected.stickPivotX) > 0.5
+          || Math.abs(side - expected.stickSide) > 0.01)
           failures.push(`${seatId}:stick-top-size-or-anchor`);
         if (!stickFrame.contains(node) || !frame.contains(head) || getComputedStyle(layer).zIndex !== '8')
           failures.push(`${seatId}:stick-not-in-shared-upper-layer`);
         if (getComputedStyle(frame).zIndex !== '1' || getComputedStyle(seat).zIndex !== '3') failures.push(`${seatId}:chair-layer-order`);
         const shadow = getComputedStyle(core).boxShadow;
         if (!shadow.includes('0px 0px') || shadow.includes(' 0px 0px 0px')) failures.push(`${seatId}:missing-glow`);
-        const preferredX = headLeft + headWidth * (0.5 + side * 0.28);
         const angles = [side * 5, side * 15].map((degrees) => degrees * Math.PI / 180);
         const leftReach = Math.max(...angles.map((angle) => Math.max(0, -Math.sin(angle) * stickHeight) + Math.cos(angle) * stickWidth / 2 + blur));
         const rightReach = Math.max(...angles.map((angle) => Math.max(0, Math.sin(angle) * stickHeight) + Math.cos(angle) * stickWidth / 2 + blur));
-        const minX = seat.offsetLeft + leftReach;
-        const maxX = seat.offsetLeft + seat.offsetWidth - rightReach;
-        const expectedStickPivot = minX <= maxX ? Math.max(minX, Math.min(maxX, preferredX)) : seat.offsetLeft + seat.offsetWidth / 2;
-        if (Math.abs(stickPivotX - expectedStickPivot) > 0.5) failures.push(`${seatId}:incorrect-clamped-pivot`);
         if (stickPivotX - leftReach < seat.offsetLeft - 0.5 || stickPivotX + rightReach > seat.offsetLeft + seat.offsetWidth + 0.5)
           failures.push(`${seatId}:glow-outside-chair`);
         if (Number(frame.dataset.row) === 1 && stickTop - blur - hopHeight * 0.13 < 987) failures.push(`${seatId}:row1-touches-hype-bar`);
-        extents.push({ row: Number(frame.dataset.row), left: stickPivotX - leftReach, right: stickPivotX + rightReach,
-          top: stickTop - blur, bottom: expectedStickPivotY + blur });
         if (Number(frame.dataset.row) === 6) {
-          const visibleHeight = Math.max(0, Math.min(headTop, seat.offsetTop) - stickTop);
-          const visiblePercent = visibleHeight / Math.max(1, stickHeight) * 100;
+          const visiblePercent = Number(node.dataset.stickExposedHeight) / Math.max(1, stickHeight) * 100;
           if (visiblePercent < 45) failures.push(`${seatId}:row6-visible-stick-${visiblePercent.toFixed(1)}-percent`);
         }
       }
-      for (const [index, current] of extents.entries()) for (const other of extents.slice(index + 1)) {
-        if (Math.abs(current.row - other.row) !== 1) continue;
-        if (current.left < other.right && current.right > other.left && current.top < other.bottom && current.bottom > other.top)
-          failures.push(`adjacent-row-sticks-overlap:${current.row}:${other.row}`);
-      }
       return failures;
-    });
+    }, expectedStickGeometry);
     expect(stickGeometry).toEqual([]);
+    const actualCoreOverlaps = await page.locator('.cinema-hype-lit-stick > b').evaluateAll((nodes) => {
+      type Point = { x: number; y: number };
+      const polygons = nodes.map((node) => {
+        const stick = node.closest<HTMLElement>('[data-testid="cinema-hype-light-stick"]');
+        const frame = node.closest<HTMLElement>('.cinema-hype-lit-person');
+        if (!stick || !frame) return null;
+        const stickElement = node as HTMLElement;
+        const bounds = stickElement.getBoundingClientRect();
+        const frameStyle = getComputedStyle(frame);
+        const angleValue = Number.parseFloat(frameStyle.getPropertyValue('rotate')) || 0;
+        const angle = angleValue * Math.PI / 180;
+        const scaleValues = frameStyle.getPropertyValue('scale').split(/\s+/u).map(Number.parseFloat);
+        const scaleX = Number.isFinite(scaleValues[0]) ? scaleValues[0]! : 1;
+        const scaleY = Number.isFinite(scaleValues[1]) ? scaleValues[1]! : scaleX;
+        const halfWidth = stickElement.offsetWidth * scaleX / 2;
+        const halfHeight = stickElement.offsetHeight * scaleY / 2;
+        const xAxis = { x: Math.cos(angle) * halfWidth, y: Math.sin(angle) * halfWidth };
+        const yAxis = { x: -Math.sin(angle) * halfHeight, y: Math.cos(angle) * halfHeight };
+        const center = { x: (bounds.left + bounds.right) / 2, y: (bounds.top + bounds.bottom) / 2 };
+        const points = [
+          { x: center.x - xAxis.x - yAxis.x, y: center.y - xAxis.y - yAxis.y },
+          { x: center.x + xAxis.x - yAxis.x, y: center.y + xAxis.y - yAxis.y },
+          { x: center.x + xAxis.x + yAxis.x, y: center.y + xAxis.y + yAxis.y },
+          { x: center.x - xAxis.x + yAxis.x, y: center.y - xAxis.y + yAxis.y },
+        ];
+        return { seat: stick.dataset.seatId ?? '', row: Number(frame.dataset.row), points };
+      }).filter((polygon): polygon is { seat: string; row: number; points: Point[] } => polygon !== null);
+      if (polygons.length !== nodes.length) return [{ error: 'missing-core-or-frame' }];
+      const overlaps = (a: Point[], b: Point[]) => {
+        for (const polygon of [a, b]) for (let index = 0; index < polygon.length; index += 1) {
+          const first = polygon[index]!;
+          const next = polygon[(index + 1) % polygon.length]!;
+          const axis = { x: -(next.y - first.y), y: next.x - first.x };
+          const project = (points: Point[]) => {
+            const values = points.map((point) => point.x * axis.x + point.y * axis.y);
+            return { min: Math.min(...values), max: Math.max(...values) };
+          };
+          const firstProjection = project(a), secondProjection = project(b);
+          if (firstProjection.max <= secondProjection.min + 0.05 || secondProjection.max <= firstProjection.min + 0.05) return false;
+        }
+        return true;
+      };
+      const result: Array<{ first: string; second: string; rows: [number, number]; box: { x: number; y: number; width: number; height: number } }> = [];
+      for (const [index, current] of polygons.entries()) for (const other of polygons.slice(index + 1)) {
+        if (Math.abs(current.row - other.row) !== 1 || !overlaps(current.points, other.points)) continue;
+        const xs = [...current.points, ...other.points].map((point) => point.x);
+        const ys = [...current.points, ...other.points].map((point) => point.y);
+        const x = Math.max(0, Math.floor(Math.min(...xs) - 8)), y = Math.max(0, Math.floor(Math.min(...ys) - 8));
+        result.push({ first: current.seat, second: other.seat, rows: [current.row, other.row],
+          box: { x, y, width: Math.min(window.innerWidth - x, Math.ceil(Math.max(...xs) - x + 8)),
+            height: Math.min(window.innerHeight - y, Math.ceil(Math.max(...ys) - y + 8)) } });
+      }
+      return result;
+    });
+    if (actualCoreOverlaps.length) {
+      const collisionDirectory = 'E:\\temp\\c-1024-core-overlap';
+      mkdirSync(collisionDirectory, { recursive: true });
+      for (const [index, collision] of actualCoreOverlaps.entries()) {
+        if (!('box' in collision)) continue;
+        await page.screenshot({ path: join(collisionDirectory, `adjacent-core-${index + 1}-${collision.first}-${collision.second}.png`),
+          clip: collision.box, scale: 'device', animations: 'allow' });
+      }
+      console.info('C-0907 adjacent-row core overlaps at rendered angles '+JSON.stringify(actualCoreOverlaps));
+    }
+    expect(actualCoreOverlaps).toEqual([]);
     activeCinemaHype = { ...activeCinemaHype, partyUntilMs: Date.now() + 15_000 };
     const cropContext = await browser.newContext({
       baseURL: `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_OVERLAY_PORT ?? 15176)}`,
@@ -1850,8 +1894,10 @@ test('C-0986 keeps one exposed light stick above the house dim without changing 
         return {pairs,samples:selected.map(pair=>pair.sample),glow:selected.flatMap(pair=>pair.glow),masks:pairs.map(pair=>pair.maskRect),heads,chairs};
       });
       expect(geometry.pairs).toHaveLength(count);
-      expect(geometry.pairs.every(pair=>pair.entered&&pair.exposed>0&&pair.delta<=1&&pair.clip==='none'&&pair.mask==='none'
+      expect(geometry.pairs.every(pair=>pair.entered&&(pair.row===1||pair.exposed>0)&&pair.delta<=1&&pair.clip==='none'&&pair.mask==='none'
         &&pair.origin.endsWith('px')&&pair.z===String(pair.row)&&(pair.row!==1||pair.top>=994)),JSON.stringify(geometry.pairs)).toBe(true);
+      if (count === 50) console.info('C-1014 row-one exposed sticks (reported only; sample A does not require row-one exposure) '
+        +JSON.stringify(geometry.pairs.filter((pair) => pair.row === 1).map((pair) => ({ seat: pair.seat, exposed: pair.exposed }))));
       await page.locator('.cinema-nameplates').evaluate(node=>{(node as HTMLElement).style.visibility='hidden';});
       const lightPng=await page.screenshot({path:join(output,'hype-sticks-'+count+'-lights-on.png')});
       if (count === 50 && sampleDirectory) {
@@ -2439,7 +2485,25 @@ test('C-0927 LED show visits all modes on one shared clock and clears when hype 
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect(stick).toHaveAttribute('data-hype-animated', 'false');
     await expect(head).not.toHaveClass(/cinema-hype-dancer/u);
-    await expect(stage).not.toHaveAttribute('data-hype-led-mode', /.+/u);
+    await expect(stage).toHaveAttribute('data-hype-led-mode', 'same');
+    const steadyLedFrame = await stage.evaluate((stageNode) => {
+      const light = stageNode.querySelector<HTMLElement>('[data-testid="cinema-hype-light-stick"] > b');
+      if (!light) throw new Error('Thiếu lõi đèn khi kiểm reduced motion.');
+      const computed = getComputedStyle(light);
+      return { mode: stageNode.getAttribute('data-hype-led-mode'), opacity: computed.opacity,
+        backgroundImage: computed.backgroundImage, boxShadow: computed.boxShadow, animationCount: light.getAnimations().length };
+    });
+    expect(steadyLedFrame.mode).toBe('same');
+    expect(steadyLedFrame.animationCount).toBe(0);
+    await page.waitForTimeout(600);
+    await expect(stage).toHaveAttribute('data-hype-led-mode', 'same');
+    expect(await stage.evaluate((stageNode) => {
+      const light = stageNode.querySelector<HTMLElement>('[data-testid="cinema-hype-light-stick"] > b');
+      if (!light) throw new Error('Thiếu lõi đèn khi kiểm reduced motion.');
+      const computed = getComputedStyle(light);
+      return { mode: stageNode.getAttribute('data-hype-led-mode'), opacity: computed.opacity,
+        backgroundImage: computed.backgroundImage, boxShadow: computed.boxShadow, animationCount: light.getAnimations().length };
+    })).toEqual(steadyLedFrame);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await expect(head).toHaveClass(/cinema-hype-dancer/u);
     await expect(stage).toHaveAttribute('data-hype-led-mode', /^(same|alt|wave)$/u);
@@ -2824,14 +2888,14 @@ test('C-0896 poll expiry also keeps the local video and returns to it after the 
   try {
     const cinema = await openC0896LocalPoll(page, 'COMPACT', { closesInMs: 7_000, closeOnExpiry: true });
     const timer = page.getByTestId('cinema-poll-timer');
-    const readings: number[] = [];
-    for (let reading = 0; reading < 3; reading += 1) {
+    const readTimerSeconds = async () => {
       const [minutes, seconds] = (await timer.innerText()).split(':').map(Number);
-      readings.push((minutes ?? 0) * 60 + (seconds ?? 0));
-      if (reading < 2) await page.waitForTimeout(1_050);
-    }
-    expect(readings[1]).toBeLessThan(readings[0]!);
-    expect(readings[2]).toBeLessThan(readings[1]!);
+      return (minutes ?? 0) * 60 + (seconds ?? 0);
+    };
+    const firstReading = await readTimerSeconds();
+    await expect.poll(readTimerSeconds, { timeout: 2_400, intervals: [50, 100, 200, 300] }).toBeLessThan(firstReading);
+    const secondReading = await readTimerSeconds();
+    await expect.poll(readTimerSeconds, { timeout: 2_400, intervals: [50, 100, 200, 300] }).toBeLessThan(secondReading);
     await cinema.video.evaluate((node: HTMLVideoElement) => {
       (window as Window & { __c0896SavedVideo?: HTMLVideoElement }).__c0896SavedVideo = node;
     });

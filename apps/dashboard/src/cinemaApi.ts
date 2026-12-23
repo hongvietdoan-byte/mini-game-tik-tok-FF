@@ -44,6 +44,9 @@ export type CinemaMediaCommandInput =
 const p3Params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
 const p3ScenarioNumber = Number(p3Params.get('p3'));
 const p3Mock = p3Params.get('mock') === '1' && Number.isInteger(p3ScenarioNumber) && p3ScenarioNumber >= 1 && p3ScenarioNumber <= 7;
+const p3HypeEnergyValue = p3Params.get('p3HypeEnergy');
+const p3HypeEnergy = p3HypeEnergyValue !== null && /^\d+$/u.test(p3HypeEnergyValue)
+  && Number(p3HypeEnergyValue) >= 0 && Number(p3HypeEnergyValue) <= 100 ? Number(p3HypeEnergyValue) : 45;
 const p3NetworkFx = p3Params.get('p3FxNetwork') === '1';
 const p3DurationMs = Number(p3Params.get('p3DurationMs'));
 let p3Fixture: P3CinemaFixture | null = p3Mock ? p3CinemaFixture(p3ScenarioNumber as 1 | 2 | 3 | 4 | 5 | 6 | 7) : null;
@@ -87,7 +90,7 @@ function p3State(): CinemaStateResponse {
     poll: p3Fixture.poll,
     audience: { variant: p3CrowdVariant, slots: [] },
     likeRules: { audienceThreshold: 100 },
-    hype: { enabled: p3HypeEnabled, energy: 45, partyUntilMs: p3HypePartyUntilMs, restUntilMs: p3HypeRestUntilMs, actions: [] },
+    hype: { enabled: p3HypeEnabled, energy: p3HypeEnergy, partyUntilMs: p3HypePartyUntilMs, restUntilMs: p3HypeRestUntilMs, actions: [] },
     hypeLed: { ...p3HypeLed },
     mc: p3Fixture.mc,
     lighting: 'WAITING',
