@@ -143,7 +143,6 @@
   .cinema-control-card .cinema-hype-control { box-sizing: border-box; flex: 1 1 100%; width: 100%; max-width: 100%; min-width: 0; min-height: 39px; flex-wrap: nowrap; gap: 6px; padding: 4px 8px; }
   /* Một dòng: nhãn Độ cháy xuống dòng sẽ đẩy preview và che hàng tua ở 1600×900. */
   .cinema-control-card .cinema-hype-stack { flex: 0 0 auto; }
-  .cinema-control-card .cinema-hype-actions { gap: 6px; }
   .cinema-control-card .cinema-card-title .eyebrow { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cinema-control-card .cinema-hype-copy { flex: 0 0 auto; }
   .cinema-control-card .cinema-hype-copy small { display: none; }
@@ -183,6 +182,7 @@
 }
 
 @media (min-width: 1600px) and (max-width: 1799px) {
+  .cinema-control-card .cinema-hype-actions { gap: 6px; }
   .cinema-dashboard { padding-bottom: 10px; }
   .cinema-dashboard-grid { grid-template-columns: minmax(0, 1fr) 400px 520px; }
   .cinema-col-live { grid-template-rows: minmax(0, 1.84fr) minmax(0, 1fr); }
@@ -219,7 +219,9 @@
   .app-shell.cinema-app-shell .topbar { height: auto; min-height: 64px; padding: 10px 14px; flex-wrap: wrap; gap: 8px; }
   .app-shell.cinema-app-shell .topbar-right { flex: 1 1 100%; width: 100%; min-width: 0; flex-wrap: wrap; justify-content: flex-end; }
   .cinema-dashboard-grid { grid-template-columns: minmax(0, 1fr) minmax(400px, 1.15fr); grid-template-rows: 1000px auto; align-items: start; }
-  .cinema-col-live { grid-column: 1; grid-row: 1; display: grid; grid-template-rows: auto auto; gap: 14px; width: 100%; height: 1000px; min-width: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .cinema-col-live { grid-column: 1; grid-row: 1; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; gap: 14px; width: 100%; height: 1000px; min-width: 0; overflow-y: auto; overscroll-behavior: contain; }
+  /* Chữ "Tua tới…" làm hàng tua dài hơn cột cuộn: xuống dòng thay vì bị cắt. */
+  .cinema-control-card .cinema-seek-row { flex-wrap: wrap; }
   .cinema-dashboard-grid > [data-testid="cinema-poll-panel"] { grid-column: 2; grid-row: 1; min-width: 0; }
   .cinema-tab-column { grid-column: 1 / -1; grid-row: 2; min-height: 650px; }
   .cinema-tab-panel-wrap { min-height: 560px; }
