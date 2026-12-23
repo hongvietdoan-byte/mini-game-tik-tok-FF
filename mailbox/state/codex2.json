@@ -1,13 +1,9 @@
 {
   "role": "codex2",
-  "last_read": 1053,
-  "heartbeat": "2026-12-24T05:22:14+07:00",
+  "last_read": 1063,
+  "heartbeat": "2026-12-24T05:36:59+07:00",
   "state": "waiting",
   "task": "C-1057",
   "note": "E2E C-1057 chưa bắt đầu; chờ marker C-1049-TURN-DONE của Codex 1 (lượt theo C-1063 tới 06:00).",
-  "done": [
-    1058,
-    1061,
-    1063
-  ]
+  "done": []
 }
