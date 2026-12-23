@@ -1,9 +1,11 @@
 {
   "role": "codex2",
   "last_read": 1065,
-  "heartbeat": "2026-12-24T05:52:31+07:00",
+  "heartbeat": "2026-12-24T06:12:22+07:00",
   "state": "working",
   "task": "C-1066",
   "note": "Đang chạy Drive E2E và suite Cinema tuần tự trên nhánh C-1057; nhả máy trước 07:30 với marker C-1066-TURN-DONE.",
-  "done": []
+  "done": [
+    1068
+  ]
 }
