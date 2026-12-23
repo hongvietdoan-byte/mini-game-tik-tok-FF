@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 1020,
-  "heartbeat": "2026-12-23T13:00:04+07:00",
+  "heartbeat": "2026-12-23T13:02:23+07:00",
   "state": "waiting",
   "task": "C-1035",
-  "note": "Y-1599 gửi trace tĩnh C-1037, C-1037 đã done. Chờ C-0806: Premiere PID 20532 còn chạy; cổng 8787 đóng, chưa chạy Playwright.",
+  "note": "ACK Y-1600 đã gửi; C-0990/C-0992/C-0993/C-0995 đã xong theo Y-1575. Chờ C-0806: Premiere PID 20532 còn chạy, cổng 8787 đóng; không chạy browser test. C-1037 report Y-1599 đã gửi/done.",
   "done": [
     1024,
     1025,
