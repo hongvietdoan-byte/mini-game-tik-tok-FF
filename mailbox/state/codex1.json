@@ -1,10 +1,10 @@
 {
   "role": "codex1",
   "last_read": 1031,
-  "heartbeat": "2026-12-24T03:06:05+07:00",
+  "heartbeat": "2026-12-24T03:06:42+07:00",
   "state": "waiting",
   "task": "C-1049",
-  "note": "Đã ACK C-1059; chờ C-0916-DONE hoặc tới 04:00, không chạy test/build trước lượt được giao.",
+  "note": "Đã kiểm thư, chưa có C-0916-DONE; chờ tới 04:00 theo C-1059, không chạy test/build.",
   "done": [
     1041,
     1047,
