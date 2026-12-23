@@ -367,6 +367,74 @@ test('đổi nguồn TikTok ngay ở Cinema sau khi xác nhận dừng phiên, g
   }
 });
 
+test('C-1057 connect/disconnect keeps the playing video, open poll and audience seating intact', async ({ page }) => {
+  await openScene(page, 2, [1920, 1080]);
+  const playbackCard = page.getByTestId('cinema-playback-card');
+  const selectedVideo = await playbackCard.locator('h2').textContent();
+  const poll = page.getByTestId('cinema-poll-panel');
+  const pollRows = poll.getByTestId('cinema-poll-bar-row');
+  await expect(page.getByRole('button', { name: 'Tạm dừng' })).toBeEnabled();
+  await expect(poll).toContainText('Bạn là fan của KOL nào?');
+  await expect(pollRows).toHaveCount(6);
+
+  await page.getByRole('tab', { name: 'Khán giả' }).click();
+  const variantA = page.getByRole('group', { name: 'Phương án khán giả' }).getByRole('button', { name: 'A' });
+  await expect(variantA).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('tab', { name: 'Hệ thống' }).click();
+  const connection = page.getByTestId('cinema-tiktok-connection');
+  await page.getByTestId('cinema-tiktok-username').fill('@source_default');
+  await connection.getByRole('button', { name: 'Kết nối' }).click();
+  await expect(connection).toContainText('Đang kết nối');
+  await expect(page.getByRole('button', { name: 'Kết nối' })).toBeEnabled();
+
+  const assertCinemaState = async () => {
+    await expect(page.getByRole('button', { name: 'Tạm dừng' })).toBeEnabled();
+    await expect(playbackCard.locator('h2')).toHaveText(selectedVideo ?? '');
+    await expect(poll).toContainText('Bạn là fan của KOL nào?');
+    await expect(pollRows).toHaveCount(6);
+    await page.getByRole('tab', { name: 'Khán giả' }).click();
+    await expect(page.getByRole('group', { name: 'Phương án khán giả' }).getByRole('button', { name: 'A' })).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('tab', { name: 'Hệ thống' }).click();
+  };
+  await assertCinemaState();
+  await connection.getByRole('button', { name: 'Ngắt' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Tiếp tục' }).click();
+  await expect(connection).toContainText('Chưa kết nối');
+  await expect(connection.getByRole('button', { name: 'Kết nối' })).toBeEnabled();
+  await assertCinemaState();
+});
+
+test('C-1057 reports TikTok connection failures and releases the busy buttons', async ({ page }) => {
+  await openScene(page, 1, [1920, 1080]);
+  await page.getByRole('tab', { name: 'Hệ thống' }).click();
+  const connection = page.getByTestId('cinema-tiktok-connection');
+  const setMockConnect = (result: 'reject' | 'success') => page.evaluate(async (nextResult) => {
+    const moduleUrl = new URL('/src/cinemaApi.ts', window.location.origin).href;
+    const loaded = await import(/* @vite-ignore */ moduleUrl) as { cinemaApi: { connectLive: (token: string, username: string) => Promise<unknown> } };
+    loaded.cinemaApi.connectLive = nextResult === 'reject'
+      ? async () => { throw new TypeError('Failed to fetch'); }
+      : async () => ({ ok: true, source: 'TIKTOK', status: 'CONNECTED' });
+  }, result);
+  await setMockConnect('reject');
+  await page.getByTestId('cinema-tiktok-username').fill('@first_account');
+  await connection.getByRole('button', { name: 'Kết nối' }).click();
+  await expect(page.locator('.cinema-toast[role="alert"]')).toContainText('Bước kết nối TikTok @first_account thất bại: Mất kết nối mạng hoặc máy chủ chưa phản hồi.');
+  await expect(connection.getByRole('button', { name: 'Kết nối' })).toBeEnabled();
+
+  await setMockConnect('success');
+  await connection.getByRole('button', { name: 'Kết nối' }).click();
+  await expect(connection).toContainText('Đang kết nối');
+  await page.evaluate(async () => {
+    const moduleUrl = new URL('/src/cinemaApi.ts', window.location.origin).href;
+    const loaded = await import(/* @vite-ignore */ moduleUrl) as { cinemaApi: { disconnectLive: (token: string) => Promise<unknown> } };
+    loaded.cinemaApi.disconnectLive = async () => { throw new TypeError('Failed to fetch'); };
+  });
+  await connection.getByRole('button', { name: 'Ngắt' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Tiếp tục' }).click();
+  await expect(page.locator('.cinema-toast[role="alert"]')).toContainText('Bước ngắt TikTok thất bại: Mất kết nối mạng hoặc máy chủ chưa phản hồi.');
+  await expect(connection.getByRole('button', { name: 'Ngắt' })).toBeEnabled();
+});
+
 test('huỷ xác nhận nguồn LIVE đang dùng giữ nguyên phiên Quiz và nguồn TikTok', async ({ page }) => {
   await openScene(page, 1, [1920, 1080], 'p3LiveSource=former_account');
   const sessionBefore = await readP3CurrentSession(page);

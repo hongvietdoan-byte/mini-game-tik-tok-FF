@@ -34,6 +34,11 @@ function formatAudioTime(milliseconds: number | null | undefined) {
   return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
+function cinemaConnectionErrorMessage(error: unknown) {
+  if (error instanceof TypeError) return 'Mất kết nối mạng hoặc máy chủ chưa phản hồi.';
+  return error instanceof Error ? error.message : 'Không rõ nguyên nhân.';
+}
+
 const CINEMA_TABS = [
   { id: 'mc', label: 'MC' },
   { id: 'video', label: 'Video' },
@@ -43,7 +48,7 @@ const CINEMA_TABS = [
 ] as const;
 type CinemaTabId = typeof CINEMA_TABS[number]['id'];
 type PendingTikTokSwitch = { username: string; sessionId: string | null };
-const SHOW_CINEMA_TIKTOK_SOURCE_CONTROL = import.meta.env.VITE_CINEMA_TIKTOK_SOURCE_CONTROL === 'true';
+const SHOW_CINEMA_TIKTOK_SOURCE_CONTROL = import.meta.env.VITE_CINEMA_TIKTOK_SOURCE_CONTROL !== 'false';
 const cinemaVideoProbeSessions = new WeakMap<Document, ReturnType<typeof createCinemaVideoProbeSession>>();
 
 function cinemaVideoProbeSessionForPage() {
@@ -848,10 +853,10 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
           const sessionId = await client.currentSession();
           setPendingTikTokSwitch({ username, sessionId });
         } catch (sessionError) {
-          notify(`Bước kiểm tra phiên đang chạy thất bại: ${sessionError instanceof Error ? sessionError.message : 'Không đọc được trạng thái phiên.'}`, 'error');
+          notify(`Bước kiểm tra phiên đang chạy thất bại: ${cinemaConnectionErrorMessage(sessionError)}`, 'error');
         }
       } else {
-        notify(`Bước kết nối TikTok ${displayTikTokUsername(username)} thất bại: ${error instanceof Error ? error.message : 'Không rõ nguyên nhân.'}`, 'error');
+        notify(`Bước kết nối TikTok ${displayTikTokUsername(username)} thất bại: ${cinemaConnectionErrorMessage(error)}`, 'error');
       }
     } finally { setBusy(false); }
   }
@@ -894,7 +899,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       setActiveTikTokUsername(pending.username);
       notify(`Đã chuyển nguồn sang ${displayTikTokUsername(pending.username)} từ Cinema; video đang chọn được giữ nguyên.`);
     } catch (error) {
-      notify(`Bước ${stage} thất bại: ${error instanceof Error ? error.message : 'Không rõ nguyên nhân.'}`, 'error');
+      notify(`Bước ${stage} thất bại: ${cinemaConnectionErrorMessage(error)}`, 'error');
     } finally { setBusy(false); }
   }
 
@@ -909,7 +914,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       setActiveTikTokUsername(null);
       notify('Đã ngắt nguồn TikTok từ Cinema. Video đang chọn được giữ nguyên.');
     } catch (error) {
-      notify(`Bước ngắt TikTok thất bại: ${error instanceof Error ? error.message : 'Không rõ nguyên nhân.'}`, 'error');
+      notify(`Bước ngắt TikTok thất bại: ${cinemaConnectionErrorMessage(error)}`, 'error');
     } finally { setBusy(false); }
   }
 
