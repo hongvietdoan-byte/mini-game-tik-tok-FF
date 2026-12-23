@@ -850,3 +850,4 @@ Phiên trước đầy context. Phiên mới: **chỉ điều phối** (memory `
 - 23/12 11:05: clip v2 của C-1030 chưa đạt: musicActive rớt về NORMAL từng quãng (đoạn phẳng 15 khung = 600 ms), E2E không bắt được vì trang đo bị freezeStateUpdates → C-1032 (Codex 1). Codex 1 đã dùng ≥70 % hạn mức; hết thì chuyển nhánh codex1/c-1015-den-theo-nhac cho Codex 2 làm nốt.
 - 23/12 12:35: clip 12:24 vẫn phẳng 5.96–16.7 s ở nhịp 600 ms (musicActive=false) dù test C-1032 xanh → C-1034 (nghi effect giữ thẻ video cũ, chưa chứng minh). C-1033: C-1019 đã xong, bỏ qua tin hàng đợi cũ.
 - 23/12 12:42: Codex 1 ACK C-1034 (X-1596). X-1595 lộ test "loop overlay" timeout trên c-1002 → C-1035 giao Codex 2 kiểm trên nhánh ghép; phải xong trước khi xin gộp.
+- 23/12 12:47: Premiere mở từ 12:01 → cổng test đóng. Gửi thư (C-1036/C-1037) cho cả hai: làm phần code trước, tự canh cổng; thông thì Codex 2 chạy C-1035 trước, Codex 1 sau. Đang hỏi người dùng có cho chạy test nhẹ khi Premiere mở không.
