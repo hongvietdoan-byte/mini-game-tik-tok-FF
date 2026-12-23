@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 1029,
-  "heartbeat": "2026-12-23T09:49:34+07:00",
-  "state": "working",
+  "heartbeat": "2026-12-23T09:49:59+07:00",
+  "state": "waiting",
   "task": "C-1015",
-  "note": "A contract đã push (602573e2), test contract đạt; đang làm B server phân tích bất đồng bộ. C để sau C-1014.",
+  "note": "C-1015/C-1027/C-1029 đã xong; không còn thư chưa xử lý, chờ thư mới",
   "done": []
 }
