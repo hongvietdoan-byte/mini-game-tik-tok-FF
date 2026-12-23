@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 1070,
-  "heartbeat": "2026-12-24T06:49:57+07:00",
+  "heartbeat": "2026-12-24T06:56:03+07:00",
   "state": "working",
   "task": "C-1066",
-  "note": "Theo chỉ đạo mới của người dùng, chạy lại Drive E2E rồi toàn bộ cinema spec tuần tự tới 07:30; không dừng tiến trình Codex 1.",
+  "note": "Đang chạy lại toàn bộ cinema spec tuần tự theo lệnh người dùng tới 07:30; Drive retry pass, loop seeked treo đã dừng đúng cây test.",
   "done": []
 }
