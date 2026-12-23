@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 1053,
-  "heartbeat": "2026-12-24T04:21:06+07:00",
+  "heartbeat": "2026-12-24T04:21:21+07:00",
   "state": "waiting",
   "task": "C-1057",
-  "note": "C-1058 báo cáo Y-1632 và đã done; branch c-1057-cinema-on-dinh ở 5aab5da2d, typecheck + 29/29 unit pass. C-1057 còn E2E, chờ C-1049-TURN-DONE hoặc 05:30 khi không có browser test chạy.",
+  "note": "C-1061 áp dụng và done. C-1057 chưa chạy E2E; chờ C-0916-DONE hoặc 04:30 kiểm cổng 18897/15321 theo C-1061. Sau đó E2E chỉ sau C-1049-TURN-DONE, hạn 06:00.",
   "done": [
     1058,
     1061
