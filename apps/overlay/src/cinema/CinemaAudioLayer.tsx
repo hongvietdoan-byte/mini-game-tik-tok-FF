@@ -113,7 +113,7 @@ export function CinemaAudioLayer({ state, mcVoiceActive = false }: { state: Cine
       return;
     }
     selectedIndex.current = next;
-    if (cinemaWaitingMusicEligible({ appMode: stateRef.current.appMode, mediaState: stateRef.current.cinema.media.state, pollState: stateRef.current.cinema.poll.state, lighting: stateRef.current.cinema.lighting })
+    if (cinemaWaitingMusicEligible({ appMode: stateRef.current.appMode, mediaState: stateRef.current.cinema.media.state, lighting: stateRef.current.cinema.lighting })
       && stateRef.current.cinema.fx.waitingMusicEnabled && !operatorPaused.current) {
       void startTrack(next, 0, FADE_IN_MS);
     }
@@ -220,7 +220,7 @@ export function CinemaAudioLayer({ state, mcVoiceActive = false }: { state: Cine
 
   const isEligibleNow = () => {
     const current = stateRef.current;
-    return cinemaWaitingMusicEligible({ appMode: current.appMode, mediaState: current.cinema.media.state, pollState: current.cinema.poll.state, lighting: current.cinema.lighting });
+    return cinemaWaitingMusicEligible({ appMode: current.appMode, mediaState: current.cinema.media.state, lighting: current.cinema.lighting });
   };
 
   const currentStateKey = () => {

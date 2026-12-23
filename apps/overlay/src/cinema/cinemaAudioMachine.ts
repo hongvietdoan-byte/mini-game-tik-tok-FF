@@ -4,12 +4,11 @@ import type { CinemaAudioPlayback, CinemaWaitingMusicMode, CinemaWaitingMusicTra
 export function cinemaWaitingMusicEligible(input: {
   appMode: 'QUIZ' | 'CINEMA';
   mediaState: string;
-  pollState: string;
   lighting: string;
 }) {
+  // Bình chọn không có tiếng riêng: hết MV mà mở bình chọn thì nhạc chờ vẫn phát.
   return input.appMode === 'CINEMA'
-    && input.pollState === 'IDLE'
-    && input.lighting === 'WAITING'
+    && input.lighting !== 'PLAYING'
     && !['LOADING', 'PLAYING', 'PAUSED'].includes(input.mediaState);
 }
 
