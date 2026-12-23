@@ -1148,7 +1148,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
         <LoadBoard view={loadView} variant="cinema" />
       </section>
 
-      <CinemaPollPanel token={token} poll={pollState} serverTimeMs={state?.serverTimeMs ?? Date.now()} loadView={loadView} canControl={canControl} onRefresh={refresh} onRequestConfirm={requestConfirm} />
+      <CinemaPollPanel token={token} poll={pollState} mediaPlaying={mediaState?.state === 'PLAYING'} serverTimeMs={state?.serverTimeMs ?? Date.now()} loadView={loadView} canControl={canControl} onRefresh={refresh} onRequestConfirm={requestConfirm} />
 
       <section className="cinema-tab-column" data-testid="cinema-tab-column">
         <div className="cinema-tab-list" role="tablist" aria-label="Nhóm điều khiển Cinema" data-testid="cinema-tablist">

@@ -1,3 +1,5 @@
+import type { CinemaPoll } from '@quiz/contracts';
+
 export function normalizeCinemaText(value: string) {
   return value.normalize('NFC');
 }
@@ -16,6 +18,21 @@ export function calculateCinemaResult(rows: readonly { name: string; votes: numb
     }).sort((left, right) => right.votes - left.votes),
     footer: `${total.toLocaleString('vi-VN')} người bình chọn · Khác ${other.toLocaleString('vi-VN')} (${total > 0 ? Math.round(other / total * 100) : 0}%)`,
   };
+}
+
+/** Thanh gọn trên MV: đang mở giữ số thứ tự để người xem gõ; đã đóng thì xếp hạng theo phiếu. */
+export function compactCinemaPollOptions(poll: CinemaPoll) {
+  if (poll.state === 'IDLE') return [];
+  const rows = poll.state === 'OPEN'
+    ? poll.options.map((option) => {
+      const tally = poll.tally?.options.find((item) => item.index === option.index);
+      return { index: option.index, label: option.label, votes: tally?.votes ?? 0, percent: tally?.percent ?? 0 };
+    })
+    : [...poll.options].sort((left, right) => right.votes - left.votes);
+  const top = Math.max(0, ...rows.map((row) => row.votes));
+  return rows.map((row, position) => ({
+    index: row.index, label: row.label, votes: row.votes, percent: row.percent, badge: position + 1, lead: top > 0 && row.votes === top,
+  }));
 }
 
 export function normalizeCinemaThemeStrings<T extends {

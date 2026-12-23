@@ -346,13 +346,19 @@
 .cinema-poll-result-row .cinema-result-name { max-width: none; font-size: 26px; }
 .cinema-poll-result-row > small { font-size: 26px; font-variant-numeric: tabular-nums; }
 .cinema-poll-result-footer { position: absolute; left: 30px; top: 490px; width: 500px; height: 28px; color: #c8c8d7; font-size: 20px; font-weight: 600; line-height: 28px; text-align: center; white-space: nowrap; }
-.cinema-poll-card.is-compact { left: 52px; top: 812px; width: 976px; height: 92px; border-radius: 14px; }
-.cinema-poll-card.is-compact .cinema-poll-heading { left: 28px; top: 13px; width: 350px; height: 28px; font-size: 24px; line-height: 28px; text-align: left; }
-.cinema-poll-card.is-compact .cinema-poll-question { left: 28px; top: 47px; width: 350px; height: 32px; font-size: 24px; line-height: 30px; text-align: left; transform: none; }
-.cinema-poll-compact-leader { position: absolute; left: 390px; top: 28px; display: flex; width: 420px; height: 36px; overflow: hidden; color: #faf4e6; font-size: 24px; font-weight: 700; line-height: 36px; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.cinema-poll-compact-leader-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cinema-poll-compact-leader-prefix, .cinema-poll-compact-leader-votes { flex: none; white-space: nowrap; }
-.cinema-poll-card.is-compact .cinema-poll-timer { left: 834px; top: 19px; width: 120px; height: 50px; font-size: 28px; }
+.cinema-poll-card.is-compact { left: 52px; top: 776px; width: 976px; height: 132px; padding: 12px 20px; border-radius: 14px; font-family: "Segoe UI", Arial, sans-serif; }
+.cinema-poll-card.is-compact.has-two-rows { top: 714px; height: 194px; }
+.cinema-poll-compact-head { display: flex; height: 44px; align-items: center; gap: 16px; }
+.cinema-poll-card.is-compact .cinema-poll-heading { position: static; flex: none; width: auto; height: 36px; font-size: 26px; line-height: 36px; text-align: left; }
+.cinema-poll-card.is-compact .cinema-poll-question { position: static; flex: 1; min-width: 0; width: auto; height: 36px; font-size: 26px; line-height: 36px; text-align: left; transform: none; }
+.cinema-poll-card.is-compact .cinema-poll-timer,
+.cinema-poll-compact-total { position: static; box-sizing: border-box; flex: none; width: auto; height: 44px; padding: 0 18px; border: 2px solid #f0c86e; border-radius: 22px; background: #3a2410; color: #ffe2a0; font-size: 26px; font-weight: 700; line-height: 40px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cinema-poll-compact-options { display: grid; margin-top: 10px; gap: 12px; }
+.cinema-poll-compact-option { display: flex; box-sizing: border-box; min-width: 0; height: 50px; align-items: center; gap: 9px; padding: 0 12px 0 7px; border-radius: 10px; background: rgba(255, 255, 255, .08); color: #faf4e6; font-size: 25px; font-weight: 700; line-height: 36px; }
+.cinema-poll-compact-option > b { display: grid; flex: none; width: 36px; height: 36px; place-items: center; border-radius: 8px; background: #f0c86e; color: #241505; font-size: 26px; }
+.cinema-poll-compact-option > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cinema-poll-compact-option > i { flex: none; color: #ffe2a0; font-style: normal; font-variant-numeric: tabular-nums; }
+.cinema-poll-compact-option.is-lead { outline: 2px solid #ffcf4a; background: rgba(255, 207, 74, .19); }
 .cinema-audio-unlock { position: absolute; z-index: 2; left: 840px; top: 870px; padding: 10px 14px; border: 1px solid #f5d78e; border-radius: 6px; color: #fff3cd; background: #160f08dd; font-weight: 700; cursor: pointer; }
 
 .cinema-screen-result { background: transparent; }
@@ -412,7 +418,9 @@
   text-align: center;
   transition: top 250ms ease, opacity 250ms ease;
 }
-.cinema-mc-layer[data-view-state="POLLC"] .cinema-mc-bubble { top: 752px; }
+/* Bong bóng MC đứng trên thanh bình chọn gọn (đỉnh thanh 804px, hoặc 742px khi có 5–6 lựa chọn). */
+.cinema-mc-layer[data-view-state="POLLC"] .cinema-mc-bubble { top: 716px; }
+.cinema-stage:has(.cinema-poll-card.has-two-rows) .cinema-mc-layer[data-view-state="POLLC"] .cinema-mc-bubble { top: 654px; }
 .cinema-mc-text { display: block; max-width: 100%; overflow: visible; white-space: pre-line; overflow-wrap: anywhere; }
 
 .cinema-screen-ended { display: grid; place-content: center; justify-items: center; gap: 20px; background: #06070e; text-align: center; }

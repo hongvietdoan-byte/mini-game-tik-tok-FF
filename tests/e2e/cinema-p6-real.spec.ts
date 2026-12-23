@@ -986,7 +986,7 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
     await expect(overlay.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'POLLC', { timeout: 10_000 });
     await expect(overlay.getByTestId('cinema-poll-heading')).toHaveText('KẾT QUẢ');
     await expect(overlay.getByTestId('cinema-poll-question')).toContainText('P6 câu hỏi');
-    await expect(overlay.getByTestId('cinema-poll-compact-leader-votes')).toContainText('1 phiếu');
+    await expect(overlay.locator('[data-testid="cinema-poll-compact-option"].is-lead').first()).toHaveAttribute('data-count', '1');
     await expect(overlay.getByTestId('cinema-result-card')).toHaveCount(0);
     if (iteration === 1) await overlay.screenshot({ path: join(evidenceDirectory, 'overlay-poll-result.png'), fullPage: true });
     await expect.poll(async () => await Promise.all([

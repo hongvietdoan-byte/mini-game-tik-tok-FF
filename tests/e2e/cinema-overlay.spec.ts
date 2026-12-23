@@ -2902,7 +2902,7 @@ test('C-0896 compact poll countdown ticks and manual close keeps the same local 
     cinema.closeManually();
     await expect(page.getByTestId('cinema-poll-heading')).toHaveText('KẾT QUẢ');
     await expect(page.getByTestId('cinema-poll-question')).toHaveText(cinema.poll.title);
-    await expect(page.getByTestId('cinema-poll-compact-leader')).toHaveText('Dẫn đầu: Đỏ · 12 phiếu');
+    await expect(page.locator('[data-testid="cinema-poll-compact-option"].is-lead')).toHaveText(/^1Đỏ\d+%$/u);
     await expect(page.getByTestId('cinema-poll-timer')).toHaveCount(0);
     await expect(page.getByTestId('cinema-screen-result')).toHaveCount(0);
     const continuity = await page.evaluate(() => {
@@ -2998,7 +2998,7 @@ test('C-0896 closing a full poll over video returns to the compact result, while
     cinema.closeManually();
     await expect(page.getByTestId('cinema-poll-heading')).toHaveText('KẾT QUẢ');
     await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
-    await expect(page.getByTestId('cinema-poll-compact-leader')).toHaveText('Dẫn đầu: Đỏ · 12 phiếu');
+    await expect(page.locator('[data-testid="cinema-poll-compact-option"].is-lead')).toHaveText(/^1Đỏ\d+%$/u);
     await expect(page.getByTestId('cinema-screen-result')).toHaveCount(0);
     expect(await page.evaluate((priorTime: number) => {
       const saved = (window as Window & { __c0896SavedVideo?: HTMLVideoElement }).__c0896SavedVideo;
@@ -3032,19 +3032,51 @@ test('C-0896 saves 1080x1920 and three-times compact poll references on E:', asy
     await openC0896LocalPoll(page, 'COMPACT', { closesInMs: 30_000 });
     await captureC0896CompactScreenshots(page, 'active-poll', outputDirectory);
 
+    const options = page.getByTestId('cinema-poll-compact-option');
+    const expectInsideCard = async () => {
+      const outside = await page.getByTestId('cinema-poll-card').evaluate((card) => {
+        const bounds = card.getBoundingClientRect();
+        return [...card.querySelectorAll('[data-testid="cinema-poll-compact-option"], [data-testid="cinema-poll-compact-option"] > *, .cinema-poll-compact-head > *')]
+          .filter((node) => {
+            const box = node.getBoundingClientRect();
+            return box.left < bounds.left || box.right > bounds.right || box.top < bounds.top || box.bottom > bounds.bottom;
+          }).map((node) => node.textContent);
+      });
+      expect(outside).toEqual([]);
+    };
     const longTiedLeader = 'D'.repeat(72);
-    activeCinemaPoll = resultPollFixture([longTiedLeader, 'Vàng', 'Xanh', 'Tím'], [12, 12, 4, 1]);
+    activeCinemaPoll = resultPollFixture(['Xanh', longTiedLeader, 'Tím', 'Vàng'], [4, 12, 1, 12]);
     await expect(page.getByTestId('cinema-poll-heading')).toHaveText('KẾT QUẢ');
-    await expect(page.getByTestId('cinema-poll-compact-leader')).toHaveText(`Dẫn đầu: ${longTiedLeader} · 12 phiếu`);
-    const compactBounds = await page.getByTestId('cinema-poll-card').boundingBox();
-    const leaderVotesBounds = await page.getByTestId('cinema-poll-compact-leader-votes').boundingBox();
-    expect(compactBounds).not.toBeNull();
-    expect(leaderVotesBounds).not.toBeNull();
-    expect(leaderVotesBounds!.x + leaderVotesBounds!.width).toBeLessThanOrEqual(compactBounds!.x + compactBounds!.width);
+    await expect.poll(() => options.evaluateAll((nodes) => nodes.map((node) => Number((node as HTMLElement).dataset.count)))).toEqual([12, 12, 4, 1]);
+    await expect(options.locator('b')).toHaveText(['1', '2', '3', '4']);
+    await expect(page.locator('[data-testid="cinema-poll-compact-option"].is-lead')).toHaveCount(2);
+    await expect(page.getByTestId('cinema-poll-compact-total')).toHaveText('29 phiếu');
+    await expectInsideCard();
     await captureC0896CompactScreenshots(page, 'result-with-votes', outputDirectory);
 
+    activeCinemaPoll = resultPollFixture(['A'.repeat(30), 'B', 'C', 'D', 'E', 'F'], [12_345, 0, 0, 0, 0, 0]);
+    await expect(options).toHaveCount(6);
+    await expectInsideCard();
+    await captureC0896CompactScreenshots(page, 'result-six-options', outputDirectory);
+
+    for (const count of [4, 6]) {
+      activeCinemaPoll = resultPollFixture(['A', 'B', 'C', 'D', 'E', 'F'].slice(0, count), [6, 5, 4, 3, 2, 1].slice(0, count));
+      activeCinemaMc = { visible: true, text: 'Bình chọn đã đóng, cùng xem ai đang dẫn đầu nhé cả nhà!' };
+      await expect(options).toHaveCount(count);
+      await expect(page.getByTestId('cinema-mc-bubble')).toBeVisible();
+      await page.waitForTimeout(400);
+      const bubble = await page.getByTestId('cinema-mc-bubble').boundingBox();
+      const avatar = await page.getByTestId('cinema-mc-avatar').boundingBox();
+      const card = await page.getByTestId('cinema-poll-card').boundingBox();
+      expect(bubble!.y + bubble!.height, `${count} lựa chọn: bong bóng MC đè thanh`).toBeLessThanOrEqual(card!.y - 8);
+      expect(card!.x + card!.width, `${count} lựa chọn: thanh đè MC`).toBeLessThanOrEqual(avatar!.x);
+      await captureC0896CompactScreenshots(page, `result-mc-${count}`, outputDirectory);
+    }
+    activeCinemaMc = { visible: false, text: null };
+
     activeCinemaPoll = resultPollFixture(['Có', 'Không'], [0, 0]);
-    await expect(page.getByTestId('cinema-poll-compact-leader')).toHaveText('Chưa có phiếu');
+    await expect(options).toHaveCount(2);
+    await expect(page.locator('[data-testid="cinema-poll-compact-option"].is-lead')).toHaveCount(0);
     await captureC0896CompactScreenshots(page, 'result-zero-votes', outputDirectory);
   } finally {
     media = savedMedia;
@@ -4220,7 +4252,7 @@ function boxesOverlap(a: { x: number; y: number; width: number; height: number }
   return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 }
 
-test('C-0679 shows readable ordered poll tally rows and a single compact leader line', async ({ page }) => {
+test('C-0679 shows readable ordered poll tally rows and numbered compact options', async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1080, height: 1920 });
   await intercept(page);
@@ -4228,9 +4260,9 @@ test('C-0679 shows readable ordered poll tally rows and a single compact leader 
   mkdirSync(outputDirectory, { recursive: true });
 
   const scenarios = [
-    { name: '2-options-zero-votes', labels: ['Có', 'Không'], votes: [0, 0], other: 0, leader: 'Chưa có phiếu' },
-    { name: '4-options', labels: ['Đỏ', 'Vàng', 'Xanh', 'Tím'], votes: [12, 8, 4, 1], other: 3, leader: 'Dẫn đầu: Đỏ · 12 phiếu' },
-    { name: '6-options-long-name', labels: ['A'.repeat(30), 'B', 'C', 'D', 'E', 'F'], votes: [12_345, 0, 0, 0, 0, 0], other: 0, leader: `Dẫn đầu: ${'A'.repeat(30)} · 12.345 phiếu` },
+    { name: '2-options-zero-votes', labels: ['Có', 'Không'], votes: [0, 0], other: 0 },
+    { name: '4-options', labels: ['Đỏ', 'Vàng', 'Xanh', 'Tím'], votes: [12, 8, 4, 1], other: 3 },
+    { name: '6-options-long-name', labels: ['A'.repeat(30), 'B', 'C', 'D', 'E', 'F'], votes: [12_345, 0, 0, 0, 0, 0], other: 0 },
   ];
   const failures: string[] = [];
 
@@ -4337,61 +4369,26 @@ test('C-0679 shows readable ordered poll tally rows and a single compact leader 
           }
         }
       } else {
-        const leader = page.getByTestId('cinema-poll-compact-leader');
-        const legacyTally = page.locator('.cinema-poll-live-tally.is-compact');
-        const leaderCount = await leader.count();
-        const questionBox = await question.boundingBox();
-        const titleBox = await title.boundingBox();
-        const timerBox = await timer.boundingBox();
-        if (leaderCount === 0) {
-          const legacyBox = await legacyTally.boundingBox();
-          const legacyFont = await legacyTally.evaluate((node) => Number.parseFloat(getComputedStyle(node).fontSize));
-          const questionGap = legacyBox && questionBox ? legacyBox.x - (questionBox.x + questionBox.width) : Number.NaN;
-          const tallyTimerGap = legacyBox && timerBox ? timerBox.x - (legacyBox.x + legacyBox.width) : Number.NaN;
-          console.log(`C-0679 baseline compact ${scenario.name}: legacyFont=${legacyFont}px, leader=missing, question-to-tally-gap=${questionGap}px, tally-to-timer-gap=${tallyTimerGap}px`);
-          if (legacyFont < 24) failures.push(`compact ${scenario.name}: legacy tally font ${legacyFont}px < 24px`);
-          failures.push(`compact ${scenario.name}: missing single-line leader`);
-        } else {
-          const leaderBox = await leader.boundingBox();
-          const leaderText = await leader.textContent();
-          const normalizedLeaderText = leaderText?.replace(/\u00a0/g, ' ') ?? null;
-          if (normalizedLeaderText !== scenario.leader) failures.push(`compact ${scenario.name}: leader text ${JSON.stringify(leaderText)}`);
-          if (scenario.name === '6-options-long-name') {
-            const prefixText = await leader.locator('.cinema-poll-compact-leader-prefix').textContent();
-            const votesText = await leader.getByTestId('cinema-poll-compact-leader-votes').textContent();
-            if (prefixText !== 'Dẫn đầu:\u00a0' || !votesText?.startsWith('\u00a0·\u00a0'))
-              failures.push(`compact ${scenario.name}: missing non-breaking spacing around leader and tally (${JSON.stringify({ prefixText, votesText })})`);
-            const retainedVotes = leader.getByTestId('cinema-poll-compact-leader-votes');
-            const retainedVotesCount = await retainedVotes.count();
-            const retainedVotesText = retainedVotesCount ? await retainedVotes.textContent() : null;
-            const retainedVotesBox = retainedVotesCount ? await retainedVotes.boundingBox() : null;
-            if (!retainedVotesText?.includes('12.345 phiếu')) failures.push(`compact ${scenario.name}: vote count was truncated (${JSON.stringify(retainedVotesText)})`);
-            if (!retainedVotesBox || !leaderBox || retainedVotesBox.x + retainedVotesBox.width > leaderBox.x + leaderBox.width + 0.5)
-              failures.push(`compact ${scenario.name}: vote count is outside the leader region`);
-          }
-          if (await page.getByTestId('cinema-poll-tally-row').count() !== 0) failures.push(`compact ${scenario.name}: option list should not be shown`);
-          if (boxesOverlap(questionBox, leaderBox)) failures.push(`compact ${scenario.name}: question overlaps leader`);
-          if (boxesOverlap(leaderBox, timerBox)) failures.push(`compact ${scenario.name}: leader overlaps timer`);
-          const sizes = await Promise.all([title, question, leader, timer].map((locator) => locator.evaluate((node) => Number.parseFloat(getComputedStyle(node).fontSize))));
-          const minFont = Math.min(...sizes);
-          if (minFont < 24) failures.push(`compact ${scenario.name}: text size ${minFont}px < 24px`);
-          const leaderStyle = await leader.evaluate((node) => ({ overflow: getComputedStyle(node).overflow, whiteSpace: getComputedStyle(node).whiteSpace, textOverflow: getComputedStyle(node).textOverflow }));
-          if (leaderStyle.overflow !== 'hidden' || leaderStyle.whiteSpace !== 'nowrap' || leaderStyle.textOverflow !== 'ellipsis') failures.push(`compact ${scenario.name}: leader is not a single truncated line`);
-          const leaderNumerals = await leader.evaluate((node) => getComputedStyle(node).fontVariantNumeric);
-          if (!leaderNumerals.includes('tabular-nums')) failures.push(`compact ${scenario.name}: leader does not use tabular numerals`);
-          console.log(`C-0679 compact ${scenario.name}: minText=${minFont}px, question=${JSON.stringify(questionBox)}, leader=${JSON.stringify(leaderBox)}, timer=${JSON.stringify(timerBox)}, text=${leaderText}`);
-
-          await page.screenshot({ path: join(outputDirectory, `overlay-poll-open-compact-${scenario.name}.png`), animations: 'disabled' });
-          if (leaderBox) {
-            const cropX = Math.max(0, Math.floor(leaderBox.x - 12));
-            const cropRight = Math.min(1080, Math.ceil(leaderBox.x + leaderBox.width + 12));
-            await page.screenshot({
-              path: join(outputDirectory, `overlay-poll-open-compact-${scenario.name}-zoom.png`),
-              clip: { x: cropX, y: Math.max(0, Math.floor(leaderBox.y - 8)), width: cropRight - cropX, height: Math.ceil(leaderBox.height + 16) },
-              animations: 'disabled',
-            });
-          }
-        }
+        const options = page.getByTestId('cinema-poll-compact-option');
+        const seen = await options.evaluateAll((nodes) => nodes.map((node) => {
+          const name = node.querySelector('span')!;
+          return { badge: node.querySelector('b')!.textContent, index: Number((node as HTMLElement).dataset.optionIndex),
+            votes: Number((node as HTMLElement).dataset.count), lead: node.classList.contains('is-lead'),
+            minFont: Math.min(...[...node.children].map((child) => Number.parseFloat(getComputedStyle(child).fontSize))),
+            nameWidth: name.clientWidth };
+        }));
+        // Đang mở phải giữ thứ tự 1, 2, 3… vì người xem gõ đúng số này.
+        if (seen.map((item) => item.badge).join() !== scenario.labels.map((_, index) => index + 1).join()) failures.push(`compact ${scenario.name}: badges ${JSON.stringify(seen)}`);
+        if (seen.map((item) => item.index).join() !== scenario.labels.map((_, index) => index).join()) failures.push(`compact ${scenario.name}: option order changed`);
+        if (seen.map((item) => item.votes).join() !== scenario.votes.join()) failures.push(`compact ${scenario.name}: votes mismatch`);
+        const top = Math.max(...scenario.votes);
+        if (seen.some((item, index) => item.lead !== (top > 0 && scenario.votes[index] === top))) failures.push(`compact ${scenario.name}: wrong leader`);
+        if (Math.min(...seen.map((item) => item.minFont)) < 24) failures.push(`compact ${scenario.name}: option text under 24px`);
+        if (Math.min(...seen.map((item) => item.nameWidth)) < 60) failures.push(`compact ${scenario.name}: option name too narrow`);
+        const boxes = await Promise.all([title, question, timer].map((locator) => locator.boundingBox()));
+        if (boxesOverlap(boxes[0]!, boxes[1]!) || boxesOverlap(boxes[1]!, boxes[2]!)) failures.push(`compact ${scenario.name}: heading overlaps`);
+        console.log(`C-0679 compact ${scenario.name}: ${JSON.stringify(seen)}`);
+        await page.screenshot({ path: join(outputDirectory, `overlay-poll-open-compact-${scenario.name}.png`), animations: 'disabled' });
         const pollTitle = await question.textContent();
         if (pollTitle !== 'Màu bạn chọn?') failures.push(`compact ${scenario.name}: question title missing`);
       }

@@ -11,7 +11,7 @@ import {
   type RenderedCinemaChibi,
 } from './cinemaAudience';
 import { cinemaHypeStickGeometry } from './cinemaHypeStickGeometry';
-import { calculateCinemaResult, CINEMA_COPY, normalizeCinemaText } from './cinemaText';
+import { calculateCinemaResult, compactCinemaPollOptions, CINEMA_COPY, normalizeCinemaText } from './cinemaText';
 import { shouldPlayCinemaBackgroundVideo } from './cinemaBackground';
 import { cinemaPollTimerText } from './cinemaPollTimer';
 import { CinemaFxLayer } from './CinemaFxLayer';
@@ -1213,15 +1213,6 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     ? cinemaPollTimerText(openPoll.closesAtMs, nowMs + clockOffsetMs)
     : CINEMA_COPY.pollTimer;
   const pollOtherVotes = openPoll?.tally?.otherCount ?? 0;
-  const pollLeader = openPoll ? [...openPoll.options.map((option) => ({
-    label: option.label,
-    votes: openPoll.tally?.options.find((item) => item.index === option.index)?.votes ?? 0,
-  })), { label: 'Khác', votes: pollOtherVotes }].reduce((best, next) => next.votes > best.votes ? next : best) : null;
-  const pollLeaderText = openPoll
-    ? (openPoll.tally?.validVotes ?? 0) + pollOtherVotes === 0
-      ? 'Chưa có phiếu'
-      : `Dẫn đầu: ${pollLeader?.label ?? 'Khác'} · ${(pollLeader?.votes ?? 0).toLocaleString('vi-VN')} phiếu`
-    : '';
   const videoSpillEnabled = state.cinema.fx.videoSpillEnabled;
   const mainVideoVolumePercent = media.kind === 'DRIVE' ? 100 : (state.cinema.fx.mainVideoVolumePercent ?? 100);
   const serverNow = Date.now() + clockOffsetMs;
@@ -1241,15 +1232,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     : showResultPreview ? calculateCinemaResult(CINEMA_COPY.resultRows, CINEMA_COPY.resultOtherVotes) : null;
   const resultRows = result?.rows ?? [];
   const resultFooter = result?.footer ?? '';
-  const compactResultLeader = pollResult
-    ? [...resultRows.map((row) => ({ name: row.name, votes: row.votes })), { name: 'Khác', votes: pollResult.otherCount }]
-      .reduce((best, next) => next.votes > best.votes ? next : best)
-    : null;
-  const compactResultLeaderText = pollResult
-    ? pollResult.validVotes + pollResult.otherCount === 0
-      ? 'Chưa có phiếu'
-      : `Dẫn đầu: ${compactResultLeader?.name ?? 'Khác'} · ${(compactResultLeader?.votes ?? 0).toLocaleString('vi-VN')} phiếu`
-    : pollLeaderText;
+  const compactPollOptions = compactCinemaPollOptions(poll);
   const canShowVideo = viewState === 'PLAYING' || viewState === 'POLLC';
   const retainRemotePlayer = media.kind === 'YOUTUBE' || media.kind === 'DRIVE';
   const globalVideo = viewState === 'POLLC' && !retainRemotePlayer;
@@ -1494,7 +1477,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
         <span>{normalizeCinemaText('Thả nhiều nhất ngồi ghế VIP')}</span>
       </span>
     </>}
-    <div className={`cinema-poll-card ${viewState === 'POLLC' ? 'is-compact' : ''} ${openPoll ? 'has-live-tally' : ''}`} data-testid="cinema-poll-card">
+    <div className={`cinema-poll-card ${viewState === 'POLLC' ? `is-compact ${compactPollOptions.length > 4 ? 'has-two-rows' : ''}` : ''} ${openPoll ? 'has-live-tally' : ''}`} data-testid="cinema-poll-card">
       {viewState === 'POLL' ? <>
         <b className="cinema-poll-heading" data-testid="cinema-poll-heading">{normalizeCinemaText(CINEMA_COPY.pollHeading)}</b>
         <i className="cinema-poll-divider" aria-hidden="true" />
@@ -1522,16 +1505,22 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
         </footer>}
         <span className="cinema-poll-timer" data-testid="cinema-poll-timer">{normalizeCinemaText(pollTimer)}</span>
       </> : <>
-        <b className="cinema-poll-heading" data-testid="cinema-poll-heading">{pollResult ? 'KẾT QUẢ' : 'BÌNH CHỌN'}</b>
-        <span className="cinema-poll-question" data-testid="cinema-poll-question">{normalizeCinemaText(measuredCinemaNameplateText(pollResult?.title ?? openPoll?.title ?? CINEMA_COPY.pollQuestion, 350, 24))}</span>
-        {(pollResult || openPoll) && <span className="cinema-poll-compact-leader" data-testid="cinema-poll-compact-leader" title={compactResultLeaderText}>
-          {compactResultLeaderText === 'Chưa có phiếu' ? normalizeCinemaText(compactResultLeaderText) : <>
-            <span className="cinema-poll-compact-leader-prefix">{'Dẫn đầu:\u00a0'}</span>
-            <span className="cinema-poll-compact-leader-name">{normalizeCinemaText(pollResult ? compactResultLeader?.name ?? 'Khác' : pollLeader?.label ?? 'Khác')}</span>
-            <span className="cinema-poll-compact-leader-votes" data-testid="cinema-poll-compact-leader-votes">{`\u00a0·\u00a0${(pollResult ? compactResultLeader?.votes ?? 0 : pollLeader?.votes ?? 0).toLocaleString('vi-VN')} phiếu`}</span>
-          </>}
-        </span>}
-        {!pollResult && <span className="cinema-poll-timer" data-testid="cinema-poll-timer">{normalizeCinemaText(pollTimer)}</span>}
+        <div className="cinema-poll-compact-head">
+          <b className="cinema-poll-heading" data-testid="cinema-poll-heading">{pollResult ? 'KẾT QUẢ' : 'BÌNH CHỌN'}</b>
+          <span className="cinema-poll-question" data-testid="cinema-poll-question">{normalizeCinemaText(measuredCinemaNameplateText(pollResult?.title ?? openPoll?.title ?? CINEMA_COPY.pollQuestion, 590, 26))}</span>
+          {pollResult
+            ? <span className="cinema-poll-compact-total" data-testid="cinema-poll-compact-total">{normalizeCinemaText(`${(pollResult.validVotes + pollResult.otherCount).toLocaleString('vi-VN')} phiếu`)}</span>
+            : <span className="cinema-poll-timer" data-testid="cinema-poll-timer">{normalizeCinemaText(pollTimer)}</span>}
+        </div>
+        {compactPollOptions.length > 0 && <div className="cinema-poll-compact-options" data-testid="cinema-poll-compact-options"
+          style={{ gridTemplateColumns: `repeat(${compactPollOptions.length > 4 ? 3 : compactPollOptions.length}, minmax(0, 1fr))` }}>
+          {compactPollOptions.map((option) => <span className={`cinema-poll-compact-option ${option.lead ? 'is-lead' : ''}`} key={option.index}
+            data-testid="cinema-poll-compact-option" data-option-index={option.index} data-count={option.votes}>
+            <b aria-label={pollResult ? `Hạng ${option.badge}` : `Lựa chọn ${option.badge}`}>{option.badge}</b>
+            <span>{normalizeCinemaText(option.label)}</span>
+            <i>{option.percent}%</i>
+          </span>)}
+        </div>}
       </>}
     </div>
     {audioButton}
