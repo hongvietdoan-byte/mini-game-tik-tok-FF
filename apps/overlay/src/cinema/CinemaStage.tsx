@@ -1468,7 +1468,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
         gridTemplateRows: `repeat(${resultRows.length}, minmax(0, ${Math.min(70, (320 - (resultRows.length - 1) * 6) / resultRows.length)}px))`,
       } : undefined}>{resultRows.map((result, index) => {
         return <article className="cinema-result-row" key={result.name} data-testid="cinema-result-card">
-        <b className="cinema-result-rank" aria-label={pollResult ? `Lựa chọn ${index + 1}` : `Hạng ${index + 1}`}>{index + 1}</b>
+        <b className="cinema-result-rank" aria-label={`Hạng ${index + 1}`}>{index + 1}</b>
         <span className="cinema-result-name">{normalizeCinemaText(measuredCinemaNameplateText(result.name, 290, 30))}</span>
         <div className="cinema-result-bar" data-testid="cinema-result-bar"><i style={{ width: `${result.barPercent}%` }} /></div>
         <small data-testid="cinema-result-vote-count">{result.votes.toLocaleString('vi-VN')} <b>({result.percent}%)</b></small>

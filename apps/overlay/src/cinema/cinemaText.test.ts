@@ -37,6 +37,14 @@ describe('Cinema Vietnamese text normalization', () => {
     expect(result.footer).toBe('750 người bình chọn · Khác 100 (13%)');
   });
 
+  it('ranks the final result by votes and keeps the option order on ties', () => {
+    const result = calculateCinemaResult([
+      { name: 'A', votes: 3 }, { name: 'B', votes: 10 }, { name: 'C', votes: 3 }, { name: 'D', votes: 5 },
+    ], 0);
+    expect(result.rows.map((row) => row.name)).toEqual(['B', 'D', 'A', 'C']);
+    expect(result.rows.map((row) => row.barPercent)).toEqual([100, 50, 30, 30]);
+  });
+
   it('shows safe zero percentages when there are no valid votes', () => {
     const result = calculateCinemaResult([
       { name: 'A', votes: 0 },

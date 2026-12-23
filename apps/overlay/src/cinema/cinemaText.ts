@@ -6,14 +6,14 @@ export function calculateCinemaResult(rows: readonly { name: string; votes: numb
   const safeVotes = rows.map((row) => Math.max(0, Math.floor(Number.isFinite(row.votes) ? row.votes : 0)));
   const other = Math.max(0, Math.floor(Number.isFinite(otherVotes) ? otherVotes : 0));
   const total = safeVotes.reduce((sum, votes) => sum + votes, other);
-  const top = safeVotes[0] ?? 0;
+  const top = Math.max(0, ...safeVotes);
   return {
     total,
     other,
     rows: rows.map((row, index) => {
       const votes = safeVotes[index] ?? 0;
-      return { ...row, votes, percent: total > 0 ? Math.round(votes / total * 100) : 0, barPercent: top > 0 ? Math.min(100, votes / top * 100) : 0 };
-    }),
+      return { ...row, votes, percent: total > 0 ? Math.round(votes / total * 100) : 0, barPercent: top > 0 ? votes / top * 100 : 0 };
+    }).sort((left, right) => right.votes - left.votes),
     footer: `${total.toLocaleString('vi-VN')} người bình chọn · Khác ${other.toLocaleString('vi-VN')} (${total > 0 ? Math.round(other / total * 100) : 0}%)`,
   };
 }
