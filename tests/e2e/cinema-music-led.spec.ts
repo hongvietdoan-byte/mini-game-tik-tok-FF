@@ -184,9 +184,11 @@ async function captureCinemaFramesAtFixedVideoTimes(page: Page, outputDirectory:
   });
   for (let index = 0; index < frameCount; index += 1) {
     const targetTimeSec = startVideoTimeSec + index / fps;
-    await page.evaluate(async (target) => {
+    await page.evaluate(async ({ target, analyzedBeatsMs }) => {
       const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
-      if (!video) throw new Error('C-1049 frame capture lost the local Cinema video.');
+      const stage = document.querySelector<HTMLElement>('[data-testid="cinema-stage"]');
+      const layer = document.querySelector<HTMLElement>('[data-testid="cinema-hype-lit-sticks"]');
+      if (!video || !stage || !layer) throw new Error('C-1049 frame capture lost the local Cinema video or pulse layer.');
       if (!video.paused) video.pause();
       if (Math.abs(video.currentTime - target) > 0.001) {
         await new Promise<void>((resolve, reject) => {
@@ -197,29 +199,22 @@ async function captureCinemaFramesAtFixedVideoTimes(page: Page, outputDirectory:
       }
       video.playbackRate = 1;
       await video.play();
-    }, targetTimeSec);
-    let expectedBeat = -1;
-    let frameState: Record<string, unknown> | null = null;
-    for (let attempt = 0; attempt < 6; attempt += 1) {
-      await page.clock.runFor(34);
-      frameState = await page.evaluate(() => {
-        const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
-        const stage = document.querySelector<HTMLElement>('[data-testid="cinema-stage"]');
-        const layer = document.querySelector<HTMLElement>('[data-testid="cinema-hype-lit-sticks"]');
-        return { currentTime: video?.currentTime, readyState: video?.readyState, paused: video?.paused, seeking: video?.seeking,
-          connected: video?.isConnected, musicActive: stage?.dataset.musicActive, pulseIndex: Number(layer?.dataset.musicPulseIndex ?? '-1'),
-          source: stage?.dataset.cinemaSnapshotSource };
+      await new Promise<void>((resolve, reject) => {
+        const timeout = window.setTimeout(() => reject(new Error(`C-1049 rendered-frame wait timed out at target=${target.toFixed(3)}s, video=${video.currentTime.toFixed(3)}s, beat=${layer.dataset.musicPulseIndex}, source=${stage.dataset.cinemaSnapshotSource}.`)), 1_500);
+        const waitForRenderedBeat = () => {
+          const videoMs = video.currentTime * 1_000;
+          const expectedBeat = analyzedBeatsMs.reduce((latest, beatMs, beat) => beatMs <= videoMs ? beat : latest, -1);
+          if (video.readyState >= 2 && !video.paused && !video.seeking && stage.dataset.musicActive === 'true'
+            && Number(layer.dataset.musicPulseIndex ?? '-1') === expectedBeat && Math.abs(video.currentTime - target) <= 0.05) {
+            window.clearTimeout(timeout);
+            resolve();
+            return;
+          }
+          requestAnimationFrame(waitForRenderedBeat);
+        };
+        requestAnimationFrame(waitForRenderedBeat);
       });
-      const frameVideoMs = Number(frameState.currentTime) * 1_000;
-      expectedBeat = beatTimesMs.reduce((latest, beatMs, beat) => beatMs <= frameVideoMs ? beat : latest, -1);
-      if (expectedBeat >= 0 && frameState.musicActive === 'true' && frameState.paused === false
-        && frameState.seeking === false && frameState.pulseIndex === expectedBeat) break;
-    }
-    if (expectedBeat >= 0) {
-      if (frameState?.musicActive !== 'true' || frameState.paused !== false || frameState.seeking !== false
-        || frameState.pulseIndex !== expectedBeat)
-        throw new Error(`C-1049 fixed-frame pulse wait failed at frame ${index}/${frameCount}, target=${targetTimeSec.toFixed(3)}s, expectedBeat=${expectedBeat}, state=${JSON.stringify(frameState)}, recentLogs=${JSON.stringify(debugLogs.slice(-8))}.`);
-    }
+    }, { target: targetTimeSec, analyzedBeatsMs: beatTimesMs });
     const framePath = join(outputDirectory, `frame-${String(index).padStart(5, '0')}.jpg`);
     await page.screenshot({ path: framePath, type: 'jpeg', quality: 88, animations: 'allow' });
   }
@@ -1052,11 +1047,8 @@ test('C-1049: separate real-game frame pacing from recordVideo', async ({ browse
     }));
     let recorded: ReturnType<typeof summarizeC1049Trace> | null = null;
     if (frameCaptureFallback) {
-      // Stop live clock-offset snapshots before stepping the real game through virtual 1/30s frames.
+      // Stop live clock-offset snapshots before capturing the real game at fixed media times.
       recordGame.freezeStateUpdates();
-      await recordGame.page.clock.install({ time: new Date(clipStart.wallTimeMs) });
-      await recordGame.page.clock.pauseAt(new Date(clipStart.wallTimeMs));
-      await recordGame.page.clock.runFor(500);
       const frameStartVideoTimeSec = await recordGame.page.evaluate(() =>
         document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]')?.currentTime ?? 0);
       const frameDirectory = join(recordingDirectory, 'c1049-fixed-frame-capture');
@@ -1069,7 +1061,7 @@ test('C-1049: separate real-game frame pacing from recordVideo', async ({ browse
         '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28', '-c:a', 'aac', '-b:a', '96k', '-shortest',
         '-movflags', '+faststart', evidenceClip,
       ], { stdio: 'pipe' });
-      console.info(`[C-1049] fallback clip assembled from ${captured.frameCount} individually sought screenshots at ${captured.fps}fps with a frozen snapshot and virtual clock, then muxed with source audio; it is not a real-time recording.`);
+      console.info(`[C-1049] fallback clip assembled from ${captured.frameCount} individually sought screenshots at ${captured.fps}fps with frozen state snapshots and a rendered frame wait, then muxed with source audio; it is not a real-time recording.`);
     } else {
       const recordedTrace = await samplePulseOpacity(recordGame.page, 10_000);
       await recordGame.page.waitForTimeout(10_500);
@@ -1094,7 +1086,7 @@ test('C-1049: separate real-game frame pacing from recordVideo', async ({ browse
     const peaks = lumaPeakFrames(luma);
     const peakIntervalsMs = peaks.slice(1).map((frame, index) => (frame - peaks[index]!) * 1_000 / 25);
     if (recorded) console.info(`[C-1049] with recordVideo: ${JSON.stringify({ ...recorded, activeChanges: recorded.activeChanges })}.`);
-    console.info(`[C-1049] ${frameCaptureFallback ? 'virtual-clock fixed-frame fallback' : 'recordVideo'} clip=${evidenceClip}, durationSec=${probe.toFixed(3)}, lumaFrames=${luma.length}, longestNearFlatFrames=${flatFrames}, lumaPeaks=${peaks.length}, peakIntervalsMs=[${peakIntervalsMs.map((value) => value.toFixed(1)).join(',')}], lumaFrames5to8s=[${luma.slice(125, 200).map((value) => value.toFixed(2)).join(',')}].`);
+    console.info(`[C-1049] ${frameCaptureFallback ? 'fixed-frame fallback' : 'recordVideo'} clip=${evidenceClip}, durationSec=${probe.toFixed(3)}, lumaFrames=${luma.length}, longestNearFlatFrames=${flatFrames}, lumaPeaks=${peaks.length}, peakIntervalsMs=[${peakIntervalsMs.map((value) => value.toFixed(1)).join(',')}], lumaFrames5to8s=[${luma.slice(125, 200).map((value) => value.toFixed(2)).join(',')}].`);
     if (recorded) {
       expect.soft(recorded.callbacks, 'recordVideo page should get at least 550 rAF callbacks in 10s').toBeGreaterThanOrEqual(550);
       expect.soft(recorded.activePercent, 'musicActive should stay true while recording').toBeGreaterThanOrEqual(99);
