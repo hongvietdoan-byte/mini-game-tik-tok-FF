@@ -8,6 +8,7 @@ let dashboardUrl = '';
 let dashboardServer: ViteDevServer | undefined;
 const e2eServerUrl = getE2eServerUrl();
 const outputDirectory = process.env.C0986_OUTPUT_DIR?.trim() || 'E:\\temp\\c-0986';
+const musicStatusScreenshotDirectory = 'E:\\temp\\c-0992';
 
 test.beforeAll(async ({}, workerInfo) => {
   const dashboardRoot = resolve(process.cwd(), 'apps/dashboard');
@@ -127,5 +128,82 @@ test('C-0986 exposes the Quẩy switch and one fixed-width party button at four 
       fullPage: true,
       animations: 'disabled',
     });
+  }
+});
+
+test('C-1020 captures the MUSIC button and longest beat status at five operator sizes', async ({ browser, page }) => {
+  test.setTimeout(60_000);
+  mkdirSync(musicStatusScreenshotDirectory, { recursive: true });
+  async function prepareMusicStatusPage(target: Page, viewport: [number, number]) {
+    await target.setViewportSize({ width: viewport[0], height: viewport[1] });
+    await target.addInitScript(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+      localStorage.setItem('quiz.setupDone', '1');
+    });
+    await target.goto(`${dashboardUrl}/?mock=1&cinema=1&p3=2`);
+    await expect(target.getByTestId('cinema-dashboard')).toBeVisible();
+    await target.getByRole('tab', { name: 'Video' }).click();
+    await target.evaluate(async () => {
+      const moduleUrl = new URL('/src/cinemaApi.ts', window.location.origin).href;
+      const loaded = await import(/* @vite-ignore */ moduleUrl) as {
+        cinemaApi: { listMedia: (token: string) => Promise<{ media: Array<{ id: string; beatStatus?: string }> }> };
+      };
+      const media = await loaded.cinemaApi.listMedia('');
+      const selected = media.media.find((item) => item.id === 'p3-file-awards');
+      if (!selected) throw new Error('Thiếu video P3 đang phát cho ảnh C-1020.');
+      selected.beatStatus = 'LOW_CONFIDENCE';
+    });
+    await target.getByTestId('cinema-hype-led-toggle').click();
+    const musicButton = target.getByTestId('cinema-hype-led-music');
+    await expect(musicButton).toBeEnabled();
+    await musicButton.click();
+    await expect(musicButton).toHaveAttribute('aria-pressed', 'true');
+    await expect(target.getByTestId('cinema-hype-led-beat-status')).toHaveText('MV này khó bắt nhịp, đèn chạy tốc độ Vừa');
+  }
+
+  async function captureMusicStatus(target: Page, filename: string) {
+    const panel = target.getByTestId('cinema-hype-led-panel');
+    await target.getByTestId('cinema-hype-led-music').scrollIntoViewIfNeeded();
+    const metrics = await panel.evaluate((element) => {
+      const speedButtons = Array.from(element.querySelectorAll<HTMLElement>('.cinema-hype-led-speeds button'));
+      const status = element.querySelector<HTMLElement>('[data-testid="cinema-hype-led-beat-status"]');
+      if (!status) throw new Error('Thiếu trạng thái beatStatus để chụp C-1020.');
+      const statusBounds = status.getBoundingClientRect();
+      return {
+        panelWidth: element.clientWidth,
+        panelScrollWidth: element.scrollWidth,
+        statusText: status.textContent?.trim(),
+        statusInsidePanel: statusBounds.left >= element.getBoundingClientRect().left - 1 && statusBounds.right <= element.getBoundingClientRect().right + 1,
+        statusOverlapsButton: speedButtons.some((button) => {
+          const bounds = button.getBoundingClientRect();
+          return statusBounds.left < bounds.right && statusBounds.right > bounds.left
+            && statusBounds.top < bounds.bottom && statusBounds.bottom > bounds.top;
+        }),
+      };
+    });
+    expect(metrics.statusText).toBe('MV này khó bắt nhịp, đèn chạy tốc độ Vừa');
+    expect(metrics.panelScrollWidth).toBeLessThanOrEqual(metrics.panelWidth + 1);
+    expect(metrics.statusInsidePanel).toBe(true);
+    expect(metrics.statusOverlapsButton).toBe(false);
+    await target.screenshot({ path: join(musicStatusScreenshotDirectory, filename), fullPage: true, animations: 'disabled' });
+  }
+
+  await prepareMusicStatusPage(page, [1_920, 1_000]);
+  await captureMusicStatus(page, 'music-status-1920x1000.png');
+  await page.setViewportSize({ width: 1_360, height: 1_000 });
+  await captureMusicStatus(page, 'music-status-1360x1000.png');
+  await page.setViewportSize({ width: 1_100, height: 1_000 });
+  await captureMusicStatus(page, 'music-status-1100x1000.png');
+  await page.setViewportSize({ width: 900, height: 1_000 });
+  await captureMusicStatus(page, 'music-status-900x1000.png');
+
+  const zoomContext = await browser.newContext({ viewport: { width: 1_536, height: 800 }, deviceScaleFactor: 1.25 });
+  try {
+    const zoomPage = await zoomContext.newPage();
+    await prepareMusicStatusPage(zoomPage, [1_536, 800]);
+    await captureMusicStatus(zoomPage, 'music-status-1920-zoom-125.png');
+  } finally {
+    await zoomContext.close();
   }
 });
