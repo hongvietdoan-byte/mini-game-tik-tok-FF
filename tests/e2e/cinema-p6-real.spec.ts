@@ -932,6 +932,10 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
       await loadConfirmation.getByRole('button', { name: 'Vẫn mở' }).click();
     }
     const overlayTally = overlay.getByTestId('cinema-poll-result-tally');
+    // MV đang chiếu: mặc định dùng thanh gọn, người điều khiển vẫn đổi sang khung lớn được.
+    await expect(overlay.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'POLLC', { timeout: 10_000 });
+    await expect(overlay.getByTestId('cinema-poll-compact-option')).toHaveCount(3);
+    await pollPanel.getByRole('button', { name: 'Khung lớn' }).click();
     await expect(overlay.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'POLL', { timeout: 10_000 });
     await expect(overlayTally.getByTestId('cinema-poll-tally-row')).toHaveCount(3);
     await expect.poll(async () => await Promise.all([
@@ -1006,9 +1010,9 @@ test('C-0620 real Cinema upload, link jobs, playback, MC and poll run twice with
       const newQuestionLoadConfirmation = page.getByRole('dialog', { name: 'Phòng đang đông' });
       if (await newQuestionLoadConfirmation.isVisible().catch(() => false))
         await newQuestionLoadConfirmation.getByRole('button', { name: 'Vẫn mở' }).click();
-      await expect(overlay.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'POLL', { timeout: 10_000 });
+      await expect(overlay.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'POLLC', { timeout: 10_000 });
       await expect.poll(() => pollOpenBodies.length).toBe(previousOpenCount + 1);
-      expect(pollOpenBodies.at(-1)).toMatchObject({ title: 'P6 câu hỏi lượt 1', display: 'FULL' });
+      expect(pollOpenBodies.at(-1)).toMatchObject({ title: 'P6 câu hỏi lượt 1', display: 'COMPACT' });
       await pollPanel.getByRole('button', { name: 'Đóng ngay' }).click();
       await expect(overlay.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'POLLC', { timeout: 10_000 });
     }

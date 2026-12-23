@@ -657,7 +657,7 @@ const CinemaHypeLitStick = memo(function CinemaHypeLitStick({ item, person, rend
     stickNameplateExposedHeight, stickHeadWidth, stickWidth, stickPivotX, stickPivotY, stickSide,
     stickGroup, stickExposedHeight, blur } = geometry;
   const phaseMs = ((Date.now() + clockOffsetMs) % 1_200 + 1_200) % 1_200;
-  const led = ledStickFrame(Date.now() + clockOffsetMs, motionEnabled ? ledSettings : { ...ledSettings, pattern: 'STEADY' },
+  const led = ledStickFrame(motionEnabled ? Date.now() + clockOffsetMs : 0, motionEnabled ? ledSettings : { ...ledSettings, pattern: 'STEADY' },
     item.playerId ?? personKey, item.seat.column);
   return <div ref={frameRef} className={`cinema-hype-lit-person${person.dance && motionEnabled ? ' cinema-hype-dancer' : ''}`}
     data-player-id={item.playerId ?? ''} data-seat-id={item.seat.seatId} data-person-key={personKey}
@@ -1035,7 +1035,8 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
       const effectiveSettings = motionEnabled ? playbackSettings : { ...playbackSettings, pattern: 'STEADY' as const };
       const pulseEnabled = motionEnabled && musicActive && effectiveSettings.pattern !== 'STEADY';
       const legacyAuto = motionEnabled && isLegacyCinemaLedSettings(playbackSettings);
-      const frameNow = musicTimeline?.virtualNowMs ?? now;
+      // Giảm chuyển động hoặc tắt hiệu ứng: giữ nguyên một màu, không đổi theo đồng hồ.
+      const frameNow = motionEnabled ? musicTimeline?.virtualNowMs ?? now : 0;
       const frame = ledFrame(frameNow, effectiveSettings);
       const beatMs = effectiveSettings.speed === 'TAP' ? effectiveSettings.tap?.periodMs ?? 600
         : effectiveSettings.speed === 'SLOW' ? 900 : effectiveSettings.speed === 'FAST' ? 400 : 600;
@@ -1105,7 +1106,8 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
         for (const stick of stage.querySelectorAll<HTMLElement>('.cinema-hype-lit-stick'))
           stick.style.setProperty('--hype-stick-wave-phase', phase);
       }
-      if (motionEnabled && (effectiveSettings.pattern !== 'STEADY' || musicActive)) {
+      // Sáng đều vẫn phải theo đồng hồ khi màu là Tự đổi, nếu không que vào sau sẽ lệch màu cả rạp.
+      if (motionEnabled && (effectiveSettings.pattern !== 'STEADY' || effectiveSettings.colorMode === 'AUTO' || musicActive)) {
         const nextSectionPositionMs = musicActive && beats && videoPositionMs !== null
           ? beats.sections.reduce((next, section) => {
             for (const boundary of [section.startMs, section.endMs])

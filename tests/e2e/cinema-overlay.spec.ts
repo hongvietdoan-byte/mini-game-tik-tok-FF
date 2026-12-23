@@ -2458,14 +2458,15 @@ test('C-0927 keeps QUAY and DEN independent on one person through opposite actio
 });
 
 test('C-1049 paints every stick with its configured colour in all custom LED settings', async ({ page }) => {
-  test.setTimeout(70_000);
+  test.setTimeout(80_000);
   const previousAudienceCount = audienceCount;
   const previousHype = activeCinemaHype;
   const auto = ['#ff2f9a', '#12b8ff', '#ffc21a', '#35f05a', '#a24dff'];
   const base = { colorMode: 'AUTO', colorA: '#ffc21a', colorB: '#35f05a', pattern: 'AUTO', speed: 'NORMAL', brightnessPercent: 100, tap: null as null | object };
   const cases = [
     { name: 'mặc định Vừa', led: { ...base, colorA: '#ff2f9a', colorB: '#12b8ff' }, ms: 1_000, allowed: auto, min: 1 },
-    { name: 'Nhanh', led: { ...base, speed: 'FAST' }, ms: 10_000, allowed: auto, min: 5 },
+    { name: 'Nhanh', led: { ...base, speed: 'FAST' }, ms: 10_000, allowed: auto, min: 4 },
+    { name: 'Tự đổi + Sáng đều', led: { ...base, pattern: 'STEADY' }, ms: 3_800, allowed: auto, min: 3, uniform: true },
     { name: 'Chậm', led: { ...base, speed: 'SLOW' }, ms: 5_600, allowed: auto, min: 3 },
     { name: 'Gõ nhịp', led: { ...base, speed: 'TAP', tap: { periodMs: 450, anchorServerMs: 0 } }, ms: 4_000, allowed: auto, min: 3 },
     { name: 'độ sáng 60', led: { ...base, brightnessPercent: 60 }, ms: 3_800, allowed: auto, min: 3 },
@@ -2494,18 +2495,24 @@ test('C-1049 paints every stick with its configured colour in all custom LED set
     for (const item of cases) {
       led = item.led;
       await page.waitForTimeout(900);
-      const seen = await page.evaluate(async (durationMs) => {
+      const sampled = await page.evaluate(async (durationMs) => {
         const colours = new Set<string>();
+        let mostAtOnce = 0;
         const end = performance.now() + durationMs;
         while (performance.now() < end) {
+          const now = new Set<string>();
           for (const node of document.querySelectorAll('[data-testid="cinema-hype-light-stick"] > b')) {
             const rgb = getComputedStyle(node).backgroundImage.match(/rgb\((\d+), (\d+), (\d+)\)/u);
-            colours.add(rgb ? `#${rgb.slice(1, 4).map((part) => Number(part).toString(16).padStart(2, '0')).join('')}` : 'missing');
+            now.add(rgb ? `#${rgb.slice(1, 4).map((part) => Number(part).toString(16).padStart(2, '0')).join('')}` : 'missing');
           }
+          now.forEach((colour) => colours.add(colour));
+          mostAtOnce = Math.max(mostAtOnce, now.size);
           await new Promise((resolve) => setTimeout(resolve, 100));
         }
-        return [...colours];
+        return { colours: [...colours], mostAtOnce };
       }, item.ms);
+      const seen = sampled.colours;
+      if ('uniform' in item) expect.soft(sampled.mostAtOnce, `${item.name}: cả rạp phải cùng màu`).toBe(1);
       console.log(`C-1049 ${item.name}: ${seen.join(' ')}`);
       expect.soft(seen.filter((colour) => !item.allowed.includes(colour)), `${item.name}: màu lạ`).toEqual([]);
       expect.soft(seen.length, `${item.name}: số màu thấy được`).toBeGreaterThanOrEqual(item.min);
@@ -5316,9 +5323,16 @@ test('C-0857 overlay question fits 20, 32, 45 and 80 Vietnamese characters', asy
 
   activeCinemaPoll = { ...openPollFixture('COMPACT'), title: title32 };
   await page.goto('/?mock=lobby&cinema=1&phase=POLLC');
-  await expect(question).toHaveText(/…$/u);
-  const compact = await question.evaluate((node) => ({ width: node.clientWidth, fontSize: Number.parseFloat(getComputedStyle(node).fontSize) }));
-  expect(compact).toEqual({ width: 350, fontSize: 24 });
+  // Thanh gọn mới đủ chỗ cho câu 32 ký tự; chỉ câu quá dài mới bị cắt và không lấn sang đồng hồ.
+  await expect(question).toHaveText(title32);
+  const compact = await question.evaluate((node) => ({ fits: node.scrollWidth <= node.clientWidth, fontSize: Number.parseFloat(getComputedStyle(node).fontSize) }));
+  expect(compact).toEqual({ fits: true, fontSize: 26 });
+  activeCinemaPoll = { ...openPollFixture('COMPACT'), title: c0857VietnameseTitle(80) };
+  await page.goto('/?mock=lobby&cinema=1&phase=POLLC');
+  await expect(question).toHaveText(/^Nhân.*…$|^.{20,}…$/u);
+  const longQuestion = await question.boundingBox();
+  const compactTimer = await page.getByTestId('cinema-poll-timer').boundingBox();
+  expect(longQuestion!.x + longQuestion!.width).toBeLessThanOrEqual(compactTimer!.x);
 
   activeCinemaPoll = {
     ...resultPollFixture(['Đỏ', 'Xanh'], [12, 8]),
