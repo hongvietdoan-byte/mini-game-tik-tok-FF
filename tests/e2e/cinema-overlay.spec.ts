@@ -2696,7 +2696,7 @@ test('C-0933 keeps row-six head tilt visible and resumes one dance cycle when it
     await expect(frame).toHaveAttribute('data-sprite-id', 'chibi-002-a124');
     await expect.poll(() => frame.evaluate((node) => node.getAnimations().length)).toBe(2);
     await expect.poll(() => nameplate.evaluate((node) => node.getAnimations().length)).toBe(1);
-    await expect.poll(() => headImage.evaluate((node) => getComputedStyle(node).clipPath)).not.toBe('none');
+    await expect.poll(() => headImage.getAttribute('data-dance-clip')).toBe('on');
 
     const originalPhase = await frame.evaluate((node) => {
       const tilt = node.getAnimations().find((animation) => Number(animation.effect?.getTiming().duration) === 950);
@@ -2772,7 +2772,7 @@ test('C-0933 keeps row-six head tilt visible and resumes one dance cycle when it
 
     activeCinemaHype = { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
     await expect(frame).not.toHaveClass(/cinema-hype-dancer/u, { timeout: 2_000 });
-    await expect.poll(() => headImage.evaluate((node) => getComputedStyle(node).clipPath)).toBe('none');
+    await expect.poll(() => headImage.getAttribute('data-dance-clip')).toBe('off');
   } finally {
     audienceCount = previousAudienceCount;
     activeCinemaHype = previousHype;
@@ -2805,7 +2805,7 @@ test('C-0936 keeps torso clipping 100 ms after QUAY expiry and clears it after t
     const frame = page.locator(`[data-testid="cinema-audience-slot"][data-player-id="${playerId}"]`);
     const headImage = frame.locator('.cinema-person-head');
     await expect(frame).toHaveAttribute('data-hype-dance', 'on');
-    await expect.poll(() => headImage.evaluate((node) => getComputedStyle(node).clipPath)).not.toBe('none');
+    await expect.poll(() => headImage.getAttribute('data-dance-clip')).toBe('on');
     const phaseMs = await frame.evaluate((node) => Number(node.getAnimations()
       .find((animation) => Number(animation.effect?.getTiming().duration) === 950)?.currentTime ?? 0));
     const phaseInCycleMs = ((phaseMs % 950) + 950) % 950;
@@ -2823,8 +2823,8 @@ test('C-0936 keeps torso clipping 100 ms after QUAY expiry and clears it after t
     await updatedState;
     await expect(frame).toHaveAttribute('data-hype-dance', 'off', { timeout: delayUntilExpiryMs + 1_000 });
     await page.waitForTimeout(100);
-    expect(await headImage.evaluate((node) => getComputedStyle(node).clipPath)).not.toBe('none');
-    await expect.poll(() => headImage.evaluate((node) => getComputedStyle(node).clipPath), { timeout: 1_500 }).toBe('none');
+    expect(await headImage.getAttribute('data-dance-clip')).toBe('on');
+    await expect.poll(() => headImage.getAttribute('data-dance-clip'), { timeout: 1_500 }).toBe('off');
   } finally {
     audienceCount = previousAudienceCount;
     activeCinemaHype = previousHype;

@@ -6,6 +6,7 @@ import {
   cinemaAudienceLayout,
   measuredCinemaNameplateText,
   renderCinemaChair,
+  cinemaDanceClip,
   renderCinemaChibi,
   type CinemaAudiencePosition,
   type RenderedCinemaChibi,
@@ -415,11 +416,10 @@ const HypePerson = memo(function HypePerson({ item, person, renderState, onPerso
   if (!item.occupant || (!rendered && !settled)) return null;
   const frameDance = person.dance && motionEnabled;
   const { frameLeft, frameTop, frameWidth, frameHeight, pivotX, pivotY } = geometry;
-  const clipTop = Math.max(0, Math.min(frameHeight, item.chairTop - frameTop));
-  const clipLeft = Math.max(0, Math.min(frameWidth, item.chairLeft + item.chairWidth * 0.14 - frameLeft));
-  const clipRight = Math.max(clipLeft, Math.min(frameWidth, item.chairLeft + item.chairWidth * 0.86 - frameLeft));
-  const bodyClipPath = danceClipActive
-    ? `polygon(0 0, 100% 0, 100% ${clipTop}px, ${clipRight}px ${clipTop}px, ${clipRight}px 100%, ${clipLeft}px 100%, ${clipLeft}px ${clipTop}px, 0 ${clipTop}px)`
+  const clip = cinemaDanceClip(item, { left: frameLeft, top: frameTop, width: frameWidth, height: frameHeight });
+  const danceDataUrl = danceClipActive ? rendered?.danceDataUrl : undefined;
+  const bodyClipPath = danceClipActive && !danceDataUrl
+    ? `polygon(0 0, 100% 0, 100% ${clip.top}px, ${clip.right}px ${clip.top}px, ${clip.right}px 100%, ${clip.left}px 100%, ${clip.left}px ${clip.top}px, 0 ${clip.top}px)`
     : undefined;
   const style = {
     left: `${frameLeft}px`, top: `${frameTop}px`, width: `${frameWidth}px`, height: `${frameHeight}px`,
@@ -433,7 +433,7 @@ const HypePerson = memo(function HypePerson({ item, person, renderState, onPerso
     data-head-left={item.headLeft ?? frameLeft} data-head-top={item.headTop ?? frameTop}
     data-head-width={item.headWidth ?? frameWidth} data-head-height={item.headHeight ?? item.headWidth ?? frameWidth}
     data-nameplate-top={item.nameplateTop} data-body-height={frameHeight} data-pivot-x={pivotX} data-pivot-y={pivotY} aria-hidden="true" style={style}>
-    {rendered ? <img className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId} src={rendered.dataUrl} alt="" data-enter=""
+    {rendered ? <img className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId} src={danceDataUrl ?? rendered.dataUrl} data-dance-clip={danceClipActive ? 'on' : 'off'} alt="" data-enter=""
       onAnimationEnd={(event: ReactAnimationEvent<HTMLImageElement>) => {
         if (event.animationName === 'cinema-person-enter' && renderState?.signature)
           onPersonEntered(personKey, renderState.signature);
