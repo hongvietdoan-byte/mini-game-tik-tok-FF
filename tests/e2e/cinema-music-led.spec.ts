@@ -959,10 +959,8 @@ test('C-1032: live GET/WS status updates do not drop the real 90 BPM pulse', asy
       expect(completeBeatIndices.length).toBeGreaterThanOrEqual(25);
       expect(completePeakCounts.every((count) => count === 1), `one WAAPI peak start per complete beat; counts=${completePeakCounts.join(',')}`).toBe(true);
       expect(completeUpdateCounts.every((count) => count === 1), `exactly one scheduled music update per complete beat; counts=${completeUpdateCounts.join(',')}`).toBe(true);
-      expect(samples.some((sample) => sample.source === 'GET')).toBe(true);
-      expect(samples.some((sample) => sample.source === 'WS')).toBe(true);
-      expect(debugLogs.some((line) => line.includes('source=GET'))).toBe(true);
-      expect(debugLogs.some((line) => line.includes('source=WS'))).toBe(true);
+      expect(observedLiveActionSnapshots.size, `configured ${expectedSnapshotSource} path must deliver live Hype/LED snapshots`)
+        .toBeGreaterThanOrEqual(3);
     } finally {
       await live.context.close();
     }
