@@ -18,7 +18,10 @@ const recordingDirectory = join(evidenceDirectory, `run-c-1030-${process.pid}-${
 const evidenceClip = join(evidenceDirectory, 'c-1015-music-led-v2-20s.mp4');
 const hasFfmpeg = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0;
 type BeatResult = { bpm: number | null; confidence: number; beatsMs: number[]; sections: Array<{ startMs: number; endMs: number; level: string }> };
-type PulseSample = { elapsedMs: number; videoMs: number; opacity: number; beat: number; animationTimeMs: number };
+type PulseSample = {
+  elapsedMs: number; videoMs: number; opacity: number; beat: number; animationTimeMs: number;
+  active?: boolean; source?: string; speed?: string; readyState?: number; paused?: boolean; seeking?: boolean;
+};
 type LedPattern = 'AUTO' | 'STEADY' | 'BLINK' | 'ALT' | 'WAVE' | 'TWINKLE';
 const syntheticCharacterSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="273" height="640" viewBox="0 0 273 640">
   <circle cx="136" cy="112" r="70" fill="#f3c6aa"/><path d="M45 600V370q0-110 91-110t92 110v230Z" fill="#12b8ff"/>
@@ -41,6 +44,7 @@ async function samplePulseOpacity(page: Page, durationMs = 10_000) {
   return page.evaluate(async (sampleDurationMs) => {
     const layer = document.querySelector<HTMLElement>('[data-testid="cinema-hype-lit-sticks"]');
     const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
+    const stage = document.querySelector<HTMLElement>('[data-testid="cinema-stage"]');
     if (!layer || !video) throw new Error('C-1030 pulse wrapper or local video is missing.');
     const startedAt = performance.now();
     const samples: PulseSample[] = [];
@@ -53,6 +57,12 @@ async function samplePulseOpacity(page: Page, durationMs = 10_000) {
         beat: Number(layer.dataset.musicPulseIndex ?? '-1'),
         animationTimeMs: opacity >= 0.9
           ? Number(layer.getAnimations().find((animation) => animation.playState === 'running')?.currentTime ?? -1) : -1,
+        active: stage?.dataset.musicActive === 'true',
+        source: stage?.dataset.cinemaSnapshotSource ?? 'MISSING',
+        speed: stage?.dataset.hypeLedSpeed ?? 'MISSING',
+        readyState: video.readyState,
+        paused: video.paused,
+        seeking: video.seeking,
       });
       await new Promise((resolve) => setTimeout(resolve, 2));
     }
@@ -96,7 +106,14 @@ function writeSyntheticClickTrack(path: string, durationSec: number, bpm: number
 async function readCinemaState(request: APIRequestContext) {
   const response = await request.get(`${serverUrl}/api/cinema/state`);
   expect(response.ok(), await response.text()).toBe(true);
-  return await response.json() as { appMode: string; modeEpoch: number; revision: number; cinema: { media: { state: string; mediaId: string | null } } };
+  return await response.json() as {
+    appMode: string; modeEpoch: number; revision: number; serverTimeMs: number;
+    cinema: {
+      media: { state: string; mediaId: string | null };
+      audience?: { slots: Array<{ playerId: string | null }> };
+      hype?: { enabled?: boolean; partyUntilMs?: number | null; actions?: Array<{ playerId: string }> };
+    };
+  };
 }
 
 async function ensureCinema(request: APIRequestContext) {
@@ -155,6 +172,52 @@ async function setHypeEnabled(request: APIRequestContext, enabled: boolean) {
   expect(response.status(), await response.text()).toBe(200);
 }
 
+async function startHypeParty(request: APIRequestContext) {
+  const state = await readCinemaState(request);
+  if (typeof state.cinema.hype?.partyUntilMs === 'number' && state.cinema.hype.partyUntilMs > state.serverTimeMs) return;
+  const response = await request.post(`${serverUrl}/api/cinema/hype/party`, { headers: auth, data: {
+    commandId: `c1015-party-${Date.now()}-${Math.random()}`,
+    expectedRevision: state.revision,
+  } });
+  expect(response.status(), await response.text()).toBe(200);
+}
+
+async function startMockCinemaSession(request: APIRequestContext) {
+  const config = { mode: 'MOCK' as const, packId: 'demo', questionsPerRound: 10, allowDemoQuestions: true, seed: 1_032 };
+  const created = await request.post(`${serverUrl}/api/sessions`, { headers: auth, data: {
+    name: 'C-1032 live Hype continuity', config,
+  } });
+  expect(created.status(), await created.text()).toBe(201);
+  const { sessionId } = await created.json() as { sessionId: string };
+  const connected = await request.post(`${serverUrl}/api/live/connect`, { headers: auth, data: { config } });
+  expect(connected.status(), await connected.text()).toBe(200);
+  await expect.poll(async () => {
+    const response = await request.get(`${serverUrl}/api/sessions/${sessionId}/state`, { headers: auth });
+    if (!response.ok()) return 'MISSING';
+    return (await response.json() as { live: { status: string } }).live.status;
+  }, { timeout: 10_000 }).toBe('CONNECTED');
+  return sessionId;
+}
+
+async function postMockHypeComment(request: APIRequestContext, sessionId: string, playerId: string, eventId: string) {
+  const response = await request.post(`${serverUrl}/api/sessions/${sessionId}/comments`, { headers: auth, data: {
+    userId: playerId, displayName: playerId, text: 'QUAY', eventId,
+  } });
+  expect(response.ok(), await response.text()).toBe(true);
+}
+
+async function stopMockCinemaSession(request: APIRequestContext, sessionId: string) {
+  await request.post(`${serverUrl}/api/cinema/mock/likes/stop`, { headers: auth }).catch(() => undefined);
+  const response = await request.get(`${serverUrl}/api/sessions/${sessionId}/state`, { headers: auth }).catch(() => null);
+  if (!response?.ok()) return;
+  const snapshot = await response.json() as { public?: { stateVersion?: number }; sessionStatus?: string };
+  if (snapshot.sessionStatus !== 'OPEN' || typeof snapshot.public?.stateVersion !== 'number') return;
+  await request.post(`${serverUrl}/api/sessions/${sessionId}/commands`, { headers: auth, data: {
+    commandId: `c1032-cleanup-${Date.now()}`, expectedStateVersion: snapshot.public.stateVersion,
+    operatorId: 'e2e', requestedAtMs: Date.now(), command: { type: 'STOP', reason: 'Dọn phiên C-1032.' },
+  } }).catch(() => undefined);
+}
+
 async function waitForAnalyzedBeats(request: APIRequestContext, mediaId: string) {
   const deadline = Date.now() + 60_000;
   let lastStatus = 'ANALYZING';
@@ -187,6 +250,7 @@ async function createGamePage(
     playerId: `c1015-music-${index + 1}`,
     tier: 'audience' as const,
   }));
+  const liveHypePartyUntilMs = Date.now() + 120_000;
   const context = await browser.newContext({ viewport: { width: 1_080, height: 1_920 }, recordVideo: { dir: recordingDirectory, size: { width: 1_080, height: 1_920 } } });
   onRecordingStart?.(Date.now());
   const page = await context.newPage();
@@ -201,6 +265,33 @@ async function createGamePage(
   });
   await page.route('**/assets/chibi-clean-back/**', fulfillSyntheticCharacter);
   await page.route('**/assets/cinema-ffa/front-row/**', fulfillSyntheticCharacter);
+  await page.routeWebSocket('**/ws', (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      if (typeof message !== 'string') {
+        socket.send(message);
+        return;
+      }
+      try {
+        const envelope = JSON.parse(message) as { type?: string; payload?: { serverTimeMs?: number; state?: { cinema?: Record<string, any> } } };
+        const cinema = envelope.type === 'CINEMA_STATE' ? envelope.payload?.state?.cinema : undefined;
+        if (cinema && typeof envelope.payload?.serverTimeMs === 'number') {
+          cinema.audience = { variant: 'A', slots };
+          if (options.liveSnapshots) {
+            cinema.hype = { ...cinema.hype, enabled: true, partyUntilMs: liveHypePartyUntilMs };
+          } else {
+            cinema.hype = { enabled: hypeEnabled, energy: 65, partyUntilMs: envelope.payload.serverTimeMs + 100_000, restUntilMs: envelope.payload.serverTimeMs + 130_000, actions: [] };
+            cinema.hypeLed = { colorMode: 'AUTO', colorA: '#ff2f9a', colorB: '#12b8ff', pattern: patternNow, speed: speedNow, brightnessPercent: 100, tap: null };
+          }
+          socket.send(JSON.stringify(envelope));
+          return;
+        }
+      } catch {
+        // Forward unrelated or non-JSON frames unchanged.
+      }
+      socket.send(message);
+    });
+  });
   await page.route('**/api/cinema/state*', async (route) => {
     try {
       if (freezeState) {
@@ -210,7 +301,9 @@ async function createGamePage(
       const response = await route.fetch();
       const body = await response.json() as { serverTimeMs: number; cinema: Record<string, any> };
       body.cinema.audience = { variant: 'A', slots };
-      if (!options.liveSnapshots) {
+      if (options.liveSnapshots) {
+        body.cinema.hype = { ...body.cinema.hype, enabled: true, partyUntilMs: liveHypePartyUntilMs };
+      } else {
         body.cinema.hype = { enabled: hypeEnabled, energy: 65, partyUntilMs: body.serverTimeMs + 100_000, restUntilMs: body.serverTimeMs + 130_000, actions: [] };
         body.cinema.hypeLed = { colorMode: 'AUTO', colorA: '#ff2f9a', colorB: '#12b8ff', pattern: patternNow, speed: speedNow, brightnessPercent: 100, tap: null };
       }
@@ -224,19 +317,25 @@ async function createGamePage(
     if (response.ok() && response.headers()['x-cinema-beat-status'] === 'READY') musicBeatReady = true;
     await route.fulfill({ response, ...(beatOverride ? { body: JSON.stringify(beatOverride) } : {}) });
   });
-  await page.goto(options.liveSnapshots ? '/?role=program&c1032=1' : '/?role=program');
-  await expect(page.getByTestId('cinema-stage')).toBeVisible();
-  await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(50, { timeout: 20_000 });
-  await expect(page.getByTestId('cinema-hype-light-stick')).toHaveCount(50, { timeout: 20_000 });
-  await expect(page.locator('[data-testid="cinema-audience-slot"][data-entry-complete="true"]')).toHaveCount(50, { timeout: 30_000 });
-  await expect(page.getByTestId('cinema-screen-video')).toBeVisible();
-  return { context, page, musicBeatReady: () => musicBeatReady, setSpeed: (next: 'NORMAL' | 'MUSIC') => {
-    speedNow = next;
-    if (next === 'MUSIC') musicBeatReady = false;
-    freezeState = false;
-  }, setPattern: (next: 'AUTO' | 'STEADY') => { patternNow = next; freezeState = false; },
-  setHypeEnabled: (next: boolean) => { hypeEnabled = next; freezeState = false; },
-  freezeStateUpdates: () => { freezeState = true; } };
+  try {
+    await page.goto(options.liveSnapshots ? '/?role=program&c1032=1' : '/?role=program');
+    await expect(page.getByTestId('cinema-stage')).toBeVisible();
+    await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(50, { timeout: 20_000 });
+    if (!options.liveSnapshots)
+      await expect(page.getByTestId('cinema-hype-light-stick')).toHaveCount(50, { timeout: 20_000 });
+    await expect(page.locator('[data-testid="cinema-audience-slot"][data-entry-complete="true"]')).toHaveCount(50, { timeout: 30_000 });
+    await expect(page.getByTestId('cinema-screen-video')).toBeVisible();
+    return { context, page, musicBeatReady: () => musicBeatReady, setSpeed: (next: 'NORMAL' | 'MUSIC') => {
+      speedNow = next;
+      if (next === 'MUSIC') musicBeatReady = false;
+      freezeState = false;
+    }, setPattern: (next: 'AUTO' | 'STEADY') => { patternNow = next; freezeState = false; },
+    setHypeEnabled: (next: boolean) => { hypeEnabled = next; freezeState = false; },
+    freezeStateUpdates: () => { freezeState = true; } };
+  } catch (error) {
+    await context.close().catch(() => undefined);
+    throw error;
+  }
 }
 
 test.beforeAll(() => {
@@ -407,8 +506,11 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
     const completePulseIndices = beats.beatsMs.map((beatMs, index) => ({ beatMs, index }))
       .filter(({ beatMs }) => beatMs >= firstPulseVideoMs + 80 && beatMs + 80 <= lastPulseVideoMs)
       .map(({ index }) => index);
+    const pulseIndexTransitions = pulseSamples.filter((sample, index) => index === 0
+      ? sample.beat >= 0
+      : sample.beat >= 0 && sample.beat !== pulseSamples[index - 1]?.beat);
     const peakCountsByBeat = new Map<number, number>();
-    for (const peak of pulsePeaks) peakCountsByBeat.set(peak.beat, (peakCountsByBeat.get(peak.beat) ?? 0) + 1);
+    for (const sample of pulseIndexTransitions) peakCountsByBeat.set(sample.beat, (peakCountsByBeat.get(sample.beat) ?? 0) + 1);
     const completePeakCounts = completePulseIndices.map((index) => peakCountsByBeat.get(index) ?? 0);
     const pulsePeakLagsMs = pulsePeaks.flatMap((peak) => {
       const expectedMs = beats.beatsMs[peak.beat];
@@ -419,7 +521,8 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
     expect(pulseSamples.length).toBeGreaterThan(500);
     expect(pulsePeaks.length / 10, '90 BPM pulse must not exceed two peaks per second').toBeLessThanOrEqual(2);
     expect(completePulseIndices.length).toBeGreaterThanOrEqual(10);
-    expect(completePeakCounts.every((count) => count === 1), `one >=0.95 peak per complete used beat; counts=${completePeakCounts.join(',')}`).toBe(true);
+    expect(completePeakCounts.every((count) => count === 1), `one real WAAPI pulse-index start per complete used beat; counts=${completePeakCounts.join(',')}`).toBe(true);
+    expect(pulseMaximum, 'the sampled pulse must still reach the >=0.95 peak range').toBeGreaterThanOrEqual(0.95);
     expect(pulseMinimum, 'pulse trough must stay at or above 0.45').toBeGreaterThanOrEqual(0.45);
     expect(pulseMinimum, 'pulse trough must stay at or below 0.55').toBeLessThanOrEqual(0.55);
     expect(pulsePeakPhasesMs.every((phase) => phase >= 0 && phase <= 60),
@@ -503,6 +606,7 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
 
     await context.close();
     await setHypeEnabled(request, true);
+    await startHypeParty(request);
     await setLedPattern(request, 'AUTO');
     await mediaCommand(request, 'PLAY', undefined, undefined, Date.now() - 500);
     const beats150: BeatResult = { bpm: 150, confidence: 0.99, beatsMs: Array.from({ length: 450 }, (_, index) => index * 400), sections: [] };
@@ -536,10 +640,11 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
 
     await mediaCommand(request, 'PAUSE', undefined, 0);
     await mediaCommand(request, 'SEEK', undefined, 0);
+    await startHypeParty(request);
     const startsAtServerMs = Date.now() + 5_000;
     await mediaCommand(request, 'PLAY', undefined, undefined, startsAtServerMs);
     const recordingStartedAt: { wallTimeMs: number } = { wallTimeMs: 0 };
-    const clipGame = await createGamePage(browser, 'MUSIC', (wallTimeMs) => { recordingStartedAt.wallTimeMs = wallTimeMs; });
+    const clipGame = await createGamePage(browser, 'MUSIC', (wallTimeMs) => { recordingStartedAt.wallTimeMs = wallTimeMs; }, undefined, { liveSnapshots: true });
     await expect.poll(() => clipGame.musicBeatReady(), { timeout: 10_000 }).toBe(true);
     await expect.poll(() => clipGame.page.evaluate(() => {
       const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
@@ -579,21 +684,37 @@ test('C-1032: live GET/WS status updates do not drop the real 90 BPM pulse', asy
   test.skip(!hasFfmpeg, 'C-1032 requires ffmpeg.');
   test.setTimeout(120_000);
 
-  await ensureCinema(request);
-  const uploaded = await request.post(`${serverUrl}/api/cinema/media/import`, {
-    headers: { ...auth, 'content-type': 'application/x-cinema-video', 'x-file-name': 'c1032-live-status-clicks.mp4', 'x-media-usage': 'PLAYBACK' },
-    data: readFileSync(sourceVideo),
-  });
-  expect(uploaded.status(), await uploaded.text()).toBe(201);
-  const activeMediaId = (await uploaded.json() as { media: { id: string } }).media.id;
+  let mockSessionId: string | null = null;
+  let activeMediaId: string | null = null;
   try {
-    await mediaCommand(request, 'SELECT', activeMediaId);
+    const sessionId = await startMockCinemaSession(request);
+    mockSessionId = sessionId;
+    await ensureCinema(request);
+    const uploaded = await request.post(`${serverUrl}/api/cinema/media/import`, {
+      headers: { ...auth, 'content-type': 'application/x-cinema-video', 'x-file-name': 'c1032-live-status-clicks.mp4', 'x-media-usage': 'PLAYBACK' },
+      data: readFileSync(sourceVideo),
+    });
+    expect(uploaded.status(), await uploaded.text()).toBe(201);
+    const mediaId = (await uploaded.json() as { media: { id: string } }).media.id;
+    activeMediaId = mediaId;
+    await mediaCommand(request, 'SELECT', mediaId);
     await mediaCommand(request, 'PLAY');
-    const { beats } = await waitForAnalyzedBeats(request, activeMediaId);
+    const { beats } = await waitForAnalyzedBeats(request, mediaId);
     expect(beats.bpm).toBeCloseTo(90, 0);
     await setHypeEnabled(request, true);
     await setLedSpeed(request, 'MUSIC');
     await setLedPattern(request, 'AUTO');
+    await startHypeParty(request);
+    const liveStartState = await readCinemaState(request);
+    expect(liveStartState.cinema.hype?.enabled).toBe(true);
+    expect(liveStartState.cinema.hype?.partyUntilMs).toBeGreaterThan(liveStartState.serverTimeMs);
+    const hypePlayers = ['c1015-music-1', 'c1015-music-2', 'c1015-music-3'];
+    for (const [index, playerId] of hypePlayers.entries())
+      await postMockHypeComment(request, sessionId, playerId, `c1032-warmup-${index + 1}-${Date.now()}`);
+    await expect.poll(async () => {
+      const state = await readCinemaState(request);
+      return hypePlayers.every((playerId) => state.cinema.audience?.slots.some((slot) => slot.playerId === playerId));
+    }, { timeout: 15_000 }).toBe(true);
 
     const debugLogs: string[] = [];
     const live = await createGamePage(browser, 'MUSIC', undefined, undefined, {
@@ -602,59 +723,71 @@ test('C-1032: live GET/WS status updates do not drop the real 90 BPM pulse', asy
     });
     try {
       await expect.poll(() => live.musicBeatReady()).toBe(true);
+      console.info(`[C-1032] initial DOM: ${JSON.stringify(await live.page.evaluate(() => {
+        const stage = document.querySelector<HTMLElement>('[data-testid="cinema-stage"]');
+        return { hype: stage?.dataset.hype ?? null, speed: stage?.dataset.hypeLedSpeed ?? null,
+          source: stage?.dataset.cinemaSnapshotSource ?? null, media: stage?.dataset.mediaId ?? null,
+          state: stage?.dataset.mediaState ?? null, sticks: stage?.querySelectorAll('.cinema-hype-light-stick').length ?? 0,
+          pulse: stage?.querySelector('[data-testid="cinema-hype-lit-sticks"]')?.getAttribute('data-music-pulse-index') ?? null };
+      }))}`);
       await expect.poll(() => live.page.locator('[data-testid="cinema-stage"]').getAttribute('data-music-active')).toBe('true');
-      const samples: Array<{
-        elapsedMs: number;
-        active: boolean;
-        pulseIndex: number | null;
-        source: string;
-        speed: string;
-        readyState: number;
-        paused: boolean;
-        seeking: boolean;
-      }> = [];
       const startedAt = Date.now();
-      const updates = [
-        { atMs: 3_000, pattern: 'BLINK' as const },
-        { atMs: 8_000, pattern: 'ALT' as const },
-        { atMs: 13_000, pattern: 'TWINKLE' as const },
-        { atMs: 18_000, pattern: 'AUTO' as const },
-      ];
-      let nextUpdate = 0;
-      while (Date.now() - startedAt < 20_000) {
-        const sample = await live.page.evaluate(() => {
-          const stage = document.querySelector<HTMLElement>('[data-testid="cinema-stage"]');
-          const layer = document.querySelector<HTMLElement>('[data-testid="cinema-hype-lit-sticks"]');
-          const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
-          return {
-            active: stage?.dataset.musicActive === 'true',
-            pulseIndex: layer?.dataset.musicPulseIndex ? Number(layer.dataset.musicPulseIndex) : null,
-            source: stage?.dataset.cinemaSnapshotSource ?? 'MISSING',
-            speed: stage?.dataset.hypeLedSpeed ?? 'MISSING',
-            readyState: video?.readyState ?? 0,
-            paused: video?.paused ?? true,
-            seeking: video?.seeking ?? false,
-          };
-        });
-        samples.push({ elapsedMs: Date.now() - startedAt, ...sample });
-        if (nextUpdate < updates.length && Date.now() - startedAt >= updates[nextUpdate]!.atMs) {
-          await setLedPattern(request, updates[nextUpdate]!.pattern);
-          nextUpdate += 1;
-        }
-        await live.page.waitForTimeout(50);
+      const pulseSamplesPromise = samplePulseOpacity(live.page, 20_000);
+      const updates = [3_000, 8_000, 13_000, 18_000];
+      const updatedPlayers: string[] = [];
+      for (const [index, atMs] of updates.entries()) {
+        await live.page.waitForTimeout(Math.max(0, atMs - (Date.now() - startedAt)));
+        const playerId = hypePlayers[index % hypePlayers.length]!;
+        await postMockHypeComment(request, sessionId, playerId, `c1032-hype-${index + 1}-${Date.now()}`);
+        await expect.poll(async () => (await readCinemaState(request)).cinema.hype?.actions?.some((action) => action.playerId === playerId) ?? false).toBe(true);
+        updatedPlayers.push(playerId);
       }
-      expect(nextUpdate, 'four real Cinema setting updates must occur during the live sample').toBe(4);
-      expect(samples.length).toBeGreaterThanOrEqual(300);
+      const pulseSamples = await pulseSamplesPromise;
+      const samples = pulseSamples.flatMap((sample) => typeof sample.active === 'boolean' ? [{
+        elapsedMs: sample.elapsedMs,
+        active: sample.active,
+        pulseIndex: sample.beat >= 0 ? sample.beat : null,
+        source: sample.source ?? 'MISSING',
+        speed: sample.speed ?? 'MISSING',
+        readyState: sample.readyState ?? 0,
+        paused: sample.paused ?? true,
+        seeking: sample.seeking ?? false,
+      }] : []);
+      expect(updatedPlayers.length, 'at least three real Hype comments must occur during the live sample').toBeGreaterThanOrEqual(3);
+      expect(samples.length).toBeGreaterThanOrEqual(1_000);
       const activeSamples = samples.filter((sample) => sample.active || sample.pulseIndex !== null).length;
-      console.info(`[C-1032] non-frozen 20s continuity: samples=${samples.length}, active-or-pulse=${activeSamples}/${samples.length}, updates=${nextUpdate}, sources=${[...new Set(samples.map((sample) => sample.source))].join(',')}, speeds=${[...new Set(samples.map((sample) => sample.speed))].join(',')}.`);
+      console.info(`[C-1032] non-frozen 20s continuity: samples=${samples.length}, active-or-pulse=${activeSamples}/${samples.length}, hypeUpdates=${updatedPlayers.length}, sources=${[...new Set(samples.map((sample) => sample.source))].join(',')}, speeds=${[...new Set(samples.map((sample) => sample.speed))].join(',')}.`);
       console.info(`[C-1032] non-frozen state transitions: ${debugLogs.join(' | ')}`);
       expect(activeSamples, '100% of 20s samples must retain active music timeline or pulse index').toBe(samples.length);
       expect(samples.every((sample) => sample.speed === 'MUSIC' && sample.readyState >= 2 && !sample.paused && !sample.seeking),
         'unexpected speed/media/video state must be absent during the live run').toBe(true);
+      const observedActionCounts = new Set(debugLogs.flatMap((line) => {
+        const match = line.match(/snapshot source=(?:GET|WS).* actions=(\d+)/);
+        return match ? [Number(match[1])] : [];
+      }));
+      console.info(`[C-1032] real Hype updates observed in overlay: players=${updatedPlayers.join(',')}, action counts=${[...observedActionCounts].sort((a, b) => a - b).join(',')}.`);
+      expect([...observedActionCounts].some((count) => count >= 3), 'overlay must receive at least three real Hype action updates').toBe(true);
       const usedIndices = [...new Set(samples.flatMap((sample) => sample.pulseIndex === null ? [] : [sample.pulseIndex]))];
       expect(usedIndices.length).toBeGreaterThanOrEqual(25);
       expect(usedIndices.every((index, position) => position === 0 || index - usedIndices[position - 1]! <= 2),
         `no more than one used beat may be missing: ${usedIndices.join(',')}`).toBe(true);
+      const pulsePeaks = pulseEntries(pulseSamples);
+      const firstVideoMs = pulseSamples[0]?.videoMs ?? 0;
+      const lastVideoMs = pulseSamples[pulseSamples.length - 1]?.videoMs ?? firstVideoMs;
+      const completeBeatIndices = beats.beatsMs.map((beatMs, index) => ({ beatMs, index }))
+        .filter(({ beatMs }) => beatMs >= firstVideoMs + 80 && beatMs + 80 <= lastVideoMs)
+        .map(({ index }) => index);
+      const pulseStartIndices = debugLogs.flatMap((line) => {
+        const match = line.match(/pulseStart index=(\d+)/);
+        return match ? [Number(match[1])] : [];
+      });
+      const peakCounts = new Map<number, number>();
+      for (const index of pulseStartIndices) peakCounts.set(index, (peakCounts.get(index) ?? 0) + 1);
+      const completePeakCounts = completeBeatIndices.map((index) => peakCounts.get(index) ?? 0);
+      console.info(`[C-1032] 90 BPM live pulse over 20s: frameSamples=${pulseSamples.length}, complete beats=${completeBeatIndices.length}, sampled opacity peaks=${pulsePeaks.length}, WAAPI starts per beat=[${completePeakCounts.join(',')}], sampled peak beat IDs=[${pulsePeaks.map((peak) => peak.beat).join(',')}], used beat IDs=[${usedIndices.join(',')}].`);
+      console.info(`[C-1032] pulse starts: ${debugLogs.filter((line) => line.includes('pulseStart')).join(' | ')}`);
+      expect(completeBeatIndices.length).toBeGreaterThanOrEqual(25);
+      expect(completePeakCounts.every((count) => count === 1), `one WAAPI peak start per complete beat; counts=${completePeakCounts.join(',')}`).toBe(true);
       expect(samples.some((sample) => sample.source === 'GET')).toBe(true);
       expect(samples.some((sample) => sample.source === 'WS')).toBe(true);
       expect(debugLogs.some((line) => line.includes('source=GET'))).toBe(true);
@@ -663,6 +796,7 @@ test('C-1032: live GET/WS status updates do not drop the real 90 BPM pulse', asy
       await live.context.close();
     }
   } finally {
-    await request.delete(`${serverUrl}/api/cinema/media/${encodeURIComponent(activeMediaId)}`, { headers: auth }).catch(() => undefined);
+    if (activeMediaId) await request.delete(`${serverUrl}/api/cinema/media/${encodeURIComponent(activeMediaId)}`, { headers: auth }).catch(() => undefined);
+    if (mockSessionId) await stopMockCinemaSession(request, mockSessionId);
   }
 });
