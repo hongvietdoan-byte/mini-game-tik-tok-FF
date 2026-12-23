@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 1043,
-  "heartbeat": "2026-12-23T15:28:46+07:00",
-  "state": "blocked",
-  "task": "C-1035",
-  "note": "C-0806 gate đóng do HD-Player PID 46160; 8787 đóng. Không tắt app người dùng. Chờ và kiểm tra mỗi 60 giây theo C-1041; chưa khởi chạy test.",
+  "heartbeat": "2026-12-23T15:33:15+07:00",
+  "state": "waiting",
+  "task": "C-1022",
+  "note": "C-1035-RUN-DONE; Y-1604 updated/pushed at 6130aa09 (extra branch rerun 2/3 pass, 1 fail). C-1043 diff read; merge-tree preview clean, no merge. Waiting for C-1034-RUN-DONE; no more Playwright until then.",
   "done": []
 }
