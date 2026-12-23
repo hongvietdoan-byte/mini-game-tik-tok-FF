@@ -845,3 +845,4 @@ Phiên trước đầy context. Phiên mới: **chỉ điều phối** (memory `
 - 23/12 08:45: NGƯỜI DÙNG YÊU CẦU: lần gộp nào cũng phải kiểm code bằng graphify (trước gộp trên nhánh ghép, sau gộp trên main), báo kết quả kèm. C-1025 gửi Codex 2. Thư kế tiếp: **C-1026**.
 - 23/12 08:50: Codex 1 hiểu nhầm tin cũ (X-1582, định làm lại phần A) → C-1026. Thực tế C-1015: B `87a01a1c`, merge `1e04da4e`, C đang dở trong worktree. Thư kế tiếp: **C-1027**.
 - 23/12 09:27: C-1015 phần C dự kiến ~09:55; C-1027 cho ngưỡng khớp nhịp p95 ≤ 80 ms nếu 20 phút không xuống dưới 55. Thư kế tiếp: **C-1028**.
+- 23/12 09:40: C-1022/C-1024/C-1025 `1a72e395` ĐẠT (graphify + tự kiểm). C-1028: Codex 2 thêm test nối lại, rồi chờ full E2E; C-1029: Codex 1 merge nhánh ghép vào C-1015. Thư kế tiếp: **C-1030**.
