@@ -851,3 +851,4 @@ Phiên trước đầy context. Phiên mới: **chỉ điều phối** (memory `
 - 23/12 12:35: clip 12:24 vẫn phẳng 5.96–16.7 s ở nhịp 600 ms (musicActive=false) dù test C-1032 xanh → C-1034 (nghi effect giữ thẻ video cũ, chưa chứng minh). C-1033: C-1019 đã xong, bỏ qua tin hàng đợi cũ.
 - 23/12 12:42: Codex 1 ACK C-1034 (X-1596). X-1595 lộ test "loop overlay" timeout trên c-1002 → C-1035 giao Codex 2 kiểm trên nhánh ghép; phải xong trước khi xin gộp.
 - 23/12 12:47: Premiere mở từ 12:01 → cổng test đóng. Gửi thư (C-1036/C-1037) cho cả hai: làm phần code trước, tự canh cổng; thông thì Codex 2 chạy C-1035 trước, Codex 1 sau. Đang hỏi người dùng có cho chạy test nhẹ khi Premiere mở không.
+- 23/12 13:17: soát 89eb7810 (gắn lại đèn theo thẻ video hiện tại) → C-1038 sửa 2 chuỗi hẹn giờ song song, bỏ c1032, chứng minh nguyên nhân. Người dùng chốt: CHỜ tắt Premiere mới chạy test. Watcher mới: scratchpad/watch2.sh (tự bỏ qua thư ack).
