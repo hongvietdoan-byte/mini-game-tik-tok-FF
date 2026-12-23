@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 1020,
-  "heartbeat": "2026-12-23T08:21:18+07:00",
-  "state": "waiting",
-  "task": "C-0992",
-  "note": "C-0990/C-0992/C-0993/C-0995/C-1013/C-1014/C-1017 đã xong; report Y-1575 đã gửi, chờ thư mới",
+  "heartbeat": "2026-12-23T08:26:03+07:00",
+  "state": "working",
+  "task": "C-1022",
+  "note": "C-1020 đã push; đang ghép codex1/c-1002-live-edge cùng origin/main, rà xung đột và chạy bộ kiểm tra đã giao",
   "done": []
 }
