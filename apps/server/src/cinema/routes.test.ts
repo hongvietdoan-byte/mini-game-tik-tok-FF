@@ -206,6 +206,61 @@ describe('Cinema routes', () => {
     } finally { log.mockRestore(); await app.close(); runtime.dispose(); store.close(); }
   });
 
+  it('accepts selected YouTube live retry reports without changing playback and rejects invalid reports', async () => {
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused', () => 1_000);
+    const runtime = new CinemaRuntime(store, library, () => 1_000, () => null);
+    runtime.changeMode({ commandId: 'retry-route-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+    const selected = library.addRemote('YOUTUBE', 'abcdefghijk', 'Selected live', true);
+    const unselected = library.addRemote('YOUTUBE', 'lmnopqrstuv', 'Unselected live', true);
+    const app = Fastify();
+    const broadcast = vi.fn();
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await registerCinemaRoutes({ app, runtime, library, sameOrigin: (request) => request.headers.origin === 'http://localhost',
+      now: () => 1_000, guard: () => true, broadcast, mockLikes: noMockLikes() });
+
+    try {
+      expect((await runtime.changeMedia({ commandId: 'retry-route-select', expectedRevision: runtime.revision,
+        type: 'SELECT', mediaId: selected.id })).ok).toBe(true);
+      expect(runtime.reportRemoteMediaReady(selected.id, null)).toBe(true);
+      expect((await runtime.changeMedia({ commandId: 'retry-route-play', expectedRevision: runtime.revision, type: 'PLAY' })).ok).toBe(true);
+      broadcast.mockClear();
+
+      const url = `/api/cinema/media/${selected.id}/player-retry`;
+      const payload = { code: 5, attemptCount: 3, event: 'ERROR' as const };
+      const before = runtime.snapshot().media;
+      const revision = runtime.revision;
+
+      const missingOrigin = await app.inject({ method: 'POST', url, payload });
+      expect(missingOrigin.statusCode).toBe(403);
+      expect(missingOrigin.json()).toMatchObject({ code: 'FORBIDDEN_ORIGIN' });
+      const disallowedOrigin = await app.inject({ method: 'POST', url, headers: { origin: 'https://elsewhere.example' }, payload });
+      expect(disallowedOrigin.statusCode).toBe(403);
+      expect(disallowedOrigin.json()).toMatchObject({ code: 'FORBIDDEN_ORIGIN' });
+
+      const invalidBody = await app.inject({ method: 'POST', url, headers: { origin: 'http://localhost' },
+        payload: { code: 5, attemptCount: 0, event: 'RECONNECT', extra: true } });
+      expect(invalidBody.statusCode).toBe(422);
+      expect(invalidBody.json()).toMatchObject({ code: 'VALIDATION_FAILED' });
+      const notSelected = await app.inject({ method: 'POST', url: `/api/cinema/media/${unselected.id}/player-retry`,
+        headers: { origin: 'http://localhost' }, payload });
+      expect(notSelected.statusCode).toBe(404);
+      expect(notSelected.json()).toMatchObject({ code: 'CINEMA_MEDIA_NOT_FOUND' });
+      expect(runtime.snapshot().media).toEqual(before);
+      expect(runtime.revision).toBe(revision);
+
+      for (const event of ['ERROR', 'RECONNECT'] as const) {
+        const accepted = await app.inject({ method: 'POST', url, headers: { origin: 'http://localhost' },
+          payload: { code: 5, attemptCount: event === 'ERROR' ? 3 : 4, event } });
+        expect(accepted.statusCode).toBe(204);
+        expect(runtime.snapshot().media).toEqual(before);
+        expect(runtime.revision).toBe(revision);
+      }
+      expect(broadcast).not.toHaveBeenCalled();
+      expect(log).toHaveBeenCalledTimes(2);
+    } finally { log.mockRestore(); await app.close(); runtime.dispose(); store.close(); }
+  });
+
   it('logs the runtime playback position after successful PLAY, PAUSE, and SEEK commands', async () => {
     const store = new Store(':memory:');
     let now = 1_000;
