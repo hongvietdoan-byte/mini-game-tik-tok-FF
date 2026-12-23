@@ -23,7 +23,7 @@ import { resolveCinemaViewState, shouldRenderCinemaResult, shouldUseCinemaResult
 import { cinemaEnterDelays } from './cinemaEnter';
 import { cinemaHypeHintText, resolveCinemaHypeBarView, resolveCinemaHypeMotion, resolvePersonHype, type CinemaHypeState, type CinemaPersonHype } from './cinemaHype';
 import {
-  cinemaLedMusicFrameDelayMs, cinemaLedMusicSectionAt, cinemaLedMusicSectionFactor, cinemaLedMusicTimeline, cinemaLedSettingsForPlayback,
+  cinemaLedMusicSectionAt, cinemaLedMusicSectionFactor, cinemaLedMusicTimeline, cinemaLedSettingsForPlayback,
   isLegacyCinemaLedSettings, ledFrame, ledStickFrame, nextCinemaLedBoundary,
 } from './ledShow';
 import './cinema.css';
@@ -928,6 +928,12 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
     let timer: number | null = null;
     let active = true;
     const beats = musicBeatData?.mediaId === media.mediaId ? musicBeatData.result : null;
+    const video = ledSettings.speed === 'MUSIC' && media.kind === 'LOCAL'
+      ? stage.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]') : null;
+    const cancelScheduledUpdate = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = null;
+    };
     const clear = () => {
       delete stage.dataset.hypeLedMode;
       delete stage.dataset.hypeLedBeat;
@@ -946,18 +952,18 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
     }
     const refresh = () => {
       if (!active) return;
-      if (timer !== null) window.clearTimeout(timer);
+      cancelScheduledUpdate();
       timer = window.setTimeout(update, 0);
     };
-    const update = () => {
+    const update = (videoFramePositionMs?: number) => {
       if (!active) return;
       timer = null;
       const now = Date.now() + clockOffsetRef.current;
-      const video = media.kind === 'LOCAL' ? stage.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]') : null;
       const isMediaPlaying = media.state === 'PLAYING'
         && (media.startsAtServerMs === null || media.startsAtServerMs <= now);
       const videoPositionMs = video && video.readyState >= 2 && !video.paused && !video.ended
-        && Number.isFinite(video.currentTime) ? video.currentTime * 1_000 : null;
+        && Number.isFinite(videoFramePositionMs ?? video.currentTime)
+        ? (videoFramePositionMs ?? video.currentTime * 1_000) : null;
       const musicTimeline = ledSettings.speed === 'MUSIC' && beats && beats.confidence >= 0.3
         && beats.bpm !== null && isMediaPlaying && videoPositionMs !== null
         ? cinemaLedMusicTimeline(videoPositionMs, beats.bpm, beats.beatsMs) : null;
@@ -1006,13 +1012,27 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
           : Number.POSITIVE_INFINITY;
         const nextMusicPositionMs = musicTimeline
           ? Math.min(musicTimeline.nextBeatPositionMs, nextSectionPositionMs) : Number.POSITIVE_INFINITY;
-        timer = window.setTimeout(update, musicActive && musicTimeline && video && videoPositionMs !== null
-          ? cinemaLedMusicFrameDelayMs(nextMusicPositionMs - videoPositionMs, Math.max(0.25, video.playbackRate))
-          : Math.max(1, nextCinemaLedBoundary(now, effectiveSettings) - now));
+        if (musicActive && musicTimeline && video && videoPositionMs !== null && Number.isFinite(nextMusicPositionMs)) {
+          const playbackRate = Math.max(0.25, video.playbackRate);
+          const waitForBoundary = () => {
+            if (!active) return;
+            const currentPositionMs = video.currentTime * 1_000;
+            if (video.readyState >= 2 && !video.paused && !video.ended && currentPositionMs >= nextMusicPositionMs) {
+              update(currentPositionMs);
+              return;
+            }
+            const remainingMs = Math.max(0, (nextMusicPositionMs - currentPositionMs) / playbackRate);
+            const delayMs = remainingMs > 50 ? remainingMs - (1_000 / 30) : Math.min(16, Math.max(1, remainingMs - 1));
+            timer = window.setTimeout(waitForBoundary, Math.max(1, delayMs));
+          };
+          const remainingMs = Math.max(0, (nextMusicPositionMs - videoPositionMs) / playbackRate);
+          const firstDelayMs = remainingMs > 50 ? remainingMs - (1_000 / 30) : Math.min(16, Math.max(1, remainingMs - 1));
+          timer = window.setTimeout(waitForBoundary, Math.max(1, firstDelayMs));
+        } else {
+          timer = window.setTimeout(update, Math.max(1, nextCinemaLedBoundary(now, effectiveSettings) - now));
+        }
       }
     };
-    const video = ledSettings.speed === 'MUSIC' && media.kind === 'LOCAL'
-      ? stage.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]') : null;
     video?.addEventListener('playing', refresh);
     video?.addEventListener('pause', refresh);
     video?.addEventListener('seeking', refresh);
@@ -1021,7 +1041,7 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
     update();
     return () => {
       active = false;
-      if (timer !== null) window.clearTimeout(timer);
+      cancelScheduledUpdate();
       video?.removeEventListener('playing', refresh);
       video?.removeEventListener('pause', refresh);
       video?.removeEventListener('seeking', refresh);

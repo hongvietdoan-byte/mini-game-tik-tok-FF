@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CINEMA_HYPE_LED } from '@quiz/contracts';
 import {
-  CINEMA_LED_COLORS, cinemaLedMusicFrameDelayMs, cinemaLedMusicSectionAt, cinemaLedMusicSectionFactor, cinemaLedMusicTimeline,
+  CINEMA_LED_COLORS, cinemaLedMusicSectionAt, cinemaLedMusicSectionFactor, cinemaLedMusicTimeline,
   cinemaLedSettingsForPlayback, cinemaLedTapPeriodMs, ledFrame, ledStickFrame, nextCinemaLedBoundary,
   type CinemaLedFrame,
 } from './ledShow';
@@ -132,13 +132,6 @@ describe('ledFrame', () => {
     expect(cinemaLedMusicSectionFactor('MID')).toBe(0.8);
     expect(cinemaLedMusicSectionFactor('HIGH')).toBe(1);
     expect(cinemaLedMusicSectionFactor(null)).toBe(0.65);
-  });
-
-  it('schedules music boundaries on the next 30fps frame instead of a 1ms currentTime retry', () => {
-    expect(cinemaLedMusicFrameDelayMs(1)).toBeCloseTo(1_000 / 30 + 1, 5);
-    expect(cinemaLedMusicFrameDelayMs(34)).toBeCloseTo((2 * 1_000 / 30) + 1, 5);
-    expect(cinemaLedMusicFrameDelayMs(34, 2)).toBeCloseTo((2 * 1_000 / 30 / 2) + 1, 5);
-    expect(cinemaLedMusicFrameDelayMs(Number.NaN)).toBe(34);
   });
 
   it('needs four taps, drops intervals over 25% from the median, and doubles sub-400ms beats', () => {

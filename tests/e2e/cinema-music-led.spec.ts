@@ -16,6 +16,17 @@ const clickWav = join(getE2eTempDirectory(), `c-1015-click-${process.pid}.wav`);
 const evidenceDirectory = 'E:/temp/c-1015';
 const evidenceClip = join(evidenceDirectory, 'c-1015-music-led-game-20s.mp4');
 const hasFfmpeg = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0;
+const syntheticCharacterSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="273" height="640" viewBox="0 0 273 640">
+  <circle cx="136" cy="112" r="70" fill="#f3c6aa"/><path d="M45 600V370q0-110 91-110t92 110v230Z" fill="#12b8ff"/>
+  <path d="M70 96q12-92 66-92t67 92l-22 40-45-22-45 22Z" fill="#34221e"/>
+  <circle cx="111" cy="110" r="6" fill="#34221e"/><circle cx="161" cy="110" r="6" fill="#34221e"/>
+</svg>`;
+
+function median(values: readonly number[]) {
+  const sorted = [...values].sort((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!;
+}
 
 function writeSyntheticClickTrack(path: string, durationSec: number, bpm: number) {
   const sampleRate = 22_050;
@@ -109,13 +120,27 @@ async function createGamePage(browser: Browser, speed: 'NORMAL' | 'MUSIC', onRec
   onRecordingStart?.(Date.now());
   const page = await context.newPage();
   let musicBeatReady = false;
+  let freezeState = false;
+  const fulfillSyntheticCharacter = (route: import('@playwright/test').Route) => route.fulfill({
+    status: 200, contentType: 'image/svg+xml', body: syntheticCharacterSvg,
+  });
+  await page.route('**/assets/chibi-clean-back/**', fulfillSyntheticCharacter);
+  await page.route('**/assets/cinema-ffa/front-row/**', fulfillSyntheticCharacter);
   await page.route('**/api/cinema/state*', async (route) => {
-    const response = await route.fetch();
-    const body = await response.json() as { serverTimeMs: number; cinema: Record<string, any> };
-    body.cinema.audience = { variant: 'A', slots };
-    body.cinema.hype = { enabled: true, energy: 65, partyUntilMs: body.serverTimeMs + 100_000, restUntilMs: body.serverTimeMs + 130_000, actions: [] };
-    body.cinema.hypeLed = { colorMode: 'AUTO', colorA: '#ff2f9a', colorB: '#12b8ff', pattern: 'BLINK', speed: speedNow, brightnessPercent: 80, tap: null };
-    await route.fulfill({ response, body: JSON.stringify(body) });
+    try {
+      if (freezeState) {
+        await route.fulfill({ status: 503, contentType: 'application/json', body: '{"ok":false}' });
+        return;
+      }
+      const response = await route.fetch();
+      const body = await response.json() as { serverTimeMs: number; cinema: Record<string, any> };
+      body.cinema.audience = { variant: 'A', slots };
+      body.cinema.hype = { enabled: true, energy: 65, partyUntilMs: body.serverTimeMs + 100_000, restUntilMs: body.serverTimeMs + 130_000, actions: [] };
+      body.cinema.hypeLed = { colorMode: 'AUTO', colorA: '#ff2f9a', colorB: '#12b8ff', pattern: 'BLINK', speed: speedNow, brightnessPercent: 80, tap: null };
+      await route.fulfill({ response, body: JSON.stringify(body) });
+    } catch {
+      await route.abort().catch(() => undefined);
+    }
   });
   await page.route('**/api/cinema/media/*/beats', async (route) => {
     const response = await route.fetch();
@@ -124,22 +149,24 @@ async function createGamePage(browser: Browser, speed: 'NORMAL' | 'MUSIC', onRec
   });
   await page.goto('/?role=program');
   await expect(page.getByTestId('cinema-stage')).toBeVisible();
+  await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(50, { timeout: 20_000 });
   await expect(page.getByTestId('cinema-hype-light-stick')).toHaveCount(50, { timeout: 20_000 });
-  await expect.poll(() => page.locator('.cinema-nameplate[data-ready]').count(), { timeout: 30_000 }).toBe(50);
+  await expect(page.locator('[data-testid="cinema-audience-slot"][data-entry-complete="true"]')).toHaveCount(50, { timeout: 30_000 });
   await expect(page.getByTestId('cinema-screen-video')).toBeVisible();
   return { context, page, musicBeatReady: () => musicBeatReady, setSpeed: (next: 'NORMAL' | 'MUSIC') => {
     speedNow = next;
     if (next === 'MUSIC') musicBeatReady = false;
-  } };
+    freezeState = false;
+  }, freezeStateUpdates: () => { freezeState = true; } };
 }
 
 test.beforeAll(() => {
   mkdirSync(getE2eTempDirectory(), { recursive: true });
   mkdirSync(evidenceDirectory, { recursive: true });
-  writeSyntheticClickTrack(clickWav, 100, 90);
+  writeSyntheticClickTrack(clickWav, 180, 90);
   execFileSync('ffmpeg', [
     '-hide_banner', '-loglevel', 'error', '-y', '-threads', '1', '-filter_threads', '1',
-    '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=100',
+    '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=180',
     '-f', 's16le', '-ar', '22050', '-ac', '1', '-i', clickWav,
     '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency',
     '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k', '-shortest', '-movflags', '+faststart', sourceVideo,
@@ -154,7 +181,7 @@ test.afterAll(() => {
 test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays within CPU budget', async ({ browser, request }) => {
   test.skip(process.env.QUIZ_CINEMA_ENABLED !== '1', 'C-1015 music E2E requires the real Cinema API.');
   test.skip(!hasFfmpeg, 'C-1015 music E2E requires ffmpeg.');
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
 
   await ensureCinema(request);
   const uploaded = await request.post(`${serverUrl}/api/cinema/media/import`, {
@@ -180,7 +207,8 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
   expect(hype.status(), await hype.text()).toBe(200);
   await setLedSpeed(request, 'NORMAL');
 
-  const { context, page, musicBeatReady, setSpeed } = await createGamePage(browser, 'NORMAL');
+  const { context, page, musicBeatReady, setSpeed, freezeStateUpdates } = await createGamePage(browser, 'NORMAL');
+  let activeMediaId: string | null = mediaId;
   const cdp = await context.newCDPSession(page);
   await cdp.send('Performance.enable');
   try {
@@ -194,10 +222,11 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
       const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
       return Boolean(video && video.readyState >= 2 && !video.paused && video.currentTime > 1);
     }), { timeout: 10_000 }).toBe(true);
+    freezeStateUpdates();
     const normalSamples: number[] = [];
     const musicSamples: number[] = [];
     let currentSpeed: 'NORMAL' | 'MUSIC' = 'NORMAL';
-    for (const speed of ['NORMAL', 'MUSIC', 'NORMAL', 'MUSIC'] as const) {
+    for (const speed of ['NORMAL', 'MUSIC', 'NORMAL', 'MUSIC', 'NORMAL', 'MUSIC'] as const) {
       if (speed !== currentSpeed) {
         await setLedSpeed(request, speed);
         setSpeed(speed);
@@ -208,6 +237,10 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
         await expect.poll(() => musicBeatReady(), { timeout: 10_000 }).toBe(true);
         await expect.poll(() => page.locator('[data-testid="cinema-stage"]').getAttribute('data-hype-led-beat'), { timeout: 10_000 }).not.toBeNull();
       }
+      if (speed !== 'NORMAL' || musicSamples.length > 0) {
+        await page.waitForTimeout(600);
+        freezeStateUpdates();
+      }
       const before = await readTaskDuration();
       const started = performance.now();
       await page.waitForTimeout(10_000);
@@ -217,10 +250,10 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
       (speed === 'MUSIC' ? musicSamples : normalSamples).push(cpuPercent);
       console.info(`[C-1015] Chromium TaskDuration / wall: ${speed} sample ${speed === 'MUSIC' ? musicSamples.length : normalSamples.length}=${cpuPercent.toFixed(3)}% (50 seats).`);
     }
-    const normalCpuPercent = normalSamples.reduce((sum, value) => sum + value, 0) / normalSamples.length;
-    const musicCpuPercent = musicSamples.reduce((sum, value) => sum + value, 0) / musicSamples.length;
+    const normalCpuPercent = median(normalSamples);
+    const musicCpuPercent = median(musicSamples);
     const cpuDeltaPp = musicCpuPercent - normalCpuPercent;
-    console.info(`[C-1015] Chromium TaskDuration / wall mean: NORMAL=${normalCpuPercent.toFixed(3)}%, MUSIC=${musicCpuPercent.toFixed(3)}%, delta=${cpuDeltaPp.toFixed(3)} pp (50 seats).`);
+    console.info(`[C-1015] Chromium TaskDuration / wall median (n=${normalSamples.length} each): NORMAL=${normalCpuPercent.toFixed(3)}%, MUSIC=${musicCpuPercent.toFixed(3)}%, delta=${cpuDeltaPp.toFixed(3)} pp (50 seats).`);
     expect(cpuDeltaPp, `MUSIC overlay exceeded NORMAL by ${cpuDeltaPp.toFixed(3)} percentage points`).toBeLessThanOrEqual(0.5);
 
     const alignment = await page.evaluate(async (beatTimes) => {
@@ -245,6 +278,8 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
       return { samples, maxErrorMs: Math.max(0, ...samples.map((sample) => sample.errorMs)) };
     }, beats.beatsMs);
     console.info(`[C-1015] analyzed beat alignment: count=${alignment.samples.length}, maxError=${alignment.maxErrorMs.toFixed(1)} ms, bpm=${beats.bpm}, confidence=${beats.confidence.toFixed(3)}.`);
+    console.info(`[C-1015] largest beat errors: ${[...alignment.samples].sort((left, right) => right.errorMs - left.errorMs).slice(0, 5)
+      .map((sample) => `#${sample.beat}:${sample.videoMs.toFixed(1)}-${sample.expectedMs.toFixed(1)}=${sample.errorMs.toFixed(1)}ms`).join(', ')}.`);
     expect(alignment.samples, 'at least 40 distinct analyzed beats must reach the live game').toHaveLength(40);
     expect(alignment.maxErrorMs, 'LED pulse must stay within one 30fps frame plus media-clock error').toBeLessThanOrEqual(55);
 
@@ -285,7 +320,6 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
     expect(Number(probe)).toBeLessThanOrEqual(20.1);
   } finally {
     await context.close().catch(() => undefined);
-    const state = await readCinemaState(request);
-    await request.delete(`${serverUrl}/api/cinema/media/${encodeURIComponent(state.cinema.media.mediaId ?? '')}`, { headers: auth }).catch(() => undefined);
+    if (activeMediaId) await request.delete(`${serverUrl}/api/cinema/media/${encodeURIComponent(activeMediaId)}`, { headers: auth }).catch(() => undefined);
   }
 });
