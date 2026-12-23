@@ -36,12 +36,14 @@ export type CinemaStateResponse = Omit<CinemaStateView, 'cinema'> & {
 
 export function useCinemaState(enabled: boolean, pushed: CinemaStatePushPayload | null, socketConnected: boolean, forceHttpPoll = false) {
   const [state, setState] = useState<CinemaStateResponse | null>(null);
+  const [snapshotSource, setSnapshotSource] = useState<'UNKNOWN' | 'GET' | 'WS'>('UNKNOWN');
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const revisionGate = useRef(new CinemaPushRevisionGate());
   useEffect(() => {
     if (!enabled) {
       revisionGate.current.reset();
       setState(null);
+      setSnapshotSource('UNKNOWN');
       return;
     }
     const reconnected = revisionGate.current.updateSocketConnection(socketConnected);
@@ -53,6 +55,7 @@ export function useCinemaState(enabled: boolean, pushed: CinemaStatePushPayload 
       const next = { ...pushed.state, revision: pushed.revision, serverTimeMs: pushed.serverTimeMs };
       if (revisionGate.current.acceptPush(next.revision)) {
         setState(next);
+        setSnapshotSource('WS');
         setClockOffsetMs(next.serverTimeMs - Date.now());
       }
     }
@@ -67,6 +70,7 @@ export function useCinemaState(enabled: boolean, pushed: CinemaStatePushPayload 
           || !next.cinema || !next.cinema.media) return;
         if (shouldAcceptCinemaHttpPoll(active, next.revision)) {
           setState(next);
+          setSnapshotSource('GET');
           setClockOffsetMs(next.serverTimeMs - Date.now());
         }
       } catch { /* Overlay giữ trạng thái gần nhất khi API tạm mất kết nối. */ }
@@ -85,7 +89,7 @@ export function useCinemaState(enabled: boolean, pushed: CinemaStatePushPayload 
       window.clearTimeout(fallbackTimer);
     };
   }, [enabled, forceHttpPoll, pushed, socketConnected]);
-  return { state, clockOffsetMs };
+  return { state, clockOffsetMs, snapshotSource };
 }
 
 const CINEMA_LOGO_ASSET = '/assets/cinema-ffa/logo-ffa-tach-nen.png';
@@ -777,7 +781,7 @@ function CinemaHypeBar({ energy, partyUntilMs, restUntilMs, clockOffsetMs, colli
   </section>;
 }
 
-function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnabled, collisionVersion, stageRef, mediaPlaying }: {
+function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnabled, collisionVersion, stageRef, mediaPlaying, snapshotSource }: {
   snapshot: Pick<CinemaSnapshot, 'audience' | 'likeRules' | 'hypeLed' | 'media'>;
   hype?: CinemaHypeState;
   clockOffsetMs: number;
@@ -785,6 +789,7 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
   collisionVersion: string;
   stageRef: RefObject<HTMLDivElement | null>;
   mediaPlaying: boolean;
+  snapshotSource: 'UNKNOWN' | 'GET' | 'WS';
 }) {
   const [hypeNowMs, setHypeNowMs] = useState(() => Date.now() + clockOffsetMs);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
@@ -795,11 +800,17 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
     .map((item) => `${cinemaPersonKey(item)}:${cinemaPersonRenderSignature(item)}`).join('\n');
   const clockOffsetRef = useRef(clockOffsetMs);
   clockOffsetRef.current = clockOffsetMs;
+  const snapshotSourceRef = useRef(snapshotSource);
+  snapshotSourceRef.current = snapshotSource;
   const ledSettings = snapshot.hypeLed ?? DEFAULT_CINEMA_HYPE_LED;
   const ledSettingsKey = JSON.stringify(ledSettings);
   const media = snapshot.media;
   // Position snapshots change on every HTTP/WS poll; do not tear down and rebuild 50 LED styles for those clock samples.
   const mediaTimelineKey = `${media.mediaId ?? ''}:${media.kind ?? ''}:${media.state}:${media.startsAtServerMs ?? ''}`;
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('c1032') !== '1') return;
+    console.info(`[C-1032] snapshot source=${snapshotSource} speed=${ledSettings.speed} media=${media.mediaId ?? 'null'} kind=${media.kind} state=${media.state} startsAtServerMs=${media.startsAtServerMs ?? 'null'}`);
+  }, [ledSettingsKey, mediaTimelineKey, snapshotSource]);
   const [musicBeatData, setMusicBeatData] = useState<{ mediaId: string; result: CinemaMediaBeatsResponse } | null>(null);
   useEffect(() => {
     let active = true;
@@ -927,6 +938,8 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
     if (!stage) return;
     let timer: number | null = null;
     let active = true;
+    let lastMusicActive: boolean | null = null;
+    const debugMusic = new URLSearchParams(window.location.search).get('c1032') === '1';
     const beats = musicBeatData?.mediaId === media.mediaId ? musicBeatData.result : null;
     const video = ledSettings.speed === 'MUSIC' && media.kind === 'LOCAL'
       ? stage.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]') : null;
@@ -952,6 +965,11 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
       delete stage.dataset.hypeLedBeat;
       delete stage.dataset.hypeLedBright;
       delete stage.dataset.hypeLedCustom;
+      delete stage.dataset.musicActive;
+      delete stage.dataset.musicTimelineActive;
+      delete stage.dataset.musicBeatDataReady;
+      delete stage.dataset.hypeLedSpeed;
+      delete stage.dataset.mediaStartsAtServerMs;
       stage.style.removeProperty('--hype-led-a');
       stage.style.removeProperty('--hype-led-b');
       stage.style.removeProperty('--hype-wave-phase');
@@ -983,6 +1001,25 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
         && beats.bpm !== null && isMediaPlaying && videoPositionMs !== null
         ? cinemaLedMusicTimeline(videoPositionMs, beats.bpm, beats.beatsMs) : null;
       const musicActive = musicTimeline !== null;
+      stage.dataset.musicActive = String(musicActive);
+      stage.dataset.musicTimelineActive = String(musicTimeline !== null);
+      stage.dataset.musicBeatDataReady = String(beats !== null);
+      stage.dataset.hypeLedSpeed = ledSettings.speed;
+      stage.dataset.mediaStartsAtServerMs = media.startsAtServerMs === null ? '' : String(media.startsAtServerMs);
+      if (debugMusic && lastMusicActive !== musicActive) {
+        console.info(`[C-1032] musicActive=${musicActive} source=${snapshotSourceRef.current} reason=${JSON.stringify({
+          speed: ledSettings.speed,
+          beatData: beats === null ? 'null' : 'ready',
+          mediaState: media.state,
+          startsAtServerMs: media.startsAtServerMs,
+          nowServerMs: now,
+          videoReadyState: video?.readyState ?? null,
+          videoPaused: video?.paused ?? null,
+          videoSeeking: video?.seeking ?? null,
+          timeline: musicTimeline !== null,
+        })}`);
+      }
+      lastMusicActive = musicActive;
       const playbackSettings = cinemaLedSettingsForPlayback(ledSettings, musicActive);
       const effectiveSettings = motionEnabled ? playbackSettings : { ...playbackSettings, pattern: 'STEADY' as const };
       const pulseEnabled = motionEnabled && musicActive && effectiveSettings.pattern !== 'STEADY';
@@ -1480,7 +1517,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
   </>;
 }
 
-export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }: { state: CinemaStateResponse; clockOffsetMs?: number; mcVoiceActive?: boolean }) {
+export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false, snapshotSource = 'UNKNOWN' }: { state: CinemaStateResponse; clockOffsetMs?: number; mcVoiceActive?: boolean; snapshotSource?: 'UNKNOWN' | 'GET' | 'WS' }) {
   const lighting = state.cinema.lighting;
   const poll = state.cinema.poll;
   const pollResult = poll.state === 'RESULT' ? poll : null;
@@ -1547,6 +1584,8 @@ export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }:
     data-lighting={lighting}
     data-state={viewState}
     data-media-state={state.cinema.media.state}
+    data-media-id={state.cinema.media.mediaId ?? ''}
+    data-cinema-snapshot-source={snapshotSource}
     data-lights={houseLights.lightsOn ? 'on' : 'off'}
     data-spill={state.cinema.fx.videoSpillEnabled && state.cinema.media.kind === 'LOCAL' && !houseLights.lightsOn ? 'on' : 'off'}
     data-sparkle={state.cinema.fx.sparkleEnabled && houseLights.lightsOn ? 'on' : 'off'}
@@ -1564,7 +1603,7 @@ export function CinemaStage({ state, clockOffsetMs = 0, mcVoiceActive = false }:
     <div className="cinema-floor-reflection" aria-hidden="true"><Audience snapshot={state.cinema} reflection /></div>
     <CinemaHypeAudienceLayers snapshot={state.cinema} hype={hype} clockOffsetMs={clockOffsetMs} lightFxEnabled={lightFxEnabled}
       mediaPlaying={state.cinema.media.state === 'PLAYING'}
-      collisionVersion={`${state.cinema.mc.visible}:${viewState}:${state.cinema.poll.state}`} stageRef={stageRef} />
+      collisionVersion={`${state.cinema.mc.visible}:${viewState}:${state.cinema.poll.state}`} stageRef={stageRef} snapshotSource={snapshotSource} />
     <div className="cinema-lighting" data-layer="7" data-testid="cinema-lighting" aria-hidden="true"><i /><i /><i /><i /></div>
     <CinemaFloorLine />
     <CinemaSilk />

@@ -246,7 +246,7 @@ function App() {
   const mockCinemaEnabled = mockScene !== null && query.get('cinema') === '1';
   const { snapshot: networkSnapshot, connection, serverTimeMs, clockOffsetMs, cinemaState, appState } = useSnapshot(mockScene, overlayRole, audioState, requestedMcState, mockCinemaEnabled);
   const cinemaEnabled = networkSnapshot?.features?.cinema === true || appState?.features.cinema === true;
-  const cinemaRuntime = useCinemaState(cinemaEnabled, cinemaState, connection === 'connected', mockScene !== null);
+  const cinemaRuntime = useCinemaState(cinemaEnabled, cinemaState, connection === 'connected', mockScene !== null || query.get('c1032') === '1');
   const hudConfig = useLiveHudConfig(networkSnapshot?.hudVersion, mockScene !== null);
   useEffect(() => {
     if (requestedMock !== 'cycle') return;
@@ -286,7 +286,7 @@ function App() {
   return <ThemeProvider themeVersion={networkSnapshot?.themeVersion} mock={mockScene !== null}><ThemeHudConfigProvider config={hudConfig}><main className={`viewport viewport-${overlayRole}`} data-fit={fit} data-role={overlayRole}>
     {cinemaMode && cinemaRuntime.state ? <div id="stage" className="cinema-mode-stage" data-testid="stage" data-scene="CINEMA" data-state={cinemaRuntime.state.cinema.media.state} data-fx-level="cinema" style={{
       transform: `translate(-50%, -50%) scale(${scale})`,
-    } as React.CSSProperties}><CinemaStage state={cinemaRuntime.state} clockOffsetMs={cinemaRuntime.clockOffsetMs} mcVoiceActive={cinemaMcVoiceActive} /></div>
+    } as React.CSSProperties}><CinemaStage state={cinemaRuntime.state} clockOffsetMs={cinemaRuntime.clockOffsetMs} mcVoiceActive={cinemaMcVoiceActive} snapshotSource={cinemaRuntime.snapshotSource} /></div>
       : snapshot ? <div id="stage" className={fxLow ? 'fx-low' : undefined} data-testid="stage" data-scene={snapshot.scene} data-state={snapshot.state} data-fx-level={fxLow ? 'low' : 'full'} style={{
       transform: `translate(-50%, -50%) scale(${scale})`,
       '--safe-top': `${safeZone!.top}px`,
