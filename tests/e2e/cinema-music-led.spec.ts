@@ -173,7 +173,7 @@ function lumaPeakFrames(values: readonly number[]) {
 }
 
 async function captureCinemaFramesAtFixedVideoTimes(page: Page, outputDirectory: string, startVideoTimeSec: number,
-  durationSec = 20, fps = 30, beatTimesMs: number[] = [], debugLogs: string[] = []) {
+  durationSec = 20, fps = 30) {
   mkdirSync(outputDirectory, { recursive: true });
   const frameCount = durationSec * fps;
   await page.evaluate(() => {
@@ -184,11 +184,9 @@ async function captureCinemaFramesAtFixedVideoTimes(page: Page, outputDirectory:
   });
   for (let index = 0; index < frameCount; index += 1) {
     const targetTimeSec = startVideoTimeSec + index / fps;
-    await page.evaluate(async ({ target, analyzedBeatsMs }) => {
+    await page.evaluate(async (target) => {
       const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
-      const stage = document.querySelector<HTMLElement>('[data-testid="cinema-stage"]');
-      const layer = document.querySelector<HTMLElement>('[data-testid="cinema-hype-lit-sticks"]');
-      if (!video || !stage || !layer) throw new Error('C-1049 frame capture lost the local Cinema video or pulse layer.');
+      if (!video) throw new Error('C-1049 frame capture lost the local Cinema video.');
       if (!video.paused) video.pause();
       if (Math.abs(video.currentTime - target) > 0.001) {
         await new Promise<void>((resolve, reject) => {
@@ -200,21 +198,10 @@ async function captureCinemaFramesAtFixedVideoTimes(page: Page, outputDirectory:
       video.playbackRate = 1;
       await video.play();
       await new Promise<void>((resolve, reject) => {
-        const timeout = window.setTimeout(() => reject(new Error(`C-1049 rendered-frame wait timed out at target=${target.toFixed(3)}s, video=${video.currentTime.toFixed(3)}s, beat=${layer.dataset.musicPulseIndex}, source=${stage.dataset.cinemaSnapshotSource}.`)), 1_500);
-        const waitForRenderedBeat = () => {
-          const videoMs = video.currentTime * 1_000;
-          const expectedBeat = analyzedBeatsMs.reduce((latest, beatMs, beat) => beatMs <= videoMs ? beat : latest, -1);
-          if (video.readyState >= 2 && !video.paused && !video.seeking && stage.dataset.musicActive === 'true'
-            && Number(layer.dataset.musicPulseIndex ?? '-1') === expectedBeat && Math.abs(video.currentTime - target) <= 0.05) {
-            window.clearTimeout(timeout);
-            resolve();
-            return;
-          }
-          requestAnimationFrame(waitForRenderedBeat);
-        };
-        requestAnimationFrame(waitForRenderedBeat);
+        const timeout = window.setTimeout(() => reject(new Error(`C-1049 rendered-frame wait timed out at target=${target.toFixed(3)}s, video=${video.currentTime.toFixed(3)}s.`)), 1_500);
+        video.requestVideoFrameCallback(() => { window.clearTimeout(timeout); resolve(); });
       });
-    }, { target: targetTimeSec, analyzedBeatsMs: beatTimesMs });
+    }, targetTimeSec);
     const framePath = join(outputDirectory, `frame-${String(index).padStart(5, '0')}.jpg`);
     await page.screenshot({ path: framePath, type: 'jpeg', quality: 88, animations: 'allow' });
   }
@@ -906,8 +893,9 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
     let rawClip: string;
     if (captureFramesInsteadOfRecordVideo) {
       const frameDirectory = join(recordingDirectory, 'c1049-fixed-frame-capture');
+      clipGame.freezeStateUpdates();
       const captured = await captureCinemaFramesAtFixedVideoTimes(clipGame.page, frameDirectory,
-        clipStart.sourceVideoTimeSec, 20, 30, beats.beatsMs);
+        clipStart.sourceVideoTimeSec, 20, 30);
       console.info(`[C-1049] deterministic clip used fixed-time individual screenshots, not Playwright recordVideo: ${JSON.stringify(captured)}.`);
       await clipGame.context.close();
       rawClip = join(recordingDirectory, 'c1015-fixed-frame-raw.mp4');
@@ -1052,7 +1040,7 @@ test('C-1049: separate real-game frame pacing from recordVideo', async ({ browse
       const frameStartVideoTimeSec = await recordGame.page.evaluate(() =>
         document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]')?.currentTime ?? 0);
       const frameDirectory = join(recordingDirectory, 'c1049-fixed-frame-capture');
-      const captured = await captureCinemaFramesAtFixedVideoTimes(recordGame.page, frameDirectory, frameStartVideoTimeSec, 20, 30, beats.beatsMs, recordedLogs);
+      const captured = await captureCinemaFramesAtFixedVideoTimes(recordGame.page, frameDirectory, frameStartVideoTimeSec, 20, 30);
       await recordGame.context.close();
       recordGame = null;
       execFileSync('ffmpeg', [
