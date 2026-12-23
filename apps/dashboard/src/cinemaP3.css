@@ -121,7 +121,7 @@
 .cinema-confirm-actions .cinema-confirm-cancel { border-color: #555044; color: #e3dfd5; background: #22231e; }
 .cinema-confirm-actions .cinema-confirm-continue { border-color: #e2bd63; color: #1b160b; background: #e2bd63; }
 
-@media (min-width: 901px) and (max-width: 1599px) {
+@media (min-width: 900px) and (max-width: 1599px) {
   .cinema-control-card .cinema-card-title { flex-wrap: wrap; }
   .cinema-control-card .cinema-card-title > div:first-child { flex: 1 1 100%; }
   .cinema-control-card .cinema-hype-control { flex: 1 1 100%; min-width: 0; box-sizing: border-box; }
@@ -246,6 +246,8 @@
 @media (max-width: 1100px) {
   .cinema-dashboard-grid { grid-template-rows: auto; }
   .cinema-col-live { height: auto; min-height: 0; overflow: visible; overscroll-behavior: auto; }
+  .cinema-control-card .cinema-card-title + .cinema-preview { margin-top: 12px; }
+  .cinema-tab-list { margin-bottom: 10px; }
 }
 
 @media (min-width: 900px) and (max-width: 1100px) {

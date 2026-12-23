@@ -322,10 +322,19 @@ test('C-1057 fits the 900–1100 px Cinema dashboard and preserves layout above 
     await openScene(page, 2, [width, 900]);
     const layout = await page.evaluate(() => {
       const grid = document.querySelector<HTMLElement>('.cinema-dashboard-grid')!;
+      const controlCard = document.querySelector<HTMLElement>('.cinema-control-card')!;
+      const hype = document.querySelector<HTMLElement>('.cinema-hype-control')!;
+      const hypeActions = document.querySelector<HTMLElement>('.cinema-hype-actions')!;
+      const hypeEnergy = document.querySelector<HTMLElement>('.cinema-hype-energy')!;
+      const preview = document.querySelector<HTMLElement>('.cinema-preview')!;
+      const tabs = document.querySelector<HTMLElement>('.cinema-tab-list')!;
+      const mcVoiceStatus = document.querySelector<HTMLElement>('.cinema-mc-voice-status')!;
       const box = (element: Element) => {
         const rect = element.getBoundingClientRect();
         return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height };
       };
+      const hypeActionsBox = box(hypeActions);
+      const hypeEnergyBox = box(hypeEnergy);
       const children = Array.from(grid.children).filter((element) => (element as HTMLElement).getBoundingClientRect().width > 0).map(box);
       const overlaps: Array<[number, number]> = [];
       for (let left = 0; left < children.length; left += 1) for (let right = left + 1; right < children.length; right += 1) {
@@ -341,6 +350,13 @@ test('C-1057 fits the 900–1100 px Cinema dashboard and preserves layout above 
         pageWidth: document.documentElement.scrollWidth,
         gridWidth: grid.clientWidth,
         gridColumns: getComputedStyle(grid).gridTemplateColumns,
+        controlCardWidth: controlCard.clientWidth,
+        hypeWidth: box(hype).width,
+        hypeToPreviewGap: box(preview).top - box(hype).bottom,
+        tabsToMcVoiceGap: box(mcVoiceStatus).top - box(tabs).bottom,
+        hypeActionsEnergyCenterDelta: Math.abs(
+          (hypeActionsBox.top + hypeActionsBox.bottom) / 2 - (hypeEnergyBox.top + hypeEnergyBox.bottom) / 2,
+        ),
         children,
         overlaps,
         clippedText,
@@ -351,6 +367,14 @@ test('C-1057 fits the 900–1100 px Cinema dashboard and preserves layout above 
     expect(layout.overlaps, `${width}px overlapping dashboard columns`).toEqual([]);
     expect(layout.clippedText, `${width}px clipped dashboard text`).toEqual([]);
     if (width >= 900 && width <= 1100) expect(layout.gridColumns.trim().split(/\s+/u), `${width}px one-column layout`).toHaveLength(1);
+    if (width <= 1100) {
+      expect(layout.hypeToPreviewGap, `${width}px Quẩy-to-preview gap`).toBeGreaterThanOrEqual(10);
+      expect(layout.tabsToMcVoiceGap, `${width}px tabs-to-MC status gap`).toBeGreaterThanOrEqual(10);
+    }
+    if (width >= 900 && width <= 1100) {
+      expect(layout.hypeWidth, `${width}px Quẩy control should span the playback card`).toBeGreaterThanOrEqual(layout.controlCardWidth - 50);
+      expect(layout.hypeActionsEnergyCenterDelta, `${width}px energy should stay aligned with buttons`).toBeLessThanOrEqual(10);
+    }
     if (width === 900 || width === 1000 || width === 1100)
       await page.screenshot({ path: join(output, `cinema-${width}px.png`), fullPage: true, animations: 'disabled' });
   }
