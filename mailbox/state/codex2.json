@@ -1,14 +1,9 @@
 {
   "role": "codex2",
-  "last_read": 1020,
-  "heartbeat": "2026-12-23T14:45:49+07:00",
+  "last_read": 1039,
+  "heartbeat": "2026-12-23T15:17:13+07:00",
   "state": "blocked",
   "task": "C-1035",
   "note": "C-0806 đang đóng: HD-Player PID 46160; 8787 đóng. Sửa test bắt seeked đã sẵn trong worktree, watcher chưa khởi chạy test; tự kiểm cổng tiếp.",
-  "done": [
-    1024,
-    1025,
-    1028,
-    1037
-  ]
+  "done": []
 }
