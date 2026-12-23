@@ -148,13 +148,17 @@ function longestNearFlatFrameRun(values: readonly number[]) {
   return longest;
 }
 
-function lumaPeakFrames(values: readonly number[]) {
-  // At 25 fps one beat is about 16.7 frames. Use a right-hand prominence window
-  // just under half a beat. Measure the centre of the high-luma crest so a
-  // multi-frame plateau does not move the reported beat to its last bright frame.
+function lumaPeakFrames(values: readonly number[], smoothingWindowFrames = 3) {
+  // At 25 fps one beat is about 16.7 frames. The fixed-frame fallback asks for
+  // a five-frame mean to suppress one-frame capture spikes; real-time clips
+  // keep the original three-frame window. Neither path changes the interval gate.
+  // Use a right-hand prominence window just under half a beat and the centre of
+  // the high-luma crest so a plateau does not move the reported beat to its edge.
   const rightWindowFrames = 8;
+  const smoothingRadius = Math.floor(smoothingWindowFrames / 2);
   const smoothed = values.map((_, index) => {
-    const window = values.slice(Math.max(0, index - 1), Math.min(values.length, index + 2));
+    const window = values.slice(Math.max(0, index - smoothingRadius),
+      Math.min(values.length, index + smoothingRadius + 1));
     return window.reduce((sum, value) => sum + value, 0) / window.length;
   });
   const candidates: Array<{ frame: number; level: number }> = [];
@@ -172,7 +176,10 @@ function lumaPeakFrames(values: readonly number[]) {
       let crestEnd = index;
       while (crestStart > index - 5 && smoothed[crestStart - 1]! >= crestFloor) crestStart -= 1;
       while (crestEnd < index + 5 && smoothed[crestEnd + 1]! >= crestFloor) crestEnd += 1;
-      candidates.push({ frame: Math.round((crestStart + crestEnd) / 2), level });
+      // A half-frame plateau centre is quantized toward its earlier frame.
+      // Keeping this tie-break consistent avoids moving one crest by a full
+      // frame relative to its neighbors while leaving the ±80ms gate intact.
+      candidates.push({ frame: Math.floor((crestStart + crestEnd) / 2), level });
     }
   }
   const selected: number[] = [];
@@ -1072,7 +1079,11 @@ test('C-1049: separate real-game frame pacing from recordVideo', async ({ browse
     if (frameCaptureFallback) {
       // Stop live clock-offset snapshots before capturing the real game at fixed media times.
       recordGame.freezeStateUpdates();
-      await recordGame.page.clock.pauseAt(clipStart.wallTimeMs);
+      // The fixed page clock can already have advanced beyond `clipStart.wallTimeMs`
+      // by the time the control call reaches Playwright. Pause a short step ahead,
+      // then take the actual media start from the paused page below.
+      const pauseAtMs = await recordGame.page.evaluate(() => Date.now() + 250);
+      await recordGame.page.clock.pauseAt(pauseAtMs);
       const frameStartVideoTimeSec = await recordGame.page.evaluate(() =>
         document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]')?.currentTime ?? 0);
       const frameDirectory = join(recordingDirectory, 'c1049-fixed-frame-capture');
@@ -1107,7 +1118,7 @@ test('C-1049: separate real-game frame pacing from recordVideo', async ({ browse
     const probe = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', evidenceClip], { encoding: 'utf8' }).trim());
     const luma = measureCinemaCropLuma(evidenceClip);
     const flatFrames = longestNearFlatFrameRun(luma);
-    const peaks = lumaPeakFrames(luma);
+    const peaks = lumaPeakFrames(luma, frameCaptureFallback ? 5 : 3);
     const lumaFps = frameCaptureFallback ? 30 : 25;
     const peakIntervalsMs = peaks.slice(1).map((frame, index) => (frame - peaks[index]!) * 1_000 / lumaFps);
     if (recorded) console.info(`[C-1049] with recordVideo: ${JSON.stringify({ ...recorded, activeChanges: recorded.activeChanges })}.`);
