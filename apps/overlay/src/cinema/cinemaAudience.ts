@@ -57,6 +57,8 @@ export type RenderedCinemaChibi = {
   top: number;
   width: number;
   height: number;
+  /** First opaque output pixel per cropped x column; used to reveal only the actual protruding stick. */
+  alphaTopByX: readonly number[];
 };
 const renderedChairCache = new Map<string, Promise<string | null>>();
 
@@ -366,13 +368,40 @@ async function renderChibi(src: string, item: CinemaAudiencePosition): Promise<R
   const croppedContext = cropped.getContext('2d');
   if (!croppedContext) return null;
   croppedContext.drawImage(output, visibleBounds.left, visibleBounds.top, cropped.width, cropped.height, 0, 0, cropped.width, cropped.height);
+  const alphaTopByX = Array.from({ length: cropped.width }, (_, croppedX) => {
+    const sourceX = visibleBounds.left + croppedX;
+    for (let y = visibleBounds.top; y < visibleBounds.bottom; y += 1) {
+      if (data[(y * spriteWidth + sourceX) * 4 + 3]! > 0) return y - visibleBounds.top;
+    }
+    return -1;
+  });
   return {
     dataUrl: cropped.toDataURL('image/png'),
     left: rounded(item.seat.x - spriteWidth / 2) + visibleBounds.left,
     top: item.headTop + visibleBounds.top,
     width: cropped.width,
     height: cropped.height,
+    alphaTopByX,
   };
+}
+
+export function cinemaStickExposedHeight(
+  sprite: Pick<RenderedCinemaChibi, 'left' | 'top' | 'alphaTopByX'>,
+  stickPivotX: number,
+  stickTop: number,
+  stickHeight: number,
+) {
+  if (![stickPivotX, stickTop, stickHeight].every(Number.isFinite) || stickHeight <= 0) return 0;
+  const center = Math.round(stickPivotX - sprite.left);
+  let alphaTop = sprite.alphaTopByX[center] ?? -1;
+  if (alphaTop < 0) {
+    for (let distance = 1; distance <= 4 && alphaTop < 0; distance += 1) {
+      alphaTop = sprite.alphaTopByX[center - distance] ?? -1;
+      if (alphaTop < 0) alphaTop = sprite.alphaTopByX[center + distance] ?? -1;
+    }
+  }
+  if (alphaTop < 0) return 0;
+  return Math.max(0, Math.min(stickHeight, sprite.top + alphaTop - stickTop));
 }
 
 export function renderCinemaChibi(item: CinemaAudiencePosition) {

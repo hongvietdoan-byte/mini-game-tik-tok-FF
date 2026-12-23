@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_CINEMA_FX } from '@quiz/contracts';
+import { DEFAULT_CINEMA_FX, DEFAULT_CINEMA_HYPE_LED } from '@quiz/contracts';
 import type { CinemaSnapshot } from '@quiz/contracts';
 import { CinemaCharacterEnricher, loadCinemaBackSpriteIds } from './character-enrichment';
 
@@ -16,6 +16,7 @@ function snapshot(playerIds: string[]): CinemaSnapshot {
     media: { state: 'EMPTY', mediaId: null, kind: null, remoteId: null, positionMs: 0, durationMs: null, paused: false, startsAtServerMs: null, error: null },
     poll: { state: 'IDLE' },
     hype: { enabled: false, energy: 0, partyUntilMs: null, actions: [] },
+    hypeLed: { ...DEFAULT_CINEMA_HYPE_LED },
     audience: {
       variant: 'A',
       slots: playerIds.map((playerId, index) => ({

@@ -279,10 +279,13 @@ test('loop overlay resets LOCAL three times and fake YouTube/Drive twice without
       } else {
         const video = player;
         await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeGreaterThan(0.75);
+        const seeked = video.evaluate((element: HTMLVideoElement) => new Promise<number>((resolve) => {
+          element.addEventListener('seeked', () => resolve(element.currentTime), { once: true });
+        }));
         const previousPolls = statePolls.count;
         loopStartsAt.current = Date.now() + 1_000;
         await expect.poll(() => statePolls.count, { timeout: 5_000 }).toBeGreaterThan(previousPolls);
-        await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 5_000 }).toBeLessThan(0.5);
+        expect(await seeked).toBeLessThan(0.5);
       }
       await expect(stage).toHaveAttribute('data-media-state', 'PLAYING');
       await expect(page.getByTestId('cinema-screen-waiting').locator('img')).toHaveCount(0);

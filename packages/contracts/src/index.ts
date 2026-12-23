@@ -1188,6 +1188,8 @@ export const AppModeSchema = z.enum(['QUIZ', 'CINEMA']);
 export type AppMode = z.infer<typeof AppModeSchema>;
 export const CinemaMediaStateSchema = z.enum(['EMPTY', 'LOADING', 'READY', 'PLAYING', 'PAUSED', 'ENDED', 'ERROR']);
 export type CinemaMediaState = z.infer<typeof CinemaMediaStateSchema>;
+export const CinemaMediaBeatStatusSchema = z.enum(['NONE', 'ANALYZING', 'READY', 'LOW_CONFIDENCE', 'UNSUPPORTED', 'FAILED']);
+export type CinemaMediaBeatStatus = z.infer<typeof CinemaMediaBeatStatusSchema>;
 export const CinemaMediaKindSchema = z.enum(['LOCAL', 'YOUTUBE', 'DRIVE']);
 export type CinemaMediaKind = z.infer<typeof CinemaMediaKindSchema>;
 export const CinemaMediaUsageSchema = z.enum(['PLAYBACK', 'BACKGROUND']);
@@ -1366,6 +1368,46 @@ export const CinemaHypeCommandSchema = z.object({
 }).strict();
 export type CinemaHypeCommand = z.infer<typeof CinemaHypeCommandSchema>;
 
+export const CinemaHypePartyCommandSchema = z.object({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+}).strict();
+export type CinemaHypePartyCommand = z.infer<typeof CinemaHypePartyCommandSchema>;
+
+export const CinemaHypeLedColorModeSchema = z.enum(['AUTO', 'SINGLE', 'DUAL', 'PER_PERSON']);
+export const CinemaHypeLedPatternSchema = z.enum(['AUTO', 'STEADY', 'BLINK', 'ALT', 'WAVE', 'TWINKLE']);
+export const CinemaHypeLedSpeedSchema = z.enum(['SLOW', 'NORMAL', 'FAST', 'TAP', 'MUSIC']);
+export const CinemaHypeLedTapSchema = z.object({
+  periodMs: z.number().int().min(400).max(1_500),
+  anchorServerMs: z.number().int().nonnegative(),
+}).strict();
+export type CinemaHypeLedTap = z.infer<typeof CinemaHypeLedTapSchema>;
+
+const CinemaHypeLedSettingsObjectSchema = z.object({
+  colorMode: CinemaHypeLedColorModeSchema.default('AUTO'),
+  colorA: z.string().regex(/^#[0-9a-f]{6}$/).default('#ff2f9a'),
+  colorB: z.string().regex(/^#[0-9a-f]{6}$/).default('#12b8ff'),
+  pattern: CinemaHypeLedPatternSchema.default('AUTO'),
+  speed: CinemaHypeLedSpeedSchema.default('NORMAL'),
+  brightnessPercent: z.number().int().min(40).max(100).default(100),
+  tap: CinemaHypeLedTapSchema.nullable().default(null),
+}).strict();
+export const CinemaHypeLedSettingsSchema = CinemaHypeLedSettingsObjectSchema.superRefine((settings, context) => {
+  if (settings.speed === 'TAP' && settings.tap === null) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['tap'], message: 'Tốc độ TAP cần có mốc nhịp.' });
+  }
+});
+export type CinemaHypeLedSettings = z.infer<typeof CinemaHypeLedSettingsSchema>;
+export const DEFAULT_CINEMA_HYPE_LED: CinemaHypeLedSettings = {
+  colorMode: 'AUTO', colorA: '#ff2f9a', colorB: '#12b8ff', pattern: 'AUTO', speed: 'NORMAL',
+  brightnessPercent: 100, tap: null,
+};
+export const CinemaHypeLedCommandSchema = CinemaHypeLedSettingsObjectSchema.partial().extend({
+  commandId: z.string().trim().min(1).max(128),
+  expectedRevision: z.number().int().nonnegative(),
+}).strict();
+export type CinemaHypeLedCommand = z.infer<typeof CinemaHypeLedCommandSchema>;
+
 export const CinemaSnapshotSchema = z.object({
   revision: z.number().int().nonnegative(),
   loop: z.boolean().default(false),
@@ -1395,6 +1437,7 @@ export const CinemaSnapshotSchema = z.object({
   }).strict(),
   likeRules: z.object({ audienceThreshold: z.number().int().min(50).max(1000) }).strict().default({ audienceThreshold: 100 }),
   hype: CinemaHypeStateSchema.default({ enabled: false, energy: 0, partyUntilMs: null, restUntilMs: null, actions: [] }),
+  hypeLed: CinemaHypeLedSettingsSchema.default(DEFAULT_CINEMA_HYPE_LED),
   mc: McDirectorStateSchema,
   lighting: CinemaLightingSchema,
   fx: CinemaFxSettingsSchema,
@@ -1475,6 +1518,8 @@ const CinemaMediaRecordBaseSchema = z.object({
   id: z.string().trim().min(1).max(128),
   label: z.string().trim().min(1).max(255),
   usage: CinemaMediaUsageSchema,
+  // Optional during rollout so records produced by older servers remain readable.
+  beatStatus: CinemaMediaBeatStatusSchema.optional(),
   durationMs: z.number().int().nonnegative().nullable(),
   videoCodec: z.string().nullable(),
   audioCodec: z.string().nullable(),
@@ -1513,6 +1558,26 @@ export const CinemaMediaRecordSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 export type CinemaMediaRecord = z.infer<typeof CinemaMediaRecordSchema>;
+
+/** Beat-analysis response for GET /api/cinema/media/:mediaId/beats. Beat arrays stay out of snapshots/WebSocket state. */
+export const CinemaMediaBeatSectionSchema = z.object({
+  startMs: z.number().int().nonnegative(),
+  endMs: z.number().int().positive(),
+  level: z.enum(['MID', 'HIGH']),
+}).strict().superRefine((section, context) => {
+  if (section.endMs <= section.startMs) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['endMs'], message: 'Đoạn nhịp phải có thời lượng dương.' });
+  }
+});
+export type CinemaMediaBeatSection = z.infer<typeof CinemaMediaBeatSectionSchema>;
+
+export const CinemaMediaBeatsResponseSchema = z.object({
+  bpm: z.number().min(70).max(180).nullable(),
+  confidence: z.number().min(0).max(1),
+  beatsMs: z.array(z.number().nonnegative()),
+  sections: z.array(CinemaMediaBeatSectionSchema),
+}).strict();
+export type CinemaMediaBeatsResponse = z.infer<typeof CinemaMediaBeatsResponseSchema>;
 
 /** Remote source link is parsed by the server; the raw URL is never persisted or returned. */
 export const CinemaRemoteMediaRequestSchema = z.object({

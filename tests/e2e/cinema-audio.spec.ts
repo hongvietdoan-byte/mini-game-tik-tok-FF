@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { DEFAULT_CINEMA_FX } from '@quiz/contracts';
+import { DEFAULT_CINEMA_FX, DEFAULT_CINEMA_HYPE_LED } from '@quiz/contracts';
 import type { CinemaAudioPlayback, CinemaAudioSequencedCommand, CinemaAudioStatus, CinemaSnapshot } from '@quiz/contracts';
 
 const silentWave = (() => {
@@ -32,6 +32,7 @@ function makeCinemaState(): { appMode: 'CINEMA' | 'QUIZ'; modeEpoch: number; rev
       media: { state: 'READY', mediaId: null, kind: null, remoteId: null, positionMs: 0, durationMs: null, paused: false, startsAtServerMs: null, error: null },
       poll: { state: 'IDLE' }, audience: { variant: 'A', slots: [] },
       hype: { enabled: false, energy: 0, partyUntilMs: null, actions: [] },
+      hypeLed: DEFAULT_CINEMA_HYPE_LED,
       likeRules: { audienceThreshold: 100 }, mc: { visible: false, mode: 'AUTO', text: null, pose: 'IDLE', cueId: null, autoHideAfterMs: 4_000 }, lighting: 'WAITING',
       fx: { ...DEFAULT_CINEMA_FX }, audio: { seq: 0, command: null as CinemaAudioSequencedCommand | null, playback: null as CinemaAudioPlayback | null },
     },

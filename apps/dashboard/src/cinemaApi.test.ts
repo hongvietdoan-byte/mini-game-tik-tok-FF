@@ -44,6 +44,40 @@ describe('Cinema API: top likes', () => {
   });
 });
 
+describe('Cinema API: hype party', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('POSTs one party command with an id, expected revision, and admin token', async () => {
+    const ack = { ok: true, commandId: 'party-1', duplicate: false, appMode: 'CINEMA', modeEpoch: 3, revision: 42 };
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(ack), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(cinemaApi.startHypeParty('admin-secret', 41)).resolves.toEqual(ack);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/cinema/hype/party');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({
+      commandId: expect.any(String), expectedRevision: 41,
+    });
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer admin-secret');
+  });
+
+  it('preserves a 409 message returned by the party endpoint', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({
+      code: 'HYPE_PARTY_ACTIVE', message: 'Đang quẩy · 4s',
+    }), { status: 409, headers: { 'Content-Type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(cinemaApi.startHypeParty('admin-secret', 41)).rejects.toMatchObject({
+      status: 409, message: 'Đang quẩy · 4s',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('Cinema API: TikTok LIVE source', () => {
   afterEach(() => vi.unstubAllGlobals());
 

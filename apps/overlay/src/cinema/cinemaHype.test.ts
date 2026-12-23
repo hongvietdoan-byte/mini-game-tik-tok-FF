@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CINEMA_HYPE, resolveCinemaHypeBarView, resolveCinemaHypeMotion, resolvePersonHype } from './cinemaHype';
+import { cinemaHypeHintText, DEFAULT_CINEMA_HYPE, resolveCinemaHypeBarView, resolveCinemaHypeMotion, resolvePersonHype } from './cinemaHype';
+
+describe('cinemaHypeHintText', () => {
+  it.each([50, 100, 1_000])('uses the configured %i-like audience threshold in both playback hints', (threshold) => {
+    expect(cinemaHypeHintText(threshold)).toEqual({
+      command: 'Gõ "QUẨY"',
+      threshold: `Đủ ${threshold} tim là có ghế`,
+      promptOnly: `Thả tim để có ghế · Đủ ${threshold} tim là vào rạp`,
+    });
+  });
+
+  it('falls back safely when the server threshold is invalid', () => {
+    expect(cinemaHypeHintText(Number.NaN).threshold).toBe('Đủ 100 tim là có ghế');
+    expect(cinemaHypeHintText(-4).threshold).toBe('Đủ 0 tim là có ghế');
+  });
+});
 
 describe('resolveCinemaHypeBarView', () => {
   it('counts down the party even when the server energy has already risen', () => {
@@ -15,6 +30,13 @@ describe('resolveCinemaHypeBarView', () => {
     expect(resolveCinemaHypeBarView(hype, 11_000)).toMatchObject({ phase: 'REST', energy: 1, secondsRemaining: 59 });
     expect(resolveCinemaHypeBarView(hype, 69_000)).toMatchObject({ phase: 'REST', energy: 98, secondsRemaining: 1 });
     expect(resolveCinemaHypeBarView(hype, 70_000)).toMatchObject({ phase: 'NORMAL', energy: 100, secondsRemaining: null });
+  });
+
+  it('uses the 10-second party plus 30-second rest window', () => {
+    const hype = { energy: 100, partyUntilMs: 10_000, restUntilMs: 40_000 };
+    expect(resolveCinemaHypeBarView(hype, 0)).toMatchObject({ phase: 'PARTY', secondsRemaining: 10 });
+    expect(resolveCinemaHypeBarView(hype, 10_000)).toMatchObject({ phase: 'REST', secondsRemaining: 30 });
+    expect(resolveCinemaHypeBarView(hype, 11_000)).toMatchObject({ phase: 'REST', secondsRemaining: 29 });
   });
 
   it('uses normal energy for a legacy payload with no rest timestamp', () => {
