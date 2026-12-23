@@ -23,6 +23,31 @@ describe('Cinema API: bounded read requests', () => {
     await result;
   });
 
+  it('times out a state body after headers arrive and lets the next read recover', async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    let signal: AbortSignal | null | undefined;
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      calls += 1;
+      if (calls > 1) return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      signal = init?.signal;
+      const response = new Response(null, { status: 200 });
+      Object.defineProperty(response, 'json', { value: () => new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      }) });
+      return response;
+    }));
+
+    const request = cinemaApi.getState();
+    const result = expect(request).rejects.toBeInstanceOf(CinemaReadTimeoutError);
+    await vi.advanceTimersByTimeAsync(CINEMA_READ_TIMEOUT_MS);
+    await result;
+    expect(signal?.aborted).toBe(true);
+
+    await expect(cinemaApi.getState()).resolves.toEqual({ ok: true });
+    expect(calls).toBe(2);
+  });
+
   it('does not add the read timeout to write commands', async () => {
     vi.useFakeTimers();
     let resolveFetch!: (response: Response) => void;

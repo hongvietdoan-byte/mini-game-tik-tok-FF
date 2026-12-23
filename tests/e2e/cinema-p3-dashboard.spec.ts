@@ -357,6 +357,43 @@ test('C-1057 fits the 900–1100 px Cinema dashboard and preserves layout above 
   writeFileSync(join(output, 'responsive-measurements.json'), `${JSON.stringify(measurements, null, 2)}\n`);
 });
 
+test('C-1058 stacks Cinema notices with a 12 px gap and no overlap', async ({ page }) => {
+  await openScene(page, 1, [1366, 900]);
+  await expect(page.getByTestId('cinema-notice-stack')).toBeAttached();
+  const layout = await page.evaluate(() => {
+    const stack = document.createElement('div');
+    stack.className = 'cinema-notice-stack';
+    for (const text of [
+      'Kết nối TikTok đang được cập nhật.',
+      'Máy chủ chưa phản hồi, đang thử lại.',
+      'Đổi sang Cinema bằng nút trên cùng để phát và điều khiển video.',
+    ]) {
+      const notice = document.createElement('div');
+      notice.className = 'cinema-toast cinema-toast-info';
+      notice.textContent = text;
+      stack.append(notice);
+    }
+    document.body.append(stack);
+    const boxes = Array.from(stack.children).map((notice) => {
+      const rect = notice.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, width: rect.width };
+    });
+    const gaps = boxes.slice(1).map((box, index) => box.top - boxes[index]!.bottom);
+    const result = { boxes, gaps, viewportWidth: window.innerWidth, pageWidth: document.documentElement.scrollWidth };
+    stack.remove();
+    return result;
+  });
+
+  expect(layout.boxes).toHaveLength(3);
+  expect(layout.pageWidth).toBeLessThanOrEqual(layout.viewportWidth);
+  for (const box of layout.boxes) {
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.right).toBeLessThanOrEqual(layout.viewportWidth);
+    expect(box.width).toBeGreaterThan(0);
+  }
+  for (const gap of layout.gaps) expect(gap).toBeGreaterThanOrEqual(12);
+});
+
 test('đổi nguồn TikTok ngay ở Cinema sau khi xác nhận dừng phiên, giữ video đang chọn', async ({ page }) => {
   await openScene(page, 1, [1920, 1080], 'p3LiveSource=former_account');
   const sessionBefore = await readP3CurrentSession(page);

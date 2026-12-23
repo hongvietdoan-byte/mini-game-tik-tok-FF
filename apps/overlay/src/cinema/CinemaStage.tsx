@@ -76,9 +76,11 @@ export function useCinemaState(enabled: boolean, pushed: CinemaStatePushPayload 
       if (refreshing) return;
       refreshing = true;
       try {
-        const response = await fetchWithTimeout('/api/cinema/state', { cache: 'no-store' }, 3_000);
-        if (!response.ok) return;
-        const next = await response.json() as CinemaStateResponse;
+        const { response, body: next } = await fetchWithTimeout('/api/cinema/state', { cache: 'no-store' }, 3_000, async (current) => {
+          if (!current.ok) return null;
+          return await current.json() as CinemaStateResponse;
+        });
+        if (!response.ok || !next) return;
         if (!next || !['QUIZ', 'CINEMA'].includes(next.appMode) || !Number.isFinite(next.serverTimeMs)
           || !next.cinema || !next.cinema.media) return;
         if (shouldAcceptCinemaHttpPoll(active, next.revision)) {

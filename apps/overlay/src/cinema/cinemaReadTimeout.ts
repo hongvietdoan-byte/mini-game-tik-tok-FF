@@ -7,7 +7,12 @@ export class CinemaReadTimeoutError extends Error {
   }
 }
 
-export async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = CINEMA_READ_TIMEOUT_MS): Promise<Response> {
+export async function fetchWithTimeout<T>(
+  input: RequestInfo | URL,
+  init: RequestInit,
+  timeoutMs: number,
+  readBody: (response: Response) => Promise<T>,
+): Promise<{ response: Response; body: T }> {
   const controller = new AbortController();
   const externalSignal = init.signal;
   let timedOut = false;
@@ -20,7 +25,9 @@ export async function fetchWithTimeout(input: RequestInfo | URL, init: RequestIn
     controller.abort();
   }, timeoutMs);
   try {
-    return await fetch(input, { ...init, signal: controller.signal });
+    const response = await fetch(input, { ...init, signal: controller.signal });
+    const body = await readBody(response);
+    return { response, body };
   } catch (error) {
     if (timedOut) throw new CinemaReadTimeoutError(timeoutMs);
     throw error;

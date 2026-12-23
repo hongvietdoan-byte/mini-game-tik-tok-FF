@@ -23,7 +23,7 @@ import { displayTikTokUsername, isValidTikTokUsername } from './tiktokSessionLog
 import { mcVoiceStatusPresentation } from './mcVoiceStatus';
 import { CINEMA_LED_COLORS, cinemaLedTapPeriodMs, ledFrame, ledStickFrame } from '../../overlay/src/cinema/ledShow';
 import { CinemaReadTimeoutError } from '../../overlay/src/cinema/cinemaReadTimeout';
-import { runSingleFlight } from './cinemaSingleFlight';
+import { runSingleFlight, type SingleFlightSlot } from './cinemaSingleFlight';
 
 function dateTimeLocal(value: number) {
   const date = new Date(value - new Date().getTimezoneOffset() * 60_000);
@@ -152,7 +152,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
   const seekDraggingRef = useRef(false);
   const seekHoldUntilRef = useRef(0);
   const [busy, setBusy] = useState(false);
-  const refreshInFlightRef = useRef<Promise<void> | null>(null);
+  const refreshInFlightRef = useRef<SingleFlightSlot<void>>({ current: null, queued: null });
   const [message, setMessage] = useState('');
   const [dimDraft, setDimDraft] = useState<number | null>(null);
   const lastSentDim = useRef<number | null>(null);
@@ -335,7 +335,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     tabButtonRefs.current[nextIndex]?.focus();
   }
 
-  const refresh = useCallback(() => runSingleFlight(refreshInFlightRef, async () => {
+  const refresh = useCallback((options: { queueIfBusy?: boolean } = {}) => runSingleFlight(refreshInFlightRef.current, async () => {
     const refreshSequence = ++refreshSequenceRef.current;
     const requestedAt = Date.now();
     try {
@@ -363,7 +363,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       if (error instanceof CinemaReadTimeoutError || error instanceof TypeError) setReadWarning(true);
       else notify(error instanceof Error ? error.message : 'Không tải được trạng thái Cinema.', 'error');
     }
-  }), [acceptCinemaState, isP3Mock, notify, token, updateMediaList]);
+  }, { queueIfBusy: options.queueIfBusy }), [acceptCinemaState, isP3Mock, notify, token, updateMediaList]);
 
   useEffect(() => client.subscribeCinema?.((update: CinemaWsUpdate) => {
     if (update.kind === 'status') {
@@ -526,7 +526,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       const ack = await cinemaApi.setCrowdVariant(token, variant, state.revision);
       if (!ack.ok) throw new Error(ack.message ?? 'Không cập nhật được phương án khán giả.');
       notify(`Đã áp dụng phương án ${variant}.`);
-      await refresh();
+      await refresh({ queueIfBusy: true });
     } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được phương án khán giả.', 'error'); }
     finally { setBusy(false); }
   }
@@ -553,7 +553,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       );
       if (!ack.ok) throw new Error(ack.message ?? 'Lệnh video bị từ chối.');
       notify('Đã nhận lệnh video.');
-      await refresh();
+      await refresh({ queueIfBusy: true });
     } catch (error) { notify(error instanceof Error ? error.message : 'Không thực hiện được lệnh video.', 'error'); }
     finally { setBusy(false); }
   }
@@ -572,7 +572,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       );
       if (!ack.ok) throw new Error(ack.message ?? 'Không cập nhật được Quẩy cùng MV.');
       notify(enabled ? 'Đã bật Quẩy cùng MV.' : 'Đã tắt Quẩy cùng MV.');
-      await refresh();
+      await refresh({ queueIfBusy: true });
     } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được Quẩy cùng MV.', 'error'); }
     finally { setBusy(false); }
   }
@@ -591,7 +591,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       );
       if (!ack.ok) throw new Error(ack.message ?? 'Không thể bật cả rạp quẩy.');
       notify('Đã nhận lệnh cả rạp quẩy.');
-      await refresh();
+      await refresh({ queueIfBusy: true });
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Không thể bật cả rạp quẩy.', 'error');
     } finally { setBusy(false); }
@@ -622,10 +622,10 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
           cinema: { ...latest.cinema, hypeLed: { ...(latest.cinema.hypeLed ?? DEFAULT_CINEMA_HYPE_LED), ...patch } },
         }, Date.now());
       }
-      await refresh();
+      await refresh({ queueIfBusy: true });
     };
     hypeLedQueueRef.current = hypeLedQueueRef.current.then(sendPatch).catch(async (error: unknown) => {
-      try { await refresh(); } catch { /* Keep the last confirmed server value for rollback. */ }
+      try { await refresh({ queueIfBusy: true }); } catch { /* Keep the last confirmed server value for rollback. */ }
       notify(error instanceof Error ? error.message : 'Không cập nhật được cài đặt đèn quẩy.', 'error');
     }).finally(() => {
       hypeLedPendingRef.current = Math.max(0, hypeLedPendingRef.current - 1);
@@ -693,7 +693,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     try {
       await send(state.revision, false);
       if (!quiet) notify('Đã cập nhật cài đặt Cinema.');
-      await refresh();
+      await refresh({ queueIfBusy: true });
       return true;
     } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được đèn và hiệu ứng Cinema.', 'error'); return false; }
     finally { if (!quiet) setBusy(false); }
@@ -736,7 +736,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     try {
       await send(state.revision, false);
       notify(mediaId ? 'Đã đặt video nền Cinema.' : 'Đã bỏ video nền Cinema.');
-      await refresh();
+      await refresh({ queueIfBusy: true });
     } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được video nền Cinema.', 'error'); }
     finally { setBusy(false); }
   }
@@ -755,7 +755,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       );
       if (!ack.ok) throw new Error(ack.message ?? 'Không cập nhật được chế độ lặp video.');
       notify(loop ? 'Đã bật lặp video.' : 'Đã tắt lặp video.');
-      await refresh();
+      await refresh({ queueIfBusy: true });
     } catch (error) { notify(error instanceof Error ? error.message : 'Không cập nhật được chế độ lặp video.', 'error'); }
     finally { setBusy(false); }
   }
@@ -794,7 +794,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
     try {
       await send(state.revision, false);
       notify('Đã gửi lệnh nhạc nền đến màn phát.');
-      await refresh();
+      await refresh({ queueIfBusy: true });
     } catch (error) { notify(error instanceof Error ? error.message : 'Không điều khiển được nhạc nền.', 'error'); }
     finally { setBusy(false); }
   }
@@ -808,7 +808,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       if (!ack.ok) throw new Error(ack.message ?? 'Không lưu được nhịp đổi ghế.');
       setSeatPaceDraft(nextPace);
       notify('Nhịp đổi ghế đã được áp dụng từ tick kế tiếp.');
-      await refresh();
+      await refresh({ queueIfBusy: true });
     } catch (error) { notify(error instanceof Error ? error.message : 'Không lưu được nhịp đổi ghế.', 'error'); }
     finally { setBusy(false); }
   }
@@ -833,7 +833,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       const ack = await cinemaApi.resetLikes(token, state.revision);
       if (!ack.ok) throw new Error(ack.message ?? 'Không đặt lại được buổi xem.');
       notify('Đã đặt lại bảng tim cho buổi xem hiện tại.');
-      await refresh();
+      await refresh({ queueIfBusy: true });
     } catch (error) { notify(error instanceof Error ? error.message : 'Không đặt lại được buổi xem.', 'error'); }
     finally { setBusy(false); }
   }
@@ -983,7 +983,7 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       mainVideoVolumeRequestInFlightRef.current = true;
       void updateFx({ mainVideoVolumePercent: next }, { quiet: true }).then(async (success) => {
         if (!success) {
-          try { await refresh(); } catch { /* Keep the last server snapshot as the rollback value. */ }
+          try { await refresh({ queueIfBusy: true }); } catch { /* Keep the last server snapshot as the rollback value. */ }
           mainVideoVolumeDraftRef.current = null;
           setMainVideoVolumeDraft(null);
           return;
@@ -1023,11 +1023,13 @@ export function CinemaPage({ token, client, snapshot, isMock }: { token: string;
       <div><span className="eyebrow">CINEMA · FFA AWARDS</span><h1>Điều khiển màn chiếu</h1><p>Video phát trên Overlay chương trình. Preview Dashboard luôn tắt tiếng.</p></div>
       <span className={'cinema-state-pill cinema-state-' + (pageStatus === 'ĐANG TẢI' ? 'loading' : selected ? mediaState?.state.toLowerCase() : 'empty')}>{pageStatus}</span>
     </section>
-    {message && <div className={'cinema-toast cinema-toast-' + messageKind} role={messageKind === 'error' ? 'alert' : 'status'}>
-      <span>{message}</span><button type="button" aria-label="Đóng thông báo" onClick={() => setMessage('')}>×</button>
-    </div>}
-    {readWarning && <div className="cinema-toast cinema-toast-info" data-testid="cinema-read-warning" role="status">Máy chủ chưa phản hồi, đang thử lại</div>}
-    {state?.appMode !== 'CINEMA' && <div className="cinema-toast cinema-toast-info" role="note">Đổi sang Cinema bằng nút trên cùng để phát và điều khiển video.</div>}
+    <div className="cinema-notice-stack" data-testid="cinema-notice-stack">
+      {message && <div className={'cinema-toast cinema-toast-' + messageKind} role={messageKind === 'error' ? 'alert' : 'status'}>
+        <span>{message}</span><button type="button" aria-label="Đóng thông báo" onClick={() => setMessage('')}>×</button>
+      </div>}
+      {readWarning && <div className="cinema-toast cinema-toast-info" data-testid="cinema-read-warning" role="status">Máy chủ chưa phản hồi, đang thử lại</div>}
+      {state?.appMode !== 'CINEMA' && <div className="cinema-toast cinema-toast-info" role="note">Đổi sang Cinema bằng nút trên cùng để phát và điều khiển video.</div>}
+    </div>
     <div className={'cinema-dashboard-grid' + (ledPanelOpen ? ' is-led-panel-open' : '')} data-p3-mock={isP3Mock ? 'true' : undefined}>
       <section className="cinema-col-live" data-testid="cinema-col-live">
         <section className="cinema-card cinema-control-card" data-testid="cinema-playback-card">

@@ -111,8 +111,23 @@ async function request<T>(path: string, token: string | null, init: RequestInit 
   if (token) headers.set('Authorization', `Bearer ${token}`);
   if (init.body && typeof init.body === 'string' && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   const requestInit = { ...init, headers };
-  const response = timeoutMs === undefined ? await fetch(path, requestInit) : await fetchWithTimeout(path, requestInit, timeoutMs);
-  const body = await response.json().catch(() => ({})) as Record<string, unknown>;
+  const readBody = async (response: Response): Promise<Record<string, unknown>> => {
+    try { return await response.json() as Record<string, unknown>; }
+    catch (error) {
+      if (error instanceof SyntaxError) return {};
+      throw error;
+    }
+  };
+  let response: Response;
+  let body: Record<string, unknown>;
+  if (timeoutMs === undefined) {
+    response = await fetch(path, requestInit);
+    body = await readBody(response);
+  } else {
+    const result = await fetchWithTimeout(path, requestInit, timeoutMs, readBody);
+    response = result.response;
+    body = result.body;
+  }
   if (!response.ok) throw new ApiError(typeof body.message === 'string' ? body.message : `Yêu cầu thất bại (${response.status}).`, response.status, typeof body.code === 'string' ? body.code : undefined, body);
   return body as T;
 }
