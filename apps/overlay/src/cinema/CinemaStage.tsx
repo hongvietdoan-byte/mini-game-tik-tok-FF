@@ -989,7 +989,6 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
       if (!active) return;
       emitCinemaMusicDebug(`[CinemaMusic] videoRefresh cause=${cause} source=${snapshotSourceRef.current} media=${media.mediaId ?? 'null'} heldMatchesCurrent=${video === stage.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]')} connected=${video?.isConnected ?? false} videoMs=${video ? (video.currentTime * 1_000).toFixed(1) : 'null'} readyState=${video?.readyState ?? 'null'} paused=${video?.paused ?? 'null'} seeking=${video?.seeking ?? 'null'}`);
       pulseNeedsRephase = true;
-      if (video?.seeking) cancelMusicPulse();
       cancelScheduledUpdate();
       timer = window.setTimeout(update, 0);
     };
@@ -1097,7 +1096,7 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
             cancelMusicPulse();
           }
         }
-      } else {
+      } else if (!video?.seeking) {
         cancelMusicPulse();
       }
       if (frame.mode === 'wave' && legacyAuto) {

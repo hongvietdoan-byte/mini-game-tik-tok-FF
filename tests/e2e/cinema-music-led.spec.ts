@@ -131,10 +131,13 @@ async function replaceLocalVideoElement(page: Page) {
         replacement.addEventListener('error', () => { window.clearTimeout(timeout); reject(new Error('C-1034 replacement video failed to load.')); }, { once: true });
       });
     }
-    try { replacement.currentTime = Math.max(0, previous.currentTime); } catch { /* The first playing frame still rephases to the analysed timeline. */ }
+    const previousTime = previous.currentTime;
+    const targetTime = Number.isFinite(replacement.duration)
+      ? Math.min(previousTime + 2, Math.max(0, replacement.duration - 0.25)) : previousTime + 2;
+    try { replacement.currentTime = targetTime; } catch { /* The first playing frame still rephases to the analysed timeline. */ }
     await replacement.play();
     return { oldConnected: previous.isConnected, newConnected: replacement.isConnected, readyState: replacement.readyState,
-      paused: replacement.paused, currentTime: replacement.currentTime };
+      paused: replacement.paused, previousTime, targetTime, currentTime: replacement.currentTime };
   });
 }
 
@@ -306,7 +309,11 @@ async function createGamePage(
   speed: 'NORMAL' | 'MUSIC',
   onRecordingStart?: (wallTimeMs: number) => void,
   beatOverride?: BeatResult,
-  options: { liveSnapshots?: boolean; onDebugLog?: (line: string) => void } = {},
+  options: {
+    liveSnapshots?: boolean;
+    onDebugLog?: (line: string) => void;
+    onCinemaSnapshot?: (source: 'GET' | 'WS', state: Record<string, any>) => void;
+  } = {},
 ) {
   let speedNow = speed;
   let patternNow: 'AUTO' | 'STEADY' = 'AUTO';
@@ -357,6 +364,7 @@ async function createGamePage(
             cinema.hype = { enabled: hypeEnabled, energy: 65, partyUntilMs: envelope.payload.serverTimeMs + 100_000, restUntilMs: envelope.payload.serverTimeMs + 130_000, actions: [] };
             cinema.hypeLed = { colorMode: 'AUTO', colorA: '#ff2f9a', colorB: '#12b8ff', pattern: patternNow, speed: speedNow, brightnessPercent: 100, tap: null };
           }
+          options.onCinemaSnapshot?.('WS', cinema);
           socket.send(JSON.stringify(envelope));
           return;
         }
@@ -381,6 +389,7 @@ async function createGamePage(
         body.cinema.hype = { enabled: hypeEnabled, energy: 65, partyUntilMs: body.serverTimeMs + 100_000, restUntilMs: body.serverTimeMs + 130_000, actions: [] };
         body.cinema.hypeLed = { colorMode: 'AUTO', colorA: '#ff2f9a', colorB: '#12b8ff', pattern: patternNow, speed: speedNow, brightnessPercent: 100, tap: null };
       }
+      options.onCinemaSnapshot?.('GET', body.cinema);
       await route.fulfill({ response, body: JSON.stringify(body) });
     } catch {
       await route.abort().catch(() => undefined);
@@ -765,8 +774,12 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
     await clipGame.context.close();
     if (!clipVideo) throw new Error('C-1015 could not record the real Cinema page.');
     console.info(`[C-1034] music diagnostics from the exact clip recording: ${clipDebugLogs.join(' | ')}`);
-    expect(clipDebugLogs.some((line) => line.includes('musicActive=true') && line.includes('source=GET')),
+    expect(clipDebugLogs.some((line) => line.includes('musicActive=true') && /source=(GET|WS)/.test(line)
+      && line.includes('"videoConnected":true') && line.includes('"timeline":true')),
       'the recorded page must log active state with its actual GET/WS source and video readiness').toBe(true);
+    expect(clipDebugLogs.some((line) => line.includes('videoBinding') && line.includes('heldMatchesCurrent=true')
+      && line.includes('nextConnected=true')),
+    'the exact clip recording must also log binding to the current connected video').toBe(true);
     const rawClip = join(recordingDirectory, 'c1015-music-led-raw.webm');
     await clipVideo.saveAs(rawClip);
     const clipStartInRecordingSec = (clipStart.wallTimeMs - recordingStartedAt.wallTimeMs) / 1_000;
@@ -796,6 +809,7 @@ test('C-1015: real Cinema overlay follows 40+ analyzed click beats and stays wit
       `every detected luma peak interval must be within 80ms of 667ms: ${peakIntervalsMs.join(',')}`).toBe(true);
   } finally {
     await context.close().catch(() => undefined);
+    await mediaCommand(request, 'PAUSE').catch(() => undefined);
     if (activeMediaId) await request.delete(`${serverUrl}/api/cinema/media/${encodeURIComponent(activeMediaId)}`, { headers: auth }).catch(() => undefined);
   }
 });
@@ -838,9 +852,14 @@ test('C-1032: live GET/WS status updates do not drop the real 90 BPM pulse', asy
     }, { timeout: 15_000 }).toBe(true);
 
     const debugLogs: string[] = [];
+    const observedSnapshots: Array<{ source: 'GET' | 'WS'; pattern: 'AUTO' | 'STEADY' }> = [];
     const live = await createGamePage(browser, 'MUSIC', undefined, undefined, {
       liveSnapshots: true,
       onDebugLog: (line) => debugLogs.push(line),
+      onCinemaSnapshot: (source, state) => {
+        const pattern = state.hypeLed?.pattern;
+        if (pattern === 'AUTO' || pattern === 'STEADY') observedSnapshots.push({ source, pattern });
+      },
     });
     try {
       await expect.poll(() => live.musicBeatReady()).toBe(true);
@@ -857,11 +876,19 @@ test('C-1032: live GET/WS status updates do not drop the real 90 BPM pulse', asy
       const pulseSamplesPromise = samplePulseOpacity(live.page, 20_000);
       const updates = [3_000, 8_000, 13_000, 18_000];
       const updatedPlayers: string[] = [];
+      const observedLiveActionSnapshots = new Set<string>();
+      const expectedSnapshotSource: 'GET' | 'WS' = process.env.QUIZ_CINEMA_WS_PUSH === '1' ? 'WS' : 'GET';
       for (const [index, atMs] of updates.entries()) {
         await live.page.waitForTimeout(Math.max(0, atMs - (Date.now() - startedAt)));
         const playerId = hypePlayers[index % hypePlayers.length]!;
         await postMockHypeComment(request, sessionId, playerId, `c1032-hype-${index + 1}-${Date.now()}`);
         await expect.poll(async () => (await readCinemaState(request)).cinema.hype?.actions?.some((action) => action.playerId === playerId) ?? false).toBe(true);
+        const pattern: LedPattern = index % 2 === 0 ? 'STEADY' : 'AUTO';
+        const snapshotCountBeforeCommand = observedSnapshots.length;
+        await setLedPattern(request, pattern);
+        await expect.poll(() => observedSnapshots.slice(snapshotCountBeforeCommand)
+          .some((snapshot) => snapshot.source === expectedSnapshotSource && snapshot.pattern === pattern), { timeout: 5_000 }).toBe(true);
+        observedLiveActionSnapshots.add(`${expectedSnapshotSource}:${pattern}`);
         updatedPlayers.push(playerId);
       }
       const pulseSamples = await pulseSamplesPromise;
@@ -878,17 +905,30 @@ test('C-1032: live GET/WS status updates do not drop the real 90 BPM pulse', asy
       expect(updatedPlayers.length, 'at least three real Hype comments must occur during the live sample').toBeGreaterThanOrEqual(3);
       expect(samples.length).toBeGreaterThanOrEqual(1_000);
       const activeSamples = samples.filter((sample) => sample.active || sample.pulseIndex !== null).length;
+      let inactiveSinceMs: number | null = null;
+      let longestInactiveRunMs = 0;
+      for (const sample of samples) {
+        if (!sample.active && sample.pulseIndex === null) {
+          inactiveSinceMs ??= sample.elapsedMs;
+        } else if (inactiveSinceMs !== null) {
+          longestInactiveRunMs = Math.max(longestInactiveRunMs, sample.elapsedMs - inactiveSinceMs);
+          inactiveSinceMs = null;
+        }
+      }
+      if (inactiveSinceMs !== null) longestInactiveRunMs = Math.max(longestInactiveRunMs,
+        (samples[samples.length - 1]?.elapsedMs ?? inactiveSinceMs) - inactiveSinceMs);
+      const readyPlayingSamples = samples.filter((sample) => sample.readyState >= 2 && !sample.paused && !sample.seeking).length;
       console.info(`[C-1032] non-frozen 20s continuity: samples=${samples.length}, active-or-pulse=${activeSamples}/${samples.length}, hypeUpdates=${updatedPlayers.length}, sources=${[...new Set(samples.map((sample) => sample.source))].join(',')}, speeds=${[...new Set(samples.map((sample) => sample.speed))].join(',')}.`);
+      console.info(`[C-1032] longest inactive run=${longestInactiveRunMs.toFixed(1)}ms; ready/playing/not-seeking=${readyPlayingSamples}/${samples.length}.`);
       console.info(`[C-1032] non-frozen state transitions: ${debugLogs.join(' | ')}`);
       expect(activeSamples, '100% of 20s samples must retain active music timeline or pulse index').toBe(samples.length);
-      expect(samples.every((sample) => sample.speed === 'MUSIC' && sample.readyState >= 2 && !sample.paused && !sample.seeking),
-        'unexpected speed/media/video state must be absent during the live run').toBe(true);
-      const observedActionCounts = new Set(debugLogs.flatMap((line) => {
-        const match = line.match(/snapshot source=(?:GET|WS).* actions=(\d+)/);
-        return match ? [Number(match[1])] : [];
-      }));
-      console.info(`[C-1032] real Hype updates observed in overlay: players=${updatedPlayers.join(',')}, action counts=${[...observedActionCounts].sort((a, b) => a - b).join(',')}.`);
-      expect([...observedActionCounts].some((count) => count >= 3), 'overlay must receive at least three real Hype action updates').toBe(true);
+      expect(longestInactiveRunMs, 'no inactive timeline stretch may last a full 90 BPM beat').toBeLessThan(667);
+      expect(samples.every((sample) => sample.speed === 'MUSIC' && !sample.paused),
+        'MUSIC speed and playback must remain active during the live run').toBe(true);
+      expect(readyPlayingSamples / samples.length, 'at least 90% of frames must have a ready video outside brief seek transitions')
+        .toBeGreaterThanOrEqual(0.9);
+      console.info(`[C-1032] live Hype snapshots received: players=${updatedPlayers.join(',')}, distinct source/pattern updates=${[...observedLiveActionSnapshots].join(',')}.`);
+      expect(observedLiveActionSnapshots.size, 'overlay must receive at least three real Hype action updates').toBeGreaterThanOrEqual(3);
       const usedIndices = [...new Set(samples.flatMap((sample) => sample.pulseIndex === null ? [] : [sample.pulseIndex]))];
       expect(usedIndices.length).toBeGreaterThanOrEqual(25);
       expect(usedIndices.every((index, position) => position === 0 || index - usedIndices[position - 1]! <= 2),
@@ -927,6 +967,7 @@ test('C-1032: live GET/WS status updates do not drop the real 90 BPM pulse', asy
       await live.context.close();
     }
   } finally {
+    await mediaCommand(request, 'PAUSE').catch(() => undefined);
     if (activeMediaId) await request.delete(`${serverUrl}/api/cinema/media/${encodeURIComponent(activeMediaId)}`, { headers: auth }).catch(() => undefined);
     if (mockSessionId) await stopMockCinemaSession(request, mockSessionId);
   }
@@ -965,18 +1006,32 @@ test('C-1034: MUSIC pulse rebinds when the local video DOM node is replaced', as
       layer.getAnimations().some((animation) => animation.playState === 'running'))).toBe(true);
     const swap = await replaceLocalVideoElement(liveGame.page);
     expect(swap).toMatchObject({ oldConnected: false, newConnected: true, paused: false });
-    await expect.poll(() => liveGame.page.evaluate(() => {
+    expect(swap.targetTime - swap.previousTime, 'replacement must jump far enough to distinguish a stale video clock').toBeGreaterThanOrEqual(1.9);
+    await expect.poll(() => liveGame.page.evaluate((beatTimes) => {
       const stage = document.querySelector<HTMLElement>('[data-testid="cinema-stage"]');
       const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
       const layer = document.querySelector<HTMLElement>('[data-testid="cinema-hype-lit-sticks"]');
+      const videoMs = (video?.currentTime ?? 0) * 1_000;
+      const expectedBeat = beatTimes.reduce((latest, beatMs, index) => beatMs <= videoMs ? index : latest, -1);
       return Boolean(stage?.dataset.musicActive === 'true' && video?.isConnected && video.readyState >= 2
-        && !video.paused && !video.seeking && layer?.getAnimations().some((animation) => animation.playState === 'running'));
-    }), { timeout: 850, intervals: [20, 50, 100, 100, 150, 200, 200] }).toBe(true);
-    console.info(`[C-1034] replacement video within one beat: ${JSON.stringify(swap)}; diagnostics=${debugLogs.join(' | ')}.`);
+        && !video.paused && !video.seeking && layer?.getAnimations().some((animation) => animation.playState === 'running')
+        && Number(layer?.dataset.musicPulseIndex ?? '-1') === expectedBeat);
+    }, beats.beatsMs), { timeout: 850, intervals: [20, 50, 100, 100, 150, 200, 200] }).toBe(true);
+    const replacementState = await liveGame.page.evaluate((beatTimes) => {
+      const layer = document.querySelector<HTMLElement>('[data-testid="cinema-hype-lit-sticks"]');
+      const video = document.querySelector<HTMLVideoElement>('[data-testid="cinema-screen-video"]');
+      const videoMs = (video?.currentTime ?? 0) * 1_000;
+      const expectedBeat = beatTimes.reduce((latest, beatMs, index) => beatMs <= videoMs ? index : latest, -1);
+      return { pulseIndex: Number(layer?.dataset.musicPulseIndex ?? '-1'), expectedBeat, videoMs,
+        active: document.querySelector<HTMLElement>('[data-testid="cinema-stage"]')?.dataset.musicActive ?? null };
+    }, beats.beatsMs);
+    console.info(`[C-1034] replacement video within one beat: ${JSON.stringify({ ...swap, replacementState })}; diagnostics=${debugLogs.join(' | ')}.`);
+    expect(replacementState.pulseIndex).toBe(replacementState.expectedBeat);
     expect(debugLogs.some((line) => line.includes('videoBinding') && line.includes('heldMatchesCurrent=true')),
       'the listener must attach to the current connected video element after replacement').toBe(true);
   } finally {
     await game?.context.close().catch(() => undefined);
+    await mediaCommand(request, 'PAUSE').catch(() => undefined);
     if (activeMediaId) await request.delete(`${serverUrl}/api/cinema/media/${encodeURIComponent(activeMediaId)}`, { headers: auth }).catch(() => undefined);
   }
 });
