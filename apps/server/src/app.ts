@@ -93,6 +93,12 @@ import { registerCinemaRoutes } from './cinema/routes';
 import { Audience } from './audience';
 import { LiveSession } from './live/live-session';
 import { CinemaWsPublisher, type CinemaWsChange } from './cinema/cinema-ws-publisher';
+import {
+  cleanupQuestionSheetImportTempFiles,
+  questionSheetImportLockReason,
+  registerQuestionSheetImportRoutes,
+  type QuestionSheetImportService,
+} from './question-sheet-import';
 
 export const DEFAULT_ALLOWED_ORIGINS = [
   'http://127.0.0.1:5173',
@@ -132,6 +138,10 @@ export type AppOptions = {
   cinemaMediaDir?: string;
   /** Cinema is absent from the app surface unless explicitly enabled. */
   cinemaEnabled?: boolean;
+  /** Chỉ bật nhập câu hỏi từ Google Sheet khi cấu hình triển khai cho phép. */
+  questionSheetImportEnabled?: boolean;
+  /** Override để kiểm thử nội dung tải mà không gọi Google. */
+  questionSheetImportService?: QuestionSheetImportService;
 };
 
 export type QuizApp = {
@@ -183,6 +193,7 @@ const MockCommentBatchSchema = z.array(MockCommentSchema).min(1).max(1_000);
 export async function buildApp(opts: AppOptions): Promise<QuizApp> {
   const { store, scheduler } = opts;
   const cinemaEnabled = opts.cinemaEnabled === true;
+  const questionSheetImportEnabled = opts.questionSheetImportEnabled ?? process.env.QUIZ_QUESTION_SHEET_IMPORT_ENABLED === '1';
   const hudStore = new HudConfigStore(opts.hudDataDir ?? dirname(store.path));
   const achievementDisplayStore = new AchievementDisplayStore(dirname(store.path));
   const mcChatPresetStore = new McChatPresetStore(join(dirname(store.path), 'mc-chat-presets.json'));
@@ -871,6 +882,24 @@ export async function buildApp(opts: AppOptions): Promise<QuizApp> {
     }
     return true;
   }
+
+  await cleanupQuestionSheetImportTempFiles(store.path);
+  await registerQuestionSheetImportRoutes({
+    app,
+    databasePath: store.path,
+    enabled: questionSheetImportEnabled,
+    guard,
+    service: opts.questionSheetImportService,
+    lockReason: () => {
+      const cinemaSnapshot = cinemaEnabled ? cinema.snapshot(undefined, false) : null;
+      return questionSheetImportLockReason({
+        quizSessionOpen: rt?.engine.sessionStatus === 'OPEN',
+        quizState: rt?.publicSnapshot().state ?? null,
+        cinemaPlaying: cinemaSnapshot?.media.state === 'PLAYING',
+        cinemaPollOpen: cinemaSnapshot?.poll.state === 'OPEN',
+      });
+    },
+  });
 
   app.put('/api/admin/load-level', async (req, reply) => {
     if (!guard(req, reply, true)) return reply;

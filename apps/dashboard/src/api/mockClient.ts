@@ -38,7 +38,7 @@ import {
   type SystemCheck,
   type ThemeAchievements,
 } from '@quiz/contracts';
-import { ApiError, type AdminThemeItem, type AdminThemesResponse, type AdminWinnersResponse, type CommandResponse, type DashboardClient, type HudImageUploadResponse, type McVoiceStatusCode, type SaveThemeAchievementsResponse, type SelfTestResponse, type SetActiveThemeResponse, type SocketStatus, type SourceControlAction, type StreamDelayMode, type StreamDelaySnapshot, type SystemChecksResponse, type ThemeAchievementsResponse, type UpdateStreamDelaySettings } from './client';
+import { ApiError, type AdminThemeItem, type AdminThemesResponse, type AdminWinnersResponse, type CommandResponse, type DashboardClient, type HudImageUploadResponse, type McVoiceStatusCode, type QuestionSheetImportPreview, type QuestionSheetImportResult, type SaveThemeAchievementsResponse, type SelfTestResponse, type SetActiveThemeResponse, type SocketStatus, type SourceControlAction, type StreamDelayMode, type StreamDelaySnapshot, type SystemChecksResponse, type ThemeAchievementsResponse, type UpdateStreamDelaySettings } from './client';
 import { p3CinemaFixture } from '../mock/p3Fixtures';
 
 const mockThemeImage = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><defs><linearGradient id="g"><stop stop-color="#161b4e"/><stop offset="1" stop-color="#7049f5"/></linearGradient></defs><rect width="640" height="360" fill="url(#g)"/><circle cx="500" cy="80" r="42" fill="#ffcc58"/></svg>')}`;
@@ -583,6 +583,20 @@ class MockDashboardClient implements DashboardClient {
 
   async getQuestions(_token: string) {
     return mockReviewQuestions.map((question) => ({ ...question, options: question.options.map((option) => ({ ...option })) }));
+  }
+
+  async getQuestionSheetImportEnabled(_token: string) { return false; }
+
+  async previewQuestionSheetImport(_token: string, _url: string): Promise<QuestionSheetImportPreview> {
+    throw new ApiError('Nhập từ Google Sheet chỉ có trên server.', 404, 'NOT_FOUND');
+  }
+
+  async applyQuestionSheetImport(_token: string, _previewToken: string): Promise<QuestionSheetImportResult> {
+    throw new ApiError('Nhập từ Google Sheet chỉ có trên server.', 404, 'NOT_FOUND');
+  }
+
+  async downloadQuestionSheetImportTemplate(_token: string): Promise<Blob> {
+    throw new ApiError('Nhập từ Google Sheet chỉ có trên server.', 404, 'NOT_FOUND');
   }
 
   async getPriorityTopicSettings(_token: string): Promise<PriorityTopicSettingsResponse> {

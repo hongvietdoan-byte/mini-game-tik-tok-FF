@@ -97,6 +97,25 @@ export type AdminRoundWinner = {
   correctCount: number;
 };
 export type AdminWinnersResponse = { winners: AdminRoundWinner[] };
+export type QuestionSheetImportIssue = { rowNumber: number; questionId: string; message: string };
+export type QuestionSheetImportChange = { field: string; before: string; after: string };
+export type QuestionSheetImportOperation =
+  | { kind: 'add'; rowNumber: number; after: Question; topicName: string }
+  | { kind: 'edit'; rowNumber: number; before: Question; after: Question; changes: QuestionSheetImportChange[] }
+  | { kind: 'delete'; rowNumber: number; before: Question };
+export type QuestionSheetImportPlan = {
+  workbookName: string;
+  packId: string | null;
+  topicsToCreate: Array<{ id: string; packId: string; name: string }>;
+  correctAnswerChanges: number;
+  tooLongWarnings: QuestionSheetImportIssue[];
+  counts: { keep: number; edit: number; delete: number; add: number; unknown: number };
+  errors: QuestionSheetImportIssue[];
+  warnings: QuestionSheetImportIssue[];
+  operations: QuestionSheetImportOperation[];
+};
+export type QuestionSheetImportPreview = { token: string; expiresAtMs: number; plan: QuestionSheetImportPlan };
+export type QuestionSheetImportResult = { added: number; edited: number; archived: number; backupPath: string | null };
 
 export interface DashboardClient {
   getHealth(): Promise<HealthResponse>;
@@ -115,6 +134,10 @@ export interface DashboardClient {
   addMcChatPreset(token: string, text: string): Promise<{ ok: boolean; presets: McChatPreset[] }>;
   deleteMcChatPreset(token: string, presetId: string): Promise<{ ok: boolean; presets: McChatPreset[] }>;
   getQuestions(token: string): Promise<Question[]>;
+  getQuestionSheetImportEnabled(token: string): Promise<boolean>;
+  previewQuestionSheetImport(token: string, url: string): Promise<QuestionSheetImportPreview>;
+  applyQuestionSheetImport(token: string, previewToken: string): Promise<QuestionSheetImportResult>;
+  downloadQuestionSheetImportTemplate(token: string): Promise<Blob>;
   getPriorityTopicSettings(token: string): Promise<PriorityTopicSettingsResponse>;
   savePriorityTopicSettings(token: string, settings: PriorityTopicSettings): Promise<PriorityTopicSettingsResponse>;
   reviewQuestion(token: string, questionId: string, decision: QuestionReview['decision'], reason?: string): Promise<{ ok: boolean; question: Question }>;
@@ -188,6 +211,20 @@ async function jsonRequest<T>(path: string, token: string | null, init: RequestI
     );
   }
   return body as T;
+}
+
+async function blobRequest(path: string, token: string): Promise<Blob> {
+  const response = await fetch(path, { headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({})) as Record<string, unknown>;
+    throw new ApiError(
+      typeof body.message === 'string' ? body.message : `Yêu cầu thất bại (${response.status}).`,
+      response.status,
+      typeof body.code === 'string' ? body.code : undefined,
+      body,
+    );
+  }
+  return response.blob();
 }
 
 export const apiClient: DashboardClient = {
@@ -277,6 +314,33 @@ export const apiClient: DashboardClient = {
 
   getQuestions(token) {
     return jsonRequest('/api/questions', token);
+  },
+
+  async getQuestionSheetImportEnabled(token) {
+    try {
+      const result = await jsonRequest<{ enabled: boolean }>('/api/admin/questions/sheet-import/status', token);
+      return result.enabled;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return false;
+      throw error;
+    }
+  },
+
+  previewQuestionSheetImport(token, url) {
+    return jsonRequest('/api/admin/questions/sheet-import/preview', token, {
+      method: 'POST', body: JSON.stringify({ url }),
+    });
+  },
+
+  async applyQuestionSheetImport(token, previewToken) {
+    const response = await jsonRequest<{ result: QuestionSheetImportResult }>('/api/admin/questions/sheet-import/apply', token, {
+      method: 'POST', body: JSON.stringify({ token: previewToken }),
+    });
+    return response.result;
+  },
+
+  downloadQuestionSheetImportTemplate(token) {
+    return blobRequest('/api/admin/questions/sheet-import/template', token);
   },
 
   getPriorityTopicSettings(token) {

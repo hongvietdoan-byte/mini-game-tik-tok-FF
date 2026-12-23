@@ -15,6 +15,7 @@ import {
 import { backupSqliteReadonly } from './readonly-backup';
 
 const SHEET_NAME = 'Cau hoi';
+const MAX_IMPORT_ROWS = 10_000;
 const IMPORT_EDITOR = 'IMPORT_XLSX';
 const COLUMN = {
   id: 1,
@@ -185,6 +186,8 @@ async function readWorkbookRows(workbookPath: string): Promise<WorkbookQuestionR
   await workbook.xlsx.readFile(workbookPath);
   const worksheet = workbook.getWorksheet(SHEET_NAME);
   if (!worksheet) throw new Error(`Workbook thiếu sheet "${SHEET_NAME}".`);
+  if (worksheet.rowCount > MAX_IMPORT_ROWS + 1)
+    throw new Error(`Workbook vượt quá giới hạn ${MAX_IMPORT_ROWS} dòng câu hỏi.`);
   const date1904 = Boolean(workbook.properties.date1904);
   checkHeaders(worksheet, date1904);
 
@@ -549,6 +552,40 @@ export async function createQuestionXlsxImportPlan(
 
   return { workbookName: basename(workbookPath), packId, topicsToCreate,
     correctAnswerChanges: answerChangedIds.size, tooLongWarnings, counts, errors, warnings, operations };
+}
+
+/** Tạo workbook mẫu dùng chung với importer; chỉ chứa câu hỏi Free Fire hư cấu để minh hoạ cột. */
+export async function createQuestionXlsxImportTemplate(): Promise<Buffer> {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'TikTok LIVE Quiz';
+  workbook.subject = 'Mẫu nhập câu hỏi — dữ liệu minh hoạ hư cấu';
+  workbook.title = 'Mẫu nhập câu hỏi';
+  const worksheet = workbook.addWorksheet(SHEET_NAME);
+  worksheet.addRow([
+    'ID', 'Chủ đề', 'Độ khó', 'Câu hỏi', 'Số ký tự',
+    'Phương án 1', 'Phương án 2', 'Phương án 3', 'Phương án 4',
+    'Đáp án đúng', 'Giải thích', 'Hành động', 'Ghi chú',
+  ]);
+  const examples = [
+    ['Free Fire - ví dụ', 'EASY', 'Trong bản đồ hư cấu Sao Cát, trạm tiếp tế có tên gì?', 'Trạm Mây', 'Cổng Nắng', 'Tháp Gió', 'Bến Sao', 1, 'Tên địa điểm này chỉ dùng để minh hoạ, không phải dữ kiện trong game.'],
+    ['Free Fire - ví dụ', 'MEDIUM', 'Trong kịch bản mẫu, đội Lam tìm thấy vật phẩm ở đâu?', 'Kho Vỏ Sò', 'Đồi Đèn Lồng', 'Bến Sao', 'Tháp Gió', 3, 'Địa điểm là nội dung hư cấu do mẫu tạo ra.'],
+    ['Free Fire - ví dụ', 'HARD', 'Mật danh của chiếc xe tưởng tượng trong ví dụ là gì?', 'Sấm Mây', 'Cát Bạc', 'Sao Rơi', 'Gió Lam', 2, 'Mật danh chỉ là dữ liệu minh hoạ hư cấu.'],
+  ] as const;
+  for (const [topic, difficulty, prompt, ...rest] of examples) {
+    const [option1, option2, option3, option4, correct, explanation] = rest;
+    const row = worksheet.addRow([
+      '', topic, difficulty, prompt, { formula: `LEN(D${worksheet.rowCount + 1})` },
+      option1, option2, option3, option4, correct, explanation, 'Thêm', '',
+    ]);
+    row.getCell(5).numFmt = '0';
+  }
+  worksheet.views = [{ state: 'frozen', ySplit: 1 }];
+  worksheet.columns = [
+    { width: 18 }, { width: 24 }, { width: 14 }, { width: 58 }, { width: 14 },
+    { width: 30 }, { width: 30 }, { width: 30 }, { width: 30 }, { width: 16 },
+    { width: 42 }, { width: 16 }, { width: 35 },
+  ];
+  return Buffer.from(await workbook.xlsx.writeBuffer());
 }
 
 function stableQuestion(question: Question): string {

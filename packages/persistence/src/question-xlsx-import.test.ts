@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
@@ -9,6 +9,7 @@ import { QuestionSchema } from '@quiz/contracts';
 import { Store } from './index';
 import {
   applyQuestionXlsxImportPlan,
+  createQuestionXlsxImportTemplate,
   createQuestionXlsxImportPlan,
   renderQuestionXlsxImportReport,
 } from './question-xlsx-import';
@@ -106,6 +107,33 @@ function readQuestion(db: Database.Database, id: string) {
 }
 
 describe('question XLSX importer', () => {
+  it('tạo mẫu XLSX theo đúng sheet/cột và chỉ có câu minh hoạ hư cấu', async () => {
+    const root = tempRoot();
+    const dbPath = join(root, 'quiz.db');
+    const workbookPath = join(root, 'mau-cau-hoi.xlsx');
+    seedDatabase(dbPath);
+    writeFileSync(workbookPath, await createQuestionXlsxImportTemplate());
+
+    const plan = await createQuestionXlsxImportPlan(workbookPath, dbPath);
+    expect(plan.errors).toEqual([]);
+    expect(plan.counts.add).toBe(3);
+    expect(plan.operations.filter((operation) => operation.kind === 'add').every((operation) =>
+      operation.kind === 'add' && operation.after.approvalStatus === 'PENDING_REVIEW' && operation.after.verificationStatus === 'UNVERIFIED')).toBe(true);
+    expect(plan.operations.map((operation) => operation.kind)).toEqual(['add', 'add', 'add']);
+    expect(plan.operations.some((operation) => operation.kind === 'add' && operation.after.prompt.includes('hư cấu'))).toBe(true);
+  });
+
+  it('từ chối workbook vượt giới hạn số dòng trước khi đọc DB', async () => {
+    const root = tempRoot();
+    const workbookPath = join(root, 'too-many-rows.xlsx');
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('Cau hoi');
+    sheet.addRow(HEADERS);
+    sheet.getRow(10_002).getCell(1).value = 'synthetic-row-limit';
+    await workbook.xlsx.writeFile(workbookPath);
+    await expect(createQuestionXlsxImportPlan(workbookPath, join(root, 'missing.db'))).rejects.toThrow('vượt quá giới hạn 10000 dòng câu hỏi');
+  });
+
   it('dry-run previews all actions; apply versions edits, archives deletions and adds pending questions transactionally', async () => {
     const root = tempRoot();
     const dbPath = join(root, 'quiz.db');

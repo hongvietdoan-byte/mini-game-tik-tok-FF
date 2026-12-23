@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Question, QuestionReview } from '@quiz/contracts';
-import type { DashboardClient } from './api/client';
+import { ApiError, type DashboardClient, type QuestionSheetImportPlan, type QuestionSheetImportOperation } from './api/client';
 import { approvedQuestionCount, filterQuestions, questionStatusBucket, type QuestionStatusFilter } from './tiktokSessionLogic';
 import { PriorityTopicSettingsCard } from './PriorityTopicSettingsPage';
 
@@ -29,6 +29,166 @@ function topicLabel(topic: string) {
 
 function isPending(question: Question) {
   return questionStatusBucket(question) === 'PENDING';
+}
+
+function QuestionSheetImportPanel({ client, token, onImported }: {
+  client: DashboardClient;
+  token: string;
+  onImported: () => Promise<void>;
+}) {
+  const [enabled, setEnabled] = useState(false);
+  const [checking, setChecking] = useState(true);
+  const [url, setUrl] = useState('');
+  const [preview, setPreview] = useState<{ token: string; plan: QuestionSheetImportPlan } | null>(null);
+  const [busy, setBusy] = useState<'preview' | 'apply' | 'template' | null>(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [confirmArchive, setConfirmArchive] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    setChecking(true);
+    void client.getQuestionSheetImportEnabled(token).then((value) => {
+      if (mounted) setEnabled(value);
+    }).catch(() => {
+      if (mounted) setEnabled(false);
+    }).finally(() => {
+      if (mounted) setChecking(false);
+    });
+    return () => { mounted = false; };
+  }, [client, token]);
+
+  const archiveCount = preview?.plan.operations.filter((operation) => operation.kind === 'delete').length ?? 0;
+  const hasErrors = Boolean(preview?.plan.errors.length);
+  const hasChanges = Boolean(preview?.plan.operations.length);
+
+  async function runPreview(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy('preview');
+    setError('');
+    setNotice('');
+    setConfirmArchive(false);
+    setPreview(null);
+    try {
+      const result = await client.previewQuestionSheetImport(token, url.trim());
+      setPreview({ token: result.token, plan: result.plan });
+      if (result.plan.operations.length === 0 && result.plan.errors.length === 0)
+        setNotice('Không có thay đổi nào cần nhập từ bảng tính này.');
+    } catch (cause) {
+      setError(cause instanceof ApiError ? cause.message : cause instanceof Error ? cause.message : 'Không xem trước được Google Sheet.');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function applyPreview() {
+    if (!preview || preview.plan.errors.length > 0 || busy) return;
+    setBusy('apply');
+    setError('');
+    setNotice('');
+    setConfirmArchive(false);
+    try {
+      const result = await client.applyQuestionSheetImport(token, preview.token);
+      setPreview(null);
+      await onImported();
+      setNotice(`Đã nhập: thêm ${result.added}, sửa ${result.edited}, chuyển lưu trữ ${result.archived}. Các câu đang chờ duyệt; không câu nào được tự duyệt.`);
+    } catch (cause) {
+      if (!(cause instanceof ApiError && cause.code === 'SHEET_IMPORT_LOCKED'))
+        setPreview(null);
+      setError(cause instanceof ApiError ? cause.message : cause instanceof Error ? cause.message : 'Không nhập được bộ câu hỏi.');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function downloadTemplate() {
+    setBusy('template');
+    setError('');
+    try {
+      const blob = await client.downloadQuestionSheetImportTemplate(token);
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = 'mau-cau-hoi.xlsx';
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Không tải được mẫu XLSX.');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function renderQuestion(question: Question, approvalStatus = question.approvalStatus) {
+    return <div className="sheet-import-question">
+      <strong>{question.prompt}</strong>
+      <ol>{question.options.map((option, index) => <li key={option.id}>{String.fromCharCode(65 + index)}. {option.text}{option.id === question.correctOptionId ? ' — Đáp án đúng' : ''}</li>)}</ol>
+      <p>Chủ đề: {topicLabel(question.subtopicId)} · Độ khó: {difficultyLabel(question.difficulty)} · Trạng thái sau nhập: {approvalStatus}</p>
+    </div>;
+  }
+
+  function renderOperation(operation: QuestionSheetImportOperation) {
+    if (operation.kind === 'edit') return <article className="sheet-import-detail" key={`${operation.kind}-${operation.rowNumber}`}>
+      <h4>Dòng {operation.rowNumber} · Sửa · {operation.before.id}</h4>
+      {operation.changes.map((change) => <div className="sheet-import-change" key={`${change.field}-${change.before}-${change.after}`}>
+        <strong>{change.field}</strong><p><span>Trước:</span> {change.before || '—'}</p><p><span>Sau:</span> {change.after || '—'}</p>
+      </div>)}
+    </article>;
+    if (operation.kind === 'delete') return <article className="sheet-import-detail" key={`${operation.kind}-${operation.rowNumber}`}>
+      <h4>Dòng {operation.rowNumber} · Chuyển lưu trữ · {operation.before.id}</h4>{renderQuestion(operation.before, 'ARCHIVED')}
+    </article>;
+    return <article className="sheet-import-detail" key={`${operation.kind}-${operation.rowNumber}`}>
+      <h4>Dòng {operation.rowNumber} · Thêm · {operation.topicName}</h4>{renderQuestion(operation.after)}
+    </article>;
+  }
+
+  if (checking) return <section className="sheet-import panel" aria-label="Nhập từ Google Sheet"><p role="status">Đang kiểm tra chức năng nhập…</p></section>;
+  if (!enabled) return null;
+
+  return <section className="sheet-import panel" aria-labelledby="sheet-import-title">
+    <div className="sheet-import-heading">
+      <div><span className="eyebrow">NHẬP BỘ CÂU HỎI</span><h2 id="sheet-import-title">Nhập từ Google Sheet</h2></div>
+      <button className="secondary-button" type="button" disabled={busy !== null} onClick={() => void downloadTemplate()}>{busy === 'template' ? 'Đang tải…' : 'Tải mẫu XLSX'}</button>
+    </div>
+    <p className="sheet-import-warning">Ai có link đều xem được đáp án. Chỉ gửi link cho người cần sửa câu hỏi.</p>
+    <form className="sheet-import-form" onSubmit={(event) => void runPreview(event)}>
+      <label htmlFor="question-sheet-url">Link Google Sheet</label>
+      <div className="sheet-import-input-row">
+        <input id="question-sheet-url" type="url" required maxLength={4096} value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://docs.google.com/spreadsheets/d/…" disabled={busy !== null} />
+        <button className="primary-button" type="submit" disabled={busy !== null || !url.trim()}>{busy === 'preview' ? 'Đang xem trước…' : 'Xem trước'}</button>
+      </div>
+      <p className="sheet-import-help">Sheet cần mở quyền xem bằng link và giữ nguyên mẫu cột trong sheet “Cau hoi”.</p>
+    </form>
+    {error && <div className="alert alert-error" role="alert">{error}</div>}
+    {notice && <div className="alert alert-success" role="status">{notice}</div>}
+    {preview && <div className="sheet-import-preview" aria-live="polite">
+      <h3>Kết quả xem trước</h3>
+      <div className="sheet-import-counts">
+        <div><span>Thêm</span><strong>{preview.plan.counts.add}</strong></div>
+        <div><span>Sửa</span><strong>{preview.plan.counts.edit}</strong></div>
+        <div><span>Xoá</span><strong>{preview.plan.counts.delete}</strong></div>
+        <div><span>Giữ</span><strong>{preview.plan.counts.keep}</strong></div>
+        <div><span>Đổi đáp án đúng</span><strong>{preview.plan.correctAnswerChanges}</strong></div>
+      </div>
+      {preview.plan.errors.length > 0 && <div className="sheet-import-issues is-error"><h4>Lỗi — chưa thể nhập</h4><ul>{preview.plan.errors.map((issue, index) => <li key={`${issue.rowNumber}-${index}`}>Dòng {issue.rowNumber}{issue.questionId ? ` · ${issue.questionId}` : ''}: {issue.message}</li>)}</ul></div>}
+      {preview.plan.warnings.length > 0 && <div className="sheet-import-issues is-warning"><h4>Cảnh báo</h4><ul>{preview.plan.warnings.map((issue, index) => <li key={`${issue.rowNumber}-${index}`}>Dòng {issue.rowNumber}{issue.questionId ? ` · ${issue.questionId}` : ''}: {issue.message}</li>)}</ul></div>}
+      {preview.plan.tooLongWarnings.length > 0 && <div className="sheet-import-issues is-warning"><h4>Câu vượt giới hạn độ dài</h4><ul>{preview.plan.tooLongWarnings.map((issue, index) => <li key={`${issue.rowNumber}-${index}`}>Dòng {issue.rowNumber}: {issue.message}</li>)}</ul></div>}
+      <details className="sheet-import-detail-toggle">
+        <summary>Chi tiết trước / sau ({preview.plan.operations.length} thay đổi)</summary>
+        {preview.plan.operations.length ? <div className="sheet-import-details">{preview.plan.operations.map(renderOperation)}</div> : <p className="sheet-import-no-change">Không có thay đổi chi tiết.</p>}
+      </details>
+      {!hasChanges && !hasErrors && <p className="sheet-import-no-change">Không có thay đổi nào. DB chưa bị ghi.</p>}
+      <button className="primary-button" type="button" disabled={busy !== null || hasErrors || !hasChanges} onClick={() => archiveCount ? setConfirmArchive(true) : void applyPreview()}>
+        {busy === 'apply' ? 'Đang nhập…' : 'Nhập vào hàng chờ duyệt'}
+      </button>
+      <p className="sheet-import-no-change">Xem trước chỉ đọc bảng tính và DB; chưa ghi dữ liệu.</p>
+    </div>}
+    {confirmArchive && preview && <div className="modal-backdrop" role="presentation"><section className="review-modal sheet-import-confirm" role="dialog" aria-modal="true" aria-labelledby="sheet-import-confirm-title">
+      <span className="eyebrow">XÁC NHẬN LƯU TRỮ</span><h3 id="sheet-import-confirm-title">Chuyển {archiveCount} câu sang lưu trữ?</h3>
+      <p>{archiveCount} câu sẽ được chuyển sang ARCHIVED và giữ trong cơ sở dữ liệu. Các câu thêm hoặc sửa vẫn nằm trong hàng chờ duyệt.</p>
+      <div className="modal-actions"><button className="secondary-button" type="button" onClick={() => setConfirmArchive(false)}>Huỷ</button><button className="danger-button" type="button" disabled={busy !== null} onClick={() => void applyPreview()}>Xác nhận nhập</button></div>
+    </section></div>}
+  </section>;
 }
 
 export function QuestionReviewPage({ client, token, questionsPerRound, onQuestionsPerRoundChange, onQuestionsChanged }: QuestionReviewPageProps) {
@@ -134,6 +294,12 @@ export function QuestionReviewPage({ client, token, questionsPerRound, onQuestio
     </div>
 
     <PriorityTopicSettingsCard client={client} token={token} />
+
+    <QuestionSheetImportPanel client={client} token={token} onImported={async () => {
+      setStatusFilter('PENDING');
+      await refresh();
+      onQuestionsChanged();
+    }} />
 
     <div className="review-toolbar panel">
       <label>Trạng thái<select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as QuestionStatusFilter)}>{Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
