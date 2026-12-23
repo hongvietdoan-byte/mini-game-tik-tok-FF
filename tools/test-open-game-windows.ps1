@@ -222,6 +222,24 @@ try {
   $firstText = Get-Content -LiteralPath $firstLog -Raw
   if (-not $firstText.Contains('window.innerWidth=1080')) { throw 'Normal run did not report viewport metrics.' }
   Assert-Equal (Wait-LaunchCount -Expected 2) 2 'First run expected two fake profile launches'
+  $firstLaunches = @(Get-Content -LiteralPath $fakeLaunchLog)
+  Assert-Equal $firstLaunches.Count 2 'First run must launch exactly the program and dashboard windows'
+  foreach ($arguments in $firstLaunches) {
+    foreach ($switch in @('--guest', '--disable-sync', '--no-first-run')) {
+      if (-not [regex]::IsMatch($arguments, ('(?:^|\s){0}(?:\s|$)' -f [regex]::Escape($switch)))) {
+        throw "New Edge windows must include $switch."
+      }
+    }
+    if ([regex]::IsMatch($arguments, '(?:^|\s)--remote-debugging-port(?:=|\s|$)')) {
+      throw 'New Edge windows must not enable remote debugging.'
+    }
+  }
+  $repoRoot = Split-Path -Parent $PSScriptRoot
+  foreach ($page in @('apps\overlay\index.html', 'apps\dashboard\index.html')) {
+    $html = Get-Content -LiteralPath (Join-Path $repoRoot $page) -Raw
+    if ($html -notmatch '<html\b[^>]*\btranslate="no"') { throw "$page must opt out of browser translation." }
+    if ($html -notmatch '<meta\s+name="google"\s+content="notranslate"') { throw "$page must include the notranslate meta tag." }
+  }
   $secondLog = Join-Path $root 'normal-second.log'
   Assert-Equal (Invoke-WindowScript -Port $port -LogPath $secondLog -RootPath $normalRoot) 0 'Second normal run failed'
   Assert-Equal (Wait-LaunchCount -Expected 2) 2 'Rerunning must not start duplicate windows'

@@ -27,6 +27,20 @@ type YoutubeApi = {
   }) => YoutubePlayer;
 };
 
+export function cinemaYoutubePlayerVars(origin: string): Record<string, number | string> {
+  return {
+    autoplay: 0,
+    controls: 0,
+    playsinline: 1,
+    rel: 0,
+    origin,
+    // YouTube documents 1 as "show captions by default"; 0 avoids forcing them on.
+    // The remaining default is the viewer's YouTube preference; the API has no documented force-off option.
+    // https://developers.google.com/youtube/player_parameters#cc_load_policy
+    cc_load_policy: 0,
+  };
+}
+
 declare global {
   interface Window {
     YT?: YoutubeApi;
@@ -264,7 +278,7 @@ export function CinemaYoutubePlayer({
       if (!active || !mount.current) return;
       const instance = new api.Player(mount.current, {
         videoId: remoteId,
-        playerVars: { autoplay: 0, controls: 0, playsinline: 1, rel: 0, origin: window.location.origin },
+        playerVars: cinemaYoutubePlayerVars(window.location.origin),
         events: {
           onReady: (event) => {
             if (!active) return;
