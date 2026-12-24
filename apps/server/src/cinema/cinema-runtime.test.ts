@@ -40,6 +40,142 @@ async function waitForImmediateTurns(count: number): Promise<void> {
   }
 }
 
+function hypeTestComment(eventId: string, userId: string, text: string): RawComment {
+  const mapped = mapTikTokChat({ common: { msgId: eventId }, user: { id: userId, nickname: `private-name-${userId}` }, content: text });
+  if (!mapped) throw new Error('TikTok chat mapping failed.');
+  const { createTimeMs: _createTimeMs, ...comment } = mapped;
+  return { source: 'TIKTOK', ...comment };
+}
+
+describe('Cinema Hype journal', () => {
+  it('counts every Hype comment reason exactly and keeps private comment data out of the summary', () => {
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(1_000);
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const logs: unknown[][] = [];
+    const info = vi.spyOn(console, 'info').mockImplementation((...args) => { logs.push(args); });
+    const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null,
+      undefined, undefined, (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+    try {
+      type RuntimeInternals = {
+        recordHypeCommentOutcome(reason: string, amount?: number): void;
+        ingestPollComment(event: { sequence: number; value: RawComment; duplicate: boolean }): void;
+        ingestHypeComment(comment: RawComment, kind?: 'QUAY' | 'DEN'): void;
+        enqueueHypeComment(pending: { comment: RawComment; kind?: 'QUAY' | 'DEN' }): void;
+        pendingHypeComments: Array<{ comment: RawComment; kind?: 'QUAY' | 'DEN' }>;
+        likeSeats: { A: CinemaLikeSeat[] };
+        hype: { actions: Array<{ playerId: string; kind: 'QUAY' | 'DEN'; untilMs: number }> };
+        scheduleHypeRefresh(): void;
+      };
+      const internals = runtime as unknown as RuntimeInternals;
+      runtime.changeMode({ commandId: 'journal-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+
+      internals.ingestPollComment({ sequence: 1, value: hypeTestComment('journal-disabled', 'private-disabled-id', 'quẩy'), duplicate: false });
+      runtime.setHype({ commandId: 'journal-enabled', expectedRevision: runtime.revision, enabled: true });
+      internals.ingestPollComment({ sequence: 2, value: hypeTestComment('journal-wrong', 'private-wrong-id', 'chào rạp'), duplicate: false });
+      internals.ingestPollComment({ sequence: 3, value: hypeTestComment('journal-duplicate', 'private-duplicate-id', 'đèn'), duplicate: true });
+
+      internals.ingestHypeComment(hypeTestComment('journal-no-seat', 'private-no-seat-id', 'quẩy'), 'QUAY');
+      internals.likeSeats.A = [{ playerId: 'opaque-seat', seatIndex: 0, assignedAtMs: scheduler.now() }];
+      internals.ingestHypeComment(hypeTestComment('journal-substitute', 'private-substitute-id', 'đèn'), 'DEN');
+
+      const fullQueueComment = hypeTestComment('journal-queue-full', 'private-queue-id', 'quẩy');
+      internals.pendingHypeComments = Array.from({ length: 5_000 }, () => ({ comment: fullQueueComment, kind: 'QUAY' as const }));
+      internals.enqueueHypeComment({ comment: fullQueueComment, kind: 'QUAY' });
+      internals.hype.actions = [{ playerId: 'opaque-seat', kind: 'QUAY', untilMs: scheduler.now() }];
+      internals.scheduleHypeRefresh();
+
+      scheduler.advance(60_000);
+      const summaries = logs.filter((args) => args[0] === '[cinema-hype]' && String(args[1]).includes('comment-summary'));
+      expect(summaries).toHaveLength(1);
+      expect(summaries[0]?.[1]).toContain('"received":2');
+      expect(summaries[0]?.[1]).toContain('"wrong_phrase":1');
+      expect(summaries[0]?.[1]).toContain('"disabled":1');
+      expect(summaries[0]?.[1]).toContain('"duplicate":1');
+      expect(summaries[0]?.[1]).toContain('"no_seat":1');
+      expect(summaries[0]?.[1]).toContain('"substituted":1');
+      expect(summaries[0]?.[1]).toContain('"queue_full":1');
+      expect(summaries[0]?.[1]).toContain('"expired":2');
+      expect(String(summaries[0]?.[1])).not.toMatch(/private-(?:name|disabled|wrong|duplicate|no-seat|substitute|queue)-/u);
+    } finally {
+      runtime.dispose();
+      info.mockRestore();
+      store.close();
+    }
+  });
+
+  it('coalesces 1,000 Hype comment outcomes into one summary line per minute', () => {
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(1_000);
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const logs: unknown[][] = [];
+    const info = vi.spyOn(console, 'info').mockImplementation((...args) => { logs.push(args); });
+    const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null,
+      undefined, undefined, (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+    try {
+      const internals = runtime as unknown as { recordHypeCommentOutcome(reason: string, amount?: number): void };
+      for (let index = 0; index < 1_000; index += 1) internals.recordHypeCommentOutcome('received');
+      scheduler.advance(60_000);
+      const summaries = logs.filter((args) => args[0] === '[cinema-hype]' && String(args[1]).includes('comment-summary'));
+      expect(summaries).toHaveLength(1);
+      expect(summaries[0]?.[1]).toContain('"received":1000');
+    } finally {
+      runtime.dispose();
+      info.mockRestore();
+      store.close();
+    }
+  });
+
+  it('logs Hype toggle, LED old-to-new settings, manual party start, and party end', () => {
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(1_000);
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const logs: unknown[][] = [];
+    const info = vi.spyOn(console, 'info').mockImplementation((...args) => { logs.push(args); });
+    const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null,
+      undefined, undefined, (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+    try {
+      runtime.changeMode({ commandId: 'journal-event-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      runtime.setHype({ commandId: 'journal-event-on', expectedRevision: runtime.revision, enabled: true });
+      runtime.setHypeLed({ commandId: 'journal-event-led', expectedRevision: runtime.revision, brightnessPercent: 73 });
+      runtime.startHypeParty({ commandId: 'journal-event-party', expectedRevision: runtime.revision });
+      scheduler.advance(10_000);
+      const lines = logs.map((args) => String(args[1]));
+      expect(lines.some((line) => line.includes('"event":"toggle"') && line.includes('"from":false') && line.includes('"to":true'))).toBe(true);
+      expect(lines.some((line) => line.includes('"event":"led-settings"') && line.includes('"brightnessPercent":100') && line.includes('"brightnessPercent":73'))).toBe(true);
+      expect(lines.some((line) => line.includes('"event":"party-start"') && line.includes('"source":"manual"'))).toBe(true);
+      expect(lines.some((line) => line.includes('"event":"party-end"'))).toBe(true);
+      expect(lines.join('\n')).not.toContain('journal-event-party');
+    } finally {
+      runtime.dispose();
+      info.mockRestore();
+      store.close();
+    }
+  });
+
+  it('keeps an event-only privacy-safe journal and Hype working when the logger throws', () => {
+    const store = new Store(':memory:');
+    const scheduler = new ManualScheduler(1_000);
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const info = vi.spyOn(console, 'info').mockImplementation(() => { throw new Error('logger unavailable'); });
+    const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null,
+      undefined, undefined, (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
+    try {
+      runtime.changeMode({ commandId: 'journal-error-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      expect(() => runtime.setHype({ commandId: 'journal-error-on', expectedRevision: runtime.revision, enabled: true })).not.toThrow();
+      expect(runtime.snapshot().hype.enabled).toBe(true);
+      expect(() => runtime.setHypeLed({ commandId: 'journal-error-led', expectedRevision: runtime.revision, brightnessPercent: 73 })).not.toThrow();
+      expect(runtime.snapshot().hypeLed.brightnessPercent).toBe(73);
+      expect(() => runtime.startHypeParty({ commandId: 'journal-error-party', expectedRevision: runtime.revision })).not.toThrow();
+      expect(runtime.snapshot().hype.partyUntilMs).toBeGreaterThan(scheduler.now());
+    } finally {
+      runtime.dispose();
+      info.mockRestore();
+      store.close();
+    }
+  });
+});
+
 describe('Cinema runtime mode epochs and media ACKs', () => {
   it('persists the loop setting, defaults it off, and checks command revisions', () => {
     const store = new Store(':memory:');
