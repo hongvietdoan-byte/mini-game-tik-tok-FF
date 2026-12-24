@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 1084,
-  "heartbeat": "2026-12-24T11:29:42+07:00",
+  "heartbeat": "2026-12-24T11:30:30+07:00",
   "state": "blocked",
   "task": "C-1086",
-  "note": "11:29 +07, port 8787 closed but Photoshop PID 34224 remains open; C-0896/C-0871/0872 passed 2/2; waiting to continue",
+  "note": "11:30 +07 gate: 8787 closed; Photoshop PID 34224 remains open. Waiting to resume remaining C-1086 E2E",
   "done": [
     1090
   ]
