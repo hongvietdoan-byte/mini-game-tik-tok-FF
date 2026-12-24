@@ -4986,10 +4986,11 @@ test('C-0871/C-0872: video nền nằm dưới chữ, media phủ kín lòng khu
     const fullPollPosition = await drive.player.evaluate((node: HTMLVideoElement) => node.currentTime);
     const pollVideoScreenshot = await page.screenshot({ path: join(outputDirectory, 'poll-full-video-dim.png'), animations: 'disabled' });
     // Keep the live POLL/dim layer active while sampling its full media aperture, without card text or the separate floor reflection tint.
-    await page.addStyleTag({ content: '.cinema-poll-card, .cinema-under-screen { visibility: hidden !important; }' });
+    const measurementStyle = await page.addStyleTag({ content: '.cinema-poll-card, .cinema-under-screen { visibility: hidden !important; }' });
     const pollMeasurementScreenshot = await page.screenshot({ animations: 'disabled' });
     expectC0879UniformAperture(pollMeasurementScreenshot, 'video Drive dưới poll FULL');
     expect(pollVideoScreenshot.length).toBeGreaterThan(0);
+    await measurementStyle.evaluate((node) => node.remove());
     drive.setPoll(openPollFixture('COMPACT'));
     await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'POLLC');
     await expect(page.getByTestId('cinema-poll-card')).toBeVisible();
