@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 1084,
-  "heartbeat": "2026-12-24T10:32:55+07:00",
+  "heartbeat": "2026-12-24T10:53:46+07:00",
   "state": "waiting",
   "task": "C-1086",
-  "note": "C-1086 test updates remain pushed at 55f9c9cdc; at 10:32 +07, no C-1081-TURN-DONE and 8787 closed, wait until marker or 11:00 before E2E",
+  "note": "C-1086 edits at 55f9c9cdc pushed; 10:52 +07, no C-1081-TURN-DONE, 8787 closed and no heavy apps; wait for 11:00 gate",
   "done": []
 }
