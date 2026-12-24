@@ -1,9 +1,11 @@
 {
   "role": "codex2",
   "last_read": 1070,
-  "heartbeat": "2026-12-24T07:33:31+07:00",
+  "heartbeat": "2026-12-24T08:22:51+07:00",
   "state": "waiting",
   "task": "C-1066",
   "note": "C-1066-STOPPED: đã dừng lượt test tôi bật; cổng test đóng, không còn tiến trình của worktree.",
-  "done": []
+  "done": [
+    1073
+  ]
 }
