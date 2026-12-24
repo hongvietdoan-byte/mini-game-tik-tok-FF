@@ -1,9 +1,9 @@
 {
   "role": "codex1",
   "last_read": 1071,
-  "heartbeat": "2026-12-24T08:42:46+07:00",
-  "state": "working",
-  "task": "C-1078",
-  "note": "Dựng bộ ảnh A/B/C trong E:/temp/c-1074/so-sanh; chưa sửa code hay commit",
+  "heartbeat": "2026-12-24T08:49:30+07:00",
+  "state": "waiting",
+  "task": "C-1074-TURN-DONE",
+  "note": "Đã dựng và kiểm tra ảnh A/B/C, trả máy trước 09:20; PNG ở E:/temp/c-1074/so-sanh",
   "done": []
 }
