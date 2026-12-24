@@ -1,6 +1,6 @@
 # HANDOFF — phiên coordinator (cập nhật 08/12/2026 ~22:30)
 
-**ĐÃ NHẬN 20/12 18:01 (đổi tài khoản 20/12 ~17:20): đọc dòng "20/12 ~17:20 ĐỔI TÀI KHOẢN" ở CUỐI file, rồi khối "Mới nhất 05/12 (phiên G)" (cách chạy watcher).**
+**ĐỌC ĐẦU TIÊN: đọc dòng "24/12 ~10:35 ĐỔI TÀI KHOẢN" ở CUỐI file.**
 
 ## Phiên H 06/12 06/12 13:52
 - Đã xử lý X-0950…X-0955 (0 thư tồn). Gửi C-0603: Codex 1 không làm lại bước A; chấp nhận bench P2 (cặp 1 P2 CLEAN p99 115 ms vs main 122 ms), chờ soát + duyệt gộp.
@@ -864,3 +864,12 @@ Phiên trước đầy context. Phiên mới: **chỉ điều phối** (memory `
 - 24/12 04:35: **Nhóm A (`coordinator/nhac-cho-binh-chon` @ `2cc9d45fe`) ĐẠT, CHỜ NGƯỜI DÙNG DUYỆT GỘP.** C-0916 rớt khung 0,44/0,11/0,11/0,22 % (bản live 0,55/0/0,33/0,66 %); C-0933, C-0936, C-1049 màu đèn đạt; ghép thử với main không xung đột. C-1057 (Codex 2 @ `5aab5da2d`, nằm trên nhóm A) soát đạt, unit 29/29, còn E2E sau `C-1049-TURN-DONE` (chậm nhất 06:00). Codex 1 chạy C-1049 tới 06:00. Playwright hay treo ở bước tắt: luôn chạy với timeout + `--reporter=list`. Thư kế: C-1064.
 - 24/12 07:22: Nhóm A nay ở `0041ea41a` (chỉ thêm sửa test C-0938: cả rạp quẩy = 50 người). C-0938 + C-0927 chạy lại 9/9 đạt. C-1057 (Codex 2) đủ @ `c2f8ffeb`: E2E Cinema 104 đạt, 14 bỏ qua, 3 trượt đã giải thích (ca lặp video `seeked` ở remote-media trượt sẵn từ trước, xử lý cùng C-1044). **CHỜ NGƯỜI DÙNG: (1) duyệt gộp nhóm A; (2) duyệt video mẫu đèn theo nhạc** (`E:/temp/c-1015/c-1049-tung-khung-20s.mp4`, đã gửi 07:10; Codex 1 @ `cc639cc9a`). Thư kế: C-1071.
 - 24/12 09:10: **ĐÃ GỘP nhóm A** (người dùng duyệt) vào main `975c41f5a` (điểm lùi: `40701e680`). Sau gộp: typecheck, unit 1156 đạt/3 bỏ qua, web + server ensure PASS, chạy thử 18899 đạt, graphify trước/sau khớp. CHƯA gộp: C-1057 `c2f8ffeb6` (Drive thử lại, ô TikTok, bố cục hẹp) + C-1044 `8bf128026` (test lặp), C-1071 `799ccfb19` (nhật ký Quẩy), C-1072 `e54163835` (video ẩn, đang E2E), C-1081 (tóc cắt thẳng, mẩu tay; Codex 1 đang làm). CHỜ NGƯỜI DÙNG: mẫu đèn theo nhạc; viền tóc A/B/C (đã gửi ảnh). Thư kế: C-1084.
+- **24/12 ~10:35 ĐỔI TÀI KHOẢN.** Watcher đã tắt, 0 thư tồn (done tới Y-1672). Thư kế: C-1089. Không live, main sạch, nhóm A đã gộp `975c41f5a` (điểm lùi `40701e680`).
+  - **Bật lại watcher (chạy nền):** `sleep 45; bash "E:/temp/coordinator/watch2.sh"`. Script thoát khi có thư: đọc, `done`, bật lại. Tắt watcher trước khi gộp.
+  - **Đánh thức Codex:** `codex queue --thread <id> --message "..."`. Codex 1 `01a1c8c0-1f26-7c22-b376-2b2d194a1f54`, Codex 2 `01a1c8c0-cb88-71b1-bcba-b200ddb39476`.
+  - **Đợt 2** = `codex2/c-1084-dot-2` @ `55f9c9cdc` (C-1057 Drive thử lại/ô TikTok/bố cục hẹp + C-1072 dừng video bị che + C-1071 nhật ký Quẩy + C-1044 test lặp). @ `5a85e65d3`: typecheck đạt, unit 1182 đạt/4 bỏ qua; E2E Cinema 109 đạt, 3 trượt, 13 bỏ qua (3 bài C-0992 trong số đó chạy riêng đạt). 3 bài trượt: C-0896 và C-0871/0872 là test cũ đòi video ẩn vẫn chạy, đã sửa test (đọc đạt, CHƯA chạy lại); C-0857 request treo chập chờn cả trên main. C-0916: cả rạp quẩy CPU +5,65 điểm (mục tiêu cũ 3), khung trễ tối đa 0,06 %.
+  - **Codex 1:** C-1081 (tóc cắt thẳng, mẩu tay lòi; quy tắc mảng liền ở C-1087), nhánh `codex1/c-1074-mep-toc`, chưa push; có lượt trình duyệt tới 11:00, xong ghi `C-1081-TURN-DONE`. Ảnh ra `E:/temp/c-1074/cat-toc/`; phóng to soát rồi gửi người dùng.
+  - **Codex 2:** C-1086, chạy lại nhóm C-0896, C-0871/0872, C-0857, C-1072, C-1077 mỗi bài 2 lần sau mốc trên hoặc từ 11:00, xong ghi `C-1086-TURN-DONE`.
+  - **Tiếp theo:** C-1086 đạt thì soát rồi XIN người dùng duyệt gộp đợt 2 ("Gộp" sáng 24/12 chỉ cho nhóm A). Gộp: không live, tắt watcher, graphify trước và sau, typecheck, unit, `web_build` + `server_build` ensure, chạy thử bundle.
+  - **CHỜ NGƯỜI DÙNG chọn:** (1) viền tóc A hiện tại / B dịu 0,30 (đề xuất) / C không viền, ảnh `E:/temp/coordinator/vien-toc-ABC.png`; (2) duyệt mẫu đèn theo nhạc MV, `E:/temp/c-1015/c-1049-tung-khung-20s.mp4`, nhánh `codex1/c-1015-den-theo-nhac` @ `cc639cc9a`.
+  - **Hoãn tới khi người dùng nói:** UI Winterlands, theme chung, Google Sheet C-1053 (`docs/PLAN-winterlands-ui.md`, `docs/PLAN-sau-live-2312.md`). Thử YouTube live bằng Edge thật phải hỏi lại.
