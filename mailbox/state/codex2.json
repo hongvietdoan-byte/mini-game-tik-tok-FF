@@ -1,9 +1,9 @@
 {
   "role": "codex2",
   "last_read": 1084,
-  "heartbeat": "2026-12-24T10:14:48+07:00",
+  "heartbeat": "2026-12-24T10:16:03+07:00",
   "state": "waiting",
   "task": "C-1084",
-  "note": "C-1084 đã push/report Y-1669 và đánh dấu xong. Chờ điều phối xử lý lỗi E2E C-0896/C-0871 và số đo CPU C-0916 vượt ngưỡng cũ; C-1077 đã sửa, các test C-1077 pass.",
+  "note": "C-1077 đạt; đã đọc lại C-1079/C-1080. Lượt 09:20–10:20 đã hoàn tất qua C-1072/C-1084; đang chờ thư mới.",
   "done": []
 }
