@@ -66,7 +66,12 @@ export type RenderedCinemaChibi = {
 };
 const renderedChairCache = new Map<string, Promise<string | null>>();
 const chairOcclusionMaskCache = new Map<string, Promise<Uint8Array | null>>();
+const chairOcclusionEdgeMaskCache = new Map<string, Promise<Uint8Array | null>>();
 const loadedImageCache = new Map<string, Promise<HTMLImageElement>>();
+// This source has real side locks that are hidden behind the chair and become
+// disconnected in the visible mask. Keep the visible locks; trim only their
+// pixels inside the chair-edge band below.
+const keepDetachedHairSpriteIds = new Set(['chibi-419-yeu-nu-ta-linh-dang-2-back']);
 
 type GraphemeSegment = { segment: string };
 type SegmenterLike = { segment(value: string): Iterable<GraphemeSegment> };
@@ -306,6 +311,33 @@ function cinemaChairOcclusionMask(width: number, height: number) {
   return pending;
 }
 
+async function cinemaChairOcclusionEdgeMask(width: number, height: number) {
+  const cacheKey = `${CINEMA_CHAIR_ASSET}|${width}|${height}|edge4`;
+  const cached = chairOcclusionEdgeMaskCache.get(cacheKey);
+  if (cached) return cached;
+  const pending = (async () => {
+    const mask = await cinemaChairOcclusionMask(width, height);
+    if (!mask) return null;
+    const edge = new Uint8Array(mask.length);
+    for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) {
+      const pixel = y * width + x;
+      if (!mask[pixel]) continue;
+      let nearEdge = false;
+      for (let dy = -4; dy <= 4 && !nearEdge; dy += 1) for (let dx = -4; dx <= 4; dx += 1) {
+        if (dx === 0 && dy === 0) continue;
+        const nextX = x + dx;
+        const nextY = y + dy;
+        if (nextX < 0 || nextX >= width || nextY < 0 || nextY >= height
+          || !mask[nextY * width + nextX]) { nearEdge = true; break; }
+      }
+      if (nearEdge) edge[pixel] = 1;
+    }
+    return edge;
+  })().catch(() => null);
+  chairOcclusionEdgeMaskCache.set(cacheKey, pending);
+  return pending;
+}
+
 type DanceOcclusionPose = { translateY: number; scaleY: number };
 
 export function visibleSpriteMaskAtPose(
@@ -334,6 +366,95 @@ export function visibleSpriteMaskAtPose(
     }
   }
   return visible;
+}
+
+export function chairOcclusionEdgeBandMaskAtPose(
+  width: number,
+  height: number,
+  chairEdgeMask: Uint8Array,
+  chairWidth: number,
+  chairHeight: number,
+  spriteLeft: number,
+  spriteTop: number,
+  chairLeft: number,
+  chairTop: number,
+  pivotY: number,
+  pose: DanceOcclusionPose,
+) {
+  const band = new Uint8Array(width * height);
+  for (let y = 0; y < height; y += 1) {
+    const screenY = pivotY + (spriteTop + y + 0.5 - pivotY) * pose.scaleY + pose.translateY;
+    const chairY = Math.floor(screenY - chairTop);
+    if (chairY < 0 || chairY >= chairHeight) continue;
+    for (let x = 0; x < width; x += 1) {
+      const chairX = Math.floor(spriteLeft + x + 0.5 - chairLeft);
+      if (chairX >= 0 && chairX < chairWidth && chairEdgeMask[chairY * chairWidth + chairX]) {
+        band[y * width + x] = 1;
+      }
+    }
+  }
+  return band;
+}
+
+export function filterDetachedAudienceComponentMask(
+  detached: Uint8Array,
+  chairEdgeBand: Uint8Array,
+  keepDetachedHair: boolean,
+) {
+  const filtered = new Uint8Array(detached.length);
+  for (let pixel = 0; pixel < detached.length; pixel += 1) {
+    if (detached[pixel] && (!keepDetachedHair || chairEdgeBand[pixel])) filtered[pixel] = 1;
+  }
+  return filtered;
+}
+
+export function detachedAudienceSoftFringeMask(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  removed: Uint8Array,
+  maxDistance = 3,
+) {
+  const fringe = new Uint8Array(removed.length);
+  const distance = new Int8Array(removed.length).fill(-1);
+  const queue = new Int32Array(removed.length);
+  let read = 0;
+  let write = 0;
+  const retainedHigh = new Uint8Array(removed.length);
+  for (let pixel = 0; pixel < removed.length; pixel += 1) {
+    retainedHigh[pixel] = rgba[pixel * 4 + 3]! > 24 && !removed[pixel] ? 1 : 0;
+    if (removed[pixel]) { distance[pixel] = 0; queue[write++] = pixel; }
+  }
+  const nearRetainedHigh = (x: number, y: number) => {
+    for (let dy = -1; dy <= 1; dy += 1) for (let dx = -1; dx <= 1; dx += 1) {
+      if (dx === 0 && dy === 0) continue;
+      const nextX = x + dx;
+      const nextY = y + dy;
+      if (nextX >= 0 && nextX < width && nextY >= 0 && nextY < height
+        && retainedHigh[nextY * width + nextX]) return true;
+    }
+    return false;
+  };
+  while (read < write) {
+    const pixel = queue[read++]!;
+    const depth = distance[pixel]!;
+    if (depth >= maxDistance) continue;
+    const x = pixel % width;
+    const y = Math.floor(pixel / width);
+    for (let dy = -1; dy <= 1; dy += 1) for (let dx = -1; dx <= 1; dx += 1) {
+      if (dx === 0 && dy === 0) continue;
+      const nextX = x + dx;
+      const nextY = y + dy;
+      if (nextX < 0 || nextX >= width || nextY < 0 || nextY >= height) continue;
+      const next = nextY * width + nextX;
+      const alpha = rgba[next * 4 + 3]!;
+      if (distance[next]! >= 0 || alpha < 1 || alpha > 24 || nearRetainedHigh(nextX, nextY)) continue;
+      distance[next] = depth + 1;
+      fringe[next] = 1;
+      queue[write++] = next;
+    }
+  }
+  return fringe;
 }
 
 /** Returns only disconnected visible islands that begin below the head center. */
@@ -408,6 +529,61 @@ export function detachedAudienceComponentMask(
     }
   }
   return removed;
+}
+
+export function headConnectedAudienceComponentMask(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  visibleByPose: readonly Uint8Array[],
+  headCenter: { x: number; y: number },
+) {
+  const connected = new Uint8Array(width * height);
+  const queue = new Int32Array(width * height);
+  const centerX = Math.round(headCenter.x);
+  const searchX = Math.max(2, Math.round(width * 0.18));
+  const searchY = Math.max(2, Math.round(height * 0.08));
+  for (const visible of visibleByPose) {
+    let seed = -1;
+    let bestDistance = Number.POSITIVE_INFINITY;
+    const findSeed = (left: number, right: number, top: number, bottom: number) => {
+      for (let y = Math.max(0, top); y <= Math.min(height - 1, bottom); y += 1) {
+        for (let x = Math.max(0, left); x <= Math.min(width - 1, right); x += 1) {
+          const pixel = y * width + x;
+          if (!visible[pixel] || rgba[pixel * 4 + 3]! <= 24) continue;
+          const dx = x - centerX;
+          const dy = y - headCenter.y;
+          const distance = dx * dx + dy * dy;
+          if (distance < bestDistance) { seed = pixel; bestDistance = distance; }
+        }
+      }
+    };
+    findSeed(centerX - searchX, centerX + searchX, headCenter.y - searchY, headCenter.y + searchY);
+    if (seed < 0) findSeed(0, width - 1, 0, Math.round(height * 0.34));
+    if (seed < 0) continue;
+    let read = 0;
+    let write = 0;
+    const visited = new Uint8Array(width * height);
+    queue[write++] = seed;
+    visited[seed] = 1;
+    while (read < write) {
+      const pixel = queue[read++]!;
+      connected[pixel] = 1;
+      const x = pixel % width;
+      const y = Math.floor(pixel / width);
+      for (let dy = -1; dy <= 1; dy += 1) for (let dx = -1; dx <= 1; dx += 1) {
+        if (dx === 0 && dy === 0) continue;
+        const nextX = x + dx;
+        const nextY = y + dy;
+        if (nextX < 0 || nextX >= width || nextY < 0 || nextY >= height) continue;
+        const next = nextY * width + nextX;
+        if (visited[next] || !visible[next] || rgba[next * 4 + 3]! <= 24) continue;
+        visited[next] = 1;
+        queue[write++] = next;
+      }
+    }
+  }
+  return connected;
 }
 
 export function renderCinemaChair(item: CinemaAudiencePosition) {
@@ -525,19 +701,58 @@ async function renderChibi(src: string, item: CinemaAudiencePosition): Promise<R
       item.chairWidth, item.chairHeight, spriteLeft, item.headTop!, item.chairLeft, item.chairTop,
       pivotY, pose));
     const headCenter = { x: spriteWidth / 2, y: rounded(spriteHeight * 0.16) };
+    const chairEdgeMask = await cinemaChairOcclusionEdgeMask(item.chairWidth, item.chairHeight);
+    const chairEdgeBand = new Uint8Array(spriteWidth * visibleHeight);
+    if (chairEdgeMask) {
+      for (const pose of [
+        { translateY: 0, scaleY: 1 },
+        { translateY: -hop / 2, scaleY: 1.025 },
+        { translateY: -hop, scaleY: 1.05 },
+      ]) {
+        const atPose = chairOcclusionEdgeBandMaskAtPose(spriteWidth, visibleHeight, chairEdgeMask,
+          item.chairWidth, item.chairHeight, spriteLeft, item.headTop!, item.chairLeft, item.chairTop,
+          pivotY, pose);
+        for (let pixel = 0; pixel < chairEdgeBand.length; pixel += 1) {
+          if (atPose[pixel]) chairEdgeBand[pixel] = 1;
+        }
+      }
+    }
+    const headConnected = headConnectedAudienceComponentMask(data, spriteWidth, visibleHeight, visibleByPose, headCenter);
+    const keepDetachedHair = keepDetachedHairSpriteIds.has(item.spriteId ?? '');
+    const removedMask = new Uint8Array(spriteWidth * visibleHeight);
     // Removing one lower island can expose another island that was connected
     // through it in the prior pass. Iterate to a stable mask so no newly
     // detached hand/finger pixels survive in a dance pose.
     while (true) {
       const detached = detachedAudienceComponentMask(data, spriteWidth, visibleHeight, visibleByPose, headCenter);
+      const toRemove = filterDetachedAudienceComponentMask(detached, chairEdgeBand, keepDetachedHair);
+      const seedMask = removedMask.map((value, pixel) => value || toRemove[pixel] ? 1 : 0);
+      for (let y = 0; y < visibleHeight; y += 1) for (let x = 0; x < spriteWidth; x += 1) {
+        const pixel = y * spriteWidth + x;
+        if (!chairEdgeBand[pixel] || y <= headCenter.y || headConnected[pixel] || data[pixel * 4 + 3]! <= 24) continue;
+        let adjacentToRemoved = false;
+        for (let dy = -1; dy <= 1 && !adjacentToRemoved; dy += 1) for (let dx = -1; dx <= 1; dx += 1) {
+          if (dx === 0 && dy === 0) continue;
+          const nextX = x + dx;
+          const nextY = y + dy;
+          if (nextX >= 0 && nextX < spriteWidth && nextY >= 0 && nextY < visibleHeight
+            && seedMask[nextY * spriteWidth + nextX]) { adjacentToRemoved = true; break; }
+        }
+        if (adjacentToRemoved) toRemove[pixel] = 1;
+      }
       let removedAny = false;
-      for (let pixel = 0; pixel < detached.length; pixel += 1) {
-        if (detached[pixel] && data[pixel * 4 + 3]! > 24) {
+      for (let pixel = 0; pixel < toRemove.length; pixel += 1) {
+        if (toRemove[pixel] && data[pixel * 4 + 3]! > 24) {
           data[pixel * 4 + 3] = 0;
+          removedMask[pixel] = 1;
           removedAny = true;
         }
       }
       if (!removedAny) break;
+    }
+    const softFringe = detachedAudienceSoftFringeMask(data, spriteWidth, visibleHeight, removedMask, 3);
+    for (let pixel = 0; pixel < softFringe.length; pixel += 1) {
+      if (softFringe[pixel]) data[pixel * 4 + 3] = 0;
     }
   }
   outputContext.putImageData(pixels, 0, 0);

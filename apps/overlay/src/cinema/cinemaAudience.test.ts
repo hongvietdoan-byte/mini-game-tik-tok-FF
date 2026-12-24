@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CINEMA_LAYOUT, CINEMA_SLOT_PRIORITY } from '@quiz/cinema-core';
-import { CINEMA_NAMEPLATE_FONT_SIZES, CINEMA_NAMEPLATE_HEIGHTS, cinemaAudienceLayout, cinemaSpriteSource, cinemaStickExposedHeight, detachedAudienceComponentMask, measuredCinemaNameplateText, truncateCinemaName, visibleSpriteMaskAtPose } from './cinemaAudience';
+import { CINEMA_NAMEPLATE_FONT_SIZES, CINEMA_NAMEPLATE_HEIGHTS, chairOcclusionEdgeBandMaskAtPose, cinemaAudienceLayout, cinemaSpriteSource, cinemaStickExposedHeight, detachedAudienceComponentMask, detachedAudienceSoftFringeMask, filterDetachedAudienceComponentMask, measuredCinemaNameplateText, truncateCinemaName, visibleSpriteMaskAtPose } from './cinemaAudience';
 
 function slots(count: number, name = 'Nguyễn Thị Minh Anh vô địch giải đấu Free Fire') {
   return Array.from({ length: count }, (_, index) => ({
@@ -56,6 +56,41 @@ describe('Cinema Seated 50 audience geometry', () => {
     expect(visible[2 * 4 + 1]).toBe(1);
     expect(visible[2 * 4 + 2]).toBe(0);
     expect(visible[3 * 4 + 3]).toBe(1);
+  });
+
+  it('limits detached hair exceptions to the chair edge and trims low-alpha halos without touching kept edges', () => {
+    const detached = new Uint8Array([1, 1, 1, 0]);
+    const edge = new Uint8Array([0, 1, 0, 1]);
+    expect(Array.from(filterDetachedAudienceComponentMask(detached, edge, true))).toEqual([0, 1, 0, 0]);
+    expect(Array.from(filterDetachedAudienceComponentMask(detached, edge, false))).toEqual([1, 1, 1, 0]);
+
+    const width = 8;
+    const height = 3;
+    const rgba = new Uint8ClampedArray(width * height * 4);
+    const putAlpha = (x: number, y: number, alpha: number) => { rgba[(y * width + x) * 4 + 3] = alpha; };
+    putAlpha(1, 1, 255); // retained head/hair edge
+    putAlpha(2, 1, 12);
+    putAlpha(3, 1, 12);
+    putAlpha(4, 1, 12);
+    putAlpha(5, 1, 12);
+    const removed = new Uint8Array(width * height);
+    removed[1 * width + 6] = 1;
+    const fringe = detachedAudienceSoftFringeMask(rgba, width, height, removed, 3);
+    expect(fringe[1 * width + 5]).toBe(1);
+    expect(fringe[1 * width + 4]).toBe(1);
+    expect(fringe[1 * width + 3]).toBe(1);
+    expect(fringe[1 * width + 2]).toBe(0);
+  });
+
+  it('maps the four-pixel chair edge band at the requested dance pose', () => {
+    const edge = new Uint8Array(25);
+    edge[2 * 5 + 2] = 1;
+    const band = chairOcclusionEdgeBandMaskAtPose(
+      5, 5, edge, 5, 5, 0, 0, 0, 0, 0,
+      { translateY: 0, scaleY: 1 },
+    );
+    expect(band[2 * 5 + 2]).toBe(1);
+    expect(band[0]).toBe(0);
   });
 
   it('cuts a high-layer stick at the actual sprite alpha boundary at the stick x coordinate', () => {
