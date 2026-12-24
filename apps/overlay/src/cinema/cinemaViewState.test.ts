@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveCinemaViewState, shouldRenderCinemaResult, shouldUseCinemaResultPreview } from './cinemaViewState';
+import { resolveCinemaViewState, shouldPlayCinemaMedia, shouldRenderCinemaResult, shouldUseCinemaResultPreview } from './cinemaViewState';
 import { cinemaPollTimerText } from './cinemaPollTimer';
 
 describe('Cinema screen view state', () => {
@@ -93,5 +93,33 @@ describe('Cinema screen view state', () => {
     expect(cinemaPollTimerText(1, 0)).toBe('00:01');
     expect(cinemaPollTimerText(0, 0)).toBe('00:00');
     expect(cinemaPollTimerText(0, 1_000)).toBe('00:00');
+  });
+
+  it('plays local, YouTube, and Drive only while their resolved cinema view shows video', () => {
+    const kinds = ['LOCAL', 'YOUTUBE', 'DRIVE'];
+    const mediaStates = ['LOADING', 'PLAYING', 'PAUSED', 'ENDED'];
+    for (const kind of kinds) {
+      for (const mediaState of mediaStates) {
+        for (const [pollState, pollDisplay] of [
+          ['IDLE', 'FULL'], ['OPEN', 'FULL'], ['OPEN', 'COMPACT'], ['RESULT', 'FULL'],
+        ] as const) {
+          const activeMedia = mediaState === 'PLAYING' || mediaState === 'LOADING';
+          const viewState = resolveCinemaViewState({
+            phase: null,
+            pollState,
+            pollDisplay,
+            lighting: mediaState === 'PLAYING' ? 'PLAYING' : 'WAITING',
+            mediaState,
+            pollQuestionId: pollState === 'RESULT' && activeMedia ? 'poll-1' : null,
+            pollClosedAtMs: pollState === 'RESULT' ? 10_000 : null,
+            nowMs: 15_000,
+          });
+          const expected = mediaState === 'PLAYING'
+            && (pollState === 'IDLE' || pollDisplay === 'COMPACT' || pollState === 'RESULT');
+          expect(shouldPlayCinemaMedia(kind, mediaState, viewState), `${kind}/${mediaState}/${pollState}/${pollDisplay}`).toBe(expected);
+        }
+      }
+    }
+    expect(shouldPlayCinemaMedia(null, 'PLAYING', 'PLAYING')).toBe(false);
   });
 });

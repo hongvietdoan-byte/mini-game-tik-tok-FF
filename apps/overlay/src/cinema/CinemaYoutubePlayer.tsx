@@ -104,7 +104,7 @@ function serverPositionMs(current: { state: 'LOADING' | 'PLAYING' | 'PAUSED'; po
 
 export function CinemaYoutubePlayer({
   mediaId, remoteId, state, positionMs, durationMs, startsAtServerMs, clockOffsetMs, muted, volumePercent = 100,
-  mcVoiceActive = false, isGlobal = false, onFailure,
+  mcVoiceActive = false, isGlobal = false, playbackSuppressed = false, onFailure,
 }: {
   mediaId: string;
   remoteId: string;
@@ -117,6 +117,7 @@ export function CinemaYoutubePlayer({
   volumePercent?: number;
   mcVoiceActive?: boolean;
   isGlobal?: boolean;
+  playbackSuppressed?: boolean;
   onFailure: () => void;
 }) {
   const mount = useRef<HTMLDivElement>(null);
@@ -132,8 +133,8 @@ export function CinemaYoutubePlayer({
   const volumeTarget = useRef<number | null>(null);
   const volumeValue = useRef(100);
   const volumeTimer = useRef(0);
-  const playbackState = useRef({ state, positionMs, durationMs, startsAtServerMs, clockOffsetMs, muted, volumePercent, mcVoiceActive });
-  playbackState.current = { state, positionMs, durationMs, startsAtServerMs, clockOffsetMs, muted, volumePercent, mcVoiceActive };
+  const playbackState = useRef({ state, positionMs, durationMs, startsAtServerMs, clockOffsetMs, muted, volumePercent, mcVoiceActive, playbackSuppressed });
+  playbackState.current = { state, positionMs, durationMs, startsAtServerMs, clockOffsetMs, muted, volumePercent, mcVoiceActive, playbackSuppressed };
   const applyMuteState = (instance: YoutubePlayer, nextMuted: boolean) => {
     if (muteCommand.current === nextMuted) return;
     muteCommand.current = nextMuted;
@@ -247,11 +248,12 @@ export function CinemaYoutubePlayer({
         applyMuteState(instance, current.muted);
         applyVolumeState(instance, current.volumePercent, current.mcVoiceActive);
         const serverNow = Date.now() + current.clockOffsetMs;
-        const shouldPlay = current.state === 'PLAYING' && (current.startsAtServerMs ?? serverNow) <= serverNow;
+        const shouldPlay = current.state === 'PLAYING' && !current.playbackSuppressed
+          && (current.startsAtServerMs ?? serverNow) <= serverNow;
         const elapsed = shouldPlay ? Math.max(0, serverNow - (current.startsAtServerMs ?? serverNow)) : 0;
         const targetMs = Math.min(current.durationMs ?? Number.MAX_SAFE_INTEGER, current.positionMs + elapsed);
         const currentSeconds = instance.getCurrentTime();
-        if (Number.isFinite(currentSeconds) && Math.abs(currentSeconds * 1_000 - targetMs) > 750)
+        if (!current.playbackSuppressed && Number.isFinite(currentSeconds) && Math.abs(currentSeconds * 1_000 - targetMs) > 750)
           instance.seekTo(targetMs / 1_000, true);
         const newPlaybackStart = shouldPlay && current.startsAtServerMs !== null
           && lastPlaybackStart.current !== current.startsAtServerMs;
@@ -289,11 +291,11 @@ export function CinemaYoutubePlayer({
     if (!instance || !playerReady.current) return;
     applyMuteState(instance, muted);
     const serverNow = Date.now() + clockOffsetMs;
-    const shouldPlay = state === 'PLAYING' && (startsAtServerMs ?? serverNow) <= serverNow;
+    const shouldPlay = state === 'PLAYING' && !playbackSuppressed && (startsAtServerMs ?? serverNow) <= serverNow;
     const elapsed = shouldPlay ? Math.max(0, serverNow - (startsAtServerMs ?? serverNow)) : 0;
     const targetMs = Math.min(durationMs ?? Number.MAX_SAFE_INTEGER, positionMs + elapsed);
     const currentSeconds = instance.getCurrentTime();
-    if (Number.isFinite(currentSeconds) && Math.abs(currentSeconds * 1_000 - targetMs) > 750)
+    if (!playbackSuppressed && Number.isFinite(currentSeconds) && Math.abs(currentSeconds * 1_000 - targetMs) > 750)
       instance.seekTo(targetMs / 1_000, true);
     const newPlaybackStart = shouldPlay && startsAtServerMs !== null && lastPlaybackStart.current !== startsAtServerMs;
     if (playbackCommand.current !== shouldPlay || newPlaybackStart) {
@@ -304,7 +306,7 @@ export function CinemaYoutubePlayer({
       }
       else instance.pauseVideo();
     }
-  }, [clockOffsetMs, durationMs, mcVoiceActive, muted, positionMs, startsAtServerMs, state, volumePercent]);
+  }, [clockOffsetMs, durationMs, mcVoiceActive, muted, playbackSuppressed, positionMs, startsAtServerMs, state, volumePercent]);
 
   return <div className={`cinema-screen-youtube ${isGlobal ? 'is-global' : ''}`} data-testid="cinema-youtube-player" data-media-id={mediaId}>
     <div ref={mount} data-video-id={remoteId} />

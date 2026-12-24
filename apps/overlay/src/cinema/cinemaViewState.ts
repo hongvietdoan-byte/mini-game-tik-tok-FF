@@ -40,3 +40,7 @@ export function shouldRenderCinemaResult(viewState: CinemaScreenViewState, hasPo
 export function shouldUseCinemaResultPreview(phase: string | null, hasPollResult: boolean) {
   return !hasPollResult && phase === 'RESULT';
 }
+
+export function shouldPlayCinemaMedia(mediaKind: string | null, mediaState: string, viewState: CinemaScreenViewState) {
+  return mediaKind !== null && mediaState === 'PLAYING' && (viewState === 'PLAYING' || viewState === 'POLLC');
+}

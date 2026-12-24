@@ -22,7 +22,7 @@ import { CinemaMc } from './CinemaMc';
 import { CinemaYoutubePlayer } from './CinemaYoutubePlayer';
 import { CINEMA_SCREEN_MEDIA_CSS } from './cinemaMediaBox';
 import { CinemaPushRevisionGate, shouldAcceptCinemaHttpPoll } from './cinemaRevision';
-import { resolveCinemaViewState, shouldRenderCinemaResult, shouldUseCinemaResultPreview, type CinemaScreenViewState } from './cinemaViewState';
+import { resolveCinemaViewState, shouldPlayCinemaMedia, shouldRenderCinemaResult, shouldUseCinemaResultPreview, type CinemaScreenViewState } from './cinemaViewState';
 import { cinemaEnterDelays } from './cinemaEnter';
 import { cinemaHypeHintText, resolveCinemaHypeBarView, resolveCinemaHypeMotion, resolvePersonHype, type CinemaHypeState, type CinemaPersonHype } from './cinemaHype';
 import {
@@ -1240,6 +1240,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
   const resultFooter = result?.footer ?? '';
   const compactPollOptions = compactCinemaPollOptions(poll);
   const canShowVideo = viewState === 'PLAYING' || viewState === 'POLLC';
+  const shouldPlayVideo = shouldPlayCinemaMedia(media.kind, media.state, viewState) && !isScheduled && !videoError;
   const drivePlayerVisible = Boolean(media.kind === 'DRIVE' && source && !videoError
     && (canShowVideo || media.state === 'LOADING' || media.state === 'PAUSED' || media.state === 'PLAYING'));
   const retainRemotePlayer = media.kind === 'YOUTUBE' || media.kind === 'DRIVE';
@@ -1292,7 +1293,12 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     if (!element || !source) return;
     let active = true;
     const sync = () => {
-      if (!active || !element.duration || !Number.isFinite(element.duration)) return;
+      if (!active) return;
+      if (isPlaying && retainedPlayerHidden) {
+        element.pause();
+        return;
+      }
+      if (!element.duration || !Number.isFinite(element.duration)) return;
       const currentServerTime = Date.now() + clockOffsetMs;
       const startsAt = media.startsAtServerMs ?? currentServerTime;
       const elapsed = media.state === 'PLAYING' ? Math.max(0, currentServerTime - startsAt) : 0;
@@ -1301,7 +1307,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
       if (Math.abs(driftMs) > 750) {
         element.currentTime = targetMs / 1000;
       }
-      if (isPlaying) {
+      if (shouldPlayVideo) {
         if (element.paused) void element.play().catch(async (error: unknown) => {
           if (!active || isCinemaAbortError(error)) return;
           element.muted = true;
@@ -1313,7 +1319,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     sync();
     const timer = window.setInterval(sync, 250);
     return () => { active = false; window.clearInterval(timer); };
-  }, [source, media.mediaId, media.positionMs, media.durationMs, media.startsAtServerMs, media.state, isPlaying, clockOffsetMs]);
+  }, [source, media.mediaId, media.positionMs, media.durationMs, media.startsAtServerMs, media.state, isPlaying, shouldPlayVideo, retainedPlayerHidden, clockOffsetMs]);
 
   useEffect(() => {
     const target = spillRef.current;
@@ -1372,6 +1378,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     startsAtServerMs={media.startsAtServerMs}
     clockOffsetMs={clockOffsetMs}
     muted={retainedPlayerMuted}
+    playbackSuppressed={isPlaying && retainedPlayerHidden}
     volumePercent={mainVideoVolumePercent}
     mcVoiceActive={mcVoiceActive}
     isGlobal={globalVideo}
@@ -1383,7 +1390,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     data-testid={media.kind === 'DRIVE' ? 'cinema-drive-video' : 'cinema-screen-video'}
     src={source}
     playsInline
-    autoPlay={isPlaying}
+    autoPlay={shouldPlayVideo}
     muted={retainedPlayerMuted || needsAudioGesture}
     preload="auto"
     aria-label={normalizeCinemaText(CINEMA_COPY.videoLabel)}
