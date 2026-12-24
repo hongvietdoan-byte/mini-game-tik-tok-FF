@@ -11,6 +11,14 @@ export function shouldIgnoreCinemaDriveError(playbackSuppressed: boolean): boole
   return playbackSuppressed;
 }
 
+export function shouldHandleDeferredCinemaDriveError(input: {
+  playbackSuppressed: boolean;
+  hiddenErrorPending: boolean;
+  hasMediaError: boolean;
+}): boolean {
+  return !input.playbackSuppressed && (input.hiddenErrorPending || input.hasMediaError);
+}
+
 export function shouldStartCinemaDriveStableWindow(input: {
   retryAwaitingStable: boolean;
   playbackSuppressed: boolean;

@@ -17,7 +17,8 @@ import { shouldPlayCinemaBackgroundVideo } from './cinemaBackground';
 import { fetchWithTimeout } from './cinemaReadTimeout';
 import {
   CINEMA_DRIVE_STABLE_WINDOW_MS, CinemaDriveRetryPolicy, isCinemaAbortError,
-  shouldIgnoreCinemaDriveError, shouldMarkCinemaDriveStable, shouldStartCinemaDriveStableWindow,
+  shouldHandleDeferredCinemaDriveError, shouldIgnoreCinemaDriveError, shouldMarkCinemaDriveStable,
+  shouldStartCinemaDriveStableWindow,
 } from './cinemaDriveRetry';
 import { cinemaPollTimerText } from './cinemaPollTimer';
 import { CinemaFxLayer } from './CinemaFxLayer';
@@ -1217,6 +1218,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
   const drivePendingSeek = useRef(false);
   const driveRetryAwaitingStable = useRef(false);
   const driveStableSinceMs = useRef<number | null>(null);
+  const driveHiddenErrorPending = useRef(false);
   const theme = useTheme();
   const [videoError, setVideoError] = useState(false);
   const [needsAudioGesture, setNeedsAudioGesture] = useState(false);
@@ -1259,6 +1261,32 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
   const showPausedWaitingScreen = viewState === 'POLLC' && media.state === 'PAUSED';
   const retainedPlayerMuted = (isPlaying || showPausedRemoteWaitingScreen) && retainedPlayerHidden;
 
+  const handleDriveError = (element: HTMLVideoElement) => {
+    if (shouldIgnoreCinemaDriveError(shouldPauseHiddenVideo)) {
+      driveHiddenErrorPending.current = true;
+      driveStableSinceMs.current = null;
+      return;
+    }
+    driveHiddenErrorPending.current = false;
+    if (driveStableSinceMs.current !== null && Date.now() - driveStableSinceMs.current >= CINEMA_DRIVE_STABLE_WINDOW_MS)
+      driveRetry.current.markStablePlayback();
+    driveStableSinceMs.current = null;
+    driveRetryAwaitingStable.current = false;
+    const retry = driveRetry.current.schedule(() => {
+      if (video.current !== element) return;
+      drivePendingSeek.current = true;
+      driveRetryAwaitingStable.current = true;
+      element.load();
+    });
+    if (retry.kind !== 'exhausted') return;
+    if (reportedDriveError.current) return;
+    reportedDriveError.current = true;
+    void fetch(`/api/cinema/media/${encodeURIComponent(media.mediaId ?? '')}/player-error`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    }).catch(() => undefined);
+    setVideoError(true);
+  };
+
   useEffect(() => {
     setVideoError(false);
     setNeedsAudioGesture(false);
@@ -1268,11 +1296,13 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     drivePendingSeek.current = false;
     driveRetryAwaitingStable.current = false;
     driveStableSinceMs.current = null;
+    driveHiddenErrorPending.current = false;
     return () => {
       driveRetry.current.cancelPending();
       drivePendingSeek.current = false;
       driveRetryAwaitingStable.current = false;
       driveStableSinceMs.current = null;
+      driveHiddenErrorPending.current = false;
     };
   }, [media.mediaId]);
   useEffect(() => {
@@ -1287,6 +1317,16 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     // A hidden pause interrupts the stability window without spending a retry.
     driveStableSinceMs.current = null;
   }, [media.kind, shouldPauseHiddenVideo]);
+  useEffect(() => {
+    if (media.kind !== 'DRIVE' || !shouldHandleDeferredCinemaDriveError({
+      playbackSuppressed: shouldPauseHiddenVideo,
+      hiddenErrorPending: driveHiddenErrorPending.current,
+      hasMediaError: video.current !== null && video.current.error !== null,
+    })) return;
+    const element = video.current;
+    if (!element) return;
+    handleDriveError(element);
+  }, [media.kind, media.mediaId, shouldPauseHiddenVideo]);
   useEffect(() => {
     const element = video.current;
     if (!element) return;
@@ -1446,32 +1486,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
         stableSinceMs: driveStableSinceMs.current,
       })) driveStableSinceMs.current = Date.now();
     } : undefined}
-    onError={media.kind === 'DRIVE' ? (event) => {
-      if (shouldIgnoreCinemaDriveError(shouldPauseHiddenVideo)) {
-        driveStableSinceMs.current = null;
-        return;
-      }
-      const element = event.currentTarget;
-      if (driveStableSinceMs.current !== null && Date.now() - driveStableSinceMs.current >= CINEMA_DRIVE_STABLE_WINDOW_MS)
-        driveRetry.current.markStablePlayback();
-      driveStableSinceMs.current = null;
-      driveRetryAwaitingStable.current = false;
-      const retry = driveRetry.current.schedule(() => {
-        if (video.current !== element) return;
-        drivePendingSeek.current = true;
-        driveRetryAwaitingStable.current = true;
-        element.load();
-      });
-      if (retry.kind !== 'exhausted') {
-        return;
-      }
-      if (reportedDriveError.current) return;
-      reportedDriveError.current = true;
-      void fetch(`/api/cinema/media/${encodeURIComponent(media.mediaId ?? '')}/player-error`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
-      }).catch(() => undefined);
-      setVideoError(true);
-    } : () => setVideoError(true)}
+    onError={media.kind === 'DRIVE' ? (event) => handleDriveError(event.currentTarget) : () => setVideoError(true)}
   /> : null;
   const audioButton = needsAudioGesture && <button className="cinema-audio-unlock" type="button" data-testid="cinema-audio-unlock" onClick={() => {
     const element = video.current;

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   cinemaMcVolumeMultiplier, cinemaPlaybackPositionMs, CINEMA_PAUSE_HIDDEN_MEDIA,
-  resolveCinemaViewState, shouldIgnoreCinemaYoutubeError, shouldIssueCinemaYoutubeSeek,
+  resolveCinemaViewState, shouldDeferCinemaYoutubeError, shouldIgnoreCinemaYoutubeError,
+  shouldIssueCinemaYoutubeSeek, shouldRetryCinemaYoutubeError,
   shouldPlayCinemaMedia, shouldRenderCinemaResult, shouldUseCinemaResultPreview,
 } from './cinemaViewState';
 import { cinemaPollTimerText } from './cinemaPollTimer';
@@ -153,17 +154,30 @@ describe('Cinema screen view state', () => {
       currentMs: 5_000,
       targetMs: 25_000,
       lastSeekKey: null,
+      lastSeekAtMs: null,
       seekKey: 'start:position',
+      nowMs: 10_000,
     };
     expect(shouldIssueCinemaYoutubeSeek(firstSeek)).toBe(true);
-    expect(shouldIssueCinemaYoutubeSeek({ ...firstSeek, lastSeekKey: firstSeek.seekKey })).toBe(false);
+    expect(shouldIssueCinemaYoutubeSeek({ ...firstSeek, lastSeekKey: firstSeek.seekKey, lastSeekAtMs: 10_000, nowMs: 14_999 })).toBe(false);
     expect(shouldIssueCinemaYoutubeSeek({
-      ...firstSeek, lastSeekKey: firstSeek.seekKey, seekKey: 'new server seek',
+      ...firstSeek, currentMs: 23_000, lastSeekKey: firstSeek.seekKey, lastSeekAtMs: 10_000, nowMs: 14_999,
+    })).toBe(false);
+    expect(shouldIssueCinemaYoutubeSeek({
+      ...firstSeek, currentMs: 23_000, lastSeekKey: firstSeek.seekKey, lastSeekAtMs: 10_000, nowMs: 15_000,
+    })).toBe(true);
+    expect(shouldIssueCinemaYoutubeSeek({
+      ...firstSeek, lastSeekKey: firstSeek.seekKey, lastSeekAtMs: 10_000, seekKey: 'new server seek', nowMs: 10_001,
     })).toBe(true);
     expect(shouldIssueCinemaYoutubeSeek({ ...firstSeek, currentMs: 24_500 })).toBe(false);
-    expect(shouldIgnoreCinemaYoutubeError(true, false)).toBe(true);
-    expect(shouldIgnoreCinemaYoutubeError(false, true)).toBe(true);
-    expect(shouldIgnoreCinemaYoutubeError(false, false)).toBe(false);
+    expect(shouldIgnoreCinemaYoutubeError(true)).toBe(true);
+    expect(shouldIgnoreCinemaYoutubeError(false)).toBe(false);
+    expect(shouldDeferCinemaYoutubeError(true, false)).toBe(true);
+    expect(shouldDeferCinemaYoutubeError(false, false)).toBe(false);
+    expect(shouldDeferCinemaYoutubeError(true, true)).toBe(false);
+    expect(shouldRetryCinemaYoutubeError(5, 0)).toBe(true);
+    expect(shouldRetryCinemaYoutubeError(150, 0)).toBe(false);
+    expect(shouldRetryCinemaYoutubeError(5, 3)).toBe(false);
   });
 
   it('uses server clock for reveal position and keeps configured volume plus MC ducking', () => {

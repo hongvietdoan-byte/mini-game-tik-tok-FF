@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CINEMA_DRIVE_STABLE_WINDOW_MS, CINEMA_DRIVE_TOTAL_RETRY_LIMIT, CinemaDriveRetryPolicy,
-  isCinemaAbortError, shouldIgnoreCinemaDriveError, shouldMarkCinemaDriveStable, shouldStartCinemaDriveStableWindow,
+  isCinemaAbortError, shouldHandleDeferredCinemaDriveError, shouldIgnoreCinemaDriveError,
+  shouldMarkCinemaDriveStable, shouldStartCinemaDriveStableWindow,
 } from './cinemaDriveRetry';
 
 describe('Cinema Drive retry policy', () => {
@@ -83,6 +84,21 @@ describe('Cinema Drive retry policy', () => {
       retryAwaitingStable, playbackSuppressed: false, paused: false,
       stableSinceMs: 20_000, nowMs: 20_000 + CINEMA_DRIVE_STABLE_WINDOW_MS,
     })).toBe(true);
+    policy.cancelPending();
+  });
+
+  it('defers a hidden media error and spends one retry when the player is revealed', () => {
+    const policy = new CinemaDriveRetryPolicy();
+    let hiddenErrorPending = false;
+    if (shouldIgnoreCinemaDriveError(true)) hiddenErrorPending = true;
+    expect(shouldHandleDeferredCinemaDriveError({
+      playbackSuppressed: true, hiddenErrorPending, hasMediaError: true,
+    })).toBe(false);
+    expect(shouldHandleDeferredCinemaDriveError({
+      playbackSuppressed: false, hiddenErrorPending, hasMediaError: true,
+    })).toBe(true);
+    expect(policy.schedule(() => undefined)).toEqual({ kind: 'scheduled', delayMs: 1_000 });
+    expect(policy.schedule(() => undefined)).toEqual({ kind: 'pending' });
     policy.cancelPending();
   });
 });

@@ -68,11 +68,12 @@ async function installRoutes(
             currentAt: Date.now(),
             getCurrentTime() { return this.current + (this.playing ? ${youtubeClockAdvances ? '(Date.now() - this.currentAt) / 1000' : '0'} : 0); }, getDuration() { return 12; },
             seekTo(seconds) { this.current = seconds; this.currentAt = Date.now(); window.__cinemaYoutubeCalls.push(['seek', seconds]); },
-            loadVideoById(videoId, seconds) { window.__cinemaYoutubeCalls.push(['load', videoId, seconds]); },
+            loadVideoById(videoId, seconds) { this.current = seconds; this.currentAt = Date.now(); this.playing = true; window.__cinemaYoutubeCalls.push(['load', videoId, seconds]); },
             playVideo() { this.current = this.getCurrentTime(); this.currentAt = Date.now(); this.playing = true; window.__cinemaYoutubeCalls.push(['play']); },
             pauseVideo() { this.current = this.getCurrentTime(); this.currentAt = Date.now(); this.playing = false; window.__cinemaYoutubeCalls.push(['pause']); ${hiddenPoll ? 'options.events.onError({ target: player, data: 5 });' : ''} }, destroy() {},
           };
           window.__cinemaYoutubePlayer = player;
+          window.__cinemaYoutubeEmitError = code => options.events.onError({ target: player, data: code });
           setTimeout(() => ${youtubeError ? 'options.events.onError()' : 'options.events.onReady({ target: player })'}, 0);
           return player;
         } };
@@ -293,6 +294,74 @@ test('C-1072 pauses hidden LOCAL, fake YouTube, and Drive during a FULL poll, th
     await expect(stage).toHaveAttribute('data-media-state', 'ENDED');
     await expect(page.getByTestId('cinema-poll-card')).toBeVisible();
   }
+});
+
+test('C-1077 defers a hidden Drive error until reveal and consumes exactly one retry', async ({ page }) => {
+  const reports = await capturePlayerReports(page);
+  const poll = { current: 'OPEN' as const, display: 'FULL' as 'FULL' | 'COMPACT', closesAtMs: Date.now() + 60_000, startsAtServerMs: Date.now() - 1_000 };
+  const statePolls = await installRoutes(page, 'DRIVE', 'PLAYING', false, false, undefined, undefined, poll);
+  let attempts = 0;
+  await page.route('**/cinema/stream/*', (route) => {
+    attempts += 1;
+    return route.fulfill({ status: 200, contentType: 'video/mp4', headers: { 'Accept-Ranges': 'bytes' }, body: driveVideo });
+  });
+  await page.goto('/?mock=lobby&cinema=1');
+  const video = page.getByTestId('cinema-drive-video');
+  await expect(video).toHaveCount(1);
+  await expect.poll(() => attempts).toBe(1);
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.paused)).toBe(true);
+  await video.evaluate((element: HTMLVideoElement) => element.dispatchEvent(new Event('error')));
+  await page.waitForTimeout(1_200);
+  expect(attempts, 'hidden failure must not spend a retry before reveal').toBe(1);
+  expect(reports.some((item) => item.url.endsWith('/player-error'))).toBe(false);
+
+  const beforeReveal = statePolls.count;
+  poll.display = 'COMPACT';
+  await expect.poll(() => statePolls.count).toBeGreaterThan(beforeReveal);
+  await expect.poll(() => attempts).toBe(2);
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => !element.paused && element.getVideoPlaybackQuality().totalVideoFrames > 0)).toBe(true);
+  expect(attempts, 'reveal consumes one retry only').toBe(2);
+  expect(reports.some((item) => item.url.endsWith('/player-error'))).toBe(false);
+});
+
+test('C-1077 retries hidden YouTube code 5 at the server position after reveal', async ({ page }) => {
+  const reports = await capturePlayerReports(page);
+  const poll = { current: 'OPEN' as const, display: 'FULL' as 'FULL' | 'COMPACT', closesAtMs: Date.now() + 60_000, startsAtServerMs: Date.now() - 1_000 };
+  const statePolls = await installRoutes(page, 'YOUTUBE', 'PLAYING', false, false, undefined, undefined, poll);
+  await page.goto('/?mock=lobby&cinema=1');
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __cinemaYoutubeCalls: unknown[][] }).__cinemaYoutubeCalls.some((call) => call[0] === 'pause'))).toBe(true);
+  await page.evaluate(() => (window as unknown as { __cinemaYoutubeEmitError: (code: number) => void }).__cinemaYoutubeEmitError(5));
+  await page.waitForTimeout(1_200);
+  expect(await page.evaluate(() => (window as unknown as { __cinemaYoutubeCalls: unknown[][] }).__cinemaYoutubeCalls.filter((call) => call[0] === 'load').length)).toBe(0);
+  expect(reports.some((item) => item.url.endsWith('/player-error'))).toBe(false);
+
+  const beforeReveal = statePolls.count;
+  poll.display = 'COMPACT';
+  await expect.poll(() => statePolls.count).toBeGreaterThan(beforeReveal);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __cinemaYoutubeCalls: unknown[][] }).__cinemaYoutubeCalls.filter((call) => call[0] === 'load').length)).toBe(1);
+  const load = await page.evaluate(() => (window as unknown as { __cinemaYoutubeCalls: unknown[][] }).__cinemaYoutubeCalls.find((call) => call[0] === 'load'));
+  expect(load).toBeDefined();
+  const expectedPositionMs = Math.min(10_000, 2_000 + Date.now() - poll.startsAtServerMs);
+  expect(Math.abs(Number(load?.[2]) * 1_000 - expectedPositionMs)).toBeLessThanOrEqual(1_000);
+  expect(reports.some((item) => item.url.endsWith('/player-error'))).toBe(false);
+});
+
+test('C-1077 reports a hidden YouTube code 150 only after reveal without retrying', async ({ page }) => {
+  const reports = await capturePlayerReports(page);
+  const poll = { current: 'OPEN' as const, display: 'FULL' as 'FULL' | 'COMPACT', closesAtMs: Date.now() + 60_000, startsAtServerMs: Date.now() - 1_000 };
+  const statePolls = await installRoutes(page, 'YOUTUBE', 'PLAYING', false, false, undefined, undefined, poll);
+  await page.goto('/?mock=lobby&cinema=1');
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __cinemaYoutubeCalls: unknown[][] }).__cinemaYoutubeCalls.some((call) => call[0] === 'pause'))).toBe(true);
+  await page.evaluate(() => (window as unknown as { __cinemaYoutubeEmitError: (code: number) => void }).__cinemaYoutubeEmitError(150));
+  await page.waitForTimeout(1_200);
+  expect(reports.some((item) => item.url.endsWith('/player-error'))).toBe(false);
+
+  const beforeReveal = statePolls.count;
+  poll.display = 'COMPACT';
+  await expect.poll(() => statePolls.count).toBeGreaterThan(beforeReveal);
+  await expect.poll(() => reports.some((item) => item.url.endsWith('/player-error'))).toBe(true);
+  expect(reports.find((item) => item.url.endsWith('/player-error'))?.body).toContain('"code":150');
+  expect(await page.evaluate(() => (window as unknown as { __cinemaYoutubeCalls: unknown[][] }).__cinemaYoutubeCalls.some((call) => call[0] === 'load'))).toBe(false);
 });
 
 test('Drive stream retries once after a transient 429 without reporting a player error', async ({ page }) => {

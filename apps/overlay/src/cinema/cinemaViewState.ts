@@ -4,6 +4,7 @@ const PREVIEW_PHASES = new Set<CinemaScreenViewState>(['PLAYING', 'POLL', 'POLLC
 export const CINEMA_VIDEO_POLL_RESULT_DURATION_MS = 8_000;
 export const CINEMA_PAUSE_HIDDEN_MEDIA = true;
 export const CINEMA_MEDIA_SEEK_TOLERANCE_MS = 750;
+export const CINEMA_YOUTUBE_SEEK_RETRY_DELAY_MS = 5_000;
 
 export function cinemaPlaybackPositionMs(input: {
   state: string;
@@ -23,19 +24,30 @@ export function cinemaMcVolumeMultiplier(mcVoiceActive: boolean): number {
   return mcVoiceActive ? 0.3 : 1;
 }
 
-export function shouldIgnoreCinemaYoutubeError(playbackSuppressed: boolean, deliberatePausePending: boolean): boolean {
-  return playbackSuppressed || deliberatePausePending;
+export function shouldIgnoreCinemaYoutubeError(deliberatePausePending: boolean): boolean {
+  return deliberatePausePending;
+}
+
+export function shouldDeferCinemaYoutubeError(playbackSuppressed: boolean, deliberatePausePending: boolean): boolean {
+  return playbackSuppressed && !deliberatePausePending;
+}
+
+export function shouldRetryCinemaYoutubeError(errorCode: number | undefined, retryCount: number): boolean {
+  return errorCode === 5 && retryCount < 3;
 }
 
 export function shouldIssueCinemaYoutubeSeek(input: {
   currentMs: number;
   targetMs: number;
   lastSeekKey: string | null;
+  lastSeekAtMs: number | null;
   seekKey: string;
+  nowMs: number;
 }): boolean {
   return Number.isFinite(input.currentMs) && Number.isFinite(input.targetMs)
     && Math.abs(input.currentMs - input.targetMs) > CINEMA_MEDIA_SEEK_TOLERANCE_MS
-    && input.lastSeekKey !== input.seekKey;
+    && (input.lastSeekKey !== input.seekKey || (input.lastSeekAtMs !== null
+      && input.nowMs - input.lastSeekAtMs >= CINEMA_YOUTUBE_SEEK_RETRY_DELAY_MS));
 }
 
 export function resolveCinemaViewState(input: {
