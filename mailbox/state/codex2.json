@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 1084,
-  "heartbeat": "2026-12-24T12:27:30+07:00",
+  "heartbeat": "2026-12-24T12:27:57+07:00",
   "state": "blocked",
   "task": "C-1086",
-  "note": "C-0806 not clear: AfterFX PID 30480 remains; port 8787 closed. Holding C-1086 open",
+  "note": "C-0806 gate blocked: AfterFX PID 30480 còn mở; 8787 đóng. Đã chạy các nhóm C-0896/C-0871-0872 2/2 từ lượt trước, còn các nhóm khác chưa chạy",
   "done": [
     1090
   ]
