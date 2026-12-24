@@ -4994,8 +4994,8 @@ test('C-0871/C-0872: video nền nằm dưới chữ, media phủ kín lòng khu
     drive.setPoll(openPollFixture('COMPACT'));
     await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-state', 'POLLC');
     await expect(page.getByTestId('cinema-poll-card')).toBeVisible();
-    await expect.poll(() => drive.player.evaluate((node: HTMLVideoElement) =>
-      !node.paused && !node.muted && node.currentTime > fullPollPosition), {
+    await expect.poll(() => drive.player.evaluate((node: HTMLVideoElement, pausedPosition: number) =>
+      !node.paused && !node.muted && node.currentTime > pausedPosition, fullPollPosition), {
       timeout: 1_500,
       message: 'Drive phải phát lại trong vòng 1,5 giây sau khi poll FULL chuyển sang COMPACT.',
     }).toBe(true);
