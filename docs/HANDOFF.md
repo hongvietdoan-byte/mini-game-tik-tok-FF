@@ -1,6 +1,6 @@
 # HANDOFF — phiên coordinator (cập nhật 08/12/2026 ~22:30)
 
-**ĐỌC ĐẦU TIÊN: đọc dòng "24/12 ~10:35 ĐỔI TÀI KHOẢN" ở CUỐI file.**
+**ĐÃ NHẬN 11:15: đọc dòng "24/12 ~10:35 ĐỔI TÀI KHOẢN" ở CUỐI file.**
 
 ## Phiên H 06/12 06/12 13:52
 - Đã xử lý X-0950…X-0955 (0 thư tồn). Gửi C-0603: Codex 1 không làm lại bước A; chấp nhận bench P2 (cặp 1 P2 CLEAN p99 115 ms vs main 122 ms), chờ soát + duyệt gộp.
@@ -873,3 +873,4 @@ Phiên trước đầy context. Phiên mới: **chỉ điều phối** (memory `
   - **Tiếp theo:** C-1086 đạt thì soát rồi XIN người dùng duyệt gộp đợt 2 ("Gộp" sáng 24/12 chỉ cho nhóm A). Gộp: không live, tắt watcher, graphify trước và sau, typecheck, unit, `web_build` + `server_build` ensure, chạy thử bundle.
   - **CHỜ NGƯỜI DÙNG chọn:** (1) viền tóc A hiện tại / B dịu 0,30 (đề xuất) / C không viền, ảnh `E:/temp/coordinator/vien-toc-ABC.png`; (2) duyệt mẫu đèn theo nhạc MV, `E:/temp/c-1015/c-1049-tung-khung-20s.mp4`, nhánh `codex1/c-1015-den-theo-nhac` @ `cc639cc9a`.
   - **Hoãn tới khi người dùng nói:** UI Winterlands, theme chung, Google Sheet C-1053 (`docs/PLAN-winterlands-ui.md`, `docs/PLAN-sau-live-2312.md`). Thử YouTube live bằng Edge thật phải hỏi lại.
+- 24/12 11:15: phiên mới đã nhận gói. X-1673: Codex 1 xong C-1081 @ `9b52b8508` (đã push), coordinator đang soát ảnh. Chờ C-1086.
