@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 1084,
-  "heartbeat": "2026-12-24T11:26:21+07:00",
+  "heartbeat": "2026-12-24T11:27:58+07:00",
   "state": "blocked",
   "task": "C-1086",
-  "note": "11:25 +07: 8787 closed, Photoshop PID 34224 still running; remaining C-1086 E2E paused by C-0806 gate",
+  "note": "11:27 +07: 8787 closed; Photoshop PID 34224 still running. C-0896 and C-0871/0872 passed 2/2; remaining E2E paused",
   "done": [
     1090
   ]
