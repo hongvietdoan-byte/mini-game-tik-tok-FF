@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -11,6 +11,7 @@ import { hashTikTokUserId, mapTikTokChat, mapTikTokLike, ManualScheduler, MockAd
 import { CinemaRuntime, updateCinemaTopTiers } from './cinema-runtime';
 import { CinemaMediaLibrary } from './media-library';
 import { LiveSession } from '../live/live-session';
+import { installRunLogging, RunLogger } from '../run-log';
 
 function createTikTokTestAdapter() {
   const comments = new Set<(comment: RawComment) => void>();
@@ -53,7 +54,7 @@ describe('Cinema Hype journal', () => {
     const scheduler = new ManualScheduler(1_000);
     const library = new CinemaMediaLibrary(store, 'unused');
     const logs: unknown[][] = [];
-    const info = vi.spyOn(console, 'info').mockImplementation((...args) => { logs.push(args); });
+    const info = vi.spyOn(console, 'log').mockImplementation((...args) => { logs.push(args); });
     const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null,
       undefined, undefined, (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
     try {
@@ -76,6 +77,7 @@ describe('Cinema Hype journal', () => {
       internals.ingestPollComment({ sequence: 3, value: hypeTestComment('journal-duplicate', 'private-duplicate-id', 'đèn'), duplicate: true });
 
       internals.ingestHypeComment(hypeTestComment('journal-no-seat', 'private-no-seat-id', 'quẩy'), 'QUAY');
+      internals.ingestHypeComment(hypeTestComment('journal-cooldown', 'private-no-seat-id', 'đèn'), 'DEN');
       internals.likeSeats.A = [{ playerId: 'opaque-seat', seatIndex: 0, assignedAtMs: scheduler.now() }];
       internals.ingestHypeComment(hypeTestComment('journal-substitute', 'private-substitute-id', 'đèn'), 'DEN');
 
@@ -88,10 +90,11 @@ describe('Cinema Hype journal', () => {
       scheduler.advance(60_000);
       const summaries = logs.filter((args) => args[0] === '[cinema-hype]' && String(args[1]).includes('comment-summary'));
       expect(summaries).toHaveLength(1);
-      expect(summaries[0]?.[1]).toContain('"received":2');
+      expect(summaries[0]?.[1]).toContain('"received":3');
       expect(summaries[0]?.[1]).toContain('"wrong_phrase":1');
       expect(summaries[0]?.[1]).toContain('"disabled":1');
       expect(summaries[0]?.[1]).toContain('"duplicate":1');
+      expect(summaries[0]?.[1]).toContain('"cooldown":1');
       expect(summaries[0]?.[1]).toContain('"no_seat":1');
       expect(summaries[0]?.[1]).toContain('"substituted":1');
       expect(summaries[0]?.[1]).toContain('"queue_full":1');
@@ -109,7 +112,7 @@ describe('Cinema Hype journal', () => {
     const scheduler = new ManualScheduler(1_000);
     const library = new CinemaMediaLibrary(store, 'unused');
     const logs: unknown[][] = [];
-    const info = vi.spyOn(console, 'info').mockImplementation((...args) => { logs.push(args); });
+    const info = vi.spyOn(console, 'log').mockImplementation((...args) => { logs.push(args); });
     const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null,
       undefined, undefined, (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
     try {
@@ -131,7 +134,7 @@ describe('Cinema Hype journal', () => {
     const scheduler = new ManualScheduler(1_000);
     const library = new CinemaMediaLibrary(store, 'unused');
     const logs: unknown[][] = [];
-    const info = vi.spyOn(console, 'info').mockImplementation((...args) => { logs.push(args); });
+    const info = vi.spyOn(console, 'log').mockImplementation((...args) => { logs.push(args); });
     const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null,
       undefined, undefined, (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
     try {
@@ -153,11 +156,49 @@ describe('Cinema Hype journal', () => {
     }
   });
 
+  it('writes the Hype event through installRunLogging to the real run log without redacting its JSON', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'cinema-hype-run-log-'));
+    const store = new Store(':memory:');
+    const library = new CinemaMediaLibrary(store, 'unused');
+    const logger = new RunLogger({ dataDir, now: () => new Date(2026, 11, 24, 8, 0, 0) });
+    const originalLog = console.log;
+    const originalWarn = console.warn;
+    const originalError = console.error;
+    const runtime = new CinemaRuntime(store, library, () => 1_000, () => null);
+    try {
+      await logger.readyForLogging();
+      console.log = () => undefined;
+      console.warn = () => undefined;
+      console.error = () => undefined;
+      installRunLogging(logger);
+      runtime.changeMode({ commandId: 'journal-file-mode', expectedRevision: runtime.modeEpoch, appMode: 'CINEMA' });
+      runtime.setHype({ commandId: 'journal-file-on', expectedRevision: runtime.revision, enabled: true });
+      await logger.flush();
+
+      const path = await logger.getFilePath();
+      if (!path) throw new Error('RunLogger did not create its log file.');
+      const contents = await readFile(path, 'utf8');
+      const json = contents.match(/\[INFO\] \[cinema-hype\] (\{[^\n]+\})/u)?.[1];
+      expect(json).toBeDefined();
+      expect(JSON.parse(json!)).toEqual({ atMs: 1_000, event: 'toggle', from: false, to: true });
+      expect(contents).not.toContain('journal-file-on');
+      expect(contents).not.toContain('private');
+    } finally {
+      runtime.dispose();
+      console.log = originalLog;
+      console.warn = originalWarn;
+      console.error = originalError;
+      await logger.flush();
+      store.close();
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+
   it('keeps an event-only privacy-safe journal and Hype working when the logger throws', () => {
     const store = new Store(':memory:');
     const scheduler = new ManualScheduler(1_000);
     const library = new CinemaMediaLibrary(store, 'unused');
-    const info = vi.spyOn(console, 'info').mockImplementation(() => { throw new Error('logger unavailable'); });
+    const info = vi.spyOn(console, 'log').mockImplementation(() => { throw new Error('logger unavailable'); });
     const runtime = new CinemaRuntime(store, library, () => scheduler.now(), () => null,
       undefined, undefined, (fn, delayMs) => scheduler.setTimeout(fn, delayMs), (handle) => scheduler.clearTimeout(handle));
     try {

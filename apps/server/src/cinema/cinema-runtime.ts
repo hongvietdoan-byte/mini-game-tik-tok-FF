@@ -52,12 +52,12 @@ const HYPE_COMMENT_BATCH_SIZE = 2_000;
 const MAX_PENDING_HYPE_COMMENTS = 5_000;
 const HYPE_COMMENT_SUMMARY_INTERVAL_MS = 60_000;
 type PendingHypeComment = { comment: RawComment; kind?: 'QUAY' | 'DEN' };
-type HypeCommentReason = 'received' | 'wrong_phrase' | 'disabled' | 'duplicate' | 'no_seat' | 'substituted' | 'queue_full' | 'expired';
+type HypeCommentReason = 'received' | 'wrong_phrase' | 'disabled' | 'duplicate' | 'cooldown' | 'no_seat' | 'substituted' | 'queue_full' | 'expired';
 type HypeCommentCounts = Record<HypeCommentReason, number>;
 type CinemaLikeStateWrite = { value: unknown; signature: string; atMs: number };
 
 function emptyHypeCommentCounts(): HypeCommentCounts {
-  return { received: 0, wrong_phrase: 0, disabled: 0, duplicate: 0, no_seat: 0, substituted: 0, queue_full: 0, expired: 0 };
+  return { received: 0, wrong_phrase: 0, disabled: 0, duplicate: 0, cooldown: 0, no_seat: 0, substituted: 0, queue_full: 0, expired: 0 };
 }
 
 export function updateCinemaTopTiers(
@@ -1147,6 +1147,7 @@ export class CinemaRuntime {
       this.recordHypeCommentOutcome('duplicate');
     } else {
       this.recordHypeCommentOutcome('received');
+      if (!cooldownElapsed) this.recordHypeCommentOutcome('cooldown');
       if (cooldownElapsed && !seatedPlayerIds.has(playerId) && !wasPartyActive) {
         const substituteActorId = this.hypeMemory.substituteActorByCommenter.get(playerId);
         const substituteIsActing = substituteActorId !== undefined
@@ -1278,7 +1279,7 @@ export class CinemaRuntime {
 
   private logHypeEvent(event: string, details: Record<string, unknown>): void {
     try {
-      console.info('[cinema-hype]', JSON.stringify({ atMs: this.now(), event, ...details }));
+      console.log('[cinema-hype]', JSON.stringify({ atMs: this.now(), event, ...details }));
     } catch {
       // The logger is best-effort; gameplay and persistence remain authoritative.
     }
