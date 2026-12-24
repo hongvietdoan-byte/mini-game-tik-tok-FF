@@ -1515,7 +1515,7 @@ test('C-0938 records 5-second Chrome traces for party and Quẩy24 with lights',
         await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
         await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-media-state', 'PLAYING');
         await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(50);
-        const expectedDancers = 24;
+        const expectedDancers = scenario === 'party' ? 50 : 24;
         const expectedLights = scenario === 'party' ? 50 : 24;
         await expect(page.locator('[data-testid="cinema-audience-slot"].cinema-hype-dancer')).toHaveCount(expectedDancers);
         await expect(page.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(expectedLights);
