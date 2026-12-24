@@ -1,12 +1,13 @@
 {
   "role": "codex2",
   "last_read": 1084,
-  "heartbeat": "2026-12-24T14:34:25+07:00",
+  "heartbeat": "2026-12-24T14:38:23+07:00",
   "state": "blocked",
   "task": "C-1086",
   "note": "Y-1678: C-0857 không bắt đầu (webServer timeout 180s); Photoshop PID 55764 xuất hiện, 8787 đóng. C-1072/C-1077 chưa chạy; chờ coordinator gọi",
   "done": [
     1090,
-    1092
+    1092,
+    1094
   ]
 }
