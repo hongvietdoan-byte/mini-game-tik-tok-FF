@@ -342,13 +342,14 @@ export function detachedAudienceComponentMask(
   width: number,
   height: number,
   visibleByPose: readonly Uint8Array[],
-  headCenterY: number,
+  headCenter: { x: number; y: number },
 ) {
   const pixelCount = width * height;
   const removed = new Uint8Array(pixelCount);
   const visited = new Uint8Array(pixelCount);
   const queue = new Int32Array(pixelCount);
-  const centerX = Math.floor(width / 2);
+  const centerX = Math.round(headCenter.x);
+  const headCenterY = headCenter.y;
   const searchX = Math.max(2, Math.round(width * 0.18));
   const searchY = Math.max(2, Math.round(height * 0.08));
 
@@ -523,10 +524,20 @@ async function renderChibi(src: string, item: CinemaAudiencePosition): Promise<R
     ].map((pose) => visibleSpriteMaskAtPose(spriteWidth, visibleHeight, chairMask,
       item.chairWidth, item.chairHeight, spriteLeft, item.headTop!, item.chairLeft, item.chairTop,
       pivotY, pose));
-    const detached = detachedAudienceComponentMask(data, spriteWidth, visibleHeight, visibleByPose,
-      rounded(spriteHeight * 0.16));
-    for (let pixel = 0; pixel < detached.length; pixel += 1) {
-      if (detached[pixel]) data[pixel * 4 + 3] = 0;
+    const headCenter = { x: spriteWidth / 2, y: rounded(spriteHeight * 0.16) };
+    // Removing one lower island can expose another island that was connected
+    // through it in the prior pass. Iterate to a stable mask so no newly
+    // detached hand/finger pixels survive in a dance pose.
+    while (true) {
+      const detached = detachedAudienceComponentMask(data, spriteWidth, visibleHeight, visibleByPose, headCenter);
+      let removedAny = false;
+      for (let pixel = 0; pixel < detached.length; pixel += 1) {
+        if (detached[pixel] && data[pixel * 4 + 3]! > 24) {
+          data[pixel * 4 + 3] = 0;
+          removedAny = true;
+        }
+      }
+      if (!removedAny) break;
     }
   }
   outputContext.putImageData(pixels, 0, 0);

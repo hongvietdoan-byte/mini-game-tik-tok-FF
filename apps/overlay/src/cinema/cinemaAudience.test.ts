@@ -34,7 +34,7 @@ describe('Cinema Seated 50 audience geometry', () => {
     atRest[8 * width + 10] = 0;
     atRest[9 * width + 11] = 0;
 
-    const removed = detachedAudienceComponentMask(rgba, width, height, [atRest, raised], 2);
+    const removed = detachedAudienceComponentMask(rgba, width, height, [atRest, raised], { x: 6, y: 2 });
 
     expect(removed[8 * width + 10]).toBe(1);
     expect(removed[9 * width + 11]).toBe(1);
