@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CINEMA_LAYOUT, CINEMA_SLOT_PRIORITY } from '@quiz/cinema-core';
-import { CINEMA_NAMEPLATE_FONT_SIZES, CINEMA_NAMEPLATE_HEIGHTS, cinemaAudienceLayout, cinemaSpriteSource, cinemaStickExposedHeight, measuredCinemaNameplateText, truncateCinemaName } from './cinemaAudience';
+import { CINEMA_NAMEPLATE_FONT_SIZES, CINEMA_NAMEPLATE_HEIGHTS, cinemaAudienceLayout, cinemaSpriteSource, cinemaStickExposedHeight, detachedAudienceComponentMask, measuredCinemaNameplateText, truncateCinemaName, visibleSpriteMaskAtPose } from './cinemaAudience';
 
 function slots(count: number, name = 'Nguyễn Thị Minh Anh vô địch giải đấu Free Fire') {
   return Array.from({ length: count }, (_, index) => ({
@@ -15,6 +15,49 @@ function slots(count: number, name = 'Nguyễn Thị Minh Anh vô địch giải
 }
 
 describe('Cinema Seated 50 audience geometry', () => {
+  it('keeps the head-connected hair and upper accessories, while removing detached lower islands revealed by any dance pose', () => {
+    const width = 12;
+    const height = 10;
+    const rgba = new Uint8ClampedArray(width * height * 4);
+    const put = (x: number, y: number, alpha = 255) => { rgba[(y * width + x) * 4 + 3] = alpha; };
+    // Face/head component around the expected center at (6, 2).
+    for (let y = 1; y <= 3; y += 1) for (let x = 5; x <= 7; x += 1) put(x, y);
+    // Diagonal hair stays connected even when it reaches the frame edge.
+    put(4, 4); put(3, 5); put(2, 6); put(1, 7); put(0, 8);
+    // A detached accessory above the head center must remain.
+    put(1, 0);
+    // A hand/fabric island below the head center is hidden in pose zero but
+    // visible in the raised pose, so the union mask must still remove it.
+    put(10, 8); put(11, 9);
+    const atRest = new Uint8Array(width * height).fill(1);
+    const raised = new Uint8Array(width * height).fill(1);
+    atRest[8 * width + 10] = 0;
+    atRest[9 * width + 11] = 0;
+
+    const removed = detachedAudienceComponentMask(rgba, width, height, [atRest, raised], 2);
+
+    expect(removed[8 * width + 10]).toBe(1);
+    expect(removed[9 * width + 11]).toBe(1);
+    expect(removed[8 * width]).toBe(0);
+    expect(removed[0]).toBe(0);
+    expect(removed[2 * width + 6]).toBe(0);
+  });
+
+  it('excludes chair and arm pixels from the visible-character component mask', () => {
+    const visible = visibleSpriteMaskAtPose(
+      4, 4,
+      new Uint8Array([1, 1, 0, 1]), 2, 2,
+      0, 0, 1, 1, 0,
+      { translateY: 0, scaleY: 1 },
+    );
+
+    expect(visible[1 * 4 + 1]).toBe(0);
+    expect(visible[1 * 4 + 2]).toBe(0);
+    expect(visible[2 * 4 + 1]).toBe(1);
+    expect(visible[2 * 4 + 2]).toBe(0);
+    expect(visible[3 * 4 + 3]).toBe(1);
+  });
+
   it('cuts a high-layer stick at the actual sprite alpha boundary at the stick x coordinate', () => {
     const sprite = { left: 100, top: 200, alphaTopByX: [-1, 6, 9, 12, 8, -1] };
     expect(cinemaStickExposedHeight(sprite, 102, 204, 40)).toBe(5);

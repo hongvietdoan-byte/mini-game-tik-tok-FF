@@ -53,7 +53,7 @@ export type CinemaAudiencePosition = {
 
 export type RenderedCinemaChibi = {
   dataUrl: string;
-  /** Ảnh đã cắt sẵn phần hai bên ghế, dùng khi nhún: 50 mặt nạ clip-path cùng lúc làm MV rớt khung. */
+  /** Ảnh đã lọc mảng rời một lần, dùng để đổi ảnh không chớp khi bắt đầu nhún. */
   danceDataUrl?: string;
   /** Giữ ảnh đã giải mã để lúc bắt đầu nhún đổi ảnh không chớp. */
   danceImage?: HTMLImageElement;
@@ -65,6 +65,8 @@ export type RenderedCinemaChibi = {
   alphaTopByX: readonly number[];
 };
 const renderedChairCache = new Map<string, Promise<string | null>>();
+const chairOcclusionMaskCache = new Map<string, Promise<Uint8Array | null>>();
+const loadedImageCache = new Map<string, Promise<HTMLImageElement>>();
 
 type GraphemeSegment = { segment: string };
 type SegmenterLike = { segment(value: string): Iterable<GraphemeSegment> };
@@ -241,12 +243,19 @@ export function cinemaAudienceLayout(inputSlots: readonly CinemaAudienceSlot[]):
 }
 
 function loadImage(src: string) {
-  return new Promise<HTMLImageElement>((resolve, reject) => {
+  const cached = loadedImageCache.get(src);
+  if (cached) return cached;
+  const pending = new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new Image();
     image.onload = () => resolve(image);
     image.onerror = () => reject(new Error(`Không tải được chibi Cinema: ${src}`));
     image.src = src;
   });
+  loadedImageCache.set(src, pending);
+  void pending.catch(() => {
+    if (loadedImageCache.get(src) === pending) loadedImageCache.delete(src);
+  });
+  return pending;
 }
 
 function alphaBounds(data: Uint8ClampedArray, width: number, height: number) {
@@ -262,6 +271,142 @@ function alphaBounds(data: Uint8ClampedArray, width: number, height: number) {
     bottom = Math.max(bottom, y + 1);
   }
   return right < 0 ? null : { left, top, right, bottom };
+}
+
+function cinemaChairOcclusionMask(width: number, height: number) {
+  const cacheKey = `${CINEMA_CHAIR_ASSET}|${width}|${height}`;
+  const cached = chairOcclusionMaskCache.get(cacheKey);
+  if (cached) return cached;
+  const pending = (async () => {
+    const image = await loadImage(CINEMA_CHAIR_ASSET);
+    const source = document.createElement('canvas');
+    source.width = image.naturalWidth;
+    source.height = image.naturalHeight;
+    const sourceContext = source.getContext('2d', { willReadFrequently: true });
+    if (!sourceContext) return null;
+    sourceContext.drawImage(image, 0, 0);
+    const sourcePixels = sourceContext.getImageData(0, 0, source.width, source.height);
+    const bounds = alphaBounds(sourcePixels.data, source.width, source.height);
+    if (!bounds) return null;
+    const scaled = document.createElement('canvas');
+    scaled.width = width;
+    scaled.height = height;
+    const scaledContext = scaled.getContext('2d', { willReadFrequently: true });
+    if (!scaledContext) return null;
+    scaledContext.imageSmoothingEnabled = true;
+    scaledContext.imageSmoothingQuality = 'high';
+    scaledContext.drawImage(image, bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top,
+      0, 0, width, height);
+    const alpha = scaledContext.getImageData(0, 0, width, height).data;
+    const mask = new Uint8Array(width * height);
+    for (let pixel = 0; pixel < mask.length; pixel += 1) mask[pixel] = alpha[pixel * 4 + 3]! > 24 ? 1 : 0;
+    return mask;
+  })().catch(() => null);
+  chairOcclusionMaskCache.set(cacheKey, pending);
+  return pending;
+}
+
+type DanceOcclusionPose = { translateY: number; scaleY: number };
+
+export function visibleSpriteMaskAtPose(
+  width: number,
+  height: number,
+  chairMask: Uint8Array,
+  chairWidth: number,
+  chairHeight: number,
+  spriteLeft: number,
+  spriteTop: number,
+  chairLeft: number,
+  chairTop: number,
+  pivotY: number,
+  pose: DanceOcclusionPose,
+) {
+  const visible = new Uint8Array(width * height);
+  for (let y = 0; y < height; y += 1) {
+    const screenY = pivotY + (spriteTop + y + 0.5 - pivotY) * pose.scaleY + pose.translateY;
+    const chairY = Math.floor(screenY - chairTop);
+    for (let x = 0; x < width; x += 1) {
+      const screenX = spriteLeft + x + 0.5;
+      const chairX = Math.floor(screenX - chairLeft);
+      const pixel = y * width + x;
+      visible[pixel] = chairX < 0 || chairX >= chairWidth || chairY < 0 || chairY >= chairHeight
+        || chairMask[chairY * chairWidth + chairX] === 0 ? 1 : 0;
+    }
+  }
+  return visible;
+}
+
+/** Returns only disconnected visible islands that begin below the head center. */
+export function detachedAudienceComponentMask(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  visibleByPose: readonly Uint8Array[],
+  headCenterY: number,
+) {
+  const pixelCount = width * height;
+  const removed = new Uint8Array(pixelCount);
+  const visited = new Uint8Array(pixelCount);
+  const queue = new Int32Array(pixelCount);
+  const centerX = Math.floor(width / 2);
+  const searchX = Math.max(2, Math.round(width * 0.18));
+  const searchY = Math.max(2, Math.round(height * 0.08));
+
+  for (const visible of visibleByPose) {
+    visited.fill(0);
+    let headSeed = -1;
+    let headDistance = Number.POSITIVE_INFINITY;
+    const findSeed = (left: number, right: number, top: number, bottom: number) => {
+      for (let y = Math.max(0, top); y <= Math.min(height - 1, bottom); y += 1) {
+        for (let x = Math.max(0, left); x <= Math.min(width - 1, right); x += 1) {
+          const pixel = y * width + x;
+          if (!visible[pixel] || rgba[pixel * 4 + 3]! <= 24) continue;
+          const dx = x - centerX;
+          const dy = y - headCenterY;
+          const distance = dx * dx + dy * dy;
+          if (distance < headDistance) { headDistance = distance; headSeed = pixel; }
+        }
+      }
+    };
+    findSeed(centerX - searchX, centerX + searchX, headCenterY - searchY, headCenterY + searchY);
+    // Some heads are asymmetrical or have a transparent pixel at their center.
+    // Fall back within the upper head band rather than misclassifying the body.
+    if (headSeed < 0) findSeed(0, width - 1, 0, Math.round(height * 0.34));
+
+    for (let start = 0; start < pixelCount; start += 1) {
+      if (visited[start] || !visible[start] || rgba[start * 4 + 3]! <= 24) continue;
+      let read = 0;
+      let write = 0;
+      let componentTop = height;
+      let containsHead = false;
+      queue[write++] = start;
+      visited[start] = 1;
+      while (read < write) {
+        const pixel = queue[read++]!;
+        const x = pixel % width;
+        const y = Math.floor(pixel / width);
+        componentTop = Math.min(componentTop, y);
+        if (pixel === headSeed) containsHead = true;
+        for (let dy = -1; dy <= 1; dy += 1) {
+          const nextY = y + dy;
+          if (nextY < 0 || nextY >= height) continue;
+          for (let dx = -1; dx <= 1; dx += 1) {
+            if (dx === 0 && dy === 0) continue;
+            const nextX = x + dx;
+            if (nextX < 0 || nextX >= width) continue;
+            const nextPixel = nextY * width + nextX;
+            if (visited[nextPixel] || !visible[nextPixel] || rgba[nextPixel * 4 + 3]! <= 24) continue;
+            visited[nextPixel] = 1;
+            queue[write++] = nextPixel;
+          }
+        }
+      }
+      if (!containsHead && componentTop > headCenterY) {
+        for (let index = 0; index < write; index += 1) removed[queue[index]!] = 1;
+      }
+    }
+  }
+  return removed;
 }
 
 export function renderCinemaChair(item: CinemaAudiencePosition) {
@@ -345,8 +490,6 @@ async function renderChibi(src: string, item: CinemaAudiencePosition): Promise<R
   const depth = item.depth;
   const tint = [0.85, 0.92, 1.15].map((channel) => channel * (1 - depth) + depth);
   const shadowOffset = Math.max(1, rounded(2 * rowScale));
-  const armMaskTop = Math.max(0, item.chairTop - item.headTop - 18);
-  const armMaskSide = Math.max(0, rounded((spriteWidth - item.chairWidth * 0.8) / 2));
   for (let y = 0; y < visibleHeight; y += 1) {
     const rimFade = visibleHeight <= 1 ? 0 : (1 - y / (visibleHeight - 1)) ** 1.5;
     for (let x = 0; x < spriteWidth; x += 1) {
@@ -360,7 +503,30 @@ async function renderChibi(src: string, item: CinemaAudiencePosition): Promise<R
         const rimColor = [165, 140, 255][channel]!;
         data[offset + channel] = Math.max(0, Math.min(255, shaded * (1 - rim) + rimColor * rim));
       }
-      if (y >= armMaskTop && armMaskSide > 0 && (x < armMaskSide || x >= spriteWidth - armMaskSide)) data[offset + 3] = 0;
+    }
+  }
+
+  // The chair is above the character in the scene. Use its exact scaled alpha
+  // silhouette to find components that are actually visible around its back
+  // and arms, including the three sampled dance heights. This avoids guessing
+  // by skin color and keeps connected hair/accessories intact.
+  const chairMask = await cinemaChairOcclusionMask(item.chairWidth, item.chairHeight);
+  if (chairMask) {
+    const spriteLeft = rounded(item.seat.x - spriteWidth / 2);
+    const headHeight = item.headHeight ?? item.headWidth ?? spriteHeight;
+    const pivotY = item.chairTop + headHeight * 0.45;
+    const hop = headHeight * 0.13;
+    const visibleByPose = [
+      { translateY: 0, scaleY: 1 },
+      { translateY: -hop / 2, scaleY: 1.025 },
+      { translateY: -hop, scaleY: 1.05 },
+    ].map((pose) => visibleSpriteMaskAtPose(spriteWidth, visibleHeight, chairMask,
+      item.chairWidth, item.chairHeight, spriteLeft, item.headTop!, item.chairLeft, item.chairTop,
+      pivotY, pose));
+    const detached = detachedAudienceComponentMask(data, spriteWidth, visibleHeight, visibleByPose,
+      rounded(spriteHeight * 0.16));
+    for (let pixel = 0; pixel < detached.length; pixel += 1) {
+      if (detached[pixel]) data[pixel * 4 + 3] = 0;
     }
   }
   outputContext.putImageData(pixels, 0, 0);
@@ -381,9 +547,10 @@ async function renderChibi(src: string, item: CinemaAudiencePosition): Promise<R
   });
   const left = rounded(item.seat.x - spriteWidth / 2) + visibleBounds.left;
   const top = item.headTop + visibleBounds.top;
+  const dataUrl = cropped.toDataURL('image/png');
   return {
-    dataUrl: cropped.toDataURL('image/png'),
-    ...await danceChibiImage(cropped, item, left, top),
+    dataUrl,
+    ...await danceChibiImage(dataUrl),
     left,
     top,
     width: cropped.width,
@@ -398,28 +565,18 @@ export function cinemaDanceClip(
   frame: { left: number; top: number; width: number; height: number },
 ) {
   const top = Math.max(0, Math.min(frame.height, item.chairTop - frame.top));
-  const left = Math.max(0, Math.min(frame.width, item.chairLeft + item.chairWidth * 0.14 - frame.left));
-  const right = Math.max(left, Math.min(frame.width, item.chairLeft + item.chairWidth * 0.86 - frame.left));
-  return { top, left, right };
+  // Side clipping used to truncate long hair. Detached below-head islands are
+  // now removed from the cached image, so the fallback clip must not cut sides.
+  return { top, left: 0, right: frame.width };
 }
 
-async function danceChibiImage(source: HTMLCanvasElement, item: CinemaAudiencePosition, left: number, top: number) {
+async function danceChibiImage(dataUrl: string) {
   try {
-    const canvas = document.createElement('canvas');
-    canvas.width = source.width;
-    canvas.height = source.height;
-    const context = canvas.getContext('2d');
-    if (!context) return {};
-    const clip = cinemaDanceClip(item, { left, top, width: source.width, height: source.height });
-    context.drawImage(source, 0, 0);
-    context.clearRect(0, clip.top, clip.left, source.height - clip.top);
-    context.clearRect(clip.right, clip.top, source.width - clip.right, source.height - clip.top);
-    const danceDataUrl = canvas.toDataURL('image/png');
-    const danceImage = await loadImage(danceDataUrl);
+    const danceImage = await loadImage(dataUrl);
     await danceImage.decode();
-    return { danceDataUrl, danceImage };
+    return { danceDataUrl: dataUrl, danceImage };
   } catch {
-    return {}; // Không cắt sẵn được thì nhân vật vẫn dùng clip-path như cũ.
+    return {}; // Ảnh thường vẫn giữ nguyên; fallback clip-path cũng không cắt hai bên.
   }
 }
 
