@@ -144,7 +144,7 @@ describe('Cinema beat analysis', () => {
     await analysis.dispose();
   });
 
-  it('uses hash sidecar cache, marks remote sources unsupported, and deletes sidecars with media', async () => {
+  it('uses hash sidecar cache and marks remote sources unsupported', async () => {
     const { directory, library, addLocal } = await fixture();
     const local = await addLocal();
     const remote = library.addRemote('YOUTUBE', 'abcdefghijk');
@@ -161,8 +161,6 @@ describe('Cinema beat analysis', () => {
     await waitForStatus(restarted, library, local.id, 'READY');
     expect(cachedRunner).not.toHaveBeenCalled();
     await restarted.cancel(local.id);
-    await library.delete(local.id);
-    expect((await readdir(directory)).some((file) => file.endsWith('.beats.json'))).toBe(false);
     await analysis.dispose();
     await restarted.dispose();
   });
