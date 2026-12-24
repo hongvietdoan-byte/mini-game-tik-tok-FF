@@ -874,3 +874,4 @@ Phiên trước đầy context. Phiên mới: **chỉ điều phối** (memory `
   - **CHỜ NGƯỜI DÙNG chọn:** (1) viền tóc A hiện tại / B dịu 0,30 (đề xuất) / C không viền, ảnh `E:/temp/coordinator/vien-toc-ABC.png`; (2) duyệt mẫu đèn theo nhạc MV, `E:/temp/c-1015/c-1049-tung-khung-20s.mp4`, nhánh `codex1/c-1015-den-theo-nhac` @ `cc639cc9a`.
   - **Hoãn tới khi người dùng nói:** UI Winterlands, theme chung, Google Sheet C-1053 (`docs/PLAN-winterlands-ui.md`, `docs/PLAN-sau-live-2312.md`). Thử YouTube live bằng Edge thật phải hỏi lại.
 - 24/12 11:15: phiên mới đã nhận gói. X-1673: Codex 1 xong C-1081 @ `9b52b8508` (đã push), coordinator đang soát ảnh. Chờ C-1086.
+- 24/12 11:25: đọc diff đợt 2 @ `55f9c9cdc`: không thấy lỗi chặn, ghép thử với main không xung đột; còn chờ kết quả C-1086. C-1081 chưa đạt ở ảnh 58 (viền chấm mờ, sọc đỏ sát tay ghế, tóc lệch hai bên) → giao C-1089 cho Codex 1. C-1081 KHÔNG nằm trong đợt 2. Thư kế: C-1090.
