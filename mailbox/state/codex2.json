@@ -1,10 +1,10 @@
 {
   "role": "codex2",
   "last_read": 1084,
-  "heartbeat": "2026-12-24T12:11:00+07:00",
+  "heartbeat": "2026-12-24T12:12:01+07:00",
   "state": "blocked",
   "task": "C-1086",
-  "note": "Gate C-0806: port 8787 đóng, AfterFX PID 30480 còn mở; E2E chờ gate đạt",
+  "note": "C-0806 gate: port 8787 đóng, AfterFX PID 30480 còn chạy; chờ gate đạt",
   "done": [
     1090
   ]
