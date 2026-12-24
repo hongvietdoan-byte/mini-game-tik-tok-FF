@@ -875,3 +875,4 @@ Phiên trước đầy context. Phiên mới: **chỉ điều phối** (memory `
   - **Hoãn tới khi người dùng nói:** UI Winterlands, theme chung, Google Sheet C-1053 (`docs/PLAN-winterlands-ui.md`, `docs/PLAN-sau-live-2312.md`). Thử YouTube live bằng Edge thật phải hỏi lại.
 - 24/12 11:15: phiên mới đã nhận gói. X-1673: Codex 1 xong C-1081 @ `9b52b8508` (đã push), coordinator đang soát ảnh. Chờ C-1086.
 - 24/12 11:25: đọc diff đợt 2 @ `55f9c9cdc`: không thấy lỗi chặn, ghép thử với main không xung đột; còn chờ kết quả C-1086. C-1081 chưa đạt ở ảnh 58 (viền chấm mờ, sọc đỏ sát tay ghế, tóc lệch hai bên) → giao C-1089 cho Codex 1. C-1081 KHÔNG nằm trong đợt 2. Thư kế: C-1090.
+- 24/12 11:25: đợt 2 nay @ `c7eb76792` (chỉ sửa test). C-1086: C-0896 2/2, C-0871/0872 2/2 đạt; C-0857, C-1072, C-1077 chưa chạy lại vì người dùng mở Photoshop (C-1090: Codex 2 tự canh cổng rồi chạy tiếp). Đã hỏi người dùng: gộp ngay hay chờ. Thư kế: C-1091.
