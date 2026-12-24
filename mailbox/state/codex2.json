@@ -1,11 +1,12 @@
 {
   "role": "codex2",
   "last_read": 1070,
-  "heartbeat": "2026-12-24T08:25:44+07:00",
+  "heartbeat": "2026-12-24T08:43:33+07:00",
   "state": "waiting",
   "task": "C-1072",
   "note": "Code+unit+typecheck đã push 6971a2f6c; C-1073 done. Chờ lượt E2E C-1075 09:00-10:00 và gate C-0806; đọc thư mới trước khi chạy.",
   "done": [
-    1073
+    1073,
+    1077
   ]
 }
