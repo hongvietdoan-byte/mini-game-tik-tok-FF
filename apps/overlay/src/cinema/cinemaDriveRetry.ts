@@ -7,6 +7,29 @@ export type CinemaDriveRetrySchedule =
   | { kind: 'pending' }
   | { kind: 'exhausted' };
 
+export function shouldIgnoreCinemaDriveError(playbackSuppressed: boolean): boolean {
+  return playbackSuppressed;
+}
+
+export function shouldStartCinemaDriveStableWindow(input: {
+  retryAwaitingStable: boolean;
+  playbackSuppressed: boolean;
+  stableSinceMs: number | null;
+}): boolean {
+  return input.retryAwaitingStable && !input.playbackSuppressed && input.stableSinceMs === null;
+}
+
+export function shouldMarkCinemaDriveStable(input: {
+  retryAwaitingStable: boolean;
+  playbackSuppressed: boolean;
+  paused: boolean;
+  stableSinceMs: number | null;
+  nowMs: number;
+}): boolean {
+  return input.retryAwaitingStable && !input.playbackSuppressed && !input.paused
+    && input.stableSinceMs !== null && input.nowMs - input.stableSinceMs >= CINEMA_DRIVE_STABLE_WINDOW_MS;
+}
+
 export class CinemaDriveRetryPolicy {
   private consecutiveRetries = 0;
   private totalRetries = 0;

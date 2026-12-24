@@ -2,6 +2,41 @@ export type CinemaScreenViewState = 'IDLE' | 'PLAYING' | 'POLL' | 'POLLC' | 'RES
 
 const PREVIEW_PHASES = new Set<CinemaScreenViewState>(['PLAYING', 'POLL', 'POLLC', 'RESULT', 'IDLE']);
 export const CINEMA_VIDEO_POLL_RESULT_DURATION_MS = 8_000;
+export const CINEMA_PAUSE_HIDDEN_MEDIA = true;
+export const CINEMA_MEDIA_SEEK_TOLERANCE_MS = 750;
+
+export function cinemaPlaybackPositionMs(input: {
+  state: string;
+  positionMs: number;
+  durationMs: number | null;
+  startsAtServerMs: number | null;
+  serverNowMs: number;
+}): number {
+  const startsAt = input.startsAtServerMs ?? input.serverNowMs;
+  const elapsed = input.state === 'PLAYING' && startsAt <= input.serverNowMs
+    ? Math.max(0, input.serverNowMs - startsAt)
+    : 0;
+  return Math.min(input.durationMs ?? Number.MAX_SAFE_INTEGER, Math.max(0, Math.floor(input.positionMs + elapsed)));
+}
+
+export function cinemaMcVolumeMultiplier(mcVoiceActive: boolean): number {
+  return mcVoiceActive ? 0.3 : 1;
+}
+
+export function shouldIgnoreCinemaYoutubeError(playbackSuppressed: boolean, deliberatePausePending: boolean): boolean {
+  return playbackSuppressed || deliberatePausePending;
+}
+
+export function shouldIssueCinemaYoutubeSeek(input: {
+  currentMs: number;
+  targetMs: number;
+  lastSeekKey: string | null;
+  seekKey: string;
+}): boolean {
+  return Number.isFinite(input.currentMs) && Number.isFinite(input.targetMs)
+    && Math.abs(input.currentMs - input.targetMs) > CINEMA_MEDIA_SEEK_TOLERANCE_MS
+    && input.lastSeekKey !== input.seekKey;
+}
 
 export function resolveCinemaViewState(input: {
   phase: string | null;
@@ -41,6 +76,12 @@ export function shouldUseCinemaResultPreview(phase: string | null, hasPollResult
   return !hasPollResult && phase === 'RESULT';
 }
 
-export function shouldPlayCinemaMedia(mediaKind: string | null, mediaState: string, viewState: CinemaScreenViewState) {
-  return mediaKind !== null && mediaState === 'PLAYING' && (viewState === 'PLAYING' || viewState === 'POLLC');
+export function shouldPlayCinemaMedia(
+  mediaKind: string | null,
+  mediaState: string,
+  viewState: CinemaScreenViewState,
+  pauseWhenHidden = CINEMA_PAUSE_HIDDEN_MEDIA,
+) {
+  return mediaKind !== null && mediaState === 'PLAYING'
+    && (!pauseWhenHidden || viewState === 'PLAYING' || viewState === 'POLLC');
 }

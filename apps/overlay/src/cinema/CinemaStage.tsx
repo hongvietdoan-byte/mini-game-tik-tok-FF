@@ -15,14 +15,21 @@ import { cinemaHypeStickGeometry } from './cinemaHypeStickGeometry';
 import { calculateCinemaResult, compactCinemaPollOptions, CINEMA_COPY, normalizeCinemaText } from './cinemaText';
 import { shouldPlayCinemaBackgroundVideo } from './cinemaBackground';
 import { fetchWithTimeout } from './cinemaReadTimeout';
-import { CINEMA_DRIVE_STABLE_WINDOW_MS, CinemaDriveRetryPolicy, isCinemaAbortError } from './cinemaDriveRetry';
+import {
+  CINEMA_DRIVE_STABLE_WINDOW_MS, CinemaDriveRetryPolicy, isCinemaAbortError,
+  shouldIgnoreCinemaDriveError, shouldMarkCinemaDriveStable, shouldStartCinemaDriveStableWindow,
+} from './cinemaDriveRetry';
 import { cinemaPollTimerText } from './cinemaPollTimer';
 import { CinemaFxLayer } from './CinemaFxLayer';
 import { CinemaMc } from './CinemaMc';
 import { CinemaYoutubePlayer } from './CinemaYoutubePlayer';
 import { CINEMA_SCREEN_MEDIA_CSS } from './cinemaMediaBox';
 import { CinemaPushRevisionGate, shouldAcceptCinemaHttpPoll } from './cinemaRevision';
-import { resolveCinemaViewState, shouldPlayCinemaMedia, shouldRenderCinemaResult, shouldUseCinemaResultPreview, type CinemaScreenViewState } from './cinemaViewState';
+import {
+  cinemaMcVolumeMultiplier, cinemaPlaybackPositionMs, CINEMA_PAUSE_HIDDEN_MEDIA,
+  resolveCinemaViewState, shouldPlayCinemaMedia, shouldRenderCinemaResult, shouldUseCinemaResultPreview,
+  type CinemaScreenViewState,
+} from './cinemaViewState';
 import { cinemaEnterDelays } from './cinemaEnter';
 import { cinemaHypeHintText, resolveCinemaHypeBarView, resolveCinemaHypeMotion, resolvePersonHype, type CinemaHypeState, type CinemaPersonHype } from './cinemaHype';
 import {
@@ -1247,6 +1254,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
   const globalVideo = viewState === 'POLLC' && !retainRemotePlayer;
   const retainPausedRemotePlayer = media.state === 'PAUSED' && retainRemotePlayer;
   const retainedPlayerHidden = retainPausedRemotePlayer || (!canShowVideo && media.state !== 'LOADING');
+  const shouldPauseHiddenVideo = CINEMA_PAUSE_HIDDEN_MEDIA && isPlaying && retainedPlayerHidden;
   const showPausedRemoteWaitingScreen = viewState === 'POLLC' && retainPausedRemotePlayer;
   const showPausedWaitingScreen = viewState === 'POLLC' && media.state === 'PAUSED';
   const retainedPlayerMuted = (isPlaying || showPausedRemoteWaitingScreen) && retainedPlayerHidden;
@@ -1275,10 +1283,15 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     driveStableSinceMs.current = null;
   }, [drivePlayerVisible]);
   useEffect(() => {
+    if (media.kind !== 'DRIVE' || !shouldPauseHiddenVideo) return;
+    // A hidden pause interrupts the stability window without spending a retry.
+    driveStableSinceMs.current = null;
+  }, [media.kind, shouldPauseHiddenVideo]);
+  useEffect(() => {
     const element = video.current;
     if (!element) return;
     const initial = element.volume;
-    const target = (mainVideoVolumePercent / 100) * (mcVoiceActive ? 0.3 : 1);
+    const target = (mainVideoVolumePercent / 100) * cinemaMcVolumeMultiplier(mcVoiceActive);
     const durationMs = mcVoiceActive ? 80 : 450;
     const startedAt = Date.now();
     const timer = window.setInterval(() => {
@@ -1294,15 +1307,16 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     let active = true;
     const sync = () => {
       if (!active) return;
-      if (isPlaying && retainedPlayerHidden) {
+      if (shouldPauseHiddenVideo) {
         element.pause();
         return;
       }
       if (!element.duration || !Number.isFinite(element.duration)) return;
       const currentServerTime = Date.now() + clockOffsetMs;
-      const startsAt = media.startsAtServerMs ?? currentServerTime;
-      const elapsed = media.state === 'PLAYING' ? Math.max(0, currentServerTime - startsAt) : 0;
-      const targetMs = Math.min(media.durationMs ?? Number.MAX_SAFE_INTEGER, media.positionMs + elapsed);
+      const targetMs = cinemaPlaybackPositionMs({
+        state: media.state, positionMs: media.positionMs, durationMs: media.durationMs,
+        startsAtServerMs: media.startsAtServerMs, serverNowMs: currentServerTime,
+      });
       const driftMs = element.currentTime * 1000 - targetMs;
       if (Math.abs(driftMs) > 750) {
         element.currentTime = targetMs / 1000;
@@ -1319,7 +1333,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     sync();
     const timer = window.setInterval(sync, 250);
     return () => { active = false; window.clearInterval(timer); };
-  }, [source, media.mediaId, media.positionMs, media.durationMs, media.startsAtServerMs, media.state, isPlaying, shouldPlayVideo, retainedPlayerHidden, clockOffsetMs]);
+  }, [source, media.mediaId, media.positionMs, media.durationMs, media.startsAtServerMs, media.state, isPlaying, shouldPlayVideo, shouldPauseHiddenVideo, clockOffsetMs]);
 
   useEffect(() => {
     const target = spillRef.current;
@@ -1378,7 +1392,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     startsAtServerMs={media.startsAtServerMs}
     clockOffsetMs={clockOffsetMs}
     muted={retainedPlayerMuted}
-    playbackSuppressed={isPlaying && retainedPlayerHidden}
+    playbackSuppressed={shouldPauseHiddenVideo}
     volumePercent={mainVideoVolumePercent}
     mcVoiceActive={mcVoiceActive}
     isGlobal={globalVideo}
@@ -1413,17 +1427,30 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
       }
     } : undefined}
     onTimeUpdate={media.kind === 'DRIVE' ? (event) => {
-      if (driveRetryAwaitingStable.current && !event.currentTarget.paused && driveStableSinceMs.current !== null
-        && Date.now() - driveStableSinceMs.current >= CINEMA_DRIVE_STABLE_WINDOW_MS) {
+      if (shouldMarkCinemaDriveStable({
+        retryAwaitingStable: driveRetryAwaitingStable.current,
+        playbackSuppressed: shouldPauseHiddenVideo,
+        paused: event.currentTarget.paused,
+        stableSinceMs: driveStableSinceMs.current,
+        nowMs: Date.now(),
+      })) {
         driveRetry.current.markStablePlayback();
         driveRetryAwaitingStable.current = false;
         driveStableSinceMs.current = null;
       }
     } : undefined}
     onPlaying={media.kind === 'DRIVE' ? () => {
-      if (driveRetryAwaitingStable.current && driveStableSinceMs.current === null) driveStableSinceMs.current = Date.now();
+      if (shouldStartCinemaDriveStableWindow({
+        retryAwaitingStable: driveRetryAwaitingStable.current,
+        playbackSuppressed: shouldPauseHiddenVideo,
+        stableSinceMs: driveStableSinceMs.current,
+      })) driveStableSinceMs.current = Date.now();
     } : undefined}
     onError={media.kind === 'DRIVE' ? (event) => {
+      if (shouldIgnoreCinemaDriveError(shouldPauseHiddenVideo)) {
+        driveStableSinceMs.current = null;
+        return;
+      }
       const element = event.currentTarget;
       if (driveStableSinceMs.current !== null && Date.now() - driveStableSinceMs.current >= CINEMA_DRIVE_STABLE_WINDOW_MS)
         driveRetry.current.markStablePlayback();

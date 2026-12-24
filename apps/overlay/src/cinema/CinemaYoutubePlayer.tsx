@@ -1,4 +1,7 @@
 import { useEffect, useRef } from 'react';
+import {
+  cinemaPlaybackPositionMs, shouldIgnoreCinemaYoutubeError, shouldIssueCinemaYoutubeSeek,
+} from './cinemaViewState';
 
 type YoutubePlayer = {
   getCurrentTime(): number;
@@ -96,10 +99,7 @@ function reportError(mediaId: string, code?: number, positionMs?: number) {
 }
 
 function serverPositionMs(current: { state: 'LOADING' | 'PLAYING' | 'PAUSED'; positionMs: number; durationMs: number | null; startsAtServerMs: number | null; clockOffsetMs: number }) {
-  const serverNow = Date.now() + current.clockOffsetMs;
-  const startsAt = current.startsAtServerMs ?? serverNow;
-  const elapsed = current.state === 'PLAYING' && startsAt <= serverNow ? Math.max(0, serverNow - startsAt) : 0;
-  return Math.min(current.durationMs ?? Number.MAX_SAFE_INTEGER, Math.max(0, Math.floor(current.positionMs + elapsed)));
+  return cinemaPlaybackPositionMs({ ...current, serverNowMs: Date.now() + current.clockOffsetMs });
 }
 
 export function CinemaYoutubePlayer({
@@ -129,6 +129,8 @@ export function CinemaYoutubePlayer({
   failureCallback.current = onFailure;
   const playbackCommand = useRef<boolean | null>(null);
   const lastPlaybackStart = useRef<number | null>(null);
+  const lastSeekKey = useRef<string | null>(null);
+  const deliberatePausePending = useRef(false);
   const muteCommand = useRef<boolean | null>(null);
   const volumeTarget = useRef<number | null>(null);
   const volumeValue = useRef(100);
@@ -190,6 +192,7 @@ export function CinemaYoutubePlayer({
     };
     const handleError = (event?: YoutubePlayerErrorEvent) => {
       if (!active) return;
+      if (shouldIgnoreCinemaYoutubeError(playbackState.current.playbackSuppressed, deliberatePausePending.current)) return;
       if (!event) { fail(); return; }
       const errorPositionMs = serverPositionMs(playbackState.current);
       if (event.data !== 5 || retryCount >= 3) {
@@ -204,6 +207,7 @@ export function CinemaYoutubePlayer({
         retryTimer = 0;
         if (!active) return;
         const current = playbackState.current;
+        if (shouldIgnoreCinemaYoutubeError(current.playbackSuppressed, deliberatePausePending.current)) return;
         event.target.loadVideoById(remoteId, serverPositionMs(current) / 1_000);
       }, 2_000);
     };
@@ -225,6 +229,11 @@ export function CinemaYoutubePlayer({
           onError: handleError,
           onStateChange: (event) => {
             if (event.data !== 1) {
+              if (playbackState.current.playbackSuppressed && retryTimer) {
+                window.clearTimeout(retryTimer);
+                retryTimer = 0;
+                retryCount = Math.max(0, retryCount - 1);
+              }
               if (stableTimer) window.clearTimeout(stableTimer);
               stableTimer = 0;
               return;
@@ -250,20 +259,40 @@ export function CinemaYoutubePlayer({
         const serverNow = Date.now() + current.clockOffsetMs;
         const shouldPlay = current.state === 'PLAYING' && !current.playbackSuppressed
           && (current.startsAtServerMs ?? serverNow) <= serverNow;
-        const elapsed = shouldPlay ? Math.max(0, serverNow - (current.startsAtServerMs ?? serverNow)) : 0;
-        const targetMs = Math.min(current.durationMs ?? Number.MAX_SAFE_INTEGER, current.positionMs + elapsed);
+        const targetMs = cinemaPlaybackPositionMs({ ...current, serverNowMs: serverNow });
         const currentSeconds = instance.getCurrentTime();
-        if (!current.playbackSuppressed && Number.isFinite(currentSeconds) && Math.abs(currentSeconds * 1_000 - targetMs) > 750)
-          instance.seekTo(targetMs / 1_000, true);
+        if (current.playbackSuppressed) lastSeekKey.current = null;
+        else {
+          const seekKey = `${current.state}:${shouldPlay}:${current.startsAtServerMs ?? 'none'}:${current.positionMs}`;
+          if (shouldIssueCinemaYoutubeSeek({ currentMs: currentSeconds * 1_000, targetMs, lastSeekKey: lastSeekKey.current, seekKey })) {
+            instance.seekTo(targetMs / 1_000, true);
+            lastSeekKey.current = seekKey;
+          } else if (Number.isFinite(currentSeconds) && Math.abs(currentSeconds * 1_000 - targetMs) <= 750) {
+            lastSeekKey.current = null;
+          }
+        }
         const newPlaybackStart = shouldPlay && current.startsAtServerMs !== null
           && lastPlaybackStart.current !== current.startsAtServerMs;
+        if (shouldPlay) deliberatePausePending.current = false;
         if (playbackCommand.current !== shouldPlay || newPlaybackStart) {
           playbackCommand.current = shouldPlay;
           if (shouldPlay) {
+            deliberatePausePending.current = false;
             lastPlaybackStart.current = current.startsAtServerMs;
             instance.playVideo();
+          } else {
+            if (current.playbackSuppressed) {
+              deliberatePausePending.current = true;
+              if (retryTimer) {
+                window.clearTimeout(retryTimer);
+                retryTimer = 0;
+                retryCount = Math.max(0, retryCount - 1);
+              }
+              if (stableTimer) window.clearTimeout(stableTimer);
+              stableTimer = 0;
+            }
+            instance.pauseVideo();
           }
-          else instance.pauseVideo();
         }
       };
       sync();
@@ -292,11 +321,19 @@ export function CinemaYoutubePlayer({
     applyMuteState(instance, muted);
     const serverNow = Date.now() + clockOffsetMs;
     const shouldPlay = state === 'PLAYING' && !playbackSuppressed && (startsAtServerMs ?? serverNow) <= serverNow;
-    const elapsed = shouldPlay ? Math.max(0, serverNow - (startsAtServerMs ?? serverNow)) : 0;
-    const targetMs = Math.min(durationMs ?? Number.MAX_SAFE_INTEGER, positionMs + elapsed);
+    if (shouldPlay) deliberatePausePending.current = false;
+    const targetMs = cinemaPlaybackPositionMs({ state, positionMs, durationMs, startsAtServerMs, serverNowMs: serverNow });
     const currentSeconds = instance.getCurrentTime();
-    if (!playbackSuppressed && Number.isFinite(currentSeconds) && Math.abs(currentSeconds * 1_000 - targetMs) > 750)
-      instance.seekTo(targetMs / 1_000, true);
+    if (playbackSuppressed) lastSeekKey.current = null;
+    else {
+      const seekKey = `${state}:${shouldPlay}:${startsAtServerMs ?? 'none'}:${positionMs}`;
+      if (shouldIssueCinemaYoutubeSeek({ currentMs: currentSeconds * 1_000, targetMs, lastSeekKey: lastSeekKey.current, seekKey })) {
+        instance.seekTo(targetMs / 1_000, true);
+        lastSeekKey.current = seekKey;
+      } else if (Number.isFinite(currentSeconds) && Math.abs(currentSeconds * 1_000 - targetMs) <= 750) {
+        lastSeekKey.current = null;
+      }
+    }
     const newPlaybackStart = shouldPlay && startsAtServerMs !== null && lastPlaybackStart.current !== startsAtServerMs;
     if (playbackCommand.current !== shouldPlay || newPlaybackStart) {
       playbackCommand.current = shouldPlay;

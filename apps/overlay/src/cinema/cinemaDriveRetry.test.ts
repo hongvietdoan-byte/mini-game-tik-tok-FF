@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CINEMA_DRIVE_TOTAL_RETRY_LIMIT, CinemaDriveRetryPolicy, isCinemaAbortError } from './cinemaDriveRetry';
+import {
+  CINEMA_DRIVE_STABLE_WINDOW_MS, CINEMA_DRIVE_TOTAL_RETRY_LIMIT, CinemaDriveRetryPolicy,
+  isCinemaAbortError, shouldIgnoreCinemaDriveError, shouldMarkCinemaDriveStable, shouldStartCinemaDriveStableWindow,
+} from './cinemaDriveRetry';
 
 describe('Cinema Drive retry policy', () => {
   afterEach(() => vi.useRealTimers());
@@ -55,5 +58,31 @@ describe('Cinema Drive retry policy', () => {
   it('recognizes only AbortError rejections from an interrupted play call', () => {
     expect(isCinemaAbortError(new DOMException('Interrupted', 'AbortError'))).toBe(true);
     expect(isCinemaAbortError(new Error('Blocked'))).toBe(false);
+  });
+
+  it('does not spend a retry or count hidden pause time as stable playback', () => {
+    const policy = new CinemaDriveRetryPolicy();
+    const retry = vi.fn();
+    const hiddenPause = true;
+    const retryAwaitingStable = true;
+
+    if (!shouldIgnoreCinemaDriveError(hiddenPause)) policy.schedule(retry);
+    expect(policy.schedule(retry)).toEqual({ kind: 'scheduled', delayMs: 1_000 });
+    expect(retry).not.toHaveBeenCalled();
+    expect(shouldStartCinemaDriveStableWindow({
+      retryAwaitingStable, playbackSuppressed: hiddenPause, stableSinceMs: null,
+    })).toBe(false);
+    expect(shouldMarkCinemaDriveStable({
+      retryAwaitingStable, playbackSuppressed: hiddenPause, paused: true,
+      stableSinceMs: 10_000, nowMs: 10_000 + CINEMA_DRIVE_STABLE_WINDOW_MS + 1,
+    })).toBe(false);
+    expect(shouldStartCinemaDriveStableWindow({
+      retryAwaitingStable, playbackSuppressed: false, stableSinceMs: null,
+    })).toBe(true);
+    expect(shouldMarkCinemaDriveStable({
+      retryAwaitingStable, playbackSuppressed: false, paused: false,
+      stableSinceMs: 20_000, nowMs: 20_000 + CINEMA_DRIVE_STABLE_WINDOW_MS,
+    })).toBe(true);
+    policy.cancelPending();
   });
 });

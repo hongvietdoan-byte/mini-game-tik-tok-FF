@@ -597,6 +597,8 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
       stopHypeViewerCountTracking.mockClear();
       await runtime.changeMedia({ commandId: 'scheduled-end-select', expectedRevision: runtime.revision, type: 'SELECT', mediaId: media.id });
       await runtime.changeMedia({ commandId: 'scheduled-end-play', expectedRevision: runtime.revision, type: 'PLAY', startsAtServerMs: scheduler.now() });
+      const poll = runtime.openPoll({ title: 'Bình chọn đang mở', options: ['A', 'B'], durationSec: 60, allowChange: true, display: 'FULL' });
+      expect(poll.ok).toBe(true);
       changes.length = 0;
 
       scheduler.advance(2_049);
@@ -606,6 +608,7 @@ describe('Cinema runtime mode epochs and media ACKs', () => {
 
       expect(changes).toEqual(['state']);
       expect(runtime.snapshot().media.positionMs).toBe(2_000);
+      expect(runtime.snapshot().poll.state).toBe('OPEN');
       expect(runtime.snapshot().hype.enabled).toBe(true);
       expect(stopHypeViewerCountTracking).not.toHaveBeenCalled();
     } finally {

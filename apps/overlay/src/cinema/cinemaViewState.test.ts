@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { resolveCinemaViewState, shouldPlayCinemaMedia, shouldRenderCinemaResult, shouldUseCinemaResultPreview } from './cinemaViewState';
+import {
+  cinemaMcVolumeMultiplier, cinemaPlaybackPositionMs, CINEMA_PAUSE_HIDDEN_MEDIA,
+  resolveCinemaViewState, shouldIgnoreCinemaYoutubeError, shouldIssueCinemaYoutubeSeek,
+  shouldPlayCinemaMedia, shouldRenderCinemaResult, shouldUseCinemaResultPreview,
+} from './cinemaViewState';
 import { cinemaPollTimerText } from './cinemaPollTimer';
 
 describe('Cinema screen view state', () => {
@@ -54,6 +58,25 @@ describe('Cinema screen view state', () => {
     expect(resolveCinemaViewState({ ...pollResult, nowMs: 18_000 })).toBe('PLAYING');
     expect(resolveCinemaViewState({ ...pollResult, mediaState: 'LOADING' })).toBe('POLLC');
     expect(resolveCinemaViewState({ ...pollResult, mediaState: 'PAUSED', rememberedVideoPollQuestionId: 'poll-1' })).toBe('POLLC');
+  });
+
+  it('reveals a playing video when a full poll becomes compact or closes', () => {
+    const poll = {
+      phase: null,
+      pollState: 'OPEN',
+      lighting: 'PLAYING',
+      mediaState: 'PLAYING',
+    };
+    const full = resolveCinemaViewState({ ...poll, pollDisplay: 'FULL' });
+    const compact = resolveCinemaViewState({ ...poll, pollDisplay: 'COMPACT' });
+    const closed = resolveCinemaViewState({ ...poll, pollState: 'IDLE', pollDisplay: 'FULL' });
+
+    expect(full).toBe('POLL');
+    expect(compact).toBe('POLLC');
+    expect(closed).toBe('PLAYING');
+    expect(shouldPlayCinemaMedia('LOCAL', 'PLAYING', full)).toBe(false);
+    expect(shouldPlayCinemaMedia('LOCAL', 'PLAYING', compact)).toBe(true);
+    expect(shouldPlayCinemaMedia('LOCAL', 'PLAYING', closed)).toBe(true);
   });
 
   it('does not promote a result shown over video to the full board after the video pauses or ends', () => {
@@ -121,5 +144,39 @@ describe('Cinema screen view state', () => {
       }
     }
     expect(shouldPlayCinemaMedia(null, 'PLAYING', 'PLAYING')).toBe(false);
+    expect(CINEMA_PAUSE_HIDDEN_MEDIA).toBe(true);
+    expect(shouldPlayCinemaMedia('DRIVE', 'PLAYING', 'POLL', false)).toBe(true);
+  });
+
+  it('seeks once per server playback position when a hidden player is revealed', () => {
+    const firstSeek = {
+      currentMs: 5_000,
+      targetMs: 25_000,
+      lastSeekKey: null,
+      seekKey: 'start:position',
+    };
+    expect(shouldIssueCinemaYoutubeSeek(firstSeek)).toBe(true);
+    expect(shouldIssueCinemaYoutubeSeek({ ...firstSeek, lastSeekKey: firstSeek.seekKey })).toBe(false);
+    expect(shouldIssueCinemaYoutubeSeek({
+      ...firstSeek, lastSeekKey: firstSeek.seekKey, seekKey: 'new server seek',
+    })).toBe(true);
+    expect(shouldIssueCinemaYoutubeSeek({ ...firstSeek, currentMs: 24_500 })).toBe(false);
+    expect(shouldIgnoreCinemaYoutubeError(true, false)).toBe(true);
+    expect(shouldIgnoreCinemaYoutubeError(false, true)).toBe(true);
+    expect(shouldIgnoreCinemaYoutubeError(false, false)).toBe(false);
+  });
+
+  it('uses server clock for reveal position and keeps configured volume plus MC ducking', () => {
+    expect(cinemaPlaybackPositionMs({
+      state: 'PLAYING', positionMs: 12_000, durationMs: 90_000, startsAtServerMs: 5_000, serverNowMs: 10_000,
+    })).toBe(17_000);
+    expect(cinemaPlaybackPositionMs({
+      state: 'PLAYING', positionMs: 12_000, durationMs: 15_000, startsAtServerMs: 5_000, serverNowMs: 10_000,
+    })).toBe(15_000);
+    expect(cinemaPlaybackPositionMs({
+      state: 'PAUSED', positionMs: 12_000, durationMs: 90_000, startsAtServerMs: 5_000, serverNowMs: 10_000,
+    })).toBe(12_000);
+    expect(cinemaMcVolumeMultiplier(false)).toBe(1);
+    expect(cinemaMcVolumeMultiplier(true)).toBe(0.3);
   });
 });
