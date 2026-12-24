@@ -4,7 +4,7 @@ const PREVIEW_BEAT_MS = 600;
 
 export function cinemaBeatStatusMessage(status: CinemaMediaBeatStatus | undefined): string | null {
   if (status === 'ANALYZING') return 'Đang đọc nhạc của MV…';
-  if (status === 'READY') return 'Đèn theo nhạc MV';
+  if (status === 'READY') return 'MV đã sẵn sàng để đèn theo nhạc';
   if (status === 'LOW_CONFIDENCE' || status === 'FAILED') return 'MV này khó bắt nhịp, đèn chạy tốc độ Vừa';
   if (status === 'UNSUPPORTED') return 'Chỉ dùng được với video tải lên';
   return null;

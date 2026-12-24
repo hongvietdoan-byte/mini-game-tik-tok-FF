@@ -926,19 +926,14 @@ test('C-0907 keeps Quẩy cùng MV off by default, follows players, yields to ov
       const heads = [...document.querySelectorAll<HTMLElement>('[data-testid="cinema-audience-slot"]')];
       const sticks = [...document.querySelectorAll<HTMLElement>('[data-testid="cinema-hype-light-stick"]')];
       const names = [...document.querySelectorAll<HTMLElement>('.cinema-nameplates .cinema-nameplate')];
-      return { total: heads.length, sticks: sticks.length, everyEvenSeatHops: heads.filter((head) => Number(head.dataset.column) % 2 === 0).every((head) => head.dataset.hypeDance === 'on'),
-        everyEvenNameplateHops: names.filter((name) => Number(name.dataset.column) % 2 === 0).every((name) => name.classList.contains('cinema-hype-nameplate-dancer')),
-        noOddNameplateHops: names.filter((name) => Number(name.dataset.column) % 2 === 1).every((name) => !name.classList.contains('cinema-hype-nameplate-dancer')),
-        everySeatHasStick: heads.every((head) => sticks.some((stick) => stick.dataset.seatId === head.dataset.seatId)),
-        everySeatMoves: heads.every((head) => head.dataset.column && (Number(head.dataset.column) % 2 === 0
-          ? head.dataset.hypeDance === 'on' : sticks.some((stick) => stick.dataset.seatId === head.dataset.seatId))) };
+      return { total: heads.length, sticks: sticks.length, everySeatHops: heads.every((head) => head.dataset.hypeDance === 'on'),
+        everyNameplateHops: names.every((name) => name.classList.contains('cinema-hype-nameplate-dancer')),
+        everySeatHasStick: heads.every((head) => sticks.some((stick) => stick.dataset.seatId === head.dataset.seatId)) };
     });
     expect(partyMotionAudit.total).toBe(50);
-    expect(partyMotionAudit.everyEvenSeatHops).toBe(true);
-    expect(partyMotionAudit.everyEvenNameplateHops).toBe(true);
-    expect(partyMotionAudit.noOddNameplateHops).toBe(true);
+    expect(partyMotionAudit.everySeatHops).toBe(true);
+    expect(partyMotionAudit.everyNameplateHops).toBe(true);
     expect(partyMotionAudit.everySeatHasStick).toBe(true);
-    expect(partyMotionAudit.everySeatMoves).toBe(true);
     expect(partyMotionAudit.sticks).toBe(50);
     await expect(page.locator('.cinema-hype-party-layer, .cinema-nameplate-row')).toHaveCount(0);
     const firstPartyProgress = Number(await partyProgress.getAttribute('aria-valuenow'));
@@ -1275,7 +1270,7 @@ test('C-0916 measures hardware-GPU Quẩy CPU and frame drops during local PLAYI
       await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-media-state', 'PLAYING');
       await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(50);
       if (scenario === 'party') {
-        await expect(page.locator('[data-testid="cinema-audience-slot"].cinema-hype-dancer')).toHaveCount(24);
+        await expect(page.locator('[data-testid="cinema-audience-slot"].cinema-hype-dancer')).toHaveCount(50);
         await expect(page.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(50);
       } else if (scenario === 'quay24-with-lights') {
         await expect(page.locator('[data-testid="cinema-audience-slot"].cinema-hype-dancer')).toHaveCount(24);
@@ -1513,7 +1508,7 @@ test('C-0938 records 5-second Chrome traces for party and Quẩy24 with lights',
         await page.goto('/?mock=lobby&cinema=1&phase=PLAYING');
         await expect(page.getByTestId('cinema-stage')).toHaveAttribute('data-media-state', 'PLAYING');
         await expect(page.getByTestId('cinema-audience-slot')).toHaveCount(50);
-        const expectedDancers = 24;
+        const expectedDancers = scenario === 'party' ? 50 : 24;
         const expectedLights = scenario === 'party' ? 50 : 24;
         await expect(page.locator('[data-testid="cinema-audience-slot"].cinema-hype-dancer')).toHaveCount(expectedDancers);
         await expect(page.locator('[data-testid="cinema-hype-light-stick"]')).toHaveCount(expectedLights);
@@ -2462,6 +2457,72 @@ test('C-0927 keeps QUAY and DEN independent on one person through opposite actio
   }
 });
 
+test('C-1049 paints every stick with its configured colour in all custom LED settings', async ({ page }) => {
+  test.setTimeout(80_000);
+  const previousAudienceCount = audienceCount;
+  const previousHype = activeCinemaHype;
+  const auto = ['#ff2f9a', '#12b8ff', '#ffc21a', '#35f05a', '#a24dff'];
+  const base = { colorMode: 'AUTO', colorA: '#ffc21a', colorB: '#35f05a', pattern: 'AUTO', speed: 'NORMAL', brightnessPercent: 100, tap: null as null | object };
+  const cases = [
+    { name: 'mặc định Vừa', led: { ...base, colorA: '#ff2f9a', colorB: '#12b8ff' }, ms: 1_000, allowed: auto, min: 1 },
+    { name: 'Nhanh', led: { ...base, speed: 'FAST' }, ms: 10_000, allowed: auto, min: 4 },
+    { name: 'Tự đổi + Sáng đều', led: { ...base, pattern: 'STEADY' }, ms: 3_800, allowed: auto, min: 3, uniform: true },
+    { name: 'Chậm', led: { ...base, speed: 'SLOW' }, ms: 5_600, allowed: auto, min: 3 },
+    { name: 'Gõ nhịp', led: { ...base, speed: 'TAP', tap: { periodMs: 450, anchorServerMs: 0 } }, ms: 4_000, allowed: auto, min: 3 },
+    { name: 'độ sáng 60', led: { ...base, brightnessPercent: 60 }, ms: 3_800, allowed: auto, min: 3 },
+    ...['STEADY', 'BLINK', 'ALT', 'WAVE', 'TWINKLE', 'AUTO'].flatMap((pattern) => [
+      { name: `Một màu ${pattern}`, led: { ...base, colorMode: 'SINGLE', pattern }, ms: 700, allowed: ['#ffc21a'], min: 1 },
+      { name: `Hai màu ${pattern}`, led: { ...base, colorMode: 'DUAL', pattern }, ms: 700, allowed: ['#ffc21a', '#35f05a'], min: 2 },
+      { name: `Mỗi người ${pattern}`, led: { ...base, colorMode: 'PER_PERSON', pattern }, ms: 700, allowed: auto, min: 5 },
+    ]),
+  ];
+  let led: object = cases[0]!.led;
+  try {
+    audienceCount = 50;
+    activeCinemaHype = { enabled: true, energy: 0, partyUntilMs: null, actions: Array.from({ length: 50 }, (_, index) => ({
+      playerId: `opaque-${index + 1}`, kind: 'DEN' as const, untilMs: Date.now() + 120_000,
+    })) };
+    setCurrentMode('WAITING');
+    await page.setViewportSize({ width: 1_080, height: 1_920 });
+    await intercept(page);
+    await page.unroute('**/api/cinema/state*');
+    await page.route('**/api/cinema/state*', (route) => {
+      const state = stateFor(currentMode);
+      return route.fulfill({ json: { ...state, cinema: { ...state.cinema, hypeLed: led } } });
+    });
+    await page.goto('/?mock=lobby&cinema=1&phase=WAITING');
+    await expect(page.getByTestId('cinema-hype-light-stick')).toHaveCount(48, { timeout: 15_000 });
+    for (const item of cases) {
+      led = item.led;
+      await page.waitForTimeout(900);
+      const sampled = await page.evaluate(async (durationMs) => {
+        const colours = new Set<string>();
+        let mostAtOnce = 0;
+        const end = performance.now() + durationMs;
+        while (performance.now() < end) {
+          const now = new Set<string>();
+          for (const node of document.querySelectorAll('[data-testid="cinema-hype-light-stick"] > b')) {
+            const rgb = getComputedStyle(node).backgroundImage.match(/rgb\((\d+), (\d+), (\d+)\)/u);
+            now.add(rgb ? `#${rgb.slice(1, 4).map((part) => Number(part).toString(16).padStart(2, '0')).join('')}` : 'missing');
+          }
+          now.forEach((colour) => colours.add(colour));
+          mostAtOnce = Math.max(mostAtOnce, now.size);
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        return { colours: [...colours], mostAtOnce };
+      }, item.ms);
+      const seen = sampled.colours;
+      if ('uniform' in item) expect.soft(sampled.mostAtOnce, `${item.name}: cả rạp phải cùng màu`).toBe(1);
+      console.log(`C-1049 ${item.name}: ${seen.join(' ')}`);
+      expect.soft(seen.filter((colour) => !item.allowed.includes(colour)), `${item.name}: màu lạ`).toEqual([]);
+      expect.soft(seen.length, `${item.name}: số màu thấy được`).toBeGreaterThanOrEqual(item.min);
+    }
+  } finally {
+    audienceCount = previousAudienceCount;
+    activeCinemaHype = previousHype;
+  }
+});
+
 test('C-0927 LED show visits all modes on one shared clock and clears when hype is disabled', async ({ page, browser }) => {
   test.setTimeout(process.env.C0933_VIDEO_OUTPUT_DIR?.trim() ? 60_000 : 25_000);
   const previousAudienceCount = audienceCount;
@@ -2635,7 +2696,7 @@ test('C-0933 keeps row-six head tilt visible and resumes one dance cycle when it
     await expect(frame).toHaveAttribute('data-sprite-id', 'chibi-002-a124');
     await expect.poll(() => frame.evaluate((node) => node.getAnimations().length)).toBe(2);
     await expect.poll(() => nameplate.evaluate((node) => node.getAnimations().length)).toBe(1);
-    await expect.poll(() => headImage.evaluate((node) => getComputedStyle(node).clipPath)).not.toBe('none');
+    await expect.poll(() => headImage.getAttribute('data-dance-clip')).toBe('on');
 
     const originalPhase = await frame.evaluate((node) => {
       const tilt = node.getAnimations().find((animation) => Number(animation.effect?.getTiming().duration) === 950);
@@ -2711,7 +2772,7 @@ test('C-0933 keeps row-six head tilt visible and resumes one dance cycle when it
 
     activeCinemaHype = { enabled: false, energy: 0, partyUntilMs: null, actions: [] };
     await expect(frame).not.toHaveClass(/cinema-hype-dancer/u, { timeout: 2_000 });
-    await expect.poll(() => headImage.evaluate((node) => getComputedStyle(node).clipPath)).toBe('none');
+    await expect.poll(() => headImage.getAttribute('data-dance-clip')).toBe('off');
   } finally {
     audienceCount = previousAudienceCount;
     activeCinemaHype = previousHype;
@@ -2744,7 +2805,7 @@ test('C-0936 keeps torso clipping 100 ms after QUAY expiry and clears it after t
     const frame = page.locator(`[data-testid="cinema-audience-slot"][data-player-id="${playerId}"]`);
     const headImage = frame.locator('.cinema-person-head');
     await expect(frame).toHaveAttribute('data-hype-dance', 'on');
-    await expect.poll(() => headImage.evaluate((node) => getComputedStyle(node).clipPath)).not.toBe('none');
+    await expect.poll(() => headImage.getAttribute('data-dance-clip')).toBe('on');
     const phaseMs = await frame.evaluate((node) => Number(node.getAnimations()
       .find((animation) => Number(animation.effect?.getTiming().duration) === 950)?.currentTime ?? 0));
     const phaseInCycleMs = ((phaseMs % 950) + 950) % 950;
@@ -2762,8 +2823,8 @@ test('C-0936 keeps torso clipping 100 ms after QUAY expiry and clears it after t
     await updatedState;
     await expect(frame).toHaveAttribute('data-hype-dance', 'off', { timeout: delayUntilExpiryMs + 1_000 });
     await page.waitForTimeout(100);
-    expect(await headImage.evaluate((node) => getComputedStyle(node).clipPath)).not.toBe('none');
-    await expect.poll(() => headImage.evaluate((node) => getComputedStyle(node).clipPath), { timeout: 1_500 }).toBe('none');
+    expect(await headImage.getAttribute('data-dance-clip')).toBe('on');
+    await expect.poll(() => headImage.getAttribute('data-dance-clip'), { timeout: 1_500 }).toBe('off');
   } finally {
     audienceCount = previousAudienceCount;
     activeCinemaHype = previousHype;
@@ -2848,7 +2909,7 @@ test('C-0896 compact poll countdown ticks and manual close keeps the same local 
     cinema.closeManually();
     await expect(page.getByTestId('cinema-poll-heading')).toHaveText('KẾT QUẢ');
     await expect(page.getByTestId('cinema-poll-question')).toHaveText(cinema.poll.title);
-    await expect(page.getByTestId('cinema-poll-compact-leader')).toHaveText('Dẫn đầu: Đỏ · 12 phiếu');
+    await expect(page.locator('[data-testid="cinema-poll-compact-option"].is-lead')).toHaveText(/^1Đỏ\d+%$/u);
     await expect(page.getByTestId('cinema-poll-timer')).toHaveCount(0);
     await expect(page.getByTestId('cinema-screen-result')).toHaveCount(0);
     const continuity = await page.evaluate(() => {
@@ -2944,7 +3005,7 @@ test('C-0896 closing a full poll over video returns to the compact result, while
     cinema.closeManually();
     await expect(page.getByTestId('cinema-poll-heading')).toHaveText('KẾT QUẢ');
     await expect(page.getByTestId('cinema-screen-poll')).toBeVisible();
-    await expect(page.getByTestId('cinema-poll-compact-leader')).toHaveText('Dẫn đầu: Đỏ · 12 phiếu');
+    await expect(page.locator('[data-testid="cinema-poll-compact-option"].is-lead')).toHaveText(/^1Đỏ\d+%$/u);
     await expect(page.getByTestId('cinema-screen-result')).toHaveCount(0);
     expect(await page.evaluate((priorTime: number) => {
       const saved = (window as Window & { __c0896SavedVideo?: HTMLVideoElement }).__c0896SavedVideo;
@@ -2978,19 +3039,51 @@ test('C-0896 saves 1080x1920 and three-times compact poll references on E:', asy
     await openC0896LocalPoll(page, 'COMPACT', { closesInMs: 30_000 });
     await captureC0896CompactScreenshots(page, 'active-poll', outputDirectory);
 
+    const options = page.getByTestId('cinema-poll-compact-option');
+    const expectInsideCard = async () => {
+      const outside = await page.getByTestId('cinema-poll-card').evaluate((card) => {
+        const bounds = card.getBoundingClientRect();
+        return [...card.querySelectorAll('[data-testid="cinema-poll-compact-option"], [data-testid="cinema-poll-compact-option"] > *, .cinema-poll-compact-head > *')]
+          .filter((node) => {
+            const box = node.getBoundingClientRect();
+            return box.left < bounds.left || box.right > bounds.right || box.top < bounds.top || box.bottom > bounds.bottom;
+          }).map((node) => node.textContent);
+      });
+      expect(outside).toEqual([]);
+    };
     const longTiedLeader = 'D'.repeat(72);
-    activeCinemaPoll = resultPollFixture([longTiedLeader, 'Vàng', 'Xanh', 'Tím'], [12, 12, 4, 1]);
+    activeCinemaPoll = resultPollFixture(['Xanh', longTiedLeader, 'Tím', 'Vàng'], [4, 12, 1, 12]);
     await expect(page.getByTestId('cinema-poll-heading')).toHaveText('KẾT QUẢ');
-    await expect(page.getByTestId('cinema-poll-compact-leader')).toHaveText(`Dẫn đầu: ${longTiedLeader} · 12 phiếu`);
-    const compactBounds = await page.getByTestId('cinema-poll-card').boundingBox();
-    const leaderVotesBounds = await page.getByTestId('cinema-poll-compact-leader-votes').boundingBox();
-    expect(compactBounds).not.toBeNull();
-    expect(leaderVotesBounds).not.toBeNull();
-    expect(leaderVotesBounds!.x + leaderVotesBounds!.width).toBeLessThanOrEqual(compactBounds!.x + compactBounds!.width);
+    await expect.poll(() => options.evaluateAll((nodes) => nodes.map((node) => Number((node as HTMLElement).dataset.count)))).toEqual([12, 12, 4, 1]);
+    await expect(options.locator('b')).toHaveText(['1', '2', '3', '4']);
+    await expect(page.locator('[data-testid="cinema-poll-compact-option"].is-lead')).toHaveCount(2);
+    await expect(page.getByTestId('cinema-poll-compact-total')).toHaveText('29 phiếu');
+    await expectInsideCard();
     await captureC0896CompactScreenshots(page, 'result-with-votes', outputDirectory);
 
+    activeCinemaPoll = resultPollFixture(['A'.repeat(30), 'B', 'C', 'D', 'E', 'F'], [12_345, 0, 0, 0, 0, 0]);
+    await expect(options).toHaveCount(6);
+    await expectInsideCard();
+    await captureC0896CompactScreenshots(page, 'result-six-options', outputDirectory);
+
+    for (const count of [4, 6]) {
+      activeCinemaPoll = resultPollFixture(['A', 'B', 'C', 'D', 'E', 'F'].slice(0, count), [6, 5, 4, 3, 2, 1].slice(0, count));
+      activeCinemaMc = { visible: true, text: 'Bình chọn đã đóng, cùng xem ai đang dẫn đầu nhé cả nhà!' };
+      await expect(options).toHaveCount(count);
+      await expect(page.getByTestId('cinema-mc-bubble')).toBeVisible();
+      await page.waitForTimeout(400);
+      const bubble = await page.getByTestId('cinema-mc-bubble').boundingBox();
+      const avatar = await page.getByTestId('cinema-mc-avatar').boundingBox();
+      const card = await page.getByTestId('cinema-poll-card').boundingBox();
+      expect(bubble!.y + bubble!.height, `${count} lựa chọn: bong bóng MC đè thanh`).toBeLessThanOrEqual(card!.y - 8);
+      expect(card!.x + card!.width, `${count} lựa chọn: thanh đè MC`).toBeLessThanOrEqual(avatar!.x);
+      await captureC0896CompactScreenshots(page, `result-mc-${count}`, outputDirectory);
+    }
+    activeCinemaMc = { visible: false, text: null };
+
     activeCinemaPoll = resultPollFixture(['Có', 'Không'], [0, 0]);
-    await expect(page.getByTestId('cinema-poll-compact-leader')).toHaveText('Chưa có phiếu');
+    await expect(options).toHaveCount(2);
+    await expect(page.locator('[data-testid="cinema-poll-compact-option"].is-lead')).toHaveCount(0);
     await captureC0896CompactScreenshots(page, 'result-zero-votes', outputDirectory);
   } finally {
     media = savedMedia;
@@ -4166,7 +4259,7 @@ function boxesOverlap(a: { x: number; y: number; width: number; height: number }
   return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 }
 
-test('C-0679 shows readable ordered poll tally rows and a single compact leader line', async ({ page }) => {
+test('C-0679 shows readable ordered poll tally rows and numbered compact options', async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1080, height: 1920 });
   await intercept(page);
@@ -4174,9 +4267,9 @@ test('C-0679 shows readable ordered poll tally rows and a single compact leader 
   mkdirSync(outputDirectory, { recursive: true });
 
   const scenarios = [
-    { name: '2-options-zero-votes', labels: ['Có', 'Không'], votes: [0, 0], other: 0, leader: 'Chưa có phiếu' },
-    { name: '4-options', labels: ['Đỏ', 'Vàng', 'Xanh', 'Tím'], votes: [12, 8, 4, 1], other: 3, leader: 'Dẫn đầu: Đỏ · 12 phiếu' },
-    { name: '6-options-long-name', labels: ['A'.repeat(30), 'B', 'C', 'D', 'E', 'F'], votes: [12_345, 0, 0, 0, 0, 0], other: 0, leader: `Dẫn đầu: ${'A'.repeat(30)} · 12.345 phiếu` },
+    { name: '2-options-zero-votes', labels: ['Có', 'Không'], votes: [0, 0], other: 0 },
+    { name: '4-options', labels: ['Đỏ', 'Vàng', 'Xanh', 'Tím'], votes: [12, 8, 4, 1], other: 3 },
+    { name: '6-options-long-name', labels: ['A'.repeat(30), 'B', 'C', 'D', 'E', 'F'], votes: [12_345, 0, 0, 0, 0, 0], other: 0 },
   ];
   const failures: string[] = [];
 
@@ -4283,61 +4376,26 @@ test('C-0679 shows readable ordered poll tally rows and a single compact leader 
           }
         }
       } else {
-        const leader = page.getByTestId('cinema-poll-compact-leader');
-        const legacyTally = page.locator('.cinema-poll-live-tally.is-compact');
-        const leaderCount = await leader.count();
-        const questionBox = await question.boundingBox();
-        const titleBox = await title.boundingBox();
-        const timerBox = await timer.boundingBox();
-        if (leaderCount === 0) {
-          const legacyBox = await legacyTally.boundingBox();
-          const legacyFont = await legacyTally.evaluate((node) => Number.parseFloat(getComputedStyle(node).fontSize));
-          const questionGap = legacyBox && questionBox ? legacyBox.x - (questionBox.x + questionBox.width) : Number.NaN;
-          const tallyTimerGap = legacyBox && timerBox ? timerBox.x - (legacyBox.x + legacyBox.width) : Number.NaN;
-          console.log(`C-0679 baseline compact ${scenario.name}: legacyFont=${legacyFont}px, leader=missing, question-to-tally-gap=${questionGap}px, tally-to-timer-gap=${tallyTimerGap}px`);
-          if (legacyFont < 24) failures.push(`compact ${scenario.name}: legacy tally font ${legacyFont}px < 24px`);
-          failures.push(`compact ${scenario.name}: missing single-line leader`);
-        } else {
-          const leaderBox = await leader.boundingBox();
-          const leaderText = await leader.textContent();
-          const normalizedLeaderText = leaderText?.replace(/\u00a0/g, ' ') ?? null;
-          if (normalizedLeaderText !== scenario.leader) failures.push(`compact ${scenario.name}: leader text ${JSON.stringify(leaderText)}`);
-          if (scenario.name === '6-options-long-name') {
-            const prefixText = await leader.locator('.cinema-poll-compact-leader-prefix').textContent();
-            const votesText = await leader.getByTestId('cinema-poll-compact-leader-votes').textContent();
-            if (prefixText !== 'Dẫn đầu:\u00a0' || !votesText?.startsWith('\u00a0·\u00a0'))
-              failures.push(`compact ${scenario.name}: missing non-breaking spacing around leader and tally (${JSON.stringify({ prefixText, votesText })})`);
-            const retainedVotes = leader.getByTestId('cinema-poll-compact-leader-votes');
-            const retainedVotesCount = await retainedVotes.count();
-            const retainedVotesText = retainedVotesCount ? await retainedVotes.textContent() : null;
-            const retainedVotesBox = retainedVotesCount ? await retainedVotes.boundingBox() : null;
-            if (!retainedVotesText?.includes('12.345 phiếu')) failures.push(`compact ${scenario.name}: vote count was truncated (${JSON.stringify(retainedVotesText)})`);
-            if (!retainedVotesBox || !leaderBox || retainedVotesBox.x + retainedVotesBox.width > leaderBox.x + leaderBox.width + 0.5)
-              failures.push(`compact ${scenario.name}: vote count is outside the leader region`);
-          }
-          if (await page.getByTestId('cinema-poll-tally-row').count() !== 0) failures.push(`compact ${scenario.name}: option list should not be shown`);
-          if (boxesOverlap(questionBox, leaderBox)) failures.push(`compact ${scenario.name}: question overlaps leader`);
-          if (boxesOverlap(leaderBox, timerBox)) failures.push(`compact ${scenario.name}: leader overlaps timer`);
-          const sizes = await Promise.all([title, question, leader, timer].map((locator) => locator.evaluate((node) => Number.parseFloat(getComputedStyle(node).fontSize))));
-          const minFont = Math.min(...sizes);
-          if (minFont < 24) failures.push(`compact ${scenario.name}: text size ${minFont}px < 24px`);
-          const leaderStyle = await leader.evaluate((node) => ({ overflow: getComputedStyle(node).overflow, whiteSpace: getComputedStyle(node).whiteSpace, textOverflow: getComputedStyle(node).textOverflow }));
-          if (leaderStyle.overflow !== 'hidden' || leaderStyle.whiteSpace !== 'nowrap' || leaderStyle.textOverflow !== 'ellipsis') failures.push(`compact ${scenario.name}: leader is not a single truncated line`);
-          const leaderNumerals = await leader.evaluate((node) => getComputedStyle(node).fontVariantNumeric);
-          if (!leaderNumerals.includes('tabular-nums')) failures.push(`compact ${scenario.name}: leader does not use tabular numerals`);
-          console.log(`C-0679 compact ${scenario.name}: minText=${minFont}px, question=${JSON.stringify(questionBox)}, leader=${JSON.stringify(leaderBox)}, timer=${JSON.stringify(timerBox)}, text=${leaderText}`);
-
-          await page.screenshot({ path: join(outputDirectory, `overlay-poll-open-compact-${scenario.name}.png`), animations: 'disabled' });
-          if (leaderBox) {
-            const cropX = Math.max(0, Math.floor(leaderBox.x - 12));
-            const cropRight = Math.min(1080, Math.ceil(leaderBox.x + leaderBox.width + 12));
-            await page.screenshot({
-              path: join(outputDirectory, `overlay-poll-open-compact-${scenario.name}-zoom.png`),
-              clip: { x: cropX, y: Math.max(0, Math.floor(leaderBox.y - 8)), width: cropRight - cropX, height: Math.ceil(leaderBox.height + 16) },
-              animations: 'disabled',
-            });
-          }
-        }
+        const options = page.getByTestId('cinema-poll-compact-option');
+        const seen = await options.evaluateAll((nodes) => nodes.map((node) => {
+          const name = node.querySelector('span')!;
+          return { badge: node.querySelector('b')!.textContent, index: Number((node as HTMLElement).dataset.optionIndex),
+            votes: Number((node as HTMLElement).dataset.count), lead: node.classList.contains('is-lead'),
+            minFont: Math.min(...[...node.children].map((child) => Number.parseFloat(getComputedStyle(child).fontSize))),
+            nameWidth: name.clientWidth };
+        }));
+        // Đang mở phải giữ thứ tự 1, 2, 3… vì người xem gõ đúng số này.
+        if (seen.map((item) => item.badge).join() !== scenario.labels.map((_, index) => index + 1).join()) failures.push(`compact ${scenario.name}: badges ${JSON.stringify(seen)}`);
+        if (seen.map((item) => item.index).join() !== scenario.labels.map((_, index) => index).join()) failures.push(`compact ${scenario.name}: option order changed`);
+        if (seen.map((item) => item.votes).join() !== scenario.votes.join()) failures.push(`compact ${scenario.name}: votes mismatch`);
+        const top = Math.max(...scenario.votes);
+        if (seen.some((item, index) => item.lead !== (top > 0 && scenario.votes[index] === top))) failures.push(`compact ${scenario.name}: wrong leader`);
+        if (Math.min(...seen.map((item) => item.minFont)) < 24) failures.push(`compact ${scenario.name}: option text under 24px`);
+        if (Math.min(...seen.map((item) => item.nameWidth)) < 60) failures.push(`compact ${scenario.name}: option name too narrow`);
+        const boxes = await Promise.all([title, question, timer].map((locator) => locator.boundingBox()));
+        if (boxesOverlap(boxes[0]!, boxes[1]!) || boxesOverlap(boxes[1]!, boxes[2]!)) failures.push(`compact ${scenario.name}: heading overlaps`);
+        console.log(`C-0679 compact ${scenario.name}: ${JSON.stringify(seen)}`);
+        await page.screenshot({ path: join(outputDirectory, `overlay-poll-open-compact-${scenario.name}.png`), animations: 'disabled' });
         const pollTitle = await question.textContent();
         if (pollTitle !== 'Màu bạn chọn?') failures.push(`compact ${scenario.name}: question title missing`);
       }
@@ -5265,9 +5323,16 @@ test('C-0857 overlay question fits 20, 32, 45 and 80 Vietnamese characters', asy
 
   activeCinemaPoll = { ...openPollFixture('COMPACT'), title: title32 };
   await page.goto('/?mock=lobby&cinema=1&phase=POLLC');
-  await expect(question).toHaveText(/…$/u);
-  const compact = await question.evaluate((node) => ({ width: node.clientWidth, fontSize: Number.parseFloat(getComputedStyle(node).fontSize) }));
-  expect(compact).toEqual({ width: 350, fontSize: 24 });
+  // Thanh gọn mới đủ chỗ cho câu 32 ký tự; chỉ câu quá dài mới bị cắt và không lấn sang đồng hồ.
+  await expect(question).toHaveText(title32);
+  const compact = await question.evaluate((node) => ({ fits: node.scrollWidth <= node.clientWidth, fontSize: Number.parseFloat(getComputedStyle(node).fontSize) }));
+  expect(compact).toEqual({ fits: true, fontSize: 26 });
+  activeCinemaPoll = { ...openPollFixture('COMPACT'), title: c0857VietnameseTitle(80) };
+  await page.goto('/?mock=lobby&cinema=1&phase=POLLC');
+  await expect(question).toHaveText(/^Nhân.*…$|^.{20,}…$/u);
+  const longQuestion = await question.boundingBox();
+  const compactTimer = await page.getByTestId('cinema-poll-timer').boundingBox();
+  expect(longQuestion!.x + longQuestion!.width).toBeLessThanOrEqual(compactTimer!.x);
 
   activeCinemaPoll = {
     ...resultPollFixture(['Đỏ', 'Xanh'], [12, 8]),

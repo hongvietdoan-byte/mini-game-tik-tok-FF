@@ -1,3 +1,5 @@
+import type { CinemaPoll } from '@quiz/contracts';
+
 export function normalizeCinemaText(value: string) {
   return value.normalize('NFC');
 }
@@ -6,16 +8,31 @@ export function calculateCinemaResult(rows: readonly { name: string; votes: numb
   const safeVotes = rows.map((row) => Math.max(0, Math.floor(Number.isFinite(row.votes) ? row.votes : 0)));
   const other = Math.max(0, Math.floor(Number.isFinite(otherVotes) ? otherVotes : 0));
   const total = safeVotes.reduce((sum, votes) => sum + votes, other);
-  const top = safeVotes[0] ?? 0;
+  const top = Math.max(0, ...safeVotes);
   return {
     total,
     other,
     rows: rows.map((row, index) => {
       const votes = safeVotes[index] ?? 0;
-      return { ...row, votes, percent: total > 0 ? Math.round(votes / total * 100) : 0, barPercent: top > 0 ? Math.min(100, votes / top * 100) : 0 };
-    }),
+      return { ...row, votes, percent: total > 0 ? Math.round(votes / total * 100) : 0, barPercent: top > 0 ? votes / top * 100 : 0 };
+    }).sort((left, right) => right.votes - left.votes),
     footer: `${total.toLocaleString('vi-VN')} người bình chọn · Khác ${other.toLocaleString('vi-VN')} (${total > 0 ? Math.round(other / total * 100) : 0}%)`,
   };
+}
+
+/** Thanh gọn trên MV: đang mở giữ số thứ tự để người xem gõ; đã đóng thì xếp hạng theo phiếu. */
+export function compactCinemaPollOptions(poll: CinemaPoll) {
+  if (poll.state === 'IDLE') return [];
+  const rows = poll.state === 'OPEN'
+    ? poll.options.map((option) => {
+      const tally = poll.tally?.options.find((item) => item.index === option.index);
+      return { index: option.index, label: option.label, votes: tally?.votes ?? 0, percent: tally?.percent ?? 0 };
+    })
+    : [...poll.options].sort((left, right) => right.votes - left.votes);
+  const top = Math.max(0, ...rows.map((row) => row.votes));
+  return rows.map((row, position) => ({
+    index: row.index, label: row.label, votes: row.votes, percent: row.percent, badge: position + 1, lead: top > 0 && row.votes === top,
+  }));
 }
 
 export function normalizeCinemaThemeStrings<T extends {

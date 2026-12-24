@@ -6,12 +6,13 @@ import {
   cinemaAudienceLayout,
   measuredCinemaNameplateText,
   renderCinemaChair,
+  cinemaDanceClip,
   renderCinemaChibi,
   type CinemaAudiencePosition,
   type RenderedCinemaChibi,
 } from './cinemaAudience';
 import { cinemaHypeStickGeometry } from './cinemaHypeStickGeometry';
-import { calculateCinemaResult, CINEMA_COPY, normalizeCinemaText } from './cinemaText';
+import { calculateCinemaResult, compactCinemaPollOptions, CINEMA_COPY, normalizeCinemaText } from './cinemaText';
 import { shouldPlayCinemaBackgroundVideo } from './cinemaBackground';
 import { cinemaPollTimerText } from './cinemaPollTimer';
 import { CinemaFxLayer } from './CinemaFxLayer';
@@ -415,11 +416,10 @@ const HypePerson = memo(function HypePerson({ item, person, renderState, onPerso
   if (!item.occupant || (!rendered && !settled)) return null;
   const frameDance = person.dance && motionEnabled;
   const { frameLeft, frameTop, frameWidth, frameHeight, pivotX, pivotY } = geometry;
-  const clipTop = Math.max(0, Math.min(frameHeight, item.chairTop - frameTop));
-  const clipLeft = Math.max(0, Math.min(frameWidth, item.chairLeft + item.chairWidth * 0.14 - frameLeft));
-  const clipRight = Math.max(clipLeft, Math.min(frameWidth, item.chairLeft + item.chairWidth * 0.86 - frameLeft));
-  const bodyClipPath = danceClipActive
-    ? `polygon(0 0, 100% 0, 100% ${clipTop}px, ${clipRight}px ${clipTop}px, ${clipRight}px 100%, ${clipLeft}px 100%, ${clipLeft}px ${clipTop}px, 0 ${clipTop}px)`
+  const clip = cinemaDanceClip(item, { left: frameLeft, top: frameTop, width: frameWidth, height: frameHeight });
+  const danceDataUrl = danceClipActive ? rendered?.danceDataUrl : undefined;
+  const bodyClipPath = danceClipActive && !danceDataUrl
+    ? `polygon(0 0, 100% 0, 100% ${clip.top}px, ${clip.right}px ${clip.top}px, ${clip.right}px 100%, ${clip.left}px 100%, ${clip.left}px ${clip.top}px, 0 ${clip.top}px)`
     : undefined;
   const style = {
     left: `${frameLeft}px`, top: `${frameTop}px`, width: `${frameWidth}px`, height: `${frameHeight}px`,
@@ -433,7 +433,7 @@ const HypePerson = memo(function HypePerson({ item, person, renderState, onPerso
     data-head-left={item.headLeft ?? frameLeft} data-head-top={item.headTop ?? frameTop}
     data-head-width={item.headWidth ?? frameWidth} data-head-height={item.headHeight ?? item.headWidth ?? frameWidth}
     data-nameplate-top={item.nameplateTop} data-body-height={frameHeight} data-pivot-x={pivotX} data-pivot-y={pivotY} aria-hidden="true" style={style}>
-    {rendered ? <img className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId} src={rendered.dataUrl} alt="" data-enter=""
+    {rendered ? <img className="cinema-occupant cinema-person-head" data-testid="cinema-person-head" data-seat-id={item.seat.seatId} src={danceDataUrl ?? rendered.dataUrl} data-dance-clip={danceClipActive ? 'on' : 'off'} alt="" data-enter=""
       onAnimationEnd={(event: ReactAnimationEvent<HTMLImageElement>) => {
         if (event.animationName === 'cinema-person-enter' && renderState?.signature)
           onPersonEntered(personKey, renderState.signature);
@@ -657,7 +657,7 @@ const CinemaHypeLitStick = memo(function CinemaHypeLitStick({ item, person, rend
     stickNameplateExposedHeight, stickHeadWidth, stickWidth, stickPivotX, stickPivotY, stickSide,
     stickGroup, stickExposedHeight, blur } = geometry;
   const phaseMs = ((Date.now() + clockOffsetMs) % 1_200 + 1_200) % 1_200;
-  const led = ledStickFrame(Date.now() + clockOffsetMs, motionEnabled ? ledSettings : { ...ledSettings, pattern: 'STEADY' },
+  const led = ledStickFrame(motionEnabled ? Date.now() + clockOffsetMs : 0, motionEnabled ? ledSettings : { ...ledSettings, pattern: 'STEADY' },
     item.playerId ?? personKey, item.seat.column);
   return <div ref={frameRef} className={`cinema-hype-lit-person${person.dance && motionEnabled ? ' cinema-hype-dancer' : ''}`}
     data-player-id={item.playerId ?? ''} data-seat-id={item.seat.seatId} data-person-key={personKey}
@@ -1035,7 +1035,8 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
       const effectiveSettings = motionEnabled ? playbackSettings : { ...playbackSettings, pattern: 'STEADY' as const };
       const pulseEnabled = motionEnabled && musicActive && effectiveSettings.pattern !== 'STEADY';
       const legacyAuto = motionEnabled && isLegacyCinemaLedSettings(playbackSettings);
-      const frameNow = musicTimeline?.virtualNowMs ?? now;
+      // Giảm chuyển động hoặc tắt hiệu ứng: giữ nguyên một màu, không đổi theo đồng hồ.
+      const frameNow = motionEnabled ? musicTimeline?.virtualNowMs ?? now : 0;
       const frame = ledFrame(frameNow, effectiveSettings);
       const beatMs = effectiveSettings.speed === 'TAP' ? effectiveSettings.tap?.periodMs ?? 600
         : effectiveSettings.speed === 'SLOW' ? 900 : effectiveSettings.speed === 'FAST' ? 400 : 600;
@@ -1105,7 +1106,8 @@ function CinemaHypeAudienceLayers({ snapshot, hype, clockOffsetMs, lightFxEnable
         for (const stick of stage.querySelectorAll<HTMLElement>('.cinema-hype-lit-stick'))
           stick.style.setProperty('--hype-stick-wave-phase', phase);
       }
-      if (motionEnabled && (effectiveSettings.pattern !== 'STEADY' || musicActive)) {
+      // Sáng đều vẫn phải theo đồng hồ khi màu là Tự đổi, nếu không que vào sau sẽ lệch màu cả rạp.
+      if (motionEnabled && (effectiveSettings.pattern !== 'STEADY' || effectiveSettings.colorMode === 'AUTO' || musicActive)) {
         const nextSectionPositionMs = musicActive && beats && videoPositionMs !== null
           ? beats.sections.reduce((next, section) => {
             for (const boundary of [section.startMs, section.endMs])
@@ -1213,15 +1215,6 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     ? cinemaPollTimerText(openPoll.closesAtMs, nowMs + clockOffsetMs)
     : CINEMA_COPY.pollTimer;
   const pollOtherVotes = openPoll?.tally?.otherCount ?? 0;
-  const pollLeader = openPoll ? [...openPoll.options.map((option) => ({
-    label: option.label,
-    votes: openPoll.tally?.options.find((item) => item.index === option.index)?.votes ?? 0,
-  })), { label: 'Khác', votes: pollOtherVotes }].reduce((best, next) => next.votes > best.votes ? next : best) : null;
-  const pollLeaderText = openPoll
-    ? (openPoll.tally?.validVotes ?? 0) + pollOtherVotes === 0
-      ? 'Chưa có phiếu'
-      : `Dẫn đầu: ${pollLeader?.label ?? 'Khác'} · ${(pollLeader?.votes ?? 0).toLocaleString('vi-VN')} phiếu`
-    : '';
   const videoSpillEnabled = state.cinema.fx.videoSpillEnabled;
   const mainVideoVolumePercent = media.kind === 'DRIVE' ? 100 : (state.cinema.fx.mainVideoVolumePercent ?? 100);
   const serverNow = Date.now() + clockOffsetMs;
@@ -1241,15 +1234,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
     : showResultPreview ? calculateCinemaResult(CINEMA_COPY.resultRows, CINEMA_COPY.resultOtherVotes) : null;
   const resultRows = result?.rows ?? [];
   const resultFooter = result?.footer ?? '';
-  const compactResultLeader = pollResult
-    ? [...resultRows.map((row) => ({ name: row.name, votes: row.votes })), { name: 'Khác', votes: pollResult.otherCount }]
-      .reduce((best, next) => next.votes > best.votes ? next : best)
-    : null;
-  const compactResultLeaderText = pollResult
-    ? pollResult.validVotes + pollResult.otherCount === 0
-      ? 'Chưa có phiếu'
-      : `Dẫn đầu: ${compactResultLeader?.name ?? 'Khác'} · ${(compactResultLeader?.votes ?? 0).toLocaleString('vi-VN')} phiếu`
-    : pollLeaderText;
+  const compactPollOptions = compactCinemaPollOptions(poll);
   const canShowVideo = viewState === 'PLAYING' || viewState === 'POLLC';
   const retainRemotePlayer = media.kind === 'YOUTUBE' || media.kind === 'DRIVE';
   const globalVideo = viewState === 'POLLC' && !retainRemotePlayer;
@@ -1468,7 +1453,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
         gridTemplateRows: `repeat(${resultRows.length}, minmax(0, ${Math.min(70, (320 - (resultRows.length - 1) * 6) / resultRows.length)}px))`,
       } : undefined}>{resultRows.map((result, index) => {
         return <article className="cinema-result-row" key={result.name} data-testid="cinema-result-card">
-        <b className="cinema-result-rank" aria-label={pollResult ? `Lựa chọn ${index + 1}` : `Hạng ${index + 1}`}>{index + 1}</b>
+        <b className="cinema-result-rank" aria-label={`Hạng ${index + 1}`}>{index + 1}</b>
         <span className="cinema-result-name">{normalizeCinemaText(measuredCinemaNameplateText(result.name, 290, 30))}</span>
         <div className="cinema-result-bar" data-testid="cinema-result-bar"><i style={{ width: `${result.barPercent}%` }} /></div>
         <small data-testid="cinema-result-vote-count">{result.votes.toLocaleString('vi-VN')} <b>({result.percent}%)</b></small>
@@ -1494,7 +1479,7 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
         <span>{normalizeCinemaText('Thả nhiều nhất ngồi ghế VIP')}</span>
       </span>
     </>}
-    <div className={`cinema-poll-card ${viewState === 'POLLC' ? 'is-compact' : ''} ${openPoll ? 'has-live-tally' : ''}`} data-testid="cinema-poll-card">
+    <div className={`cinema-poll-card ${viewState === 'POLLC' ? `is-compact ${compactPollOptions.length > 4 ? 'has-two-rows' : ''}` : ''} ${openPoll ? 'has-live-tally' : ''}`} data-testid="cinema-poll-card">
       {viewState === 'POLL' ? <>
         <b className="cinema-poll-heading" data-testid="cinema-poll-heading">{normalizeCinemaText(CINEMA_COPY.pollHeading)}</b>
         <i className="cinema-poll-divider" aria-hidden="true" />
@@ -1522,16 +1507,22 @@ function CinemaScreen({ state, viewState, phase, clockOffsetMs, nowMs, spillRef,
         </footer>}
         <span className="cinema-poll-timer" data-testid="cinema-poll-timer">{normalizeCinemaText(pollTimer)}</span>
       </> : <>
-        <b className="cinema-poll-heading" data-testid="cinema-poll-heading">{pollResult ? 'KẾT QUẢ' : 'BÌNH CHỌN'}</b>
-        <span className="cinema-poll-question" data-testid="cinema-poll-question">{normalizeCinemaText(measuredCinemaNameplateText(pollResult?.title ?? openPoll?.title ?? CINEMA_COPY.pollQuestion, 350, 24))}</span>
-        {(pollResult || openPoll) && <span className="cinema-poll-compact-leader" data-testid="cinema-poll-compact-leader" title={compactResultLeaderText}>
-          {compactResultLeaderText === 'Chưa có phiếu' ? normalizeCinemaText(compactResultLeaderText) : <>
-            <span className="cinema-poll-compact-leader-prefix">{'Dẫn đầu:\u00a0'}</span>
-            <span className="cinema-poll-compact-leader-name">{normalizeCinemaText(pollResult ? compactResultLeader?.name ?? 'Khác' : pollLeader?.label ?? 'Khác')}</span>
-            <span className="cinema-poll-compact-leader-votes" data-testid="cinema-poll-compact-leader-votes">{`\u00a0·\u00a0${(pollResult ? compactResultLeader?.votes ?? 0 : pollLeader?.votes ?? 0).toLocaleString('vi-VN')} phiếu`}</span>
-          </>}
-        </span>}
-        {!pollResult && <span className="cinema-poll-timer" data-testid="cinema-poll-timer">{normalizeCinemaText(pollTimer)}</span>}
+        <div className="cinema-poll-compact-head">
+          <b className="cinema-poll-heading" data-testid="cinema-poll-heading">{pollResult ? 'KẾT QUẢ' : 'BÌNH CHỌN'}</b>
+          <span className="cinema-poll-question" data-testid="cinema-poll-question">{normalizeCinemaText(measuredCinemaNameplateText(pollResult?.title ?? openPoll?.title ?? CINEMA_COPY.pollQuestion, 590, 26))}</span>
+          {pollResult
+            ? <span className="cinema-poll-compact-total" data-testid="cinema-poll-compact-total">{normalizeCinemaText(`${(pollResult.validVotes + pollResult.otherCount).toLocaleString('vi-VN')} phiếu`)}</span>
+            : <span className="cinema-poll-timer" data-testid="cinema-poll-timer">{normalizeCinemaText(pollTimer)}</span>}
+        </div>
+        {compactPollOptions.length > 0 && <div className="cinema-poll-compact-options" data-testid="cinema-poll-compact-options"
+          style={{ gridTemplateColumns: `repeat(${compactPollOptions.length > 4 ? 3 : compactPollOptions.length}, minmax(0, 1fr))` }}>
+          {compactPollOptions.map((option) => <span className={`cinema-poll-compact-option ${option.lead ? 'is-lead' : ''}`} key={option.index}
+            data-testid="cinema-poll-compact-option" data-option-index={option.index} data-count={option.votes}>
+            <b aria-label={pollResult ? `Hạng ${option.badge}` : `Lựa chọn ${option.badge}`}>{option.badge}</b>
+            <span>{normalizeCinemaText(option.label)}</span>
+            <i>{option.percent}%</i>
+          </span>)}
+        </div>}
       </>}
     </div>
     {audioButton}

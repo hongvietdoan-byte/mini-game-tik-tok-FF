@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { cinemaPlaybackPosition, cinemaWaitingMusicEligible, isNewCinemaAudioCommand, nextCinemaTrackIndex, previousCinemaTrackIndex } from './cinemaAudioMachine';
 
 describe('Cinema waiting music state machine', () => {
-  it('plays only while the Cinema screen is idle', () => {
-    const idle = { appMode: 'CINEMA' as const, mediaState: 'READY', pollState: 'IDLE', lighting: 'WAITING' };
+  it('plays whenever no main video is running, including during a poll', () => {
+    const idle = { appMode: 'CINEMA' as const, mediaState: 'READY', lighting: 'WAITING' };
     expect(cinemaWaitingMusicEligible(idle)).toBe(true);
     expect(cinemaWaitingMusicEligible({ ...idle, mediaState: 'PLAYING' })).toBe(false);
     expect(cinemaWaitingMusicEligible({ ...idle, mediaState: 'PAUSED' })).toBe(false);
-    expect(cinemaWaitingMusicEligible({ ...idle, pollState: 'POLL' })).toBe(false);
+    expect(cinemaWaitingMusicEligible({ ...idle, mediaState: 'ENDED' })).toBe(true);
+    expect(cinemaWaitingMusicEligible({ ...idle, mediaState: 'ENDED', lighting: 'RESULT' })).toBe(true);
     expect(cinemaWaitingMusicEligible({ ...idle, lighting: 'PLAYING' })).toBe(false);
     expect(cinemaWaitingMusicEligible({ ...idle, appMode: 'QUIZ' })).toBe(false);
   });

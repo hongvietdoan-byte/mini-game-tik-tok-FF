@@ -76,7 +76,7 @@ export function resolvePersonHype(
     .filter((action) => Number.isFinite(action.untilMs) && action.untilMs > nowMs)
     .map((action) => action.kind));
   return {
-    dance: active.has('QUAY') || (party && seat.column % 2 === 0),
+    dance: active.has('QUAY') || party,
     light: active.has('DEN') || party,
   };
 }

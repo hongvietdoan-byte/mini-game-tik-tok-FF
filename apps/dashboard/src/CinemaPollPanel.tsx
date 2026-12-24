@@ -73,9 +73,10 @@ function SoftBlockDialog({ view, onCancel, onContinue, cancelRef, dialogRef }: {
   </div>;
 }
 
-export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canControl, onRefresh, onRequestConfirm }: {
+export function CinemaPollPanel({ token, poll, mediaPlaying = false, serverTimeMs, loadView, canControl, onRefresh, onRequestConfirm }: {
   token: string;
   poll: CinemaPoll;
+  mediaPlaying?: boolean;
   serverTimeMs: number;
   loadView: LoadBoardView | null;
   canControl: boolean;
@@ -84,6 +85,9 @@ export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canContro
 }) {
   const fixtureDraft = cinemaApi.getP3Fixture()?.pollDraft;
   const [draft, setDraft] = useState(() => fixtureDraft ? { ...fixtureDraft, options: [...fixtureDraft.options] } : INITIAL_DRAFT);
+  // Chưa tự bấm kiểu hiển thị thì theo màn chiếu: MV đang chạy dùng thanh gọn để không che MV.
+  const [chosenDisplay, setChosenDisplay] = useState<CinemaPollDisplay | null>(() => fixtureDraft?.display ?? null);
+  const draftDisplay = chosenDisplay ?? (mediaPlaying ? 'COMPACT' : 'FULL');
   const [errors, setErrors] = useState<{ title: string; options: Array<string | null>; form?: string }>({ title: '', options: [] });
   const [actionError, setActionError] = useState('');
   const [softBlock, setSoftBlock] = useState(() => cinemaApi.getP3Fixture()?.softBlockInitiallyOpen ?? false);
@@ -116,9 +120,10 @@ export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canContro
     if (!force && shouldShowPollSoftBlock(loadView)) { setSoftBlock(true); return; }
     setActionError('');
     try {
-      const ack = await cinemaApi.openPoll(token, buildPollOpenInput(draft));
+      const ack = await cinemaApi.openPoll(token, buildPollOpenInput({ ...draft, display: draftDisplay }));
       if (!ack.ok) throw new Error(ack.message ?? 'Không mở được bình chọn.');
       setSoftBlock(false);
+      setChosenDisplay(null);
       await onRefresh();
     } catch (cause) { setActionError(cause instanceof Error ? cause.message : 'Không mở được bình chọn.'); }
   }
@@ -127,7 +132,7 @@ export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canContro
     setActionError('');
     try {
       const ack = action === 'display'
-        ? await cinemaApi.displayPoll(token, display ?? (poll.state === 'OPEN' ? poll.display : draft.display))
+        ? await cinemaApi.displayPoll(token, display ?? (poll.state === 'OPEN' ? poll.display : draftDisplay))
         : action === 'close' ? await cinemaApi.closePoll(token) : await cinemaApi.clearPoll(token);
       if (!ack.ok) throw new Error(ack.message ?? 'Không cập nhật được bình chọn.');
       await onRefresh();
@@ -148,7 +153,7 @@ export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canContro
   }
 
   const closeSoftBlock = () => setSoftBlock(false);
-  const openDisplay = poll.state === 'OPEN' ? poll.display : draft.display;
+  const openDisplay = poll.state === 'OPEN' ? poll.display : draftDisplay;
   const closedLabel = poll.state === 'RESULT' ? `Đóng lúc ${formatClosedAt(poll.closedAtMs)}` : 'Cập nhật mỗi giây';
   const resultPoll = poll.state === 'OPEN' || poll.state === 'RESULT' ? poll : null;
 
@@ -197,8 +202,8 @@ export function CinemaPollPanel({ token, poll, serverTimeMs, loadView, canContro
             {[30, 60, 90, 120, 180, 300].map((seconds) => <option value={seconds} key={seconds}>{seconds} giây</option>)}
           </select></label>
           <div><span className="cinema-p3-label">Kiểu hiển thị</span><div className="cinema-p3-seg" role="group" aria-label="Kiểu hiển thị bình chọn">
-            <button type="button" aria-pressed={draft.display === 'FULL'} onClick={() => setDraft((current) => ({ ...current, display: 'FULL' }))}>Khung lớn</button>
-            <button type="button" aria-pressed={draft.display === 'COMPACT'} onClick={() => setDraft((current) => ({ ...current, display: 'COMPACT' }))}>Thanh gọn</button>
+            <button type="button" aria-pressed={draftDisplay === 'FULL'} onClick={() => setChosenDisplay('FULL')}>Khung lớn</button>
+            <button type="button" aria-pressed={draftDisplay === 'COMPACT'} onClick={() => setChosenDisplay('COMPACT')}>Thanh gọn</button>
           </div></div>
         </div>
         {actionError && <p className="cinema-p3-poll-error" role="alert">{actionError}</p>}

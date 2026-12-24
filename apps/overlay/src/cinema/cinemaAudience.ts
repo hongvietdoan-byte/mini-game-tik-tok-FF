@@ -53,6 +53,10 @@ export type CinemaAudiencePosition = {
 
 export type RenderedCinemaChibi = {
   dataUrl: string;
+  /** Ảnh đã cắt sẵn phần hai bên ghế, dùng khi nhún: 50 mặt nạ clip-path cùng lúc làm MV rớt khung. */
+  danceDataUrl?: string;
+  /** Giữ ảnh đã giải mã để lúc bắt đầu nhún đổi ảnh không chớp. */
+  danceImage?: HTMLImageElement;
   left: number;
   top: number;
   width: number;
@@ -375,14 +379,48 @@ async function renderChibi(src: string, item: CinemaAudiencePosition): Promise<R
     }
     return -1;
   });
+  const left = rounded(item.seat.x - spriteWidth / 2) + visibleBounds.left;
+  const top = item.headTop + visibleBounds.top;
   return {
     dataUrl: cropped.toDataURL('image/png'),
-    left: rounded(item.seat.x - spriteWidth / 2) + visibleBounds.left,
-    top: item.headTop + visibleBounds.top,
+    ...await danceChibiImage(cropped, item, left, top),
+    left,
+    top,
     width: cropped.width,
     height: cropped.height,
     alphaTopByX,
   };
+}
+
+/** Vùng thân được hiện khi nhún, tính theo khung nhân vật: đủ ngang ở trên lưng ghế, hẹp lại ở dưới. */
+export function cinemaDanceClip(
+  item: Pick<CinemaAudiencePosition, 'chairLeft' | 'chairTop' | 'chairWidth'>,
+  frame: { left: number; top: number; width: number; height: number },
+) {
+  const top = Math.max(0, Math.min(frame.height, item.chairTop - frame.top));
+  const left = Math.max(0, Math.min(frame.width, item.chairLeft + item.chairWidth * 0.14 - frame.left));
+  const right = Math.max(left, Math.min(frame.width, item.chairLeft + item.chairWidth * 0.86 - frame.left));
+  return { top, left, right };
+}
+
+async function danceChibiImage(source: HTMLCanvasElement, item: CinemaAudiencePosition, left: number, top: number) {
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = source.width;
+    canvas.height = source.height;
+    const context = canvas.getContext('2d');
+    if (!context) return {};
+    const clip = cinemaDanceClip(item, { left, top, width: source.width, height: source.height });
+    context.drawImage(source, 0, 0);
+    context.clearRect(0, clip.top, clip.left, source.height - clip.top);
+    context.clearRect(clip.right, clip.top, source.width - clip.right, source.height - clip.top);
+    const danceDataUrl = canvas.toDataURL('image/png');
+    const danceImage = await loadImage(danceDataUrl);
+    await danceImage.decode();
+    return { danceDataUrl, danceImage };
+  } catch {
+    return {}; // Không cắt sẵn được thì nhân vật vẫn dùng clip-path như cũ.
+  }
 }
 
 export function cinemaStickExposedHeight(

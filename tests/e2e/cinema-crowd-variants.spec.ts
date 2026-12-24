@@ -202,8 +202,6 @@ function selectorsFor(view: CinemaView) {
   };
   if (view === 'POLLC') return {
     pollRibbon: '[data-testid="cinema-poll-card"]',
-    pollRibbonQuestion: '[data-testid="cinema-poll-question"]',
-    pollRibbonTimer: '[data-testid="cinema-poll-timer"]',
   };
   if (view === 'RESULT') return {
     resultCard: '[data-testid="cinema-result-card-shell"]',
@@ -231,10 +229,9 @@ async function checkUiBoxes(page: Page, view: CinemaView) {
   for (const [key, selector] of Object.entries(selectors)) {
     const expected = reference[key];
     if (!expected) continue;
-    // The imported POLLC golden predates the compact ribbon sizing: current CSS
-    // intentionally gives the question a 350×32 box inside the bordered card.
-    const expectedBox = view === 'POLLC' && key === 'pollRibbonQuestion'
-      ? [82, 861, 350, 32]
+    // Mẫu thanh gọn duyệt 23/12 có hàng lựa chọn nên cao hơn golden cũ.
+    const expectedBox = view === 'POLLC' && key === 'pollRibbon'
+      ? [52, 776, 976, 132]
       // C-0857 widens the full poll question while preserving the 1080×1920 card position.
       : view === 'POLL' && key === 'pollQuestion'
       ? [190, 574, 700, 55]

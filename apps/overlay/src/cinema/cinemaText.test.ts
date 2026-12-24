@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculateCinemaResult, CINEMA_COPY, normalizeCinemaText, normalizeCinemaThemeStrings } from './cinemaText';
+import { calculateCinemaResult, compactCinemaPollOptions, CINEMA_COPY, normalizeCinemaText, normalizeCinemaThemeStrings } from './cinemaText';
 
 describe('Cinema Vietnamese text normalization', () => {
   it('keeps every CinemaStage copy string in NFC', () => {
@@ -35,6 +35,25 @@ describe('Cinema Vietnamese text normalization', () => {
       { votes: 250, percent: 33, barPercent: 62.5 },
     ]);
     expect(result.footer).toBe('750 người bình chọn · Khác 100 (13%)');
+  });
+
+  it('ranks the final result by votes and keeps the option order on ties', () => {
+    const result = calculateCinemaResult([
+      { name: 'A', votes: 3 }, { name: 'B', votes: 10 }, { name: 'C', votes: 3 }, { name: 'D', votes: 5 },
+    ], 0);
+    expect(result.rows.map((row) => row.name)).toEqual(['B', 'D', 'A', 'C']);
+    expect(result.rows.map((row) => row.barPercent)).toEqual([100, 50, 30, 30]);
+  });
+
+  it('keeps typing numbers while a compact poll is open and ranks it once closed', () => {
+    const options = [{ index: 0, label: 'A', votes: 3, percent: 20 }, { index: 1, label: 'B', votes: 12, percent: 80 }];
+    const open = compactCinemaPollOptions({ state: 'OPEN', questionId: 'q', title: 't', subtitle: null, openedAtMs: 0, closesAtMs: 1, display: 'COMPACT',
+      options: options.map(({ index, label }) => ({ index, label })),
+      tally: { validVotes: 15, otherCount: 0, otherPercent: 0, options: options.map(({ index, votes, percent }) => ({ index, votes, percent })) } } as never);
+    expect(open.map((row) => [row.badge, row.label, row.percent, row.lead])).toEqual([[1, 'A', 20, false], [2, 'B', 80, true]]);
+    const closed = compactCinemaPollOptions({ state: 'RESULT', questionId: 'q', title: 't', options, validVotes: 15, otherCount: 0, otherPercent: 0, closedAtMs: 1 } as never);
+    expect(closed.map((row) => [row.badge, row.label])).toEqual([[1, 'B'], [2, 'A']]);
+    expect(compactCinemaPollOptions({ state: 'IDLE' })).toEqual([]);
   });
 
   it('shows safe zero percentages when there are no valid votes', () => {
